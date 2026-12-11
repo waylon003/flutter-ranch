@@ -25,7 +25,14 @@
 
 - Go API 位于 `backend/`，四个领域目录已建立；`GET /healthz` 是 OpenAPI 中定义的进程存活检查，不代表数据库或对象存储已就绪。
 - `03-backend-openapi-and-sync.yaml` 是 API 与同步契约唯一来源；Python 校验器检查 OpenAPI、整数板端 `batch_id`、精简 ACK、分箱不变量及三份文档的一致性。
-- Android 与 iOS 工程目录已生成。Windows 本机可验证 Android 工程后续出包；iOS 构建需 macOS/Xcode，留到第 1.5 步确认。
+- Android 与 iOS 工程目录已生成。Windows 本机可构建 Android；iOS 构建需 macOS/Xcode。
+- 测试 Release 包优先从环境变量或本地忽略文件 `apps/ranch_app/android/key.properties` 读取测试签名；未设置时使用本机 Android debug key。正式 keystore 和密码不得提交进 Git。
+
+## 第 1.5 步验收记录
+
+- Shorebird Android Release `0.1.0+1` 与 patch 1 已发布；Android 16（API 36）AVD 经本机 Clash Verge 代理成功下载补丁，并在下次启动后显示补丁版本文案，验证 Shorebird 热更新链路可用。
+- 国内 5G 蜂窝网络关闭 Wi-Fi、无系统代理/VPN 设置时，Shorebird 更新检查无法连接 API，补丁未下载。第 2 步必须加入自建静态/后端版本检查及 Android APK 升级兜底；模拟器代理验证不替代蜂窝直连验收。
+- MuMu Android 12 已启动并安装 Release 包；未将其作为热更新通过依据。
 
 ## 基线项目
 
