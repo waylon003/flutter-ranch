@@ -1,0 +1,18 @@
+name: moxton_ranch_workspace
+publish_to: none
+environment:
+  sdk: '>=3.11.0 <4.0.0'
+workspace:
+  - apps/ranch_app
+  - packages/ranch_core
+  - packages/ranch_device_api
+  - packages/ranch_data
+  - packages/ranch_ui
+  - packages/ranch_features
+  - packages/plugin_wool_analyzer
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  melos: ^8.10.2
+melos:
+  sdkPath: auto
+  useRootAsPackage: false

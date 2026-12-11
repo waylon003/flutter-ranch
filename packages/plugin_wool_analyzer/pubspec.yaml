@@ -1,0 +1,13 @@
+name: plugin_wool_analyzer
+description: Wool analyzer device plugin package.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.11.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  ranch_core: ^0.1.0
+  ranch_device_api: ^0.1.0
+  ranch_ui: ^0.1.0

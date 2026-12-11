@@ -1,0 +1,11 @@
+name: ranch_device_api
+description: Compile-time device plugin contracts.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.11.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  ranch_core: ^0.1.0

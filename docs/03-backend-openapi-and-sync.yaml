@@ -1,0 +1,2083 @@
+openapi: 3.1.1
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: Moxton 共用后端 v1 与测毛仪本地同步契约
+  version: 1.0.0
+  description: |
+    定稿日期 2026-12-10。PC 牧小童管理系统与 Flutter App 共用 Go + Gin 模块化单体、PostgreSQL 和对象存储。
+    默认 servers 是云端部署参数；/api/ 开头的路径覆盖为板端 HTTP 8080，不拼接云端 /api/v1。
+    云端以 ranch_id 隔离租户，角色为 owner/admin/operator/viewer。核心业务表为 9 张，新增 flocks。
+    本文中的本地协议是基于用户提供的真实字段制定的新增固件契约，不能据此声称旧固件已经支持新增路径。
+    结构化记录、31 档 stats.bins、256 档 distribution 在手机 SQLite 事务成功后立即 ACK；图片绝不阻塞 ACK。
+    ACK 仅使板端进入 MC_SYNC_DELIVERED，不表示云端备份、不立即清理。图片按需取图和独立备份。
+    直径已为 μm，cv 已为百分数；任何端不得再次换算。31/256 档口径与 mode/source/light 枚举已由板端源码核实。
+servers:
+  - url: https://{host}/api/v1
+    description: 云端正式部署时替换 host；示例保留域不可用于生产
+    variables:
+      host:
+        default: api.moxton.invalid
+tags:
+  - name: 运行状态
+  - name: 身份与系统
+  - name: 牧场与分区
+  - name: 羊群与羊只
+  - name: 设备与测毛
+  - name: 板端本地
+security:
+  - CloudBearer: []
+x-product-boundary:
+  phase: Phase 1 / 测毛仪 v1
+  clients: [PC牧小童管理系统, FlutterAndroid, FlutteriOS]
+  modules: [auth_system, ranch_zone, livestock, device_wool]
+  excluded: [资产管理, 任务管理, 低代码引擎, 剪毛管理, 单设备授权, 商城业务, 旧uni-app接口兼容层]
+  deployment: 模块化单体；优先澳洲悉尼区域；对象存储与数据库同区域
+x-rbac:
+  read: [owner, admin, operator, viewer]
+  import_and_upload: [owner, admin, operator]
+  maintain_zone_flock_device: [owner, admin]
+  edit_ranch_and_admin_roles: [owner]
+  invite_operator_viewer: [owner, admin]
+  rules: |
+    每牧场一个有效 owner；Phase 1 不提供所有权转移。
+    admin 只能邀请/维护 operator 和 viewer，不能操作 owner 或其他 admin。
+    查询、对象签名和引用外键均校验资源所属 ranch_id；跨租户目标返回 404，牧场内角色不足返回 403。
+    手机离线使用缓存权限，云端重新校验；远程撤权后本机未上传数据不静默删除或转投其他牧场。
+x-data-model:
+  tables:
+    users:
+      key: id UUID
+      fields: [email, phone_e164, display_name, locale, active_ranch_id, password_hash, auth_sessions, deleted_at]
+      constraints: 邮箱大小写规范化后唯一；E.164 手机唯一；至少一种已验证登录标识；密码使用自适应单向散列
+    ranches:
+      key: id UUID
+      fields: [name, state_code, locality, address, longitude, latitude, time_zone, created_at, updated_at]
+      constraints: time_zone 使用 IANA；澳洲州与领地固定枚举；地点为标准输入/检索结果，不建立自定义表单
+    ranch_members:
+      key: id UUID
+      fields: [ranch_id, user_id, role, status, invitation_digest, invitation_expires_at, invited_by]
+      constraints: 唯一 ranch_id+user_id；status 为 invited/active；过期邀请不可接受；owner 为单一有效成员
+    zones:
+      key: id UUID
+      fields: [ranch_id, name, boundary_geojson, version, created_at, updated_at]
+      constraints: boundary_geojson 可为 null 以支持先建名称；提供几何时只接受 WGS84 单外环 Polygon，闭合、有效坐标、无自交；version 乐观锁
+    flocks:
+      key: id UUID
+      fields: [ranch_id, number, name, flock_type, breed, zone_id, quantity, health_status, status, version]
+      constraints: ranch_id+number 唯一；zone_id 同牧场；quantity 人工维护且非负；不使用检测数量覆盖存栏
+    devices:
+      key: id UUID
+      fields: [ranch_id, device_sn, product_type, name, zone_id, status, created_at]
+      constraints: device_sn 全局唯一；有检测历史后不允许跨牧场迁移；解绑只停用，不删除历史
+    sheep:
+      key: id UUID
+      fields: [ranch_id, animal_id, flock_id, first_seen_at, last_seen_at, version]
+      constraints: ranch_id+animal_id 唯一；animal_id 为 1～64 字符串；由检测自动 upsert；不臆造完整档案
+    wool_batches:
+      key: id UUID
+      fields: [ranch_id, device_id, source_batch_id, name, zone_id, flock_id, created_at]
+      constraints: ranch_id+device_id+source_batch_id 唯一；source_batch_id 是板端 cui_batches.id 自增整数；首次名称来自 batch_name，检测入库后冻结来源和分区/羊群，允许牧场人员改云端显示名
+    wool_records:
+      key: record_id UUID，直接使用板端 UUID
+      fields: [ranch_id, device_id, batch_id, sheep_id, animal_id, board_record, photos, received_at]
+      constraints: 原始检测不可修改；board_record 保存完整统计与两种分箱；photos 为独立可补充的 JSONB 元数据
+  cross_tenant_foreign_keys: 通过联合约束或同事务显式校验所有引用的 ranch_id，一律禁止跨租户挂接
+  transient_state: 验证码/重置凭据必须摘要存储、到期和一次性消费，可用既有 users 安全状态或单体短时存储；不新增业务域表
+  feedback_storage: 反馈 JSON 写对象存储；附件按受控签名上传，非公开读，不引入任务管理域
+x-sync-rules:
+  source_identity: 设备 SN + 板端 batch_id 确定来源批次；云端批次 ID 由服务器归一，本机临时 UUID 不替代来源身份
+  immutable_payload: |
+    board_record 的 record_id、整数 batch_id、animal_id、时间、统计、分布、完整性和复测字段首次提交后不可覆盖。
+    按类型化字段逐项比较不可变 BoardRecord；JSON 键顺序不影响相等，数组顺序保留，数值按数值语义比较。
+    本地 ACK 回显 record_id、整数 batch_id，可选回显板端 payload_sha256；板端校验 ID/批次/可选摘要后仅标记已传手机。
+    动态图片可用性不参与检测内容比较。相同 UUID、相同牧场/设备/来源批次/不可变内容返回 duplicate；
+    内容不同返回 RECORD_CONFLICT；跨租户碰撞返回通用冲突，不披露其他租户存在性。图片可用性单独更新。
+  transaction: 手机单事务落记录、两种分箱、批次、最小羊只和队列；成功后才能 ACK；图片与云端均不在该事务内
+  cloud_ingest: 每条独立事务；成功/重复项确认，拒绝项保留；不因部分失败回滚全部已成功记录
+  retry: ACK、记录导入、图片完成确认均幂等；权限/冲突/字段校验不自动循环重试；可恢复网络错误退避重试
+  time: time 保留板端原串；measured_at 仅在可靠时区可还原时提供 RFC3339，否则 null；received_at 使用服务器 UTC
+  query: 日期筛选以 received_at 为默认时间基准，measured_at 需显式选择；未知测量时间不假装发生于接收时间
+  history: 羊群历史按记录批次 flock_id；羊只当前 flock_id 变更不回写历史；检测不静默改已有羊只归属
+x-qr-contract:
+  legacy: http://<wifi_ip>:8080
+  lan: 'http://<ip>:8080/?mode=sync&sn=<device_sn>&token=<short_lived_token>'
+  ap: 'http://10.42.0.1:8080/?mode=sync&sn=<device_sn>&token=<short_lived_token>&net=ap&ssid=<url_encoded_ssid>'
+  ap_credentials: 热点码必须能在连接前获得 SSID；密码由板端屏幕显示并由用户输入系统流程，不从 SN 推导；缺 SSID 时进入系统设置兜底
+  browser: 根页面完成令牌交换后清除 URL 中 token；Referrer-Policy no-referrer、Cache-Control no-store；禁第三方脚本、分析与访问日志查询串
+  authentication: 短时随机 token 兑换绑定设备与客户端的本地会话；token 不等于 Wi-Fi 密码，也不等于云端 claim_proof
+  security: 只允许私有网段 IP、8080、受控路径；不跟随跨源跳转，不携带云端 Token；HTTP 局域网明文风险由独立热点与短时令牌降低，不能宣称端到端保密
+x-firmware-integration-gates:
+  evidence: 用户已对照 measurement_controller.cpp、mc_ui_device_store.cpp、mc_ui.h、mc_ui_data_service.cpp 核验源码事实；本工作区未取得源码或真机
+  existing: ['GET /api/record', 'GET /api/photo?id&index&kind', 裸HTTP二维码, 31档stats.bins数学口径, SQLite cui_batches自增id与唯一name, SQLite 256档distribution数学口径, mode/source/light枚举, secure_provision.cpp Ed25519设备绑定机制]
+  new: [同步二维码短时令牌, POST /api/sync/session, GET /api/sync/unsynced, POST /api/sync/ack, GET /api/photo参数名适配]
+  must_verify:
+    - 批次自增 id 重置/回绕行为，及同步协议对整数的完整无损传递
+    - 旧 GET /api/photo 使用 id/index/kind=original|preview；升级固件适配 record_id/photo_index/variant 并验证长度和校验和
+    - QR 令牌有效期和局域网会话；claim_proof 可优先复用 secure_provision.cpp 的 Ed25519 设备绑定机制，需验证云端公钥、nonce、防重放和归属冲突流程
+    - 原始时间的时区与设备时钟来源；elapsed_seconds 与 retest_group 在老记录中的缺省表现
+    - MC_SYNC_DELIVERED 重导保留时长、容量阈值与回收次序；未传记录不得静默清理
+    - 设备从 AP 到 LAN 切换后的 SN 校验与会话失效行为
+x-contract-validation:
+  invariants:
+    - stats.bins 恰好 31 个 uint32 且总和严格等于 stats.points；0..29 为 [i,i+1) μm，第 30 档为 [30,+∞)
+    - distribution.bins 恰好 256 个 uint32 且总和严格等于 stats.points；bin_width_um 为 2^k 且不小于 1；第 i 档为 [i*w,(i+1)*w)，无溢出箱
+    - ACK schema 无图片或直方图数组；record_id/batch_id 必填，payload_sha256 可选
+    - local operations 不继承 CloudBearer；cloud operations 不接受 DeviceSession
+    - 所有租户路径带 ranchId 且服务端验成员关系，图片签名绑定 record_id 和租户
+    - 重复 UUID 不新增 sheep；无效耳标不 ACK；所有引用须同牧场
+paths:
+  /healthz:
+    servers:
+      - url: https://{host}
+        description: 云端根路径下的进程存活检查，不依赖数据库连接
+        variables:
+          host:
+            default: api.moxton.invalid
+    get:
+      tags: [运行状态]
+      operationId: healthz
+      summary: 检查 API 进程是否存活
+      security: []
+      responses:
+        '200':
+          description: 进程正在响应；不代表数据库或对象存储就绪
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthResponse'}
+        default: {$ref: '#/components/responses/Error'}
+  /auth/challenges:
+    post:
+      tags: [身份与系统]
+      operationId: createLoginChallenge
+      summary: 向邮箱或国际手机发送一次性验证码
+      security: []
+      description: 按标识/IP/设备限流；验证码摘要存储且短时有效，重放或超次数拒绝；响应不暴露账号是否存在。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginChallengeInput'}
+      responses:
+        '202':
+          description: 已受理；发送与重试限制由服务器给出
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Challenge'}
+        default: {$ref: '#/components/responses/Error'}
+  /auth/sessions:
+    post:
+      tags: [身份与系统]
+      operationId: createSession
+      summary: 验证码或密码登录；验证码首次登录可创建账号
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginInput'}
+      responses:
+        '200':
+          description: 登录成功，返回用户与短时访问凭据；刷新凭据轮换并支持撤销
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Session'}
+        default: {$ref: '#/components/responses/Error'}
+  /auth/sessions/refresh:
+    post:
+      tags: [身份与系统]
+      operationId: refreshSession
+      summary: 一次性轮换刷新凭据
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refresh_token]
+              properties:
+                refresh_token: {type: string, minLength: 32, writeOnly: true}
+      responses:
+        '200':
+          description: 旧刷新凭据立即失效；重放检测撤销该会话
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Session'}
+        default: {$ref: '#/components/responses/Error'}
+  /auth/sessions/current:
+    delete:
+      tags: [身份与系统]
+      operationId: revokeCurrentSession
+      summary: 注销当前会话与刷新凭据
+      responses:
+        '204': {description: 会话已撤销，不删除手机未上传记录}
+        default: {$ref: '#/components/responses/Error'}
+  /auth/password-reset:
+    post:
+      tags: [身份与系统]
+      operationId: resetPassword
+      summary: 用已验证登录标识的重置验证码设置密码
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge_id, code, new_password]
+              properties:
+                challenge_id: {$ref: '#/components/schemas/UUID'}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+                new_password: {type: string, minLength: 12, maxLength: 128, writeOnly: true}
+      responses:
+        '204': {description: 重置成功并撤销旧会话；只接受 purpose=reset_password 的验证码}
+        default: {$ref: '#/components/responses/Error'}
+  /me:
+    get:
+      tags: [身份与系统]
+      operationId: getMe
+      summary: 获取当前用户
+      responses:
+        '200':
+          description: 用户资料
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        default: {$ref: '#/components/responses/Error'}
+    patch:
+      tags: [身份与系统]
+      operationId: updateMe
+      summary: 修改昵称、语言或活动牧场
+      description: active_ranch_id 必须为当前账号有效成员的牧场；空值表示清除偏好。邮箱/手机必须走独立验证流程。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                display_name: {type: string, minLength: 1, maxLength: 80}
+                locale: {type: string, enum: [zh-CN, en-AU]}
+                active_ranch_id: {type: [string, 'null'], format: uuid}
+      responses:
+        '200':
+          description: 修改后的用户
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      tags: [身份与系统]
+      operationId: deleteAccount
+      summary: 注销账号
+      description: 需 recent_login_token；仍拥有牧场时返回 409。撤销会话、去标识用户，不级联删除牧场检测历史；返回前提示处理未上传本机数据。
+      parameters:
+        - in: header
+          name: X-Recent-Login-Token
+          required: true
+          schema: {type: string, minLength: 32}
+      responses:
+        '204': {description: 注销完成}
+        default: {$ref: '#/components/responses/Error'}
+  /me/identifier-challenges:
+    post:
+      tags: [身份与系统]
+      operationId: createIdentifierChangeChallenge
+      summary: 验证新邮箱/手机号，要求近期重新登录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [identifier, recent_login_token]
+              properties:
+                identifier: {$ref: '#/components/schemas/Identifier'}
+                recent_login_token: {type: string, minLength: 32, writeOnly: true}
+      responses:
+        '202':
+          description: 一次性挑战绑定当前用户和新标识；服务端校验唯一性
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Challenge'}
+        default: {$ref: '#/components/responses/Error'}
+  /me/identifiers:
+    put:
+      tags: [身份与系统]
+      operationId: changeIdentifier
+      summary: 确认变更邮箱或国际手机
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge_id, code]
+              properties:
+                challenge_id: {$ref: '#/components/schemas/UUID'}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200':
+          description: 只接受当前用户的标识变更挑战；变更成功撤销其他会话
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        default: {$ref: '#/components/responses/Error'}
+  /system/legal:
+    get:
+      tags: [身份与系统]
+      operationId: getLegalDocuments
+      summary: 获取中英文隐私与服务条款
+      security: []
+      parameters:
+        - in: query
+          name: locale
+          schema: {type: string, enum: [zh-CN, en-AU], default: en-AU}
+      responses:
+        '200':
+          description: 首包同时缓存离线副本；正文由原生文本呈现
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, privacy_markdown, terms_markdown]
+                properties:
+                  version: {type: string}
+                  privacy_markdown: {type: string}
+                  terms_markdown: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+  /system/au-localities:
+    get:
+      tags: [牧场与分区]
+      operationId: searchAuLocalities
+      summary: 按州与关键词查询澳洲地点
+      parameters:
+        - in: query
+          name: state_code
+          schema: {$ref: '#/components/schemas/AuState'}
+        - in: query
+          name: q
+          schema: {type: string, maxLength: 100}
+      responses:
+        '200':
+          description: 只返回最多 50 个匹配地点；静态地点数据或受控地点服务，无业务自定义引擎
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 50
+                items:
+                  type: object
+                  required: [state_code, name, postcode]
+                  properties:
+                    state_code: {$ref: '#/components/schemas/AuState'}
+                    name: {type: string}
+                    postcode: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+  /me/feedback-uploads:
+    post:
+      tags: [身份与系统]
+      operationId: signFeedbackAttachment
+      summary: 获取反馈图片的受控直传签名
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [content_type, byte_size, sha256]
+              properties:
+                content_type: {type: string, enum: [image/jpeg, image/png]}
+                byte_size: {type: integer, minimum: 1, maximum: 10485760}
+                sha256: {$ref: '#/components/schemas/Sha256'}
+      responses:
+        '201':
+          description: 绑定当前用户的上传凭据；反馈提交时校验对象及摘要
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SignedUpload'}
+        default: {$ref: '#/components/responses/Error'}
+  /me/feedback:
+    post:
+      tags: [身份与系统]
+      operationId: submitFeedback
+      summary: 提交文字与可选图片反馈
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message, locale]
+              properties:
+                message: {type: string, minLength: 1, maxLength: 4000}
+                locale: {type: string, enum: [zh-CN, en-AU]}
+                attachments:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [upload_id, completion_token]
+                    properties:
+                      upload_id: {$ref: '#/components/schemas/UUID'}
+                      completion_token: {type: string, minLength: 32, writeOnly: true}
+      responses:
+        '201':
+          description: 反馈已存对象存储，附件仅允许当前用户签发且校验通过的对象
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [feedback_id]
+                properties:
+                  feedback_id: {$ref: '#/components/schemas/UUID'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches:
+    get:
+      tags: [牧场与分区]
+      operationId: listRanches
+      summary: 列出当前用户已生效的牧场与角色
+      responses:
+        '200':
+          description: 只返回有权牧场
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/RanchMembership'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [牧场与分区]
+      operationId: createRanch
+      summary: 创建牧场并成为唯一 owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RanchInput'}
+      responses:
+        '201':
+          description: 牧场与 owner 成员在同一事务创建
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RanchMembership'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [牧场与分区]
+      operationId: getRanch
+      summary: 获取牧场
+      responses:
+        '200':
+          description: 当前牧场详情
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Ranch'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      tags: [牧场与分区]
+      operationId: updateRanch
+      summary: owner 更新牧场资料
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RanchInput'}
+      responses:
+        '200':
+          description: 修改成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Ranch'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      tags: [牧场与分区]
+      operationId: deleteEmptyRanch
+      summary: owner 删除没有业务引用和其他成员的空牧场
+      responses:
+        '204': {description: 已删除；有依赖返回 409，不级联清理历史}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/members:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [身份与系统]
+      operationId: listMembers
+      summary: owner/admin 查看牧场成员与邀请
+      responses:
+        '200':
+          description: 不向无管理权限用户泄露成员联系方式
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Member'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [身份与系统]
+      operationId: inviteMember
+      summary: 邀请已注册账号加入牧场
+      description: owner 可邀请 admin/operator/viewer；admin 只能邀请 operator/viewer；重复有效成员返回 409。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [identifier, role]
+              properties:
+                identifier: {$ref: '#/components/schemas/Identifier'}
+                role: {type: string, enum: [admin, operator, viewer]}
+      responses:
+        '201':
+          description: 邀请待目标用户接受；通知走邮箱/短信，不引入消息中心
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Member'}
+        default: {$ref: '#/components/responses/Error'}
+  /me/ranch-invitations:
+    get:
+      tags: [身份与系统]
+      operationId: listMyInvitations
+      summary: 当前用户查看待接受的牧场邀请
+      responses:
+        '200':
+          description: 包含牧场名称与邀请到期时间
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Invitation'}
+        default: {$ref: '#/components/responses/Error'}
+  /me/ranch-invitations/{invitationId}/accept:
+    parameters:
+      - in: path
+        name: invitationId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    post:
+      tags: [身份与系统]
+      operationId: acceptInvitation
+      summary: 被邀请用户接受有效邀请
+      description: invitationId 绑定当前用户；同用户重复接受幂等；过期返回 INVITATION_EXPIRED；其他用户返回 404。
+      responses:
+        '200':
+          description: 成员关系已生效
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RanchMembership'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/members/{memberId}:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - in: path
+        name: memberId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    patch:
+      tags: [身份与系统]
+      operationId: changeMemberRole
+      summary: 按管理权限修改非 owner 成员角色
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role]
+              properties:
+                role: {type: string, enum: [admin, operator, viewer]}
+      responses:
+        '200':
+          description: 角色变更成功；admin 不可授予或修改 admin
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Member'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      tags: [身份与系统]
+      operationId: removeMember
+      summary: 按权限移除成员或取消邀请
+      responses:
+        '204': {description: 已移除；owner 不可删除；admin 仅可移除 operator/viewer}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/zones:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [牧场与分区]
+      operationId: listZones
+      summary: 获取当前牧场分区与缓存轮廓
+      responses:
+        '200':
+          description: 分区列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Zone'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [牧场与分区]
+      operationId: createZone
+      summary: owner/admin 创建无边界分区或在线绘制边界
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ZoneInput'}
+      responses:
+        '201':
+          description: 可只提交 name（boundary_geojson 缺省或为 null）；提供多边形时校验坐标、闭合和自交
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Zone'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/zones/{zoneId}:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - in: path
+        name: zoneId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    patch:
+      tags: [牧场与分区]
+      operationId: updateZone
+      summary: owner/admin 更新分区名称/边界，校验版本防覆盖
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 100}
+                boundary_geojson:
+                  anyOf:
+                    - {$ref: '#/components/schemas/BoundaryGeoJSON'}
+                    - {type: 'null'}
+                version: {type: integer, minimum: 1}
+              anyOf:
+                - required: [name]
+                - required: [boundary_geojson]
+      responses:
+        '200':
+          description: 版本加一；字段 boundary_geojson 省略时保留现值，显式 null 时清除边界；版本不符返回 VERSION_CONFLICT
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Zone'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      tags: [牧场与分区]
+      operationId: deleteZone
+      summary: owner/admin 删除无设备、羊群或批次引用的分区
+      responses:
+        '204': {description: 已删除；有引用返回 409，不清除历史关联}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/flocks:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [羊群与羊只]
+      operationId: listFlocks
+      summary: 按当前牧场查询羊群
+      parameters:
+        - in: query
+          name: zone_id
+          schema: {$ref: '#/components/schemas/UUID'}
+      responses:
+        '200':
+          description: 羊群列表；数量与检测数分别呈现
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Flock'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [羊群与羊只]
+      operationId: createFlock
+      summary: owner/admin 创建羊群
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FlockInput'}
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Flock'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/flocks/{flockId}:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - in: path
+        name: flockId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    get:
+      tags: [羊群与羊只]
+      operationId: getFlock
+      summary: 获取羊群基础信息
+      responses:
+        '200':
+          description: 羊群详情
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Flock'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      tags: [羊群与羊只]
+      operationId: updateFlock
+      summary: owner/admin 更新羊群；不重写批次历史
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/FlockInput'}
+                - type: object
+                  required: [version]
+                  properties:
+                    version: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: 已更新；有版本冲突返回 409；停用通过 status=inactive，不删除历史
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Flock'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/sheep:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [羊群与羊只]
+      operationId: listSheep
+      summary: 查询检测自动沉淀的羊只最小身份
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+        - in: query
+          name: animal_id
+          schema: {$ref: '#/components/schemas/AnimalId'}
+        - in: query
+          name: flock_id
+          description: 当前羊群归属；报告的历史羊群筛选用 wool-records.flock_id
+          schema: {$ref: '#/components/schemas/UUID'}
+      responses:
+        '200':
+          description: 无创建空壳羊只接口；耳标原样字符串
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Sheep'}
+                  next_cursor: {$ref: '#/components/schemas/NullableCursor'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/sheep/{sheepId}:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - in: path
+        name: sheepId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    patch:
+      tags: [羊群与羊只]
+      operationId: updateSheepFlock
+      summary: owner/admin 维护羊只当前羊群，供 PC 最小归属管理
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [flock_id, version]
+              properties:
+                flock_id: {type: [string, 'null'], format: uuid}
+                version: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: 不改 animal_id、不增加完整档案字段、不影响历史报告
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sheep'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/devices:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [设备与测毛]
+      operationId: listDevices
+      summary: 获取统一注册中心的牧场设备
+      responses:
+        '200':
+          description: v1 只允许创建 wool_analyzer，保留其他 product_type 的读取与扩展
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Device'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [设备与测毛]
+      operationId: claimDevice
+      summary: owner/admin 注册设备归属
+      description: |
+        claim_proof 优先复用板端 secure_provision.cpp 的 Ed25519 设备绑定机制：服务端验证签名、可信公钥、一次性 nonce 与防重放状态。
+        核对实际 provisioning 材料及云端验证方式前，不假定本字段可直接接受现有设备签名。
+        不能使用可见 SN 或局域网 QR token 替代设备所有权凭据。
+        同设备同牧场重复注册返回原设备；归属冲突返回通用 409。离线可先本机导入，云同步等待此步骤成功。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [device_sn, product_type, name, claim_proof]
+              properties:
+                device_sn: {$ref: '#/components/schemas/DeviceSN'}
+                product_type: {type: string, const: wool_analyzer}
+                name: {type: string, minLength: 1, maxLength: 100}
+                zone_id: {type: [string, 'null'], format: uuid}
+                claim_proof: {type: string, minLength: 16, maxLength: 2048, writeOnly: true}
+      responses:
+        '200':
+          description: 已存在的同牧场设备
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Device'}
+        '201':
+          description: 注册成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Device'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/devices/{deviceId}:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - in: path
+        name: deviceId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    patch:
+      tags: [设备与测毛]
+      operationId: updateDevice
+      summary: owner/admin 改设备名、分区或停用状态
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name: {type: string, minLength: 1, maxLength: 100}
+                zone_id: {type: [string, 'null'], format: uuid}
+                status: {type: string, enum: [active, inactive]}
+      responses:
+        '200':
+          description: 停用代替破坏性删除；不迁移牧场
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Device'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/wool-batches:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [设备与测毛]
+      operationId: listWoolBatches
+      summary: 当前牧场跨设备查询批次
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+        - in: query
+          name: flock_id
+          schema: {$ref: '#/components/schemas/UUID'}
+        - in: query
+          name: zone_id
+          schema: {$ref: '#/components/schemas/UUID'}
+      responses:
+        '200':
+          description: 批次及检测数量/不同耳标数；不伪造总体均值
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/WoolBatch'}
+                  next_cursor: {$ref: '#/components/schemas/NullableCursor'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [设备与测毛]
+      operationId: resolveWoolBatch
+      summary: owner/admin/operator 创建或归一来源批次
+      description: |
+        按 ranch_id+device_id+source_batch_id（板端 cui_batches.id 正整数）唯一定位，重复返回规范云端 id。
+        首次创建时客户端以 BoardSyncItem.batch_name 初始化 name；后续归一不覆盖牧场人员已改的云端 name。
+        关联不同返回 BATCH_CONTEXT_CONFLICT，不按最后上传覆盖；有记录后冻结 zone_id/flock_id。
+        已有批次时，省略 zone_id/flock_id 代表接受既有关联；显式提供且不同则冲突，包括显式 null。
+        提供 flock_id 且其 zone_id 非空时，batch.zone_id 必须一致；省略时可由服务器填入。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BatchInput'}
+      responses:
+        '200':
+          description: 同来源已存在的批次
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WoolBatch'}
+        '201':
+          description: 新建批次
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WoolBatch'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/wool-batches/{batchId}:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - in: path
+        name: batchId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    patch:
+      tags: [设备与测毛]
+      operationId: renameWoolBatch
+      summary: owner/admin/operator 修改批次显示名称
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 120}
+      responses:
+        '200':
+          description: 名称已修改；不修改来源或历史关联
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WoolBatch'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/wool-records:ingest:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    post:
+      tags: [设备与测毛]
+      operationId: ingestWoolRecords
+      summary: 幂等批量上传结构化检测记录并自动沉淀羊只
+      description: |
+        owner/admin/operator。每条事务校验同牧场设备与规范云端批次；record.batch_id（板端整数）必须等于批次 source_batch_id。
+        sheep 不存在则以 animal_id 创建，初始 flock_id 可来自批次；已有羊只不自动换群。
+        每条独立成功；HTTP 200 代表批量请求被处理，客户端必须读每项 status，不能把 rejected 标记已上云。
+        availability 是导入时快照，不参与不可变检测比较，不能据此宣称图片已备份。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: {$ref: '#/components/schemas/IngestItem'}
+      responses:
+        '200':
+          description: 逐条结果，successful/duplicate 才确认云端同步
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/IngestResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/wool-records:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [设备与测毛]
+      operationId: listWoolRecords
+      summary: 按批次、羊群、耳标与设备查询历次检测
+      description: |
+        flock_id 匹配检测批次的历史关联；不匹配羊只当前归属。条件组合取交集。
+        使用 (received_at, record_id) 稳定游标与查询快照，不使用易跳页 offset。
+        time_basis=measured_at 时排除未知测量时区的记录，界面必须提供说明。
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+        - in: query
+          name: batch_id
+          schema: {$ref: '#/components/schemas/UUID'}
+        - in: query
+          name: flock_id
+          schema: {$ref: '#/components/schemas/UUID'}
+        - in: query
+          name: animal_id
+          schema: {$ref: '#/components/schemas/AnimalId'}
+        - in: query
+          name: device_id
+          schema: {$ref: '#/components/schemas/UUID'}
+        - in: query
+          name: time_basis
+          schema: {type: string, enum: [received_at, measured_at], default: received_at}
+        - in: query
+          name: from
+          description: 含起点，RFC3339
+          schema: {type: string, format: date-time}
+        - in: query
+          name: to
+          description: 不含终点，RFC3339；必须晚于 from
+          schema: {type: string, format: date-time}
+      responses:
+        '200':
+          description: 完整结构化记录；PDF/长图在手机离线生成，无强制云端导出接口
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/WoolRecord'}
+                  next_cursor: {$ref: '#/components/schemas/NullableCursor'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/wool-records/{recordId}:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/RecordId'}
+    get:
+      tags: [设备与测毛]
+      operationId: getWoolRecord
+      summary: 获取单次检测与独立图片备份信息
+      responses:
+        '200':
+          description: 不提供更改原检测的 PATCH/DELETE 接口
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WoolRecord'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/wool-records/{recordId}/photo-uploads:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/RecordId'}
+    post:
+      tags: [设备与测毛]
+      operationId: signWoolPhotoUpload
+      summary: owner/admin/operator 获取显微图直传签名
+      description: |
+        先确认该记录存在且当前用户可上传，后端生成私有对象 key，不接受客户端任意 key。
+        同记录/索引/variant/sha256 重签返回同一待上传身份；不同内容不覆盖已完成图片。
+        签名限制精确内容类型、长度和 SHA-256；有效期由响应明确给出。过期可重新申请。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PhotoUploadInput'}
+      responses:
+        '201':
+          description: 直接 PUT 到 upload_url，使用返回 headers；不附加云端 Bearer Token
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SignedUpload'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/wool-records/{recordId}/photo-uploads/{uploadId}/complete:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/RecordId'}
+      - in: path
+        name: uploadId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    post:
+      tags: [设备与测毛]
+      operationId: completeWoolPhotoUpload
+      summary: 独立确认图片云端备份，幂等
+      description: |
+        服务器查询自己签发的对象，验证归属、实际字节数与 SHA-256；不把对象 ETag 当 SHA-256。
+        验证成功再提交 wool_records.photos 元数据；重复确认返回原元数据。
+        失败不改变结构化记录和板端 ACK。无实体/不匹配时 409，可重新上传或重签。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [completion_token]
+              properties:
+                completion_token:
+                  type: string
+                  minLength: 32
+                  writeOnly: true
+                  description: 签名绑定上传 ID、当前用户、租户、记录、对象 key、长度和校验和；服务器验证后才查询对象
+      responses:
+        '200':
+          description: 图片已确认可读
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CloudPhoto'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/wool-records/{recordId}/photos/{photoIndex}/download:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/RecordId'}
+      - in: path
+        name: photoIndex
+        required: true
+        schema: {type: integer, minimum: 0}
+    get:
+      tags: [设备与测毛]
+      operationId: signWoolPhotoDownload
+      summary: 为已完成备份的图片签发短时读取 URL
+      parameters:
+        - in: query
+          name: variant
+          required: true
+          schema: {type: string, enum: [preview, original]}
+      responses:
+        '200':
+          description: 不公开 bucket；未备份返回 PHOTO_NOT_AVAILABLE
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [download_url, expires_at, sha256, byte_size]
+                properties:
+                  download_url: {type: string, format: uri}
+                  expires_at: {type: string, format: date-time}
+                  sha256: {$ref: '#/components/schemas/Sha256'}
+                  byte_size: {type: integer, minimum: 1}
+        default: {$ref: '#/components/responses/Error'}
+  /:
+    servers:
+      - url: http://{device_host}:8080
+        variables:
+          device_host: {default: 10.42.0.1}
+    get:
+      tags: [板端本地]
+      operationId: openBoardBrowserPage
+      summary: 兼容浏览器的扫码入口
+      security: []
+      description: |
+        既保留裸 URL 的浏览器入口，也接受同步短链。sn 必须匹配本机；token 只可兑换会话。
+        浏览器完成兑换后 replaceState 清除查询串并设 no-referrer/no-store；不记录 token。
+        原生 App 解析链接后直接走会话接口，不嵌 WebView。
+      parameters:
+        - in: query
+          name: mode
+          schema: {type: string, const: sync}
+        - in: query
+          name: sn
+          schema: {$ref: '#/components/schemas/DeviceSN'}
+        - in: query
+          name: token
+          schema: {type: string, minLength: 32}
+        - in: query
+          name: net
+          schema: {type: string, enum: [lan, ap]}
+        - in: query
+          name: ssid
+          schema: {type: string, minLength: 1, maxLength: 32}
+      responses:
+        '200':
+          description: 板端浏览器入口，不自动回传 ACK
+          headers:
+            Referrer-Policy:
+              schema: {type: string, const: no-referrer}
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            text/html:
+              schema: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+  /api/sync/session:
+    servers:
+      - url: http://{device_host}:8080
+        variables:
+          device_host: {default: 10.42.0.1}
+    post:
+      tags: [板端本地]
+      operationId: createBoardSyncSession
+      summary: 用扫码短时令牌交换设备本地会话
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [device_sn, token, client_id, protocol_version]
+              properties:
+                device_sn: {$ref: '#/components/schemas/DeviceSN'}
+                token: {type: string, minLength: 32, maxLength: 512, writeOnly: true}
+                client_id: {$ref: '#/components/schemas/UUID'}
+                protocol_version: {type: string, const: '1.0'}
+      responses:
+        '200':
+          description: 会话仅用于本设备，失效后重新扫码；不授权云端所有权
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [session_token, expires_at, device_sn, protocol_version, retention]
+                properties:
+                  session_token: {type: string, minLength: 32}
+                  expires_at: {type: string, format: date-time}
+                  device_sn: {$ref: '#/components/schemas/DeviceSN'}
+                  protocol_version: {type: string, const: '1.0'}
+                  retention:
+                    type: object
+                    required: [delivered_retention_seconds, cleanup_policy]
+                    properties:
+                      delivered_retention_seconds:
+                        type: integer
+                        minimum: 1
+                        description: 固件配置的重导目标窗口；容量回收可能提前结束，界面需如实说明
+                      cleanup_policy:
+                        type: string
+                        const: delivered_oldest_first_under_capacity_pressure
+                      capacity_warning: {type: boolean}
+        default: {$ref: '#/components/responses/Error'}
+  /api/sync/unsynced:
+    servers:
+      - url: http://{device_host}:8080
+        variables:
+          device_host: {default: 10.42.0.1}
+    get:
+      tags: [板端本地]
+      operationId: listBoardUnsynced
+      summary: 新增接口，获取已完成结构化记录与高精度分布
+      security:
+        - DeviceSession: []
+      description: |
+        默认只返回未 MC_SYNC_DELIVERED 的完整记录；include_delivered=true 可重导仍保留记录。
+        游标携带快照高水位与稳定记录序号，ACK 后当前记录退出未传集合也不能造成后续记录跳过。
+        新记录进入下次快照；若游标到期返回 SYNC_CURSOR_EXPIRED，客户端重新开始并按 UUID 去重。
+        不下载图片；返回 availability 快照不参与不可变检测比较。必须输出完整 batch_id、batch_name、distribution，可选输出 payload_sha256。
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+        - in: query
+          name: include_delivered
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: 无新记录返回 items=[]、next_cursor=null；图片丢失不影响完整结构化记录返回
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BoardSyncPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/sync/ack:
+    servers:
+      - url: http://{device_host}:8080
+        variables:
+          device_host: {default: 10.42.0.1}
+    post:
+      tags: [板端本地]
+      operationId: acknowledgeBoardRecords
+      summary: 新增接口，只确认结构化记录和分箱已持久化到手机
+      security:
+        - DeviceSession: []
+      description: |
+        调用者承诺 SQLite 事务已提交记录、31 档 stats.bins 和 256 档 distribution。
+        每项只回显 record_id、原板端整数 batch_id，可选携带 GET /api/sync/unsynced 返回的 payload_sha256。
+        板端检查 ID/批次/可选摘要与原记录一致，再标记 MC_SYNC_DELIVERED；重复确认幂等。
+        无图片列表、字节量或云备份要求。图片未下载、失败或已清理均不阻塞 ACK。
+        ACK 不携带 31/256 档数组，不删除原记录；板端按保留/容量规则回收。不存在或批次/摘要不符的项不得标记成功。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BoardAckInput'}
+      responses:
+        '200':
+          description: 逐条结果；客户端仅将 delivered/already_delivered 标记 ACK 已确认
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BoardAckResponse'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/record:
+    servers:
+      - url: http://{device_host}:8080
+        variables:
+          device_host: {default: 10.42.0.1}
+    get:
+      tags: [板端本地]
+      operationId: getLegacyBoardRecord
+      summary: 既有单记录路径，保留 id 和原统计结构
+      security:
+        - DeviceSession: []
+      description: |
+        下方 schema 描述用户提供的现有响应；新增固件对该路径统一施加会话认证。
+        旧固件是否已认证未验证，App 不自动降级到无认证访问。
+        batch_id/batch_name/distribution/retest_group/elapsed_seconds 应通过新 unsynced 获取；不假设既有路径已暴露 SQLite 中所有列。
+      parameters:
+        - in: query
+          name: id
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+      responses:
+        '200':
+          description: 旧接口 id 值等于新信封 record_id；cv 已是百分数
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyBoardRecord'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/photo/manifest:
+    servers:
+      - url: http://{device_host}:8080
+        variables:
+          device_host: {default: 10.42.0.1}
+    get:
+      tags: [板端本地]
+      operationId: listBoardPhotos
+      summary: 新增轻量照片清单，按需查看时才取，不进入结构化 ACK 前置条件
+      security:
+        - DeviceSession: []
+      parameters:
+        - in: query
+          name: record_id
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+      responses:
+        '200':
+          description: 已回收图片以 unavailable 表示；清单不返回 4K 二进制
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [record_id, photos]
+                properties:
+                  record_id: {$ref: '#/components/schemas/UUID'}
+                  photos:
+                    type: array
+                    items: {$ref: '#/components/schemas/BoardPhoto'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/photo:
+    servers:
+      - url: http://{device_host}:8080
+        variables:
+          device_host: {default: 10.42.0.1}
+    get:
+      tags: [板端本地]
+      operationId: downloadBoardPhoto
+      summary: 既有取图路径的新增参数标准化，不阻塞 ACK
+      security:
+        - DeviceSession: []
+      description: |
+        现有固件参数为 id/index/kind=original|preview；升级固件时适配到本契约的 record_id/photo_index/variant，不假定旧参数名自动兼容。
+        photo_index 为该记录内从 0 开始的稳定索引，变体 preview/original 独立；不得接受文件系统路径。
+        已清理返回 410 PHOTO_GONE，未生成返回 404 PHOTO_NOT_AVAILABLE。
+        v1 不强制 Range；传输中断可重下，若未来支持续传需匹配完整实体校验和。
+      parameters:
+        - in: query
+          name: record_id
+          required: true
+          schema: {$ref: '#/components/schemas/UUID'}
+        - in: query
+          name: photo_index
+          required: true
+          schema: {type: integer, minimum: 0}
+        - in: query
+          name: variant
+          required: true
+          schema: {type: string, enum: [preview, original]}
+      responses:
+        '200':
+          description: 先写临时文件，再校验 byte_size 与 X-Content-SHA256，最后原子重命名
+          headers:
+            X-Content-SHA256:
+              required: true
+              schema: {$ref: '#/components/schemas/Sha256'}
+            Content-Length:
+              required: true
+              schema: {type: integer, minimum: 1}
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+            image/png:
+              schema: {type: string, format: binary}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    CloudBearer:
+      type: http
+      scheme: bearer
+      description: 云端短时访问令牌；不发送到板端或预签名对象 URL
+    DeviceSession:
+      type: apiKey
+      in: header
+      name: X-Device-Session
+      description: POST /api/sync/session 兑换的设备本地短时会话，不赋予云端设备所有权
+  parameters:
+    RanchId:
+      in: path
+      name: ranchId
+      required: true
+      schema: {$ref: '#/components/schemas/UUID'}
+    RecordId:
+      in: path
+      name: recordId
+      required: true
+      schema: {$ref: '#/components/schemas/UUID'}
+    Cursor:
+      in: query
+      name: cursor
+      description: 服务端不透明稳定游标，绑定原查询条件与快照，客户端不得解析或修改
+      schema: {type: string, minLength: 1, maxLength: 2048}
+    Limit:
+      in: query
+      name: limit
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+  responses:
+    Error:
+      description: |
+        400 格式错误；401 凭据缺失/失效；403 本牧场角色不足；404 不存在或无该租户资源权限；
+        409 UUID/归属/版本/引用冲突；410 图片已回收；422 字段校验；429 限流；5xx 可恢复服务错误。
+        错误不回传凭据、SQL、内部对象 key 或其他租户信息；429 携带 Retry-After 秒数。
+      headers:
+        Retry-After:
+          schema: {type: integer, minimum: 1}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+  schemas:
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: {type: string, const: ok}
+    UUID:
+      type: string
+      format: uuid
+    Sha256:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+    AnimalId:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: '^[^\s\u0000-\u001F\u007F]+$'
+      description: 耳标字符串，保留前导零；不得转数字；不固定 15 位；拒绝空白/控制字符而非静默 trim
+    SourceBatchId:
+      type: integer
+      minimum: 1
+      description: 板端 cui_batches.id 自增正整数；无损保留，和设备 ID 组合形成来源批次标识
+    DeviceSN:
+      type: string
+      minLength: 1
+      maxLength: 128
+    NullableCursor:
+      type: [string, 'null']
+      description: null 表示本次快照结束
+    AuState:
+      type: string
+      enum: [ACT, NSW, NT, QLD, SA, TAS, VIC, WA]
+    Role:
+      type: string
+      enum: [owner, admin, operator, viewer]
+    Identifier:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, value]
+          properties:
+            kind: {type: string, const: email}
+            value: {type: string, format: email, maxLength: 254}
+        - type: object
+          additionalProperties: false
+          required: [kind, value]
+          properties:
+            kind: {type: string, const: phone}
+            value:
+              type: string
+              pattern: '^\+[1-9][0-9]{6,14}$'
+              description: E.164 国际手机，澳洲使用 +61；输入界面处理本地前导 0，不在后端猜国家
+    LoginChallengeInput:
+      type: object
+      additionalProperties: false
+      required: [identifier, purpose, locale]
+      properties:
+        identifier: {$ref: '#/components/schemas/Identifier'}
+        purpose: {type: string, enum: [login, reset_password]}
+        locale: {type: string, enum: [zh-CN, en-AU]}
+    Challenge:
+      type: object
+      required: [challenge_id, expires_in, retry_after]
+      properties:
+        challenge_id: {$ref: '#/components/schemas/UUID'}
+        expires_in: {type: integer, minimum: 1}
+        retry_after: {type: integer, minimum: 1}
+    LoginInput:
+      type: object
+      additionalProperties: false
+      required: [method, client_id, accepted_legal_version]
+      properties:
+        method: {type: string, enum: [code, password]}
+        client_id: {$ref: '#/components/schemas/UUID'}
+        accepted_legal_version: {type: string, minLength: 1, maxLength: 64}
+        challenge_id: {$ref: '#/components/schemas/UUID'}
+        code: {type: string, pattern: '^[0-9]{6}$', writeOnly: true}
+        identifier: {$ref: '#/components/schemas/Identifier'}
+        password: {type: string, minLength: 1, maxLength: 128, writeOnly: true}
+      oneOf:
+        - properties:
+            method: {const: code}
+          required: [challenge_id, code]
+        - properties:
+            method: {const: password}
+          required: [identifier, password]
+    Session:
+      type: object
+      required: [access_token, refresh_token, expires_in, recent_login_token, recent_login_expires_at, user]
+      properties:
+        access_token: {type: string, minLength: 32}
+        refresh_token: {type: string, minLength: 32}
+        expires_in: {type: integer, minimum: 1}
+        recent_login_token:
+          type: [string, 'null']
+          minLength: 32
+          description: 近期身份验证的短时凭据；刷新会话不延长重新认证窗口，窗口已过则返回 null，敏感操作需重新登录
+        recent_login_expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: 近期验证凭据的到期时间，过期窗口返回 null
+        user: {$ref: '#/components/schemas/User'}
+    User:
+      type: object
+      required: [id, display_name, locale, active_ranch_id]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        display_name: {type: string}
+        email: {type: [string, 'null'], format: email}
+        phone_e164: {type: [string, 'null']}
+        locale: {type: string, enum: [zh-CN, en-AU]}
+        active_ranch_id: {type: [string, 'null'], format: uuid}
+    ApiError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          description: 稳定机器码，客户端按码映射中英文；message 用于补充说明
+          examples: [VALIDATION_FAILED, RECORD_CONFLICT, BATCH_CONTEXT_CONFLICT, VERSION_CONFLICT, DEVICE_CLAIM_CONFLICT, PHOTO_GONE, SYNC_CURSOR_EXPIRED]
+        message: {type: string}
+        request_id: {type: string}
+        field_errors:
+          type: array
+          items:
+            type: object
+            required: [path, code]
+            properties:
+              path: {type: string}
+              code: {type: string}
+    RanchInput:
+      type: object
+      required: [name, state_code, locality, time_zone]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        state_code: {$ref: '#/components/schemas/AuState'}
+        locality: {type: string, minLength: 1, maxLength: 120}
+        address: {type: string, maxLength: 300}
+        longitude: {type: [number, 'null'], minimum: -180, maximum: 180}
+        latitude: {type: [number, 'null'], minimum: -90, maximum: 90}
+        time_zone:
+          type: string
+          minLength: 1
+          maxLength: 80
+          examples: [Australia/Sydney]
+          description: 服务端验证 IANA 标识；不能用固定 UTC+10 代替悉尼夏令时
+    Ranch:
+      allOf:
+        - {$ref: '#/components/schemas/RanchInput'}
+        - type: object
+          required: [id, created_at, updated_at]
+          properties:
+            id: {$ref: '#/components/schemas/UUID'}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+    RanchMembership:
+      type: object
+      required: [ranch, role]
+      properties:
+        ranch: {$ref: '#/components/schemas/Ranch'}
+        role: {$ref: '#/components/schemas/Role'}
+    Member:
+      type: object
+      required: [id, user_id, display_name, role, status]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        user_id: {$ref: '#/components/schemas/UUID'}
+        display_name: {type: string}
+        role: {$ref: '#/components/schemas/Role'}
+        status: {type: string, enum: [invited, active]}
+        invitation_expires_at: {type: [string, 'null'], format: date-time}
+    Invitation:
+      type: object
+      required: [id, ranch_id, ranch_name, role, expires_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        ranch_name: {type: string}
+        role: {$ref: '#/components/schemas/Role'}
+        expires_at: {type: string, format: date-time}
+    BoundaryGeoJSON:
+      type: object
+      additionalProperties: false
+      required: [type, coordinates]
+      description: WGS84 单外环 Polygon；首尾同点且无自交；服务端校验环闭合和合法几何
+      properties:
+        type: {type: string, const: Polygon}
+        coordinates:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items:
+            type: array
+            minItems: 4
+            maxItems: 1000
+            items:
+              type: array
+              minItems: 2
+              maxItems: 2
+              prefixItems:
+                - {type: number, minimum: -180, maximum: 180}
+                - {type: number, minimum: -90, maximum: 90}
+              items: false
+    ZoneInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        boundary_geojson:
+          anyOf:
+            - {$ref: '#/components/schemas/BoundaryGeoJSON'}
+            - {type: 'null'}
+    Zone:
+      allOf:
+        - {$ref: '#/components/schemas/ZoneInput'}
+        - type: object
+          required: [id, ranch_id, version, updated_at]
+          properties:
+            id: {$ref: '#/components/schemas/UUID'}
+            ranch_id: {$ref: '#/components/schemas/UUID'}
+            version: {type: integer, minimum: 1}
+            updated_at: {type: string, format: date-time}
+    FlockInput:
+      type: object
+      required: [number, name, flock_type, breed, zone_id, quantity, health_status, status]
+      properties:
+        number: {type: string, minLength: 1, maxLength: 64}
+        name: {type: string, minLength: 1, maxLength: 120}
+        flock_type:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 普通业务字段，如 breeding、lambs、mixed；不创建动态字段定义引擎
+        breed: {type: string, minLength: 1, maxLength: 80, examples: [Merino]}
+        zone_id: {type: [string, 'null'], format: uuid}
+        quantity: {type: integer, minimum: 0}
+        health_status: {type: string, enum: [unknown, healthy, attention, quarantine]}
+        status: {type: string, enum: [active, inactive]}
+    Flock:
+      allOf:
+        - {$ref: '#/components/schemas/FlockInput'}
+        - type: object
+          required: [id, ranch_id, version]
+          properties:
+            id: {$ref: '#/components/schemas/UUID'}
+            ranch_id: {$ref: '#/components/schemas/UUID'}
+            version: {type: integer, minimum: 1}
+    Sheep:
+      type: object
+      required: [id, ranch_id, animal_id, flock_id, first_seen_at, last_seen_at, version]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        animal_id: {$ref: '#/components/schemas/AnimalId'}
+        flock_id: {type: [string, 'null'], format: uuid}
+        first_seen_at: {type: string, format: date-time}
+        last_seen_at: {type: string, format: date-time}
+        version: {type: integer, minimum: 1}
+    Device:
+      type: object
+      required: [id, ranch_id, device_sn, product_type, name, zone_id, status]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        device_sn: {$ref: '#/components/schemas/DeviceSN'}
+        product_type: {type: string, enum: [wool_analyzer, ai_camera, rfid_printer]}
+        name: {type: string}
+        zone_id: {type: [string, 'null'], format: uuid}
+        status: {type: string, enum: [active, inactive]}
+    BatchInput:
+      type: object
+      additionalProperties: false
+      required: [device_id, source_batch_id, name]
+      properties:
+        device_id: {$ref: '#/components/schemas/UUID'}
+        source_batch_id: {$ref: '#/components/schemas/SourceBatchId'}
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: 默认取板端 batch_name；重试/后续导入不可覆盖牧场人员已修改的云端名称
+        zone_id: {type: [string, 'null'], format: uuid}
+        flock_id: {type: [string, 'null'], format: uuid}
+    WoolBatch:
+      type: object
+      required: [id, ranch_id, device_id, source_batch_id, name, zone_id, flock_id, record_count, animal_count]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        device_id: {$ref: '#/components/schemas/UUID'}
+        source_batch_id: {$ref: '#/components/schemas/SourceBatchId'}
+        name: {type: string}
+        zone_id: {type: [string, 'null'], format: uuid}
+        flock_id: {type: [string, 'null'], format: uuid}
+        record_count: {type: integer, minimum: 0}
+        animal_count: {type: integer, minimum: 0}
+    UInt32:
+      type: integer
+      minimum: 0
+      maximum: 4294967295
+    BoardStats:
+      type: object
+      additionalProperties: false
+      required: [mean, stddev, cv, minimum, maximum, median, points, bins]
+      properties:
+        mean: {type: number, minimum: 0, description: μm 原值}
+        stddev: {type: number, minimum: 0, description: μm 原值}
+        cv: {type: number, minimum: 0, description: 百分数原值，16.16 即 16.16%，不乘 100}
+        minimum: {type: number, minimum: 0}
+        maximum: {type: number, minimum: 0}
+        median: {type: number, minimum: 0}
+        points: {$ref: '#/components/schemas/UInt32'}
+        bins:
+          type: array
+          minItems: 31
+          maxItems: 31
+          items: {$ref: '#/components/schemas/UInt32'}
+          description: 索引 0..29 为 [i,i+1) μm；索引 30 为 [30,+∞) μm 溢出合箱；总和严格等于 points
+      x-invariants:
+        - 'sum(bins) == points'
+    Distribution:
+      type: object
+      additionalProperties: false
+      required: [bin_width_um, bins]
+      properties:
+        bin_width_um:
+          type: number
+          minimum: 1.0
+          description: 动态步长为 2^k μm（1、2、4、8...）；板端初始值 1.0，样本达到或超过当前 256 档覆盖边界时步长翻倍并合并相邻箱，例如 1 μm 时 >=256 μm 触发 2.0 μm
+        bins:
+          type: array
+          minItems: 256
+          maxItems: 256
+          items: {$ref: '#/components/schemas/UInt32'}
+          description: 起点固定 0 μm；索引 i 为 [i*bin_width_um,(i+1)*bin_width_um) 左闭右开，无溢出箱；总和严格等于 stats.points
+      x-invariants:
+        - bin_width_um is a power of two and >= 1.0
+        - 'sum(bins) == stats.points'
+    BoardRecord:
+      type: object
+      additionalProperties: false
+      description: 两种直方图均按源码口径校验计数和等于 stats.points；所有数值/单位保留板端定义，不进行二次换算。
+      x-invariants:
+        - 'sum(stats.bins) == stats.points'
+        - 'sum(distribution.bins) == stats.points'
+      required: [record_id, batch_id, animal_id, time, measured_at, mode, source, unit, stats, distribution, complete, requested, captured, analyzed, light, comparison_id, comparison_round, retest_group, retest_number]
+      properties:
+        record_id: {$ref: '#/components/schemas/UUID'}
+        batch_id: {$ref: '#/components/schemas/SourceBatchId'}
+        animal_id: {$ref: '#/components/schemas/AnimalId'}
+        time:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+          description: 既有板端原始本地时间；还须验证日历有效性
+        measured_at:
+          type: [string, 'null']
+          format: date-time
+          description: 新协议仅在可靠时区可还原时给出，不能可靠还原则 null；不以手机当前位置猜历史时区
+        mode:
+          type: integer
+          enum: [0, 1, 2]
+          description: '0=standard, 1=fast, 2=detailed'
+        source:
+          type: integer
+          enum: [0, 1, 2]
+          description: '0=barcode, 1=manual, 2=temporary'
+        unit: {type: string, const: μm}
+        stats: {$ref: '#/components/schemas/BoardStats'}
+        distribution: {$ref: '#/components/schemas/Distribution'}
+        complete: {type: boolean, const: true}
+        requested: {$ref: '#/components/schemas/UInt32'}
+        captured: {$ref: '#/components/schemas/UInt32'}
+        analyzed: {$ref: '#/components/schemas/UInt32'}
+        light:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 100
+          description: 补光百分比；老记录可为 null
+        comparison_id:
+          type: string
+          maxLength: 128
+          description: 无关联时为空串，保留板端关联值
+        comparison_round: {$ref: '#/components/schemas/UInt32'}
+        retest_group:
+          type: [string, integer, 'null']
+          minLength: 1
+          maxLength: 128
+          minimum: 0
+          description: 板端复测分组标识，与 retest_number 配合；保留板端字符串/整数类型，未分组可为 null
+        retest_number: {$ref: '#/components/schemas/UInt32'}
+        elapsed_seconds:
+          type: [number, 'null']
+          minimum: 0
+          description: 可选测量耗时秒数；旧记录可缺省或为 null
+    PhotoAvailability:
+      type: object
+      additionalProperties: false
+      required: [details_available, original_count]
+      description: 板端查询时的动态图片快照，绝不参与 ACK 或结构化幂等比较
+      properties:
+        details_available: {type: boolean}
+        original_count: {$ref: '#/components/schemas/UInt32'}
+    BoardSyncItem:
+      type: object
+      additionalProperties: false
+      required: [record, batch_name, availability, delivery_state]
+      properties:
+        record: {$ref: '#/components/schemas/BoardRecord'}
+        batch_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: 板端 cui_batches.name 唯一批次显示名；与整数 batch_id 同步，但不是记录幂等 ID
+        payload_sha256:
+          $ref: '#/components/schemas/Sha256'
+          description: 可选板端摘要；客户端仅原样回显，不自行重序列化或计算
+        availability: {$ref: '#/components/schemas/PhotoAvailability'}
+        delivery_state: {type: string, enum: [MC_SYNC_PENDING, MC_SYNC_DELIVERED]}
+    BoardSyncPage:
+      type: object
+      additionalProperties: false
+      required: [protocol_version, device_sn, items, next_cursor]
+      properties:
+        protocol_version: {type: string, const: '1.0'}
+        device_sn: {$ref: '#/components/schemas/DeviceSN'}
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/BoardSyncItem'}
+        next_cursor: {$ref: '#/components/schemas/NullableCursor'}
+    BoardAckInput:
+      type: object
+      additionalProperties: false
+      required: [client_id, items]
+      properties:
+        client_id: {$ref: '#/components/schemas/UUID'}
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [record_id, batch_id]
+            properties:
+              record_id: {$ref: '#/components/schemas/UUID'}
+              batch_id: {$ref: '#/components/schemas/SourceBatchId'}
+              payload_sha256:
+                $ref: '#/components/schemas/Sha256'
+                description: 可选，回显 unsynced 项的板端摘要供一致性校验；不定义时不发送
+    BoardAckResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [record_id, status]
+            properties:
+              record_id: {$ref: '#/components/schemas/UUID'}
+              status: {type: string, enum: [delivered, already_delivered, rejected]}
+              delivery_state: {type: string, const: MC_SYNC_DELIVERED}
+              error: {$ref: '#/components/schemas/ApiError'}
+            oneOf:
+              - properties:
+                  status: {enum: [delivered, already_delivered]}
+                required: [delivery_state]
+                not:
+                  required: [error]
+              - properties:
+                  status: {const: rejected}
+                required: [error]
+                not:
+                  required: [delivery_state]
+    LegacyBoardRecord:
+      type: object
+      required: [id, animal_id, time, mode, source, unit, stats, complete, requested, captured, analyzed, light, comparison_id, comparison_round, retest_number, details_available, original_count]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        animal_id: {$ref: '#/components/schemas/AnimalId'}
+        time: {type: string, examples: ['2026-12-10 14:30:00']}
+        mode: {type: integer, enum: [0, 1, 2], description: '0=standard, 1=fast, 2=detailed'}
+        source: {type: integer, enum: [0, 1, 2], description: '0=barcode, 1=manual, 2=temporary'}
+        unit: {type: string, const: μm}
+        stats: {$ref: '#/components/schemas/BoardStats'}
+        complete: {type: boolean}
+        requested: {$ref: '#/components/schemas/UInt32'}
+        captured: {$ref: '#/components/schemas/UInt32'}
+        analyzed: {$ref: '#/components/schemas/UInt32'}
+        light: {type: [integer, 'null'], minimum: 0, maximum: 100, description: 补光百分比；老记录可为 null}
+        comparison_id: {type: string}
+        comparison_round: {$ref: '#/components/schemas/UInt32'}
+        retest_group: {type: [string, integer, 'null'], minLength: 1, maxLength: 128, minimum: 0}
+        retest_number: {$ref: '#/components/schemas/UInt32'}
+        elapsed_seconds: {type: [number, 'null'], minimum: 0}
+        batch_id: {$ref: '#/components/schemas/SourceBatchId'}
+        batch_name: {type: string, minLength: 1, maxLength: 120}
+        details_available: {type: boolean}
+        original_count: {$ref: '#/components/schemas/UInt32'}
+    IngestItem:
+      type: object
+      additionalProperties: false
+      required: [device_id, cloud_batch_id, record, availability]
+      properties:
+        device_id: {$ref: '#/components/schemas/UUID'}
+        cloud_batch_id: {$ref: '#/components/schemas/UUID'}
+        record: {$ref: '#/components/schemas/BoardRecord'}
+        availability: {$ref: '#/components/schemas/PhotoAvailability'}
+    IngestResult:
+      type: object
+      required: [record_id, status]
+      properties:
+        record_id: {$ref: '#/components/schemas/UUID'}
+        status: {type: string, enum: [successful, duplicate, rejected]}
+        received_at: {type: string, format: date-time}
+        error: {$ref: '#/components/schemas/ApiError'}
+      oneOf:
+        - properties:
+            status: {enum: [successful, duplicate]}
+          required: [received_at]
+          not:
+            required: [error]
+        - properties:
+            status: {const: rejected}
+          required: [error]
+          not:
+            required: [received_at]
+    WoolRecord:
+      type: object
+      required: [record_id, ranch_id, device_id, batch_id, sheep_id, record, availability, photos, received_at]
+      properties:
+        record_id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        device_id: {$ref: '#/components/schemas/UUID'}
+        batch_id:
+          $ref: '#/components/schemas/UUID'
+          description: 云端规范批次 UUID；与 record.batch_id 的板端来源自增整数区分
+        sheep_id: {$ref: '#/components/schemas/UUID'}
+        record: {$ref: '#/components/schemas/BoardRecord'}
+        availability: {$ref: '#/components/schemas/PhotoAvailability'}
+        photos:
+          type: array
+          items: {$ref: '#/components/schemas/CloudPhoto'}
+        received_at: {type: string, format: date-time}
+    PhotoUploadInput:
+      type: object
+      additionalProperties: false
+      required: [photo_index, variant, content_type, byte_size, sha256]
+      properties:
+        photo_index: {type: integer, minimum: 0}
+        variant: {type: string, enum: [preview, original]}
+        content_type: {type: string, enum: [image/jpeg, image/png]}
+        byte_size: {type: integer, minimum: 1, maximum: 134217728}
+        sha256: {$ref: '#/components/schemas/Sha256'}
+    SignedUpload:
+      type: object
+      required: [upload_id, upload_url, method, headers, expires_at, completion_token]
+      properties:
+        upload_id: {$ref: '#/components/schemas/UUID'}
+        upload_url: {type: string, format: uri, description: 对象存储 HTTPS 预签名 URL}
+        method: {type: string, const: PUT}
+        headers:
+          type: object
+          additionalProperties: {type: string}
+          description: 原样用于直传，不附加 CloudBearer；含内容类型/校验约束所需请求头
+        expires_at: {type: string, format: date-time}
+        completion_token:
+          type: string
+          minLength: 32
+          description: 服务器签名的上传元数据凭据；需长期安全保存至完成确认，失效可重签；已完成确认依 upload_id/图片摘要幂等返回
+    CloudPhoto:
+      type: object
+      required: [photo_index, variant, content_type, byte_size, sha256, uploaded_at]
+      properties:
+        photo_index: {type: integer, minimum: 0}
+        variant: {type: string, enum: [preview, original]}
+        content_type: {type: string, enum: [image/jpeg, image/png]}
+        byte_size: {type: integer, minimum: 1}
+        sha256: {$ref: '#/components/schemas/Sha256'}
+        uploaded_at: {type: string, format: date-time}
+    BoardPhoto:
+      type: object
+      required: [photo_index, variant, available]
+      properties:
+        photo_index: {type: integer, minimum: 0}
+        variant: {type: string, enum: [preview, original]}
+        available: {type: boolean}
+        content_type: {type: string, enum: [image/jpeg, image/png]}
+        byte_size: {type: integer, minimum: 1}
+        sha256: {$ref: '#/components/schemas/Sha256'}
+      if:
+        properties:
+          available: {const: true}
+      then:
+        required: [content_type, byte_size, sha256]

@@ -1,0 +1,13 @@
+name: ranch_features
+description: Host-level ranch, report, account, and settings features.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.11.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  ranch_core: ^0.1.0
+  ranch_data: ^0.1.0
+  ranch_ui: ^0.1.0

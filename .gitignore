@@ -1,0 +1,17 @@
+.dart_tool/
+**/.dart_tool/
+build/
+**/build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.idea/
+**/.idea/
+*.iml
+.gradle/
+**/.gradle/
+Pods/
+**/Pods/
+__pycache__/
+**/__pycache__/
+*.py[cod]

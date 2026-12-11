@@ -1,0 +1,9 @@
+name: ranch_data
+description: Local persistence and cloud data adapters.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.11.0 <4.0.0'
+dependencies:
+  ranch_core: ^0.1.0
