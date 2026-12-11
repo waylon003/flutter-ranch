@@ -16,3 +16,12 @@ dev_dependencies:
 melos:
   sdkPath: auto
   useRootAsPackage: false
+  scripts:
+    format:all:
+      exec: dart format .
+    analyze:all:
+      exec: flutter analyze
+    test:all:
+      exec: flutter test
+      packageFilters:
+        dirExists: test

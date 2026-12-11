@@ -145,6 +145,20 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/HealthResponse'}
         default: {$ref: '#/components/responses/Error'}
+  /system/app-version:
+    get:
+      tags: [身份与系统]
+      operationId: getAppVersion
+      summary: 查询应用最低支持版本与应用商店升级地址
+      description: 国内网络下的基础包升级兜底；Android 下载地址必须是 HTTPS 且 SHA-256 对应下载文件。
+      security: []
+      responses:
+        '200':
+          description: 应用最新版本与平台升级入口
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppVersionResponse'}
+        default: {$ref: '#/components/responses/Error'}
   /auth/challenges:
     post:
       tags: [身份与系统]
@@ -1490,6 +1504,16 @@ components:
       required: [status]
       properties:
         status: {type: string, const: ok}
+    AppVersionResponse:
+      type: object
+      additionalProperties: false
+      required: [latest_version, force_update, android_download_url, android_sha256, ios_store_url]
+      properties:
+        latest_version: {type: string, minLength: 1, maxLength: 64, description: 最新应用版本号，格式与 Flutter version/build number 对齐}
+        force_update: {type: boolean, description: true 时阻止旧版本继续使用}
+        android_download_url: {type: string, format: uri, pattern: '^https://', description: Android 基础包 HTTPS 下载地址}
+        android_sha256: {type: string, pattern: '^[a-f0-9]{64}$', description: Android APK 文件 SHA-256 小写十六进制}
+        ios_store_url: {type: string, format: uri, pattern: '^https://', description: iOS App Store 跳转地址}
     UUID:
       type: string
       format: uuid

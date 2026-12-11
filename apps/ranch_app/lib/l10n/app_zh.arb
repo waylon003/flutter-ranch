@@ -1,0 +1,12 @@
+{
+  "@@locale": "zh",
+  "appTitle": "Moxton 牧场",
+  "pasture": "牧场",
+  "reports": "报告",
+  "profile": "我的",
+  "pastureHome": "牧场首页",
+  "reportHome": "报告首页",
+  "profileHome": "个人中心",
+  "signInRequired": "请先登录",
+  "ranchRequired": "请先选择牧场"
+}

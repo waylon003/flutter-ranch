@@ -54,6 +54,21 @@ class ContractValidationTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             validate_instance({"status": "degraded"}, "HealthResponse", self.contract)
 
+    def test_app_version_fallback_is_public_and_has_verified_platform_links(self):
+        operation = self.contract["paths"]["/system/app-version"]["get"]
+        self.assertEqual(operation["security"], [])
+        response = {
+            "latest_version": "0.1.0+1",
+            "force_update": False,
+            "android_download_url": "https://download.moxton.example/ranch.apk",
+            "android_sha256": "a" * 64,
+            "ios_store_url": "https://apps.apple.com/app/moxton-ranch/id123456789",
+        }
+        validate_instance(response, "AppVersionResponse", self.contract)
+        response["android_sha256"] = "not-a-checksum"
+        with self.assertRaises(ValidationError):
+            validate_instance(response, "AppVersionResponse", self.contract)
+
     def test_batch_id_is_integer_and_ack_stays_compact(self):
         schemas = self.contract["components"]["schemas"]
         self.assertEqual(schemas["SourceBatchId"]["type"], "integer")

@@ -28,11 +28,11 @@ packages/
 
 v2 目标包名固定为 `plugin_ai_camera`、`plugin_rfid_printer`。设备插件依赖 `ranch_device_api`、共享基础能力与 UI；宿主在组合入口注入插件和服务，插件不反向导入 App，不直接调用另一插件。测毛仪报告详情由测毛仪包提供，宿主报告入口负责当前牧场筛选与聚合路由。
 
-`ranch_device_api` 只依赖 Dart/Flutter 基础类型与契约，不依赖 SQLite 或具体网络库。`ranch_data` 以仓储实现连接持久化与云端 DTO；`ranch_core` 定义所需端口，避免 core/data 双向依赖。各功能使用仓储接口，不在 Widget 里散落数据库、HTTP、平台通道调用。状态管理和 SQLite 封装库在工程初始化时按项目规模选定一种，不为文档预建额外抽象层。
+`ranch_device_api` 只依赖 Dart/Flutter 基础类型与契约，不依赖 SQLite 或具体网络库。`ranch_data` 以仓储实现连接持久化与云端 DTO；`ranch_core` 定义所需端口，避免 core/data 双向依赖。各功能使用仓储接口，不在 Widget 里散落数据库、HTTP、平台通道调用。工程实现锁定 `flutter_riverpod` 管理状态，`go_router` 提供保留各 Tab 栈的路由与身份/牧场守卫，`drift` 提供强类型 SQLite 和事务，Flutter ARB 生成中英资源，`flutter_secure_storage` 隔离保存云端和设备会话令牌。
 
 当前包依赖方向固定为：`ranch_device_api → ranch_core`、`ranch_data → ranch_core`、`ranch_ui` 无内部依赖、`ranch_features → ranch_core + ranch_data + ranch_ui`、`plugin_wool_analyzer → ranch_core + ranch_device_api + ranch_ui`、`ranch_app → 六个包`。包间版本统一为 `0.1.0`，Dart Pub workspace 负责本地解析；Melos CLI 锁在 `8.10.2`。空壳不预装 SQLite、网络状态管理或图表依赖。
 
-Melos 负责多包依赖、分析和分包验证；版本与 workspace 语法在工程初始化时按当时 Flutter/Dart/Melos 兼容矩阵锁定。本轮没有生成未经执行的配置。
+Melos 负责多包依赖、全包格式化、分析和测试；版本与 workspace 语法在工程初始化时按当时 Flutter/Dart/Melos 兼容矩阵锁定。
 
 ## 3. `RanchDevicePlugin` 契约
 

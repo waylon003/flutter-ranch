@@ -1,0 +1,12 @@
+{
+  "@@locale": "en",
+  "appTitle": "Moxton Ranch",
+  "pasture": "Ranch",
+  "reports": "Reports",
+  "profile": "Profile",
+  "pastureHome": "Ranch home",
+  "reportHome": "Reports home",
+  "profileHome": "Profile",
+  "signInRequired": "Sign in to continue",
+  "ranchRequired": "Select a ranch to continue"
+}

@@ -1,0 +1,7 @@
+{
+  "@@locale": "en_AU",
+  "loading": "Loading",
+  "empty": "No data yet",
+  "error": "Could not complete this action",
+  "offline": "Offline; showing saved data on this device"
+}
