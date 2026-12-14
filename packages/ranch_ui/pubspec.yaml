@@ -16,3 +16,5 @@ dev_dependencies:
 flutter:
   assets:
     - assets/moxton_sheep.png
+    - lib/l10n/app_zh.arb
+    - lib/l10n/app_en.arb

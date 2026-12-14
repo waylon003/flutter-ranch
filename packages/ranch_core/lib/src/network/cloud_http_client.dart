@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import '../auth/ranch_auth_session.dart';
@@ -9,33 +10,52 @@ class CloudCredential {
   final String token;
 }
 
+/// 云端 API 客户端。公开请求、账号请求和牧场请求共用严格的目的地校验。
 class CloudHttpClient {
   CloudHttpClient(
     Uri origin, {
     CloudCredential? credentials,
     http.Client? transport,
-  }) : origin = _validate(origin),
+    RanchAuthSession? Function()? session,
+    Future<void> Function(RanchAuthSession, Map<String, dynamic>)? onSession,
+    Future<void> Function(String accountId)? onInvalidated,
+    bool Function(String accountId)? isPaused,
+    bool allowDevHttp = false,
+  }) : origin = _validate(origin, allowDevHttp),
        _credentials = credentials,
-       _transport = transport ?? http.Client();
+       _transport = transport ?? http.Client(),
+       _session = session,
+       _onSession = onSession,
+       _onInvalidated = onInvalidated,
+       _isPaused = isPaused;
   final Uri origin;
   final CloudCredential? _credentials;
   final http.Client _transport;
-  static Uri _validate(Uri uri) {
-    if (uri.scheme != 'https' ||
+  final RanchAuthSession? Function()? _session;
+  final Future<void> Function(RanchAuthSession, Map<String, dynamic>)?
+  _onSession;
+  final Future<void> Function(String)? _onInvalidated;
+  final bool Function(String)? _isPaused;
+  Future<RanchAuthSession>? _refreshing;
+
+  static Uri _validate(Uri uri, bool allowDevHttp) {
+    final devHttp =
+        kDebugMode &&
+        allowDevHttp &&
+        const bool.fromEnvironment('ALLOW_DEV_CLOUD_HTTP') &&
+        uri.scheme == 'http';
+    if ((uri.scheme != 'https' && !devHttp) ||
         !uri.hasAuthority ||
         uri.userInfo.isNotEmpty ||
         uri.query.isNotEmpty ||
-        uri.fragment.isNotEmpty) {
-      throw ArgumentError.value(
-        uri,
-        'origin',
-        'Cloud API origin must be HTTPS without user info, query, or fragment',
-      );
+        uri.fragment.isNotEmpty ||
+        (uri.path.isNotEmpty && uri.path != '/')) {
+      throw ArgumentError.value(uri, 'origin', 'Cloud origin must be HTTPS');
     }
     return uri;
   }
 
-  Uri _uri(String path, RanchScope scope) {
+  Uri _uri(String path, [RanchScope? scope]) {
     final route = Uri.parse(path);
     if (route.hasScheme ||
         route.hasAuthority ||
@@ -45,11 +65,12 @@ class CloudHttpClient {
       throw ArgumentError.value(path, 'path', 'Expected a relative API path');
     }
     final normalized = Uri.decodeComponent(route.path);
-    if (normalized.split('/').contains('..') ||
+    final parts = normalized.split('/');
+    if (parts.contains('..') ||
+        parts.contains('.') ||
+        normalized.contains(r'\') ||
         (normalized.startsWith('/ranches/') &&
-            !normalized.startsWith(
-              '/ranches/${Uri.encodeComponent(scope.ranchId)}/',
-            ))) {
+            (scope == null || parts.length < 3 || parts[2] != scope.ranchId))) {
       throw ArgumentError.value(
         path,
         'path',
@@ -68,40 +89,163 @@ class CloudHttpClient {
     required RanchScope scope,
     Object? body,
     Map<String, String> headers = const {},
+  }) =>
+      _authenticated(method, path, scope: scope, body: body, headers: headers);
+
+  Future<http.Response> accountRequest(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, String> headers = const {},
+  }) => _authenticated(method, path, body: body, headers: headers);
+
+  Future<http.Response> publicRequest(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, String> headers = const {},
+  }) async => _checked(await _send(method, _uri(path), body, headers, null));
+
+  Future<http.Response> _authenticated(
+    String method,
+    String path, {
+    RanchScope? scope,
+    Object? body,
+    Map<String, String> headers = const {},
   }) async {
-    if (_credentials == null || _credentials.token.isEmpty) {
+    final uri = _uri(path, scope);
+    var session = _session?.call();
+    if (session != null && scope != null && session.userId != scope.userId) {
+      throw const RanchFailure(
+        FailureKind.forbidden,
+        code: 'ACCOUNT_SCOPE_MISMATCH',
+      );
+    }
+    if (session != null && (_isPaused?.call(session.userId) ?? false)) {
+      throw const RanchFailure(
+        FailureKind.unauthorized,
+        code: 'SESSION_EXPIRED',
+      );
+    }
+    if (session != null &&
+        !session.expiresAt.isAfter(
+          DateTime.now().add(const Duration(seconds: 15)),
+        )) {
+      session = await refreshSession();
+    }
+    final token = session?.accessToken ?? _credentials?.token;
+    if (token == null || token.isEmpty) {
       throw const RanchFailure(FailureKind.unauthorized);
     }
-    final request = http.Request(method, _uri(path, scope))
-      ..followRedirects = false;
+    var response = await _send(method, uri, body, headers, token);
+    if (response.statusCode == 401 && session != null) {
+      // 其他并发请求可能已经完成轮换，不重复消耗一次性刷新凭据。
+      final current = _session?.call();
+      final updated = current != null && current.accessToken != token
+          ? current
+          : await refreshSession();
+      if (updated.userId != session.userId) {
+        throw const RanchFailure(FailureKind.unauthorized);
+      }
+      response = await _send(method, uri, body, headers, updated.accessToken);
+      if (response.statusCode == 401) {
+        await _onInvalidated?.call(session.userId);
+      }
+    }
+    return _checked(response);
+  }
+
+  Future<RanchAuthSession> refreshSession() async {
+    final running = _refreshing;
+    if (running != null) return running;
+    final current = _session?.call();
+    if (current == null || current.refreshToken == null) {
+      if (current != null) await _onInvalidated?.call(current.userId);
+      throw const RanchFailure(
+        FailureKind.unauthorized,
+        code: 'SESSION_EXPIRED',
+      );
+    }
+    final future = _rotate(current);
+    _refreshing = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_refreshing, future)) _refreshing = null;
+    }
+  }
+
+  Future<RanchAuthSession> _rotate(RanchAuthSession previous) async {
+    try {
+      final response = await publicRequest(
+        'POST',
+        '/auth/sessions/refresh',
+        body: {'refresh_token': previous.refreshToken},
+      );
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final next = RanchAuthSession.fromJson(data);
+      if (next.userId != previous.userId ||
+          next.refreshToken == previous.refreshToken) {
+        throw const RanchFailure(
+          FailureKind.unauthorized,
+          code: 'INVALID_SESSION_ROTATION',
+        );
+      }
+      // 账号切换发生于响应之前时，旧会话不得污染新账号。
+      if (_session?.call()?.userId != previous.userId) {
+        throw const RanchFailure(
+          FailureKind.unauthorized,
+          code: 'ACCOUNT_CHANGED',
+        );
+      }
+      await _onSession?.call(next, data);
+      return next;
+    } on RanchFailure catch (failure) {
+      if (failure.kind == FailureKind.unauthorized ||
+          failure.kind == FailureKind.forbidden) {
+        await _onInvalidated?.call(previous.userId);
+      }
+      rethrow;
+    }
+  }
+
+  Future<http.Response> _send(
+    String method,
+    Uri uri,
+    Object? body,
+    Map<String, String> headers,
+    String? token,
+  ) async {
+    final request = http.Request(method, uri)..followRedirects = false;
     request.headers.addAll(headers);
     request.headers.remove('x-device-session');
     request.headers.remove('cookie');
-    request.headers['authorization'] = 'Bearer ${_credentials.token}';
+    request.headers.remove('authorization');
+    if (token != null) request.headers['authorization'] = 'Bearer $token';
     request.headers['content-type'] = 'application/json';
     if (body != null) request.body = jsonEncode(body);
-    return _send(request);
-  }
-
-  Future<http.Response> _send(http.Request request) async {
     try {
       final response = await http.Response.fromStream(
-        await _transport.send(request),
+        await _transport.send(request).timeout(const Duration(seconds: 20)),
       );
       if (response.isRedirect) throw const RanchFailure(FailureKind.redirect);
-      if (response.statusCode >= 400) {
-        throw const RanchErrorMapper().fromResponse(
-          response.statusCode,
-          response.body,
-          retryAfter: response.headers['retry-after'],
-        );
-      }
       return response;
     } on RanchFailure {
       rethrow;
     } catch (_) {
       throw const RanchFailure(FailureKind.network);
     }
+  }
+
+  http.Response _checked(http.Response response) {
+    if (response.statusCode >= 400) {
+      throw const RanchErrorMapper().fromResponse(
+        response.statusCode,
+        response.body,
+        retryAfter: response.headers['retry-after'],
+      );
+    }
+    return response;
   }
 
   void close() => _transport.close();

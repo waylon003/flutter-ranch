@@ -18,6 +18,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            ranchSecureTokenStoreProvider.overrideWithValue(
+              RanchSecureTokenStore(storage: _TestStorage()),
+            ),
             appRanchDatabaseProvider.overrideWith((ref) => database),
             ranchDatabaseProvider.overrideWith((ref) => database),
             woolDatabaseProvider.overrideWith((ref) => database),
@@ -28,7 +31,7 @@ void main() {
       await tester.pumpAndSettle();
 
       if (allowDevRanchBootstrap) {
-        expect(find.text('My ranch'), findsOneWidget);
+        expect(find.text('ranch'), findsOneWidget);
         expect(find.byType(NavigationBar), findsOneWidget);
         await tester.tap(find.text('Profile'));
         await tester.pumpAndSettle();
@@ -70,7 +73,7 @@ void main() {
     expect(find.text('Ranch'), findsOneWidget);
     expect(find.text('Reports'), findsOneWidget);
     expect(find.text('Profile'), findsOneWidget);
-    expect(find.text('My ranch'), findsOneWidget);
+    expect(find.text('ranch'), findsOneWidget);
 
     await tester.tap(find.text('Reports'));
     await tester.pumpAndSettle();
@@ -123,4 +126,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
     await tester.pump();
   });
+}
+
+class _TestStorage implements RanchKeyValueStorage {
+  final values = <String, String>{};
+  @override
+  Future<void> delete({required String key}) async {
+    values.remove(key);
+  }
+
+  @override
+  Future<String?> read({required String key}) async => values[key];
+  @override
+  Future<void> write({required String key, required String value}) async {
+    values[key] = value;
+  }
 }

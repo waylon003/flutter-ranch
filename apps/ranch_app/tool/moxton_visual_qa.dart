@@ -179,6 +179,7 @@ class _VisualQaAppState extends State<_VisualQaApp> {
     theme: moxtonTheme(),
     locale: _locale,
     localizationsDelegates: const [
+      RanchStrings.delegate,
       GlobalMaterialLocalizations.delegate,
       GlobalCupertinoLocalizations.delegate,
       GlobalWidgetsLocalizations.delegate,

@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
+import 'identity_pages.dart';
+import 'system_pages.dart';
 
 final ranchDatabaseProvider = Provider<RanchDatabase>(
   (ref) => throw StateError('Override ranchDatabaseProvider in the host app.'),
@@ -45,9 +47,15 @@ final ranchCachedDevicesProvider = StreamProvider.autoDispose
     });
 
 class RanchHomePage extends ConsumerStatefulWidget {
-  const RanchHomePage({required this.scope, required this.onScan, super.key});
+  const RanchHomePage({
+    required this.scope,
+    required this.onScan,
+    this.onSelectRanch,
+    super.key,
+  });
   final RanchScope scope;
   final VoidCallback onScan;
+  final VoidCallback? onSelectRanch;
 
   @override
   ConsumerState<RanchHomePage> createState() => _RanchHomePageState();
@@ -95,53 +103,14 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
                       ),
                       const SizedBox(height: 4),
                       TextButton(
-                        onPressed: () => showModalBottomSheet<void>(
-                          context: context,
-                          showDragHandle: true,
-                          builder: (context) => SafeArea(
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _text(context, '选择牧场', 'Select ranch'),
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleLarge,
-                                  ),
-                                  const SizedBox(height: 16),
-                                  ListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    title: Text(
-                                      _text(context, '我的牧场', 'My ranch'),
-                                    ),
-                                    subtitle: Text(
-                                      _text(
-                                        context,
-                                        '当前本机牧场',
-                                        'Current ranch on this phone',
-                                      ),
-                                    ),
-                                    trailing: const Icon(
-                                      Icons.check,
-                                      size: MoxtonIconSize.regular,
-                                    ),
-                                    onTap: () => Navigator.pop(context),
-                                  ),
-                                  Text(
-                                    _text(
-                                      context,
-                                      '其他授权牧场将在端云连接后显示',
-                                      'Other authorized ranches appear when cloud access is connected',
-                                    ),
-                                  ),
-                                ],
+                        onPressed:
+                            widget.onSelectRanch ??
+                            () => Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => const RanchSelectionPage(),
                               ),
                             ),
-                          ),
-                        ),
                         style: TextButton.styleFrom(
                           padding: EdgeInsets.zero,
                           alignment: AlignmentDirectional.centerStart,
@@ -152,7 +121,10 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
                           children: [
                             Flexible(
                               child: Text(
-                                _text(context, '我的牧场', 'My ranch'),
+                                ref
+                                        .watch(activeRanchMembershipProvider)
+                                        ?.name ??
+                                    scope.ranchId,
                                 style: Theme.of(context).textTheme.titleLarge,
                               ),
                             ),
@@ -761,7 +733,9 @@ class RanchProfilePage extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _text(context, '牧场成员', 'Ranch member'),
+                        ref.watch(ranchUserProvider)?['display_name']
+                                as String? ??
+                            identityText(context, 'currentAccount'),
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       const SizedBox(height: 4),
@@ -800,12 +774,24 @@ class RanchProfilePage extends ConsumerWidget {
             children: [
               _ProfileMenuRow(
                 icon: Icons.person_outline,
-                label: _text(context, '个人资料与账号', 'Profile and account'),
+                label: identityText(context, 'account'),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RanchAccountPage(),
+                  ),
+                ),
               ),
               const Divider(indent: 54, endIndent: 12),
               _ProfileMenuRow(
                 icon: Icons.location_on_outlined,
-                label: _text(context, '牧场与成员', 'Ranch and members'),
+                label: identityText(context, 'ranchManagement'),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RanchManagementPage(),
+                  ),
+                ),
               ),
             ],
           ),
@@ -864,12 +850,35 @@ class RanchProfilePage extends ConsumerWidget {
             children: [
               _ProfileMenuRow(
                 icon: Icons.privacy_tip_outlined,
-                label: _text(context, '隐私与数据', 'Privacy and data'),
+                label: identityText(context, 'legal'),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RanchLegalPage(),
+                  ),
+                ),
               ),
               const Divider(indent: 54, endIndent: 12),
               _ProfileMenuRow(
                 icon: Icons.chat_bubble_outline,
-                label: _text(context, '反馈与帮助', 'Feedback and help'),
+                label: identityText(context, 'feedback'),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RanchFeedbackPage(),
+                  ),
+                ),
+              ),
+              const Divider(indent: 54, endIndent: 12),
+              _ProfileMenuRow(
+                icon: Icons.system_update_outlined,
+                label: identityText(context, 'version'),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RanchVersionPage(),
+                  ),
+                ),
               ),
             ],
           ),
@@ -958,28 +967,36 @@ class _ProfileMenuGroup extends StatelessWidget {
 }
 
 class _ProfileMenuRow extends StatelessWidget {
-  const _ProfileMenuRow({required this.icon, required this.label});
+  const _ProfileMenuRow({required this.icon, required this.label, this.onTap});
   final IconData icon;
   final String label;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 64,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        children: [
-          Icon(icon, color: MoxtonColors.accent, size: MoxtonIconSize.regular),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(label, style: Theme.of(context).textTheme.bodyLarge),
-          ),
-          const Icon(
-            Icons.chevron_right,
-            color: MoxtonColors.textMuted,
-            size: MoxtonIconSize.regular,
-          ),
-        ],
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    child: SizedBox(
+      height: 64,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              color: MoxtonColors.accent,
+              size: MoxtonIconSize.regular,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(label, style: Theme.of(context).textTheme.bodyLarge),
+            ),
+            const Icon(
+              Icons.chevron_right,
+              color: MoxtonColors.textMuted,
+              size: MoxtonIconSize.regular,
+            ),
+          ],
+        ),
       ),
     ),
   );

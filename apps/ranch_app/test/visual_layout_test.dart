@@ -114,6 +114,7 @@ void main() {
                 theme: moxtonTheme(),
                 locale: locale,
                 localizationsDelegates: const [
+                  RanchStrings.delegate,
                   GlobalMaterialLocalizations.delegate,
                   GlobalWidgetsLocalizations.delegate,
                   GlobalCupertinoLocalizations.delegate,

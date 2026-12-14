@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -18,11 +20,32 @@ class RanchAuthSession {
     required this.accessToken,
     required this.expiresAt,
     this.refreshToken,
+    this.recentLoginToken,
+    this.recentLoginExpiresAt,
   });
   final String userId;
   final String accessToken;
   final String? refreshToken;
   final DateTime expiresAt;
+  final String? recentLoginToken;
+  final DateTime? recentLoginExpiresAt;
+  bool get hasRecentLogin =>
+      recentLoginToken != null &&
+      (recentLoginExpiresAt?.isAfter(DateTime.now()) ?? false);
+
+  factory RanchAuthSession.fromJson(Map<String, dynamic> json) =>
+      RanchAuthSession(
+        userId: (json['user'] as Map<String, dynamic>)['id'] as String,
+        accessToken: json['access_token'] as String,
+        refreshToken: json['refresh_token'] as String?,
+        expiresAt: DateTime.now().add(
+          Duration(seconds: json['expires_in'] as int),
+        ),
+        recentLoginToken: json['recent_login_token'] as String?,
+        recentLoginExpiresAt: DateTime.tryParse(
+          json['recent_login_expires_at'] as String? ?? '',
+        ),
+      );
 }
 
 class RanchSecureTokenStore {
@@ -35,6 +58,7 @@ class RanchSecureTokenStore {
       key: _key(accountId, 'access'),
       value: session.accessToken,
     );
+    await _storage.write(key: 'ranch.active-account', value: accountId);
     if (session.refreshToken case final refresh?) {
       await _storage.write(key: _key(accountId, 'refresh'), value: refresh);
     } else {
@@ -64,6 +88,37 @@ class RanchSecureTokenStore {
     await _storage.delete(key: _key(accountId, 'access'));
     await _storage.delete(key: _key(accountId, 'refresh'));
     await _storage.delete(key: _key(accountId, 'expires'));
+  }
+
+  Future<String?> readActiveAccount() =>
+      _storage.read(key: 'ranch.active-account');
+  Future<void> clearActiveAccount() =>
+      _storage.delete(key: 'ranch.active-account');
+  Future<void> cacheJson(String accountId, String key, Object value) => _storage
+      .write(key: _key(accountId, 'cache.$key'), value: jsonEncode(value));
+  Future<Object?> readCachedJson(String accountId, String key) async {
+    final value = await _storage.read(key: _key(accountId, 'cache.$key'));
+    if (value == null) return null;
+    try {
+      return jsonDecode(value);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<String> clientId() async {
+    const key = 'ranch.client-id';
+    final existing = await _storage.read(key: key);
+    if (existing != null) return existing;
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    final id =
+        '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+    await _storage.write(key: key, value: id);
+    return id;
   }
 
   Future<void> writeDeviceToken({

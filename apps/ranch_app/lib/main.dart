@@ -15,11 +15,28 @@ import 'l10n/generated/app_localizations.dart';
 const allowDevRanchBootstrap =
     kDebugMode && bool.fromEnvironment('ALLOW_DEV_RANCH_BOOTSTRAP');
 
-final activeRanchIdProvider = StateProvider<String?>(
-  (ref) => allowDevRanchBootstrap ? 'development-ranch' : null,
-);
-
 final appLocaleProvider = StateProvider<Locale?>((ref) => null);
+
+final appCloudHttpClientProvider = Provider<CloudHttpClient>((ref) {
+  final client = CloudHttpClient(
+    Uri.parse(
+      const String.fromEnvironment(
+        'CLOUD_API_ORIGIN',
+        defaultValue: 'https://api.moxton.invalid',
+      ),
+    ),
+    allowDevHttp: const bool.fromEnvironment('ALLOW_DEV_CLOUD_HTTP'),
+    session: () => ref.read(ranchAuthSessionProvider),
+    onSession: (session, json) =>
+        ref.read(ranchIdentityControllerProvider).applySession(session, json),
+    onInvalidated: (account) =>
+        ref.read(ranchIdentityControllerProvider).pauseAccount(account),
+    isPaused: (account) =>
+        ref.read(ranchCloudPausedAccountsProvider).contains(account),
+  );
+  ref.onDispose(client.close);
+  return client;
+});
 
 final appRanchDatabaseProvider = Provider<RanchDatabase>((ref) {
   final database = RanchDatabase();
@@ -48,16 +65,23 @@ final routerProvider = Provider<GoRouter>((ref) {
   final refresh = _RouteRefresh();
   ref.listen(ranchAuthSessionProvider, (previous, next) => refresh.refresh());
   ref.listen(activeRanchIdProvider, (previous, next) => refresh.refresh());
+  ref.listen(
+    ranchIdentityStartupProvider,
+    (previous, next) => refresh.refresh(),
+  );
   ref.onDispose(refresh.dispose);
 
   return GoRouter(
     refreshListenable: refresh,
-    initialLocation: '/pasture',
+    initialLocation: '/splash',
     redirect: (context, state) {
       final authenticated = ref.read(ranchAuthSessionProvider) != null;
       final devBootstrap = allowDevRanchBootstrap;
       final hasRanch = ref.read(activeRanchIdProvider) != null;
       final location = state.matchedLocation;
+      if (ref.read(ranchIdentityStartupProvider).isLoading) {
+        return location == '/splash' ? null : '/splash';
+      }
       if (!authenticated && !devBootstrap && location != '/sign-in') {
         return '/sign-in';
       }
@@ -70,21 +94,24 @@ final routerProvider = Provider<GoRouter>((ref) {
           hasRanch &&
           (location == '/' ||
               location == '/sign-in' ||
-              location == '/select-ranch')) {
+              location == '/select-ranch' ||
+              location == '/splash')) {
         return '/pasture';
       }
       return null;
     },
     routes: [
       GoRoute(
+        path: '/splash',
+        builder: (context, state) => const RanchSplashPage(),
+      ),
+      GoRoute(
         path: '/sign-in',
-        builder: (context, state) =>
-            _AccessGate(label: (l10n) => l10n.signInRequired),
+        builder: (context, state) => const RanchSignInPage(),
       ),
       GoRoute(
         path: '/select-ranch',
-        builder: (context, state) =>
-            _AccessGate(label: (l10n) => l10n.ranchRequired),
+        builder: (context, state) => const RanchSelectionPage(),
       ),
       GoRoute(
         path: '/scan',
@@ -117,19 +144,30 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/pasture',
-                builder: (context, state) => RanchHomePage(
-                  scope: ref.read(appRanchScopeProvider),
-                  onScan: () async {
-                    final session = await context.push<DeviceSession>('/scan');
-                    ref.invalidate(
-                      ranchLocalSummaryProvider(
-                        ref.read(appRanchScopeProvider),
+                builder: (context, state) => Consumer(
+                  builder: (context, ref, child) => RanchHomePage(
+                    key: ValueKey(ref.watch(appRanchScopeProvider)),
+                    scope: ref.watch(appRanchScopeProvider),
+                    onSelectRanch: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const RanchSelectionPage(),
                       ),
-                    );
-                    if (session != null && context.mounted) {
-                      await context.push('/device');
-                    }
-                  },
+                    ),
+                    onScan: () async {
+                      final session = await context.push<DeviceSession>(
+                        '/scan',
+                      );
+                      ref.invalidate(
+                        ranchLocalSummaryProvider(
+                          ref.read(appRanchScopeProvider),
+                        ),
+                      );
+                      if (session != null && context.mounted) {
+                        await context.push('/device');
+                      }
+                    },
+                  ),
                 ),
               ),
             ],
@@ -138,9 +176,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/reports',
-                builder: (context, state) => ref
-                    .read(woolPluginProvider)
-                    .buildReportsPage(ref.read(appRanchScopeProvider)),
+                builder: (context, state) => Consumer(
+                  builder: (context, ref, child) => ref
+                      .read(woolPluginProvider)
+                      .buildReportsPage(ref.watch(appRanchScopeProvider)),
+                ),
               ),
             ],
           ),
@@ -148,11 +188,13 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/profile',
-                builder: (context, state) => RanchProfilePage(
-                  scope: ref.read(appRanchScopeProvider),
-                  developmentBootstrap: allowDevRanchBootstrap,
-                  onLocaleChanged: (locale) =>
-                      ref.read(appLocaleProvider.notifier).state = locale,
+                builder: (context, state) => Consumer(
+                  builder: (context, ref, child) => RanchProfilePage(
+                    scope: ref.watch(appRanchScopeProvider),
+                    developmentBootstrap: allowDevRanchBootstrap,
+                    onLocaleChanged: (locale) =>
+                        ref.read(appLocaleProvider.notifier).state = locale,
+                  ),
                 ),
               ),
             ],
@@ -177,6 +219,33 @@ void main() {
   runApp(
     ProviderScope(
       overrides: [
+        cloudHttpClientProvider.overrideWith(
+          (ref) => ref.watch(appCloudHttpClientProvider),
+        ),
+        ranchAccountDepartureGuardProvider.overrideWith(
+          (ref) => (account) async {
+            final pending = await ref
+                .read(appRanchDatabaseProvider)
+                .pendingAccountBackup(account);
+            if (pending.records > 0 || pending.originals > 0) {
+              throw const RanchFailure(
+                FailureKind.conflict,
+                code: 'LOCAL_BACKUP_REQUIRED',
+              );
+            }
+          },
+        ),
+        if (allowDevRanchBootstrap) ...[
+          activeRanchIdProvider.overrideWith((ref) => 'development-ranch'),
+          ranchMembershipsProvider.overrideWith(
+            (ref) => [
+              const RanchMembership(
+                ranch: {'id': 'development-ranch', 'name': 'Development ranch'},
+                role: RanchRole.owner,
+              ),
+            ],
+          ),
+        ],
         ranchDatabaseProvider.overrideWith(
           (ref) => ref.watch(appRanchDatabaseProvider),
         ),
@@ -198,6 +267,7 @@ class MainApp extends ConsumerWidget {
     onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
     locale: ref.watch(appLocaleProvider),
     localizationsDelegates: const [
+      RanchStrings.delegate,
       AppLocalizations.delegate,
       GlobalMaterialLocalizations.delegate,
       GlobalCupertinoLocalizations.delegate,
@@ -205,6 +275,7 @@ class MainApp extends ConsumerWidget {
     ],
     supportedLocales: AppLocalizations.supportedLocales,
     theme: moxtonTheme(),
+    builder: (context, child) => RanchVersionGuard(child: child!),
     routerConfig: ref.watch(routerProvider),
   );
 }
@@ -246,13 +317,4 @@ class _TabShell extends StatelessWidget {
       ),
     );
   }
-}
-
-class _AccessGate extends StatelessWidget {
-  const _AccessGate({required this.label});
-  final String Function(AppLocalizations) label;
-
-  @override
-  Widget build(BuildContext context) =>
-      Scaffold(body: Center(child: Text(label(AppLocalizations.of(context)!))));
 }

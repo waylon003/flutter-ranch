@@ -1,0 +1,581 @@
+import 'dart:convert';
+import 'dart:async';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../errors/ranch_failure.dart';
+import '../network/cloud_http_client.dart';
+import 'ranch_auth_session.dart';
+
+enum RanchRole {
+  owner,
+  admin,
+  operator,
+  viewer;
+
+  bool get canImport => this != viewer;
+  bool get canManageDevices => this == owner || this == admin;
+  bool get canManageMembers => canManageDevices;
+  bool get canEditRanch => this == owner;
+  bool canManageRole(RanchRole target) =>
+      target != owner && (this == owner || (this == admin && target != admin));
+  static RanchRole parse(String value) => values.byName(value);
+}
+
+class RanchMembership {
+  const RanchMembership({required this.ranch, required this.role});
+  final Map<String, dynamic> ranch;
+  final RanchRole role;
+  String get id => ranch['id'] as String;
+  String get name => ranch['name'] as String;
+  factory RanchMembership.fromJson(Map<String, dynamic> value) =>
+      RanchMembership(
+        ranch: value['ranch'] as Map<String, dynamic>,
+        role: RanchRole.parse(value['role'] as String),
+      );
+  Map<String, dynamic> toJson() => {'ranch': ranch, 'role': role.name};
+}
+
+class LoginIdentifier {
+  const LoginIdentifier(this.kind, this.value);
+  final String kind;
+  final String value;
+  factory LoginIdentifier.parse(String input) {
+    final raw = input.trim();
+    if (raw.contains('@')) {
+      if (raw.length > 254 ||
+          !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(raw)) {
+        throw const RanchFailure(
+          FailureKind.validation,
+          code: 'INVALID_IDENTIFIER',
+        );
+      }
+      return LoginIdentifier('email', raw.toLowerCase());
+    }
+    var number = raw.replaceAll(RegExp(r'[\s()\-]'), '');
+    if (RegExp(r'^0[0-9]{9}$').hasMatch(number)) {
+      number = '+61${number.substring(1)}';
+    }
+    if (!RegExp(r'^\+[1-9][0-9]{6,14}$').hasMatch(number)) {
+      throw const RanchFailure(
+        FailureKind.validation,
+        code: 'INVALID_IDENTIFIER',
+      );
+    }
+    return LoginIdentifier('phone', number);
+  }
+  Map<String, dynamic> toJson() => {'kind': kind, 'value': value};
+}
+
+const auStateCodes = ['ACT', 'NSW', 'NT', 'QLD', 'SA', 'TAS', 'VIC', 'WA'];
+const auTimeZones = [
+  'Australia/Sydney',
+  'Australia/Melbourne',
+  'Australia/Brisbane',
+  'Australia/Adelaide',
+  'Australia/Perth',
+  'Australia/Hobart',
+  'Australia/Darwin',
+  'Australia/Broken_Hill',
+  'Australia/Eucla',
+  'Australia/Lord_Howe',
+];
+const auStateTimeZones = {
+  'ACT': 'Australia/Sydney',
+  'NSW': 'Australia/Sydney',
+  'NT': 'Australia/Darwin',
+  'QLD': 'Australia/Brisbane',
+  'SA': 'Australia/Adelaide',
+  'TAS': 'Australia/Hobart',
+  'VIC': 'Australia/Melbourne',
+  'WA': 'Australia/Perth',
+};
+
+final ranchMembershipsProvider = StateProvider<List<RanchMembership>>(
+  (ref) => const [],
+);
+final activeRanchIdProvider = StateProvider<String?>((ref) => null);
+final ranchUserProvider = StateProvider<Map<String, dynamic>?>((ref) => null);
+final ranchCloudPausedAccountsProvider = StateProvider<Set<String>>(
+  (ref) => const {},
+);
+final ranchCloudAuthorizedProvider = Provider<bool>((ref) {
+  final session = ref.watch(ranchAuthSessionProvider);
+  return session != null &&
+      session.accessToken.isNotEmpty &&
+      !ref.watch(ranchCloudPausedAccountsProvider).contains(session.userId);
+});
+
+/// 宿主在最终退出前再次检查备份，避免确认弹窗期间新增记录绕过保护。
+final ranchAccountDepartureGuardProvider =
+    Provider<Future<void> Function(String)>((ref) => (_) async {});
+final activeRanchMembershipProvider = Provider<RanchMembership?>((ref) {
+  final id = ref.watch(activeRanchIdProvider);
+  return ref
+      .watch(ranchMembershipsProvider)
+      .where((item) => item.id == id)
+      .firstOrNull;
+});
+final activeRanchRoleProvider = Provider<RanchRole?>(
+  (ref) => ref.watch(activeRanchMembershipProvider)?.role,
+);
+final activeRanchScopeProvider = Provider<RanchScope?>((ref) {
+  final user = ref.watch(ranchAuthSessionProvider)?.userId;
+  final ranch = ref.watch(activeRanchIdProvider);
+  return user == null || ranch == null
+      ? null
+      : RanchScope(userId: user, ranchId: ranch);
+});
+
+/// 身份缓存只包含当前账号资料与其已授权牧场，绝不清理检测数据。
+class RanchIdentityController {
+  RanchIdentityController(this.ref);
+  final Ref ref;
+  CloudHttpClient get client => ref.read(cloudHttpClientProvider);
+  RanchSecureTokenStore get store => ref.read(ranchSecureTokenStoreProvider);
+  String get accountId {
+    final id = ref.read(ranchAuthSessionProvider)?.userId;
+    if (id == null) throw const RanchFailure(FailureKind.unauthorized);
+    return id;
+  }
+
+  Future<void> restore() async {
+    if (ref.read(ranchAuthSessionProvider) != null) return;
+    try {
+      final account = await store.readActiveAccount();
+      if (account == null) return;
+      final user = await store.readCachedJson(account, 'user');
+      final ranches = await store.readCachedJson(account, 'ranches');
+      var session = await store.read(account);
+      if (session == null && user is Map<String, dynamic>) {
+        session = RanchAuthSession(
+          userId: account,
+          accessToken: '',
+          expiresAt: DateTime.fromMillisecondsSinceEpoch(0),
+        );
+        ref.read(ranchCloudPausedAccountsProvider.notifier).state = {
+          ...ref.read(ranchCloudPausedAccountsProvider),
+          account,
+        };
+      }
+      if (session == null) return;
+      ref.read(ranchAuthSessionProvider.notifier).state = session;
+      if (user is Map<String, dynamic>) {
+        ref.read(ranchUserProvider.notifier).state = user;
+      }
+      if (ranches is List) {
+        ref.read(ranchMembershipsProvider.notifier).state = ranches
+            .map((r) => RanchMembership.fromJson(r as Map<String, dynamic>))
+            .toList();
+      }
+      final cachedActive = await store.readCachedJson(account, 'active-ranch');
+      _selectAvailable(
+        cachedActive is String
+            ? cachedActive
+            : user is Map
+            ? user['active_ranch_id'] as String?
+            : null,
+      );
+      if (session.accessToken.isNotEmpty) {
+        unawaited(_refreshAfterRestore());
+      }
+    } catch (_) {
+      /* 平台安全存储不可用时进入真实登录入口。 */
+    }
+  }
+
+  Future<void> _refreshAfterRestore() async {
+    try {
+      await refreshIdentity();
+    } catch (_) {
+      // 启动先交付缓存；联网检查失败或宿主已销毁均不覆盖本机内容。
+    }
+  }
+
+  Future<Map<String, dynamic>> legal(String locale) async {
+    try {
+      final response = await client.publicRequest(
+        'GET',
+        '/system/legal?locale=$locale',
+      );
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      await store.cacheJson('_public', 'legal.$locale', json);
+      return json;
+    } on RanchFailure {
+      final cached = await store.readCachedJson('_public', 'legal.$locale');
+      if (cached is Map<String, dynamic>) return cached;
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> challenge(
+    String input,
+    String locale, {
+    String purpose = 'login',
+  }) async =>
+      jsonDecode(
+            (await client.publicRequest(
+              'POST',
+              '/auth/challenges',
+              body: {
+                'identifier': LoginIdentifier.parse(input).toJson(),
+                'purpose': purpose,
+                'locale': locale,
+              },
+            )).body,
+          )
+          as Map<String, dynamic>;
+
+  Future<void> signIn({
+    required String input,
+    required String secret,
+    required String legalVersion,
+    String? challengeId,
+    bool password = false,
+    String? expectedUserId,
+  }) async {
+    final response = await client.publicRequest(
+      'POST',
+      '/auth/sessions',
+      body: {
+        'method': password ? 'password' : 'code',
+        'client_id': await store.clientId(),
+        'accepted_legal_version': legalVersion,
+        if (password) 'identifier': LoginIdentifier.parse(input).toJson(),
+        if (password)
+          'password': secret
+        else ...{
+          'challenge_id': challengeId,
+          'code': secret,
+        },
+      },
+    );
+    final json = jsonDecode(response.body) as Map<String, dynamic>;
+    if (expectedUserId != null &&
+        (json['user'] as Map<String, dynamic>)['id'] != expectedUserId) {
+      throw const RanchFailure(
+        FailureKind.unauthorized,
+        code: 'ACCOUNT_SCOPE_MISMATCH',
+      );
+    }
+    await applySession(RanchAuthSession.fromJson(json), json);
+    await refreshIdentity();
+  }
+
+  Future<void> applySession(
+    RanchAuthSession session,
+    Map<String, dynamic> json,
+  ) async {
+    final previous = ref.read(ranchAuthSessionProvider)?.userId;
+    if (previous != session.userId) {
+      ref.read(activeRanchIdProvider.notifier).state = null;
+      ref.read(ranchMembershipsProvider.notifier).state = [];
+    }
+    await store.write(session.userId, session);
+    ref.read(ranchAuthSessionProvider.notifier).state = session;
+    ref.read(ranchCloudPausedAccountsProvider.notifier).state = {
+      ...ref.read(ranchCloudPausedAccountsProvider),
+    }..remove(session.userId);
+    final user = json['user'] as Map<String, dynamic>;
+    ref.read(ranchUserProvider.notifier).state = user;
+    await store.cacheJson(session.userId, 'user', user);
+  }
+
+  Future<void> pauseAccount(String account) async {
+    ref.read(ranchCloudPausedAccountsProvider.notifier).state = {
+      ...ref.read(ranchCloudPausedAccountsProvider),
+      account,
+    };
+    await store.delete(account);
+  }
+
+  Future<void> refreshIdentity() async {
+    final id = accountId;
+    final user =
+        jsonDecode((await client.accountRequest('GET', '/me')).body)
+            as Map<String, dynamic>;
+    final ranches =
+        (jsonDecode((await client.accountRequest('GET', '/ranches')).body)
+                as List)
+            .map((r) => RanchMembership.fromJson(r as Map<String, dynamic>))
+            .toList();
+    if (accountId != id) return;
+    ref.read(ranchUserProvider.notifier).state = user;
+    ref.read(ranchMembershipsProvider.notifier).state = ranches;
+    _selectAvailable(
+      ref.read(activeRanchIdProvider) ?? user['active_ranch_id'] as String?,
+    );
+    await store.cacheJson(id, 'user', user);
+    await store.cacheJson(
+      id,
+      'ranches',
+      ranches.map((r) => r.toJson()).toList(),
+    );
+  }
+
+  void _selectAvailable(String? preferred) {
+    final ranches = ref.read(ranchMembershipsProvider);
+    ref
+        .read(activeRanchIdProvider.notifier)
+        .state = ranches.any((r) => r.id == preferred)
+        ? preferred
+        : ranches.firstOrNull?.id;
+  }
+
+  Future<void> selectRanch(String id) async {
+    if (!ref.read(ranchMembershipsProvider).any((r) => r.id == id)) {
+      throw const RanchFailure(FailureKind.forbidden);
+    }
+    ref.read(activeRanchIdProvider.notifier).state = id;
+    await store.cacheJson(accountId, 'active-ranch', id);
+    if (ref.read(ranchCloudAuthorizedProvider)) {
+      try {
+        await client.accountRequest(
+          'PATCH',
+          '/me',
+          body: {'active_ranch_id': id},
+        );
+      } on RanchFailure catch (failure) {
+        if (failure.kind != FailureKind.network) rethrow;
+      }
+    }
+  }
+
+  Future<void> resetPassword(
+    String challengeId,
+    String code,
+    String password,
+  ) async {
+    if (!RegExp(r'^[0-9]{6}$').hasMatch(code) ||
+        password.length < 12 ||
+        password.length > 128) {
+      throw const RanchFailure(FailureKind.validation);
+    }
+    await client.publicRequest(
+      'POST',
+      '/auth/password-reset',
+      body: {
+        'challenge_id': challengeId,
+        'code': code,
+        'new_password': password,
+      },
+    );
+  }
+
+  Future<void> updateProfile(String name, String locale) async {
+    final user =
+        jsonDecode(
+              (await client.accountRequest(
+                'PATCH',
+                '/me',
+                body: {'display_name': name, 'locale': locale},
+              )).body,
+            )
+            as Map<String, dynamic>;
+    ref.read(ranchUserProvider.notifier).state = user;
+    await store.cacheJson(accountId, 'user', user);
+  }
+
+  String recentLoginToken() {
+    final session = ref.read(ranchAuthSessionProvider);
+    if (session == null || !session.hasRecentLogin) {
+      throw const RanchFailure(
+        FailureKind.unauthorized,
+        code: 'RECENT_LOGIN_REQUIRED',
+      );
+    }
+    return session.recentLoginToken!;
+  }
+
+  Future<Map<String, dynamic>> identifierChallenge(String input) async =>
+      jsonDecode(
+            (await client.accountRequest(
+              'POST',
+              '/me/identifier-challenges',
+              body: {
+                'identifier': LoginIdentifier.parse(input).toJson(),
+                'recent_login_token': recentLoginToken(),
+              },
+            )).body,
+          )
+          as Map<String, dynamic>;
+  Future<void> changeIdentifier(String challengeId, String code) async {
+    final user =
+        jsonDecode(
+              (await client.accountRequest(
+                'PUT',
+                '/me/identifiers',
+                body: {'challenge_id': challengeId, 'code': code},
+              )).body,
+            )
+            as Map<String, dynamic>;
+    ref.read(ranchUserProvider.notifier).state = user;
+    await store.cacheJson(accountId, 'user', user);
+  }
+
+  Future<List<Map<String, dynamic>>> invitations() async =>
+      (jsonDecode(
+                (await client.accountRequest(
+                  'GET',
+                  '/me/ranch-invitations',
+                )).body,
+              )
+              as List)
+          .cast<Map<String, dynamic>>();
+  Future<void> acceptInvitation(String id) async {
+    await client.accountRequest(
+      'POST',
+      '/me/ranch-invitations/${Uri.encodeComponent(id)}/accept',
+    );
+    await refreshIdentity();
+  }
+
+  Future<void> saveRanch(Map<String, dynamic> input, {String? id}) async {
+    if (!auStateCodes.contains(input['state_code']) ||
+        !auTimeZones.contains(input['time_zone'])) {
+      throw const RanchFailure(FailureKind.validation);
+    }
+    if (id == null) {
+      final membership = RanchMembership.fromJson(
+        jsonDecode(
+              (await client.accountRequest(
+                'POST',
+                '/ranches',
+                body: input,
+              )).body,
+            )
+            as Map<String, dynamic>,
+      );
+      await refreshIdentity();
+      await selectRanch(membership.id);
+    } else {
+      final membership = ref
+          .read(ranchMembershipsProvider)
+          .firstWhere((r) => r.id == id);
+      if (!membership.role.canEditRanch) {
+        throw const RanchFailure(FailureKind.forbidden);
+      }
+      await client.request(
+        'PUT',
+        '/ranches/${Uri.encodeComponent(id)}',
+        scope: RanchScope(userId: accountId, ranchId: id),
+        body: input,
+      );
+      await refreshIdentity();
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> localities(
+    String state,
+    String query,
+  ) async =>
+      (jsonDecode(
+                (await client.accountRequest(
+                  'GET',
+                  '/system/au-localities?state_code=$state&q=${Uri.encodeQueryComponent(query)}',
+                )).body,
+              )
+              as List)
+          .cast<Map<String, dynamic>>();
+  Future<void> deleteRanch(RanchScope scope) async {
+    if (ref.read(activeRanchRoleProvider) != RanchRole.owner) {
+      throw const RanchFailure(FailureKind.forbidden);
+    }
+    await client.request(
+      'DELETE',
+      '/ranches/${Uri.encodeComponent(scope.ranchId)}',
+      scope: scope,
+    );
+    await refreshIdentity();
+  }
+
+  Future<List<Map<String, dynamic>>> members(RanchScope scope) async {
+    _requireManager();
+    return (jsonDecode(
+              (await client.request(
+                'GET',
+                '/ranches/${Uri.encodeComponent(scope.ranchId)}/members',
+                scope: scope,
+              )).body,
+            )
+            as List)
+        .cast<Map<String, dynamic>>();
+  }
+
+  RanchRole _requireManager() {
+    final role = ref.read(activeRanchRoleProvider);
+    if (role == null || !role.canManageMembers) {
+      throw const RanchFailure(FailureKind.forbidden);
+    }
+    return role;
+  }
+
+  Future<void> inviteMember(
+    RanchScope scope,
+    String input,
+    RanchRole role,
+  ) async {
+    if (!_requireManager().canManageRole(role)) {
+      throw const RanchFailure(FailureKind.forbidden);
+    }
+    await client.request(
+      'POST',
+      '/ranches/${Uri.encodeComponent(scope.ranchId)}/members',
+      scope: scope,
+      body: {
+        'identifier': LoginIdentifier.parse(input).toJson(),
+        'role': role.name,
+      },
+    );
+  }
+
+  Future<void> changeMember(
+    RanchScope scope,
+    Map<String, dynamic> member, {
+    RanchRole? role,
+  }) async {
+    final own = _requireManager();
+    if (!own.canManageRole(RanchRole.parse(member['role'] as String)) ||
+        (role != null && !own.canManageRole(role))) {
+      throw const RanchFailure(FailureKind.forbidden);
+    }
+    await client.request(
+      role == null ? 'DELETE' : 'PATCH',
+      '/ranches/${Uri.encodeComponent(scope.ranchId)}/members/${Uri.encodeComponent(member['id'] as String)}',
+      scope: scope,
+      body: role == null ? null : {'role': role.name},
+    );
+  }
+
+  Future<void> signOut({bool deleteAccount = false}) async {
+    final id = accountId;
+    await ref.read(ranchAccountDepartureGuardProvider)(id);
+    if (deleteAccount) {
+      await client.accountRequest(
+        'DELETE',
+        '/me',
+        headers: {'X-Recent-Login-Token': recentLoginToken()},
+      );
+    } else if (ref.read(ranchCloudAuthorizedProvider)) {
+      try {
+        await client.accountRequest('DELETE', '/auth/sessions/current');
+      } on RanchFailure catch (failure) {
+        if (failure.kind != FailureKind.unauthorized &&
+            failure.kind != FailureKind.network) {
+          rethrow;
+        }
+      }
+    }
+    await store.delete(id);
+    await store.clearActiveAccount();
+    ref.read(ranchAuthSessionProvider.notifier).state = null;
+    ref.read(ranchUserProvider.notifier).state = null;
+    ref.read(ranchMembershipsProvider.notifier).state = [];
+    ref.read(activeRanchIdProvider.notifier).state = null;
+  }
+}
+
+final ranchIdentityControllerProvider = Provider<RanchIdentityController>(
+  (ref) => RanchIdentityController(ref),
+);
+final ranchIdentityStartupProvider = FutureProvider<void>(
+  (ref) => ref.read(ranchIdentityControllerProvider).restore(),
+);
