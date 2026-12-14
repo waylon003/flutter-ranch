@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -162,25 +163,38 @@ final routerProvider = Provider<GoRouter>((ref) {
   );
 });
 
-void main() => runApp(
-  ProviderScope(
-    overrides: [
-      ranchDatabaseProvider.overrideWith(
-        (ref) => ref.watch(appRanchDatabaseProvider),
-      ),
-      woolDatabaseProvider.overrideWith(
-        (ref) => ref.watch(appRanchDatabaseProvider),
-      ),
-    ],
-    child: const MainApp(),
-  ),
-);
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+      systemNavigationBarColor: MoxtonColors.surface,
+      systemNavigationBarIconBrightness: Brightness.light,
+      systemNavigationBarDividerColor: MoxtonColors.surface,
+    ),
+  );
+  runApp(
+    ProviderScope(
+      overrides: [
+        ranchDatabaseProvider.overrideWith(
+          (ref) => ref.watch(appRanchDatabaseProvider),
+        ),
+        woolDatabaseProvider.overrideWith(
+          (ref) => ref.watch(appRanchDatabaseProvider),
+        ),
+      ],
+      child: const MainApp(),
+    ),
+  );
+}
 
 class MainApp extends ConsumerWidget {
   const MainApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => MaterialApp.router(
+    debugShowCheckedModeBanner: false,
     onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
     locale: ref.watch(appLocaleProvider),
     localizationsDelegates: const [
@@ -214,15 +228,18 @@ class _TabShell extends StatelessWidget {
             shell.goBranch(index, initialLocation: index == shell.currentIndex),
         destinations: [
           NavigationDestination(
-            icon: const Icon(Icons.agriculture_outlined),
+            icon: const Icon(Icons.home_outlined),
+            selectedIcon: const Icon(Icons.home),
             label: l10n.pasture,
           ),
           NavigationDestination(
             icon: const Icon(Icons.bar_chart_outlined),
+            selectedIcon: const Icon(Icons.bar_chart),
             label: l10n.reports,
           ),
           NavigationDestination(
             icon: const Icon(Icons.person_outline),
+            selectedIcon: const Icon(Icons.person),
             label: l10n.profile,
           ),
         ],

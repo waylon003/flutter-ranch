@@ -32,10 +32,7 @@ void main() {
         expect(find.byType(NavigationBar), findsOneWidget);
         await tester.tap(find.text('Profile'));
         await tester.pumpAndSettle();
-        expect(
-          find.text('Development ranch · cloud sign-in is not active'),
-          findsOneWidget,
-        );
+        expect(find.text('Local development account'), findsOneWidget);
       } else {
         expect(find.text('Sign in to continue'), findsOneWidget);
         expect(find.byType(NavigationBar), findsNothing);

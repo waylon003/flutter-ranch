@@ -24,8 +24,9 @@ type appVersion struct {
 	IOSStoreURL        string `json:"ios_store_url"`
 }
 
-func NewRouter() *gin.Engine {
+func NewRouter(options ...Options) *gin.Engine {
 	router := gin.New()
+	_ = router.SetTrustedProxies(nil)
 	router.Use(apierror.RequestIDMiddleware(), apierror.Middleware(), gin.CustomRecovery(func(c *gin.Context, _ any) {
 		apierror.Abort(c, apierror.New(http.StatusInternalServerError, "INTERNAL_ERROR", "The request could not be completed."))
 	}))
@@ -47,6 +48,11 @@ func NewRouter() *gin.Engine {
 	router.NoMethod(func(c *gin.Context) {
 		apierror.Abort(c, apierror.New(http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "The request method is not supported."))
 	})
+	var opts Options
+	if len(options) > 0 {
+		opts = options[0]
+	}
+	registerPhase1(router, opts)
 	return router
 }
 

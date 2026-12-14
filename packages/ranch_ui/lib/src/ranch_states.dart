@@ -30,7 +30,7 @@ class RanchEmptyState extends StatelessWidget {
           Icon(
             Icons.grass_outlined,
             size: level == RanchEmptyLevel.page ? 40 : 28,
-            color: MoxtonColors.pasture,
+            color: MoxtonColors.accentBright,
           ),
           const SizedBox(height: 12),
           Text(
@@ -94,8 +94,8 @@ class RanchStateView extends StatelessWidget {
               ? Icons.cloud_off_outlined
               : Icons.error_outline,
           color: state == RanchViewState.offline
-              ? MoxtonColors.sky
-              : MoxtonColors.rust,
+              ? MoxtonColors.info
+              : MoxtonColors.error,
         ),
         const SizedBox(width: 8),
         Flexible(child: Text(title, textAlign: TextAlign.center)),

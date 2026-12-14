@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-//go:embed migrations/000001_core.sql
+//go:embed migrations/*.sql
 var migrationFiles embed.FS
 
 const coreMigrationVersion = "000001_core"
@@ -26,6 +26,10 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, errors.New("DATABASE_URL must be a valid PostgreSQL connection string")
 	}
+	if config.ConnConfig.RuntimeParams == nil {
+		config.ConnConfig.RuntimeParams = map[string]string{}
+	}
+	config.ConnConfig.RuntimeParams["timezone"] = "UTC"
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, errors.New("could not initialize PostgreSQL connection pool")
@@ -40,7 +44,7 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 }
 
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	sql, err := migrationFiles.ReadFile("migrations/000001_core.sql")
+	files, err := migrationFiles.ReadDir("migrations")
 	if err != nil {
 		return errors.New("could not read PostgreSQL migration")
 	}
@@ -67,25 +71,32 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	)`); err != nil {
 		return errors.New("could not initialize PostgreSQL migration metadata")
 	}
-	var alreadyApplied bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM _moxton_internal.schema_migrations WHERE schema_name = $1 AND version = $2)", schema, coreMigrationVersion).Scan(&alreadyApplied); err != nil {
-		return errors.New("could not check PostgreSQL migration state")
-	}
-	if alreadyApplied {
-		if err := tx.Commit(ctx); err != nil {
-			return errors.New("could not close PostgreSQL migration transaction")
+	for _, file := range files {
+		if file.IsDir() || !strings.HasSuffix(file.Name(), ".sql") {
+			continue
 		}
-		return nil
-	}
-	if _, err := tx.Exec(ctx, string(sql), pgx.QueryExecModeSimpleProtocol); err != nil {
-		var postgresError *pgconn.PgError
-		if errors.As(err, &postgresError) {
-			return errors.New("PostgreSQL core migration failed with SQLSTATE " + postgresError.Code + " at byte " + strconv.FormatInt(int64(postgresError.Position), 10))
+		version := strings.TrimSuffix(file.Name(), ".sql")
+		sql, err := migrationFiles.ReadFile("migrations/" + file.Name())
+		if err != nil {
+			return errors.New("could not read PostgreSQL migration")
 		}
-		return errors.New("PostgreSQL core migration failed")
-	}
-	if _, err := tx.Exec(ctx, "INSERT INTO _moxton_internal.schema_migrations (schema_name, version) VALUES ($1, $2)", schema, coreMigrationVersion); err != nil {
-		return errors.New("could not record PostgreSQL migration state")
+		var alreadyApplied bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM _moxton_internal.schema_migrations WHERE schema_name = $1 AND version = $2)", schema, version).Scan(&alreadyApplied); err != nil {
+			return errors.New("could not check PostgreSQL migration state")
+		}
+		if alreadyApplied {
+			continue
+		}
+		if _, err := tx.Exec(ctx, string(sql), pgx.QueryExecModeSimpleProtocol); err != nil {
+			var postgresError *pgconn.PgError
+			if errors.As(err, &postgresError) {
+				return errors.New("PostgreSQL core migration failed with SQLSTATE " + postgresError.Code + " at byte " + strconv.FormatInt(int64(postgresError.Position), 10))
+			}
+			return errors.New("PostgreSQL core migration failed")
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO _moxton_internal.schema_migrations (schema_name, version) VALUES ($1, $2)", schema, version); err != nil {
+			return errors.New("could not record PostgreSQL migration state")
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return errors.New("could not commit PostgreSQL migration")

@@ -169,26 +169,35 @@ Widget _filter(
   String? selected,
   List<String> values,
   ValueChanged<String?> onChanged,
-) => DropdownButton<String?>(
-  value: selected,
-  hint: Text(label),
-  underline: const SizedBox.shrink(),
-  items: [
-    DropdownMenuItem<String?>(value: null, child: Text(label)),
-    for (final value in values)
-      DropdownMenuItem<String?>(value: value, child: Text(value)),
-  ],
-  onChanged: onChanged,
+) => Container(
+  constraints: const BoxConstraints(minHeight: 48),
+  padding: const EdgeInsetsDirectional.only(start: 12, end: 8),
+  decoration: BoxDecoration(
+    color: MoxtonColors.surfaceRaised,
+    borderRadius: BorderRadius.circular(MoxtonRadius.control),
+    border: Border.all(color: MoxtonColors.border),
+  ),
+  child: DropdownButtonHideUnderline(
+    child: DropdownButton<String?>(
+      value: selected,
+      hint: Text(label),
+      dropdownColor: MoxtonColors.surfaceRaised,
+      icon: const Icon(Icons.expand_more),
+      iconEnabledColor: MoxtonColors.accentBright,
+      style: const TextStyle(color: MoxtonColors.textPrimary, fontSize: 15),
+      items: [
+        DropdownMenuItem<String?>(value: null, child: Text(label)),
+        for (final value in values)
+          DropdownMenuItem<String?>(value: value, child: Text(value)),
+      ],
+      onChanged: onChanged,
+    ),
+  ),
 );
 
 Widget _summary(BuildContext context, List<LocalWoolRecord> records) {
-  final summary = Container(
-    padding: const EdgeInsets.symmetric(vertical: 16),
-    decoration: const BoxDecoration(
-      border: Border.symmetric(
-        horizontal: BorderSide(color: MoxtonColors.border),
-      ),
-    ),
+  return MoxtonCard(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
     child: Row(
       children: [
         Expanded(
@@ -212,17 +221,21 @@ Widget _summary(BuildContext context, List<LocalWoolRecord> records) {
       ],
     ),
   );
-  return summary;
 }
 
 Widget _metric(String label, String value) => Column(
   crossAxisAlignment: CrossAxisAlignment.start,
   children: [
-    Text(label),
+    Text(label, style: const TextStyle(color: MoxtonColors.textSecondary)),
     const SizedBox(height: 4),
     Text(
       value,
-      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+      style: const TextStyle(
+        color: MoxtonColors.textPrimary,
+        fontSize: 20,
+        fontWeight: FontWeight.w600,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
     ),
   ],
 );
@@ -248,77 +261,87 @@ Widget _batchReport(
       .toList(growable: false);
   final merged = mergeDistributionHistograms(distributions);
   final count = records.map((record) => record.animalId).toSet().length;
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        batch,
-        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-      ),
-      const SizedBox(height: 8),
-      Text(
-        _woolText(
-          context,
-          '检测数 ${records.length}  ·  去重耳标数 $count',
-          'Tests ${records.length}  ·  Unique ear tags $count',
-        ),
-      ),
-      const SizedBox(height: 4),
-      if (merged != null)
+  return MoxtonCard(
+    padding: const EdgeInsets.fromLTRB(16, 16, 12, 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(batch, style: Theme.of(context).textTheme.titleLarge),
         Text(
           _woolText(
             context,
-            '合并 256 档  ·  ${merged.stepLabel}  ·  基于分箱估算',
-            'Merged 256 bins · ${merged.stepLabel} · Estimated from bins',
+            '检测数 ${records.length}  ·  去重耳标数 $count',
+            'Tests ${records.length}  ·  Unique ear tags $count',
           ),
-        )
-      else
-        Text(
-          _woolText(
-            context,
-            '各检测步长不同，不能直接合并分布',
-            'Bin widths differ; distributions cannot be merged',
-          ),
+          style: Theme.of(context).textTheme.bodyMedium,
         ),
-      if (merged != null)
-        SizedBox(
-          height: expanded ? 210 : 140,
-          child: WoolHistogramChart(
-            bins: merged.bins,
-            binWidthUm: merged.binWidthUm,
-            stepLabel: merged.stepLabel,
-          ),
-        ),
-      Align(
-        alignment: AlignmentDirectional.centerEnd,
-        child: Wrap(
+        const SizedBox(height: 12),
+        Row(
           children: [
-            TextButton.icon(
-              onPressed: () => _export(
-                locale: locale,
-                database: database,
-                scope: scope,
-                contextRecords: records,
-                batchName: batch,
-              ),
-              icon: const Icon(Icons.picture_as_pdf_outlined),
-              label: Text(_woolText(context, 'PDF', 'PDF')),
+            Icon(
+              merged == null ? Icons.info_outline : Icons.bar_chart_rounded,
+              size: MoxtonIconSize.regular,
+              color: MoxtonColors.accentBright,
             ),
-            TextButton.icon(
-              onPressed: () => _exportLongImage(
-                locale: locale,
-                database: database,
-                scope: scope,
-                records: records,
-                title: batch,
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                merged != null
+                    ? _woolText(
+                        context,
+                        '合并 256 档  ·  ${merged.stepLabel}  ·  基于分箱估算',
+                        'Merged 256 bins · ${merged.stepLabel} · Estimated from bins',
+                      )
+                    : _woolText(
+                        context,
+                        '各检测步长不同，不能直接合并分布',
+                        'Bin widths differ; distributions cannot be merged',
+                      ),
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-              icon: const Icon(Icons.image_outlined),
-              label: Text(_woolText(context, '长图', 'Long image')),
             ),
           ],
         ),
-      ),
-    ],
+        if (merged != null)
+          SizedBox(
+            height: expanded ? 210 : 160,
+            child: WoolHistogramChart(
+              bins: merged.bins,
+              binWidthUm: merged.binWidthUm,
+              stepLabel: merged.stepLabel,
+            ),
+          ),
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Wrap(
+            children: [
+              TextButton.icon(
+                onPressed: () => _export(
+                  locale: locale,
+                  database: database,
+                  scope: scope,
+                  contextRecords: records,
+                  batchName: batch,
+                ),
+                icon: const Icon(Icons.picture_as_pdf_outlined),
+                label: const Text('PDF'),
+              ),
+              TextButton.icon(
+                onPressed: () => _exportLongImage(
+                  locale: locale,
+                  database: database,
+                  scope: scope,
+                  records: records,
+                  title: batch,
+                ),
+                icon: const Icon(Icons.image_outlined),
+                label: Text(_woolText(context, '长图', 'Long image')),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
   );
 }
 
@@ -432,6 +455,68 @@ Widget _recordRow(
     MaterialPageRoute<void>(
       builder: (_) => WoolRecordPage(recordId: record.recordId, scope: scope),
     ),
+  ),
+);
+
+Widget _heroMetric(
+  BuildContext context,
+  String label,
+  String value,
+  String unit,
+  IconData icon,
+) => MoxtonCard(
+  padding: const EdgeInsets.all(16),
+  backgroundColor: MoxtonColors.surfaceRaised,
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          Icon(
+            icon,
+            size: MoxtonIconSize.regular,
+            color: MoxtonColors.accentBright,
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: MoxtonColors.textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Expanded(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                color: MoxtonColors.accentBright,
+                fontSize: 27,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            unit,
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(color: MoxtonColors.textPrimary),
+          ),
+        ],
+      ),
+    ],
   ),
 );
 
@@ -627,60 +712,138 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
               .toList(),
         );
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       children: [
-        Text(
-          record.animalId,
-          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+        MoxtonCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _woolText(context, '耳标', 'Ear tag'),
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: MoxtonColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                record.animalId,
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${record.batchName}  ·  ${record.deviceSn}',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${record.record['time']}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
         ),
-        Text(
-          '${record.batchName}  ·  ${record.deviceSn}  ·  ${record.record['time']}',
-        ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: _metric(
+              child: _heroMetric(
+                context,
                 _woolText(context, '平均细度', 'Mean diameter'),
-                '${stats['mean']} μm',
+                '${stats['mean']}',
+                'μm',
+                Icons.straighten,
               ),
             ),
-            Expanded(child: _metric('CV', '${stats['cv']}%')),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _heroMetric(
+                context,
+                'CV',
+                '${stats['cv']}',
+                '%',
+                Icons.show_chart,
+              ),
+            ),
           ],
         ),
-        Text(
-          _woolText(
-            context,
-            '最小 ${stats['minimum']} μm  ·  最大 ${stats['maximum']} μm  ·  中位数 ${stats['median']} μm',
-            'Min ${stats['minimum']} μm · Max ${stats['maximum']} μm · Median ${stats['median']} μm',
+        const SizedBox(height: 10),
+        MoxtonCard(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Text(
+            _woolText(
+              context,
+              '最小 ${stats['minimum']} μm  ·  最大 ${stats['maximum']} μm  ·  中位数 ${stats['median']} μm',
+              'Min ${stats['minimum']} μm · Max ${stats['maximum']} μm · Median ${stats['median']} μm',
+            ),
+            style: Theme.of(context).textTheme.bodyMedium,
           ),
         ),
         const SizedBox(height: 18),
-        Text(
-          _woolText(context, '31 档展示分布', '31-bin overview'),
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
-        SizedBox(
-          height: 180,
-          child: WoolHistogramChart(
-            bins: record.statsBins,
-            binWidthUm: 1,
-            stepLabel: _woolText(context, '31 档 · 1 μm', '31 bins · 1 μm'),
+        MoxtonCard(
+          padding: const EdgeInsets.fromLTRB(12, 12, 8, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 6, end: 6),
+                child: MoxtonSectionTitle(
+                  title: _woolText(context, '31 档展示分布', '31-bin overview'),
+                  subtitle: _woolText(context, '每档 1 μm', '1 μm per bin'),
+                  trailing: const Icon(
+                    Icons.bar_chart_rounded,
+                    color: MoxtonColors.accentBright,
+                    size: MoxtonIconSize.regular,
+                  ),
+                ),
+              ),
+              SizedBox(
+                height: 184,
+                child: WoolHistogramChart(
+                  bins: record.statsBins,
+                  binWidthUm: 1,
+                  stepLabel: _woolText(
+                    context,
+                    '31 档 · 1 μm',
+                    '31 bins · 1 μm',
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        Text(
-          _woolText(
-            context,
-            '256 档高精度分布  ·  步长 ${record.binWidthUm} μm',
-            '256-bin distribution · ${record.binWidthUm} μm per bin',
-          ),
-        ),
-        SizedBox(
-          height: 220,
-          child: WoolHistogramChart(
-            bins: record.distributionBins,
-            binWidthUm: record.binWidthUm,
-            stepLabel: '2^k = ${record.binWidthUm} μm',
+        const SizedBox(height: 12),
+        MoxtonCard(
+          padding: const EdgeInsets.fromLTRB(12, 12, 8, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 6, end: 6),
+                child: MoxtonSectionTitle(
+                  title: _woolText(context, '256 档高精度分布', '256-bin detail'),
+                  subtitle: _woolText(
+                    context,
+                    '步长 ${record.binWidthUm} μm',
+                    '${record.binWidthUm} μm per bin',
+                  ),
+                  trailing: const Icon(
+                    Icons.multiline_chart,
+                    color: MoxtonColors.accentBright,
+                    size: MoxtonIconSize.regular,
+                  ),
+                ),
+              ),
+              SizedBox(
+                height: 220,
+                child: WoolHistogramChart(
+                  bins: record.distributionBins,
+                  binWidthUm: record.binWidthUm,
+                  stepLabel: '2^k = ${record.binWidthUm} μm',
+                ),
+              ),
+            ],
           ),
         ),
         StreamBuilder<List<LocalWoolRecord>>(
@@ -808,7 +971,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                     const Divider(),
                     Text(
                       _woolText(context, '耳标历次检测', 'Ear tag history'),
-                      style: TextStyle(fontWeight: FontWeight.w700),
+                      style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                     for (final previous in snapshot.data!)
                       if (previous.recordId != record.recordId)
@@ -842,7 +1005,11 @@ class WoolHistogramChart extends StatelessWidget {
       (value, count) => count > value ? count : value,
     );
     final showInterval = bins.length == 31 ? 5 : 32;
-    final style = Theme.of(context).textTheme.labelSmall;
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: MoxtonColors.textSecondary,
+      fontSize: 11,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     return Semantics(
       label: _woolText(
         context,
@@ -850,7 +1017,7 @@ class WoolHistogramChart extends StatelessWidget {
         '${bins.length}-bin histogram, $stepLabel',
       ),
       child: Padding(
-        padding: const EdgeInsetsDirectional.only(top: 14, end: 8, bottom: 10),
+        padding: const EdgeInsetsDirectional.only(top: 12, end: 8, bottom: 8),
         child: BarChart(
           BarChartData(
             maxY: maximum == 0 ? 1 : maximum.toDouble(),
@@ -861,7 +1028,12 @@ class WoolHistogramChart extends StatelessWidget {
                 getTooltipItem: (group, groupIndex, rod, rodIndex) =>
                     BarTooltipItem(
                       '${bins.length == 31 ? '${group.x == 30 ? '≥30' : group.x} μm' : distributionBinLabel(group.x, binWidthUm)}\n${rod.toY.toInt()}',
-                      style ?? const TextStyle(fontSize: 12),
+                      style ??
+                          const TextStyle(
+                            color: MoxtonColors.textPrimary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
                     ),
               ),
             ),
@@ -896,7 +1068,7 @@ class WoolHistogramChart extends StatelessWidget {
                       return const SizedBox.shrink();
                     }
                     return Padding(
-                      padding: const EdgeInsets.only(top: 6),
+                      padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         bins.length == 31
                             ? (index == 30 ? '≥30' : '$index')
@@ -913,6 +1085,11 @@ class WoolHistogramChart extends StatelessWidget {
                   ? 1
                   : (maximum / 3).clamp(1, double.infinity),
               drawVerticalLine: false,
+              getDrawingHorizontalLine: (value) => FlLine(
+                color: MoxtonColors.chartGrid,
+                strokeWidth: 0.8,
+                dashArray: const [4, 4],
+              ),
             ),
             borderData: FlBorderData(show: false),
             barGroups: [
@@ -923,8 +1100,12 @@ class WoolHistogramChart extends StatelessWidget {
                     BarChartRodData(
                       toY: bins[index].toDouble(),
                       width: bins.length == 31 ? 5 : 2.3,
-                      color: MoxtonColors.pasture,
-                      borderRadius: BorderRadius.zero,
+                      color: bins.length == 31 && index == 30
+                          ? MoxtonColors.chartBarSoft
+                          : MoxtonColors.chartBar,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(3),
+                      ),
                     ),
                   ],
                 ),
