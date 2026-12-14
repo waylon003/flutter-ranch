@@ -201,7 +201,7 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
                     onSelected: (id) => setState(() => _zoneId = id),
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
@@ -237,7 +237,7 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
                   ],
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 2, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
                   child: ref
                       .watch(ranchLocalSummaryProvider(scope))
                       .when(
