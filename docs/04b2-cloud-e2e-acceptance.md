@@ -25,6 +25,7 @@
 | `dart format --output=none --set-exit-if-changed` | 75 个 Dart 文件，0 个变动；使用 `rg --files` 排除生成构建目录 |
 | Android Release | `flutter build apk --release` 通过，约 90 MB；AVD 清理本轮测试账号缓存后冷启动进入真实登录页 |
 | 最终审查 | 身份、地图、云同步专项与整体审查通过，发现的问题均已修复并补充回归 |
+| Android Google Maps 真实 Key 补验 | 通过；Google Play API 36 AVD 经 Clash Verge `127.0.0.1:7897` 代理，实际显示卫星瓦片与橙色 Polygon，截图已人工核对 |
 
 关键回归覆盖账号慢响应隔离、安全存储慢写期间旧刷新成功/失败、重复退出、退出后晚到图片/导入、claim 证明隔离、无 Bearer 对象直传、蜂窝取消、冲突停止重试、云批次重名、草稿恢复失败、分区缓存外键和离线切换。
 
@@ -98,6 +99,22 @@ $testDefines | ConvertTo-Json | Set-Content "$labRoot/e2e/app-defines.json"
 
 Android 读取未入库 `android/local.properties` 的 `GOOGLE_MAPS_API_KEY`、构建环境变量或同名 `--dart-define`，经 Gradle placeholder 写入原生 manifest。iOS 使用 `ios/Flutter/MapsSecrets.xcconfig`，参考 `MapsSecrets.example.xcconfig`；真实 Key 不写进源码。SDK 限制在对应 Android 包名/签名或 iOS bundle 下配置。
 
-本机未提供真实 Key，因此已验证缺 Key 降级、原生配置编译、Polygon 构造和交互测试，**没有声称卫星瓦片已实测显示**。iOS 最低版本随 SDK 提升至 14；本机为 Windows，iOS 原生编译及卫星显示仍需 macOS/Xcode 和有效 Key。
+初次验收时未提供真实 Key，验证了缺 Key 降级。补入本机 Key 后，已在带 Google Play 服务的 API 36 AVD 实测显示卫星瓦片和 Polygon，截图为 `docs/verification/4b2/android-satellite.png`，集成结果为 `android-maps-result.json`。该集成测试使用隔离分区夹具并直接验证地图组件，不代表新建了真实牧场或替代后端在线探测；卫星瓦片是否显示由截图人工核对，不能只依据 Widget 创建成功判断。
+
+原 `Large_Phone_API36` 是 AOSP 镜像，不包含 Google Play 服务，不能用它验证原生 Google Maps。补验使用 `Moxton_Maps_API36`，系统镜像为 `system-images;android-36;google_apis_playstore;x86_64`。Clash Verge 的实际 HTTP/Mixed 监听端口为 `7897`，通过模拟器启动参数配置代理，未修改全局代理或订阅规则。后续可这样启动：
+
+```powershell
+$emulatorPath = Join-Path $env:LOCALAPPDATA 'Android/Sdk/emulator/emulator.exe'
+& $emulatorPath -avd Moxton_Maps_API36 -http-proxy http://127.0.0.1:7897
+```
+
+复现地图组件验证时，使用当前 AVD 序列号并从 `apps/ranch_app` 执行：
+
+```powershell
+$env:NO_PROXY = '127.0.0.1,localhost,::1,10.0.2.2'
+flutter drive --no-pub --driver=test_driver/maps_driver.dart --target=integration_test/maps_sdk_test.dart -d $deviceSerial
+```
+
+iOS Key 已在本机 `MapsSecrets.xcconfig` 中配置，格式、Git 忽略、Debug/Release 到 Info.plist 的引用均已核对。iOS 最低版本为 14；本机为 Windows，iOS 原生编译与卫星显示仍需 macOS/Xcode 和 iPhone 验证。
 
 Google Maps 和其他原生依赖变化需发布新的基础包。Release/Shorebird 默认仍走真实认证，开发 bootstrap 和本机明文云 HTTP 仅在 Debug 显式开启时有效。
