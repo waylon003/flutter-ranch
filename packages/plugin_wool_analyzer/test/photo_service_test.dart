@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -56,6 +57,95 @@ BoardImport photoImport() => BoardImport.fromJson(
 );
 
 void main() {
+  test(
+    'late original download cannot register after account departure has released its lock',
+    () async {
+      final database = RanchDatabase.memory();
+      final directory = await Directory.systemTemp.createTemp('late-photo-');
+      await database.persistBoardImport(photoImport());
+      final ready = Completer<void>(), body = Completer<http.Response>();
+      final bytes = [0xFF, 0xD8, 0xFF, 0xD9],
+          digest = sha256.convert([0xFF, 0xD8, 0xFF, 0xD9]).toString();
+      final transport = MockClient((request) async {
+        if (request.url.path.endsWith('/manifest')) {
+          return http.Response(
+            jsonEncode({
+              'record_id': recordId,
+              'photos': [
+                {
+                  'photo_index': 0,
+                  'variant': 'original',
+                  'available': true,
+                  'content_type': 'image/jpeg',
+                  'byte_size': 4,
+                  'sha256': digest,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        ready.complete();
+        return body.future;
+      });
+      final session = DeviceSession(
+        id: 'late',
+        scope: scope,
+        identity: const DeviceIdentity(
+          productType: DeviceProductType.woolAnalyzer,
+          deviceSn: 'WA-PHOTO',
+        ),
+        transport: DeviceLocalHttpClient(
+          Uri.parse('http://192.168.1.40:8080'),
+          credentials: DeviceCredential(
+            'device-secret',
+            expiresAt: DateTime.utc(2100),
+          ),
+          transport: transport,
+        ),
+      );
+      final download = WoolPhotoService(database, supportDirectory: directory)
+          .download(
+            session,
+            recordId: recordId,
+            photoIndex: 0,
+            variant: 'original',
+          );
+      final checked = expectLater(
+        download,
+        throwsA(
+          isA<RanchFailure>().having(
+            (e) => e.code,
+            'code',
+            'ACCOUNT_OPERATION_CANCELLED',
+          ),
+        ),
+      );
+      await ready.future;
+      final release = await database.beginAccountDeparture(scope.userId);
+      release();
+      body.complete(
+        http.Response.bytes(
+          bytes,
+          200,
+          headers: {
+            'content-type': 'image/jpeg',
+            'content-length': '4',
+            'x-content-sha256': digest,
+          },
+        ),
+      );
+      await checked;
+      expect(
+        (await database.listPhotos(scope, recordId)).single.downloadState,
+        'not_cached',
+      );
+      expect((await database.pendingAccountBackup(scope.userId)).originals, 0);
+      await session.close();
+      await database.close();
+      await directory.delete(recursive: true);
+    },
+  );
   test('photo downloader verifies bytes, Content-Length and SHA-256', () {
     final bytes = utf8.encode('deterministic photo bytes');
     final digest = sha256.convert(bytes).toString();

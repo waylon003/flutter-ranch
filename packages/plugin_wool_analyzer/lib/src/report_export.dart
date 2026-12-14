@@ -6,6 +6,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'package:ranch_data/ranch_data.dart';
+import 'package:ranch_ui/ranch_ui.dart';
 
 Future<void>? _imageFontLoading;
 
@@ -29,6 +30,7 @@ class WoolReportExporter {
   const WoolReportExporter();
 
   Future<List<int>> pdf(WoolReportDocument report) async {
+    final strings = await RanchStrings.loadLocale(report.locale);
     final fontData = await rootBundle.load(
       'packages/plugin_wool_analyzer/assets/fonts/NotoSansSC-Regular.ttf',
     );
@@ -42,24 +44,21 @@ class WoolReportExporter {
           pw.Text(report.title, style: pw.TextStyle(fontSize: 20)),
           pw.SizedBox(height: 12),
           pw.Text(
-            report.locale.startsWith('zh')
-                ? '检测数：${report.records.length}  去重耳标数：${report.records.map((record) => record.animalId).toSet().length}'
-                : 'Tests: ${report.records.length}  Unique ear tags: ${report.records.map((record) => record.animalId).toSet().length}',
+            strings.text('exportCounts', {
+              'tests': report.records.length,
+              'tags': report.records
+                  .map((record) => record.animalId)
+                  .toSet()
+                  .length,
+            }),
           ),
-          if (report.records.isEmpty)
-            pw.Text(
-              report.locale.startsWith('zh') ? '暂无检测记录' : 'No test records',
-            ),
+          if (report.records.isEmpty) pw.Text(strings.text('exportNoRecords')),
           for (final record in report.records) ...[
             pw.SizedBox(height: 16),
             pw.Text('${record.animalId} · ${record.batchName}'),
             pw.Text('${record.deviceSn} · ${record.record['time'] ?? '—'}'),
             if (record.record['measured_at'] == null)
-              pw.Text(
-                report.locale.startsWith('zh')
-                    ? '设备时间未校准'
-                    : 'Device time not calibrated',
-              ),
+              pw.Text(strings.text('exportUncalibrated')),
             pw.Text(
               '${record.record['stats']['mean']} μm · CV ${record.record['stats']['cv']}%',
             ),
@@ -85,9 +84,7 @@ class WoolReportExporter {
           ],
           if (report.missingPhotoCount > 0)
             pw.Text(
-              report.locale.startsWith('zh')
-                  ? '未下载图片'
-                  : 'Images not downloaded',
+              strings.text('imagesNotDownloaded'),
               style: pw.TextStyle(color: PdfColors.grey700),
             ),
         ],
@@ -124,6 +121,7 @@ class WoolReportExporter {
     List<LocalWoolRecord> records,
     int pageIndex,
   ) async {
+    final strings = await RanchStrings.loadLocale(report.locale);
     const width = 1080.0;
     const recordHeight = 500.0;
     const headerHeight = 190.0;
@@ -133,14 +131,15 @@ class WoolReportExporter {
     canvas.drawColor(const ui.Color(0xFFF7F4EC), ui.BlendMode.src);
     _drawText(canvas, report.title, 48, 40, 36, const ui.Color(0xFF24332C));
     final uniqueTags = report.records.map((record) => record.animalId).toSet();
-    final counts = report.locale.startsWith('zh')
-        ? '检测数 ${report.records.length}  ·  去重耳标 ${uniqueTags.length}'
-        : 'Tests ${report.records.length}  ·  Unique ear tags ${uniqueTags.length}';
+    final counts = strings.text('exportCounts', {
+      'tests': report.records.length,
+      'tags': uniqueTags.length,
+    });
     _drawText(canvas, counts, 48, 100, 22, const ui.Color(0xFF64736A));
     if (report.missingPhotoCount > 0) {
       _drawText(
         canvas,
-        report.locale.startsWith('zh') ? '未下载图片' : 'Images not downloaded',
+        strings.text('imagesNotDownloaded'),
         48,
         142,
         20,
@@ -171,9 +170,7 @@ class WoolReportExporter {
         const ui.Color(0xFF64736A),
       );
       final timeLabel = record.record['measured_at'] == null
-          ? (report.locale.startsWith('zh')
-                ? '设备时间未校准'
-                : 'Device time not calibrated')
+          ? strings.text('exportUncalibrated')
           : '';
       _drawText(
         canvas,

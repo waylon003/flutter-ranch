@@ -1,3 +1,4 @@
+import 'package:ranch_ui/ranch_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,8 +16,23 @@ class FailingSyncService extends WoolAnalyzerSyncService {
   Future<WoolSyncResult> synchronize(
     DeviceSession session, {
     bool includeDelivered = false,
+    int? expectedWriteEpoch,
   }) async {
     throw Exception('SQLite disk write failed');
+  }
+}
+
+class TrackingCloudPhotos extends CloudWoolPhotoService {
+  TrackingCloudPhotos(RanchDatabase database, CloudHttpClient cloud)
+    : super(database: database, client: cloud);
+  int calls = 0;
+  @override
+  Future<bool> uploadCached(
+    RanchScope scope, {
+    required Future<bool> Function(int) confirmCellular,
+  }) async {
+    calls++;
+    return confirmCellular(123);
   }
 }
 
@@ -26,6 +42,8 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: ranchLocalizationsDelegates,
+        supportedLocales: ranchSupportedLocales,
         home: Scaffold(
           body: SizedBox(
             height: 240,
@@ -66,6 +84,96 @@ void main() {
     await session.close();
     await database.close();
   });
+  testWidgets(
+    'reports can back up cached photos after restart without a board session',
+    (tester) async {
+      final cloud = CloudHttpClient(
+        Uri.parse('https://cloud.invalid'),
+        credentials: const CloudCredential('test'),
+        transport: MockClient((_) async => http.Response('[]', 200)),
+      );
+      final photos = TrackingCloudPhotos(database, cloud);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            woolDatabaseProvider.overrideWithValue(database),
+            woolCanImportProvider(scope).overrideWithValue(true),
+            woolCloudPhotoProvider.overrideWithValue(photos),
+            woolCloudSyncProvider.overrideWithValue(
+              CloudWoolSyncEngine(
+                database: database,
+                client: cloud,
+                isAuthorized: (_) => false,
+              ),
+            ),
+          ],
+          child: const MaterialApp(
+            localizationsDelegates: ranchLocalizationsDelegates,
+            supportedLocales: ranchSupportedLocales,
+            home: WoolReportsPage(scope: scope),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back up cached photos'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Use mobile data?'), findsOneWidget);
+      expect(find.textContaining('123'), findsOneWidget);
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(photos.calls, 1);
+      expect(find.text('Photos backed up to cloud'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      photos.objects.close();
+      cloud.close();
+    },
+  );
+  testWidgets(
+    'changing ranch clears filters and cannot retain another ranch report snapshot',
+    (tester) async {
+      const other = RanchScope(userId: 'account', ranchId: 'other-ranch');
+      for (final item in [
+        (scope, 'A batch', '000017'),
+        (other, 'B batch', '000018'),
+      ]) {
+        await database.persistBoardImport(
+          BoardImport.fromJson(
+            scope: item.$1,
+            deviceSn: 'WA-007',
+            item: fixtures.item(recordId, item.$3)..['batch_name'] = item.$2,
+          ),
+        );
+      }
+      Future<void> mount(RanchScope current) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [woolDatabaseProvider.overrideWithValue(database)],
+            child: MaterialApp(
+              localizationsDelegates: ranchLocalizationsDelegates,
+              supportedLocales: ranchSupportedLocales,
+              home: WoolReportsPage(scope: current),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await mount(scope);
+      await tester.tap(find.text('All batches'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('A batch').last);
+      await tester.pumpAndSettle();
+      await mount(other);
+      expect(tester.takeException(), isNull);
+      expect(find.text('A batch'), findsNothing);
+      expect(find.text('B batch'), findsWidgets);
+      expect(find.text('All batches'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 
   testWidgets('first imported record offers on-demand image retrieval', (
     tester,
@@ -79,8 +187,13 @@ void main() {
     );
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [woolDatabaseProvider.overrideWithValue(database)],
+        overrides: [
+          woolCanImportProvider(scope).overrideWithValue(true),
+          woolDatabaseProvider.overrideWithValue(database),
+        ],
         child: const MaterialApp(
+          localizationsDelegates: ranchLocalizationsDelegates,
+          supportedLocales: ranchSupportedLocales,
           home: WoolRecordPage(recordId: recordId, scope: scope),
         ),
       ),
@@ -99,12 +212,17 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          woolCanImportProvider(scope).overrideWithValue(true),
           woolDatabaseProvider.overrideWithValue(database),
           woolSyncServiceProvider.overrideWithValue(
             FailingSyncService(database),
           ),
         ],
-        child: MaterialApp(home: WoolDevicePage(session: session)),
+        child: MaterialApp(
+          localizationsDelegates: ranchLocalizationsDelegates,
+          supportedLocales: ranchSupportedLocales,
+          home: WoolDevicePage(session: session),
+        ),
       ),
     );
     await tester.pumpAndSettle();

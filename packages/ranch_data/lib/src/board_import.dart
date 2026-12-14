@@ -303,6 +303,12 @@ class LocalWoolRecord {
     required this.binWidthUm,
     required this.originalCount,
     required this.detailsAvailable,
+    this.receivedAt,
+    this.cloudBatchId,
+    this.flockId,
+    this.zoneId,
+    this.cloudStatus,
+    this.cloudPhotos = const [],
   });
   final String recordId;
   final String animalId;
@@ -315,4 +321,10 @@ class LocalWoolRecord {
   final double binWidthUm;
   final int originalCount;
   final bool detailsAvailable;
+  final DateTime? receivedAt;
+  final String? cloudBatchId;
+  final String? flockId;
+  final String? zoneId;
+  final String? cloudStatus;
+  final List<Map<String, dynamic>> cloudPhotos;
 }

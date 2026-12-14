@@ -209,6 +209,46 @@ class PhotoIndex extends Table {
   ],
 )
 class RanchDatabase extends _$RanchDatabase {
+  final Set<String> _leavingAccounts = {};
+  final Map<String, int> _accountWriteEpochs = {};
+  int accountWriteEpoch(String userId) => _accountWriteEpochs[userId] ?? 0;
+  void checkAccountWriteEpoch(String userId, int epoch) {
+    _checkAccountWrite(userId);
+    if (epoch != accountWriteEpoch(userId)) {
+      throw const RanchFailure(
+        FailureKind.conflict,
+        code: 'ACCOUNT_OPERATION_CANCELLED',
+      );
+    }
+  }
+
+  void _checkAccountWrite(String userId) {
+    if (_leavingAccounts.contains(userId)) {
+      throw const RanchFailure(
+        FailureKind.conflict,
+        code: 'ACCOUNT_DEPARTURE_IN_PROGRESS',
+      );
+    }
+  }
+
+  Future<void Function()> beginAccountDeparture(String userId) async {
+    if (!_leavingAccounts.add(userId)) {
+      throw const RanchFailure(
+        FailureKind.conflict,
+        code: 'ACCOUNT_DEPARTURE_IN_PROGRESS',
+      );
+    }
+    _accountWriteEpochs[userId] = accountWriteEpoch(userId) + 1;
+    try {
+      // 排在已发出的事务之后；后续导入在事务入口被拦截。
+      await transaction(() async {});
+      return () => _leavingAccounts.remove(userId);
+    } catch (_) {
+      _leavingAccounts.remove(userId);
+      rethrow;
+    }
+  }
+
   RanchDatabase() : super(driftDatabase(name: 'moxton_ranch'));
   RanchDatabase.memory({bool closeStreamsSynchronously = true})
     : super(
@@ -228,23 +268,14 @@ class RanchDatabase extends _$RanchDatabase {
   );
 
   Future<ImportOutcome> persistBoardImport(
-    BoardImport item,
-  ) => transaction(() async {
-    final batch =
-        await (select(localBatches)..where(
-              (row) =>
-                  row.accountId.equals(item.scope.userId) &
-                  row.ranchId.equals(item.scope.ranchId) &
-                  row.deviceSn.equals(item.deviceSn) &
-                  row.sourceBatchId.equals(item.sourceBatchId),
-            ))
-            .getSingleOrNull();
-    if (batch != null && batch.batchName != item.batchName) {
-      throw const RanchFailure(
-        FailureKind.conflict,
-        code: 'BATCH_CONTEXT_CONFLICT',
-      );
+    BoardImport item, {
+    int? expectedWriteEpoch,
+  }) => transaction(() async {
+    _checkAccountWrite(item.scope.userId);
+    if (expectedWriteEpoch != null) {
+      checkAccountWriteEpoch(item.scope.userId, expectedWriteEpoch);
     }
+    // 来源以设备与整数批次 ID 定位；可编辑的云端显示名不参与不可变身份比较。
     final existing =
         await (select(woolRecords)..where(
               (row) =>
@@ -259,6 +290,16 @@ class RanchDatabase extends _$RanchDatabase {
           !_jsonEqual(jsonDecode(existing.recordJson), item.record)) {
         throw const RanchFailure(FailureKind.conflict, code: 'RECORD_CONFLICT');
       }
+      await into(ackQueue).insertOnConflictUpdate(
+        AckQueueCompanion.insert(
+          accountId: item.scope.userId,
+          ranchId: item.scope.ranchId,
+          deviceSn: item.deviceSn,
+          recordId: item.recordId,
+          sourceBatchId: item.sourceBatchId,
+          payloadSha256: Value(item.payloadSha256),
+        ),
+      );
       return ImportOutcome.duplicate;
     }
 
@@ -514,7 +555,12 @@ class RanchDatabase extends _$RanchDatabase {
     required String path,
     required int byteSize,
     required String sha256,
+    int? expectedWriteEpoch,
   }) async {
+    _checkAccountWrite(scope.userId);
+    if (expectedWriteEpoch != null) {
+      checkAccountWriteEpoch(scope.userId, expectedWriteEpoch);
+    }
     final updated =
         await (update(this.photoIndex)..where(
               (row) =>
@@ -620,7 +666,7 @@ class RanchDatabase extends _$RanchDatabase {
       deviceCount: devices.length,
       pendingAckCount: acks.where((row) => row.status == 'pending').length,
       failedAckCount: acks.where((row) => row.status == 'failed').length,
-      pendingCloudCount: cloud.where((row) => row.status == 'pending').length,
+      pendingCloudCount: cloud.where((row) => row.status != 'synced').length,
     );
   }
 
@@ -638,7 +684,7 @@ class RanchDatabase extends _$RanchDatabase {
         (SELECT COUNT(*) FROM local_devices WHERE account_id = ? AND ranch_id = ?) AS device_count,
         (SELECT COUNT(*) FROM ack_queue WHERE account_id = ? AND ranch_id = ? AND status = 'pending') AS pending_ack_count,
         (SELECT COUNT(*) FROM ack_queue WHERE account_id = ? AND ranch_id = ? AND status = 'failed') AS failed_ack_count,
-        (SELECT COUNT(*) FROM cloud_queue WHERE account_id = ? AND ranch_id = ? AND status = 'pending') AS pending_cloud_count''',
+        (SELECT COUNT(*) FROM cloud_queue WHERE account_id = ? AND ranch_id = ? AND status <> 'synced') AS pending_cloud_count''',
       variables: parameters,
       readsFrom: {woolRecords, localDevices, ackQueue, cloudQueue},
     ).watch().map((rows) {
@@ -705,6 +751,11 @@ class RanchDatabase extends _$RanchDatabase {
                 row.recordId.equals(recordId),
           ))
           .write(const CloudQueueCompanion(status: Value('synced')));
+
+  static bool immutableRecordsEqual(
+    Map<String, dynamic> left,
+    Map<String, dynamic> right,
+  ) => _jsonEqual(left, right);
 
   static bool _jsonEqual(Object? left, Object? right) {
     if (left is num && right is num) return left == right;

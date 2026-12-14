@@ -1,3 +1,4 @@
+import 'ranch_strings.dart';
 import 'package:flutter/material.dart';
 
 import 'moxton_theme.dart';
@@ -175,9 +176,6 @@ class MoxtonSignInCard extends StatelessWidget {
   final VoidCallback onRequestCode;
   final Widget? footer;
 
-  String _text(BuildContext context, String zh, String en) =>
-      Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
-
   @override
   Widget build(BuildContext context) => MoxtonCard(
     padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
@@ -204,7 +202,7 @@ class MoxtonSignInCard extends StatelessWidget {
           textInputAction: TextInputAction.next,
           decoration: InputDecoration(
             prefixIcon: const Icon(Icons.person_outline),
-            hintText: _text(context, '手机号或邮箱', 'Phone or email'),
+            hintText: RanchStrings.of(context).text('uiPhoneOrEmail933f83'),
           ),
         ),
         const SizedBox(height: 12),
@@ -216,21 +214,23 @@ class MoxtonSignInCard extends StatelessWidget {
                 textInputAction: TextInputAction.done,
                 decoration: InputDecoration(
                   prefixIcon: const Icon(Icons.pin_outlined),
-                  hintText: _text(context, '验证码', 'Verification code'),
+                  hintText: RanchStrings.of(
+                    context,
+                  ).text('uiVerificationCodeb9766e'),
                 ),
               ),
             ),
             const SizedBox(width: 10),
             TextButton(
               onPressed: onRequestCode,
-              child: Text(_text(context, '获取验证码', 'Get code')),
+              child: Text(RanchStrings.of(context).text('uiGetCode089397')),
             ),
           ],
         ),
         const SizedBox(height: 16),
         FilledButton(
           onPressed: onSubmit,
-          child: Text(_text(context, '登录 / 注册', 'Sign in / Register')),
+          child: Text(RanchStrings.of(context).text('uiSignInRegisterd85627')),
         ),
         if (footer != null) ...[const SizedBox(height: 12), footer!],
       ],

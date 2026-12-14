@@ -18,16 +18,27 @@ class CloudHttpClient {
     http.Client? transport,
     RanchAuthSession? Function()? session,
     Future<void> Function(RanchAuthSession, Map<String, dynamic>)? onSession,
+    Future<void> Function(
+      RanchAuthSession previous,
+      RanchAuthSession next,
+      Map<String, dynamic> json,
+    )?
+    onSessionRotation,
     Future<void> Function(String accountId)? onInvalidated,
+    Future<void> Function(RanchAuthSession previous)? onSessionInvalidated,
     bool Function(String accountId)? isPaused,
+    void Function(RanchScope scope)? onForbidden,
     bool allowDevHttp = false,
   }) : origin = _validate(origin, allowDevHttp),
        _credentials = credentials,
        _transport = transport ?? http.Client(),
        _session = session,
        _onSession = onSession,
+       _onSessionRotation = onSessionRotation,
        _onInvalidated = onInvalidated,
-       _isPaused = isPaused;
+       _onSessionInvalidated = onSessionInvalidated,
+       _isPaused = isPaused,
+       _onForbidden = onForbidden;
   final Uri origin;
   final CloudCredential? _credentials;
   final http.Client _transport;
@@ -35,8 +46,25 @@ class CloudHttpClient {
   final Future<void> Function(RanchAuthSession, Map<String, dynamic>)?
   _onSession;
   final Future<void> Function(String)? _onInvalidated;
+  final Future<void> Function(
+    RanchAuthSession,
+    RanchAuthSession,
+    Map<String, dynamic>,
+  )?
+  _onSessionRotation;
+  final Future<void> Function(RanchAuthSession)? _onSessionInvalidated;
+  Future<void> _invalidate(RanchAuthSession previous) async {
+    if (_onSessionInvalidated != null) {
+      await _onSessionInvalidated(previous);
+    } else {
+      await _onInvalidated?.call(previous.userId);
+    }
+  }
+
   final bool Function(String)? _isPaused;
+  final void Function(RanchScope)? _onForbidden;
   Future<RanchAuthSession>? _refreshing;
+  String? _refreshAccount;
 
   static Uri _validate(Uri uri, bool allowDevHttp) {
     final devHttp =
@@ -148,19 +176,21 @@ class CloudHttpClient {
         throw const RanchFailure(FailureKind.unauthorized);
       }
       response = await _send(method, uri, body, headers, updated.accessToken);
-      if (response.statusCode == 401) {
-        await _onInvalidated?.call(session.userId);
+      if (response.statusCode == 401 &&
+          _session?.call()?.accessToken == updated.accessToken) {
+        await _invalidate(updated);
       }
     }
+    if (response.statusCode == 403 && scope != null) _onForbidden?.call(scope);
     return _checked(response);
   }
 
   Future<RanchAuthSession> refreshSession() async {
-    final running = _refreshing;
-    if (running != null) return running;
     final current = _session?.call();
+    final running = _refreshing;
+    if (running != null && _refreshAccount == current?.userId) return running;
     if (current == null || current.refreshToken == null) {
-      if (current != null) await _onInvalidated?.call(current.userId);
+      if (current != null) await _invalidate(current);
       throw const RanchFailure(
         FailureKind.unauthorized,
         code: 'SESSION_EXPIRED',
@@ -168,6 +198,7 @@ class CloudHttpClient {
     }
     final future = _rotate(current);
     _refreshing = future;
+    _refreshAccount = current.userId;
     try {
       return await future;
     } finally {
@@ -192,18 +223,41 @@ class CloudHttpClient {
         );
       }
       // 账号切换发生于响应之前时，旧会话不得污染新账号。
-      if (_session?.call()?.userId != previous.userId) {
+      final latest = _session?.call();
+      if (latest?.userId != previous.userId) {
         throw const RanchFailure(
           FailureKind.unauthorized,
           code: 'ACCOUNT_CHANGED',
         );
       }
+      if (latest!.accessToken != previous.accessToken ||
+          latest.refreshToken != previous.refreshToken) {
+        return latest;
+      }
+      if (_onSessionRotation != null) {
+        await _onSessionRotation(previous, next, data);
+        final applied = _session?.call();
+        if (applied?.userId != previous.userId) {
+          throw const RanchFailure(
+            FailureKind.unauthorized,
+            code: 'ACCOUNT_CHANGED',
+          );
+        }
+        return applied!;
+      }
       await _onSession?.call(next, data);
       return next;
     } on RanchFailure catch (failure) {
-      if (failure.kind == FailureKind.unauthorized ||
-          failure.kind == FailureKind.forbidden) {
-        await _onInvalidated?.call(previous.userId);
+      final current = _session?.call();
+      if (current?.userId == previous.userId &&
+          (current!.accessToken != previous.accessToken ||
+              current.refreshToken != previous.refreshToken)) {
+        return current;
+      }
+      if (failure.code != 'ACCOUNT_CHANGED' &&
+          (failure.kind == FailureKind.unauthorized ||
+              failure.kind == FailureKind.forbidden)) {
+        await _invalidate(previous);
       }
       rethrow;
     }
@@ -249,6 +303,17 @@ class CloudHttpClient {
   }
 
   void close() => _transport.close();
+  Future<void> revokeSession(RanchAuthSession session) async {
+    _checked(
+      await _send(
+        'DELETE',
+        _uri('/auth/sessions/current'),
+        null,
+        const {},
+        session.accessToken,
+      ),
+    );
+  }
 }
 
 final cloudHttpClientProvider = Provider<CloudHttpClient>(

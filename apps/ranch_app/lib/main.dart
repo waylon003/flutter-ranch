@@ -11,6 +11,7 @@ import 'package:ranch_features/ranch_features.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
 import 'l10n/generated/app_localizations.dart';
+import 'cloud_runtime.dart';
 
 const allowDevRanchBootstrap =
     kDebugMode && bool.fromEnvironment('ALLOW_DEV_RANCH_BOOTSTRAP');
@@ -27,12 +28,19 @@ final appCloudHttpClientProvider = Provider<CloudHttpClient>((ref) {
     ),
     allowDevHttp: const bool.fromEnvironment('ALLOW_DEV_CLOUD_HTTP'),
     session: () => ref.read(ranchAuthSessionProvider),
-    onSession: (session, json) =>
-        ref.read(ranchIdentityControllerProvider).applySession(session, json),
-    onInvalidated: (account) =>
-        ref.read(ranchIdentityControllerProvider).pauseAccount(account),
+    onSessionRotation: (previous, session, json) => ref
+        .read(ranchIdentityControllerProvider)
+        .applySession(session, json, expectedSession: previous),
+    onSessionInvalidated: (previous) => ref
+        .read(ranchIdentityControllerProvider)
+        .pauseAccount(previous.userId, expectedSession: previous),
     isPaused: (account) =>
         ref.read(ranchCloudPausedAccountsProvider).contains(account),
+    onForbidden: (scope) =>
+        ref.read(ranchCloudPausedRanchesProvider.notifier).state = {
+          ...ref.read(ranchCloudPausedRanchesProvider),
+          scope,
+        },
   );
   ref.onDispose(client.close);
   return client;
@@ -117,6 +125,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/scan',
         builder: (context, state) {
           final scope = ref.read(appRanchScopeProvider);
+          if (ref.read(activeRanchRoleProvider)?.canImport != true) {
+            return Scaffold(
+              body: Center(
+                child: Text(RanchStrings.of(context).text('permissionDenied')),
+              ),
+            );
+          }
           return WoolScannerPage(
             scope: scope,
             database: ref.read(appRanchDatabaseProvider),
@@ -235,7 +250,20 @@ void main() {
             }
           },
         ),
+        ranchAccountDepartureLeaseProvider.overrideWith(
+          (ref) =>
+              (account) => ref
+                  .read(appRanchDatabaseProvider)
+                  .beginAccountDeparture(account),
+        ),
         if (allowDevRanchBootstrap) ...[
+          ranchAuthSessionProvider.overrideWith(
+            (ref) => RanchAuthSession(
+              userId: 'development-local-account',
+              accessToken: '',
+              expiresAt: DateTime.fromMillisecondsSinceEpoch(0),
+            ),
+          ),
           activeRanchIdProvider.overrideWith((ref) => 'development-ranch'),
           ranchMembershipsProvider.overrideWith(
             (ref) => [
@@ -251,6 +279,12 @@ void main() {
         ),
         woolDatabaseProvider.overrideWith(
           (ref) => ref.watch(appRanchDatabaseProvider),
+        ),
+        woolCloudReportsProvider.overrideWith(
+          (ref) => CloudReportRepository(
+            ref.watch(appRanchDatabaseProvider),
+            ref.watch(cloudHttpClientProvider),
+          ),
         ),
       ],
       child: const MainApp(),
@@ -275,7 +309,8 @@ class MainApp extends ConsumerWidget {
     ],
     supportedLocales: AppLocalizations.supportedLocales,
     theme: moxtonTheme(),
-    builder: (context, child) => RanchVersionGuard(child: child!),
+    builder: (context, child) =>
+        RanchCloudRuntime(child: RanchVersionGuard(child: child!)),
     routerConfig: ref.watch(routerProvider),
   );
 }

@@ -6,12 +6,11 @@ import 'package:ranch_device_api/ranch_device_api.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
 import 'connection_code.dart';
+import 'cloud_providers.dart';
+import 'cloud_photo_actions.dart';
 import 'providers.dart';
 import 'report_widgets.dart';
 import 'sync_service.dart';
-
-String _deviceText(BuildContext context, String zh, String en) =>
-    Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
 class WoolAnalyzerPlugin implements RanchDevicePlugin {
   WoolAnalyzerPlugin({this.database});
@@ -61,7 +60,8 @@ class WoolAnalyzerPlugin implements RanchDevicePlugin {
     DeviceConnectContext context,
   ) => WoolRecordPage(recordId: recordRef.recordId, scope: context.scope);
 
-  Widget buildReportsPage(RanchScope scope) => WoolReportsPage(scope: scope);
+  Widget buildReportsPage(RanchScope scope) =>
+      WoolReportsPage(key: ValueKey(scope), scope: scope);
 
   @override
   Future<void> disconnect(DeviceSession session) async =>
@@ -83,6 +83,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
   var _duplicates = 0;
   bool _includeDelivered = false;
   bool _openingSettings = false;
+  bool _cloudBusy = false;
   RanchFailure? _failure;
 
   @override
@@ -111,28 +112,30 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
   }
 
   Future<void> _sync({bool confirm = false}) async {
+    if (!ref.read(woolCanImportProvider(widget.session.scope))) return;
+    final writeEpoch = ref
+        .read(woolDatabaseProvider)
+        .accountWriteEpoch(widget.session.scope.userId);
     if (confirm && _includeDelivered) {
       final approved = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(
-            _deviceText(context, '重新导入已传记录？', 'Re-import delivered records?'),
+            RanchStrings.of(context).text('uiReImportDeliveredRecords0905b9'),
           ),
           content: Text(
-            _deviceText(
+            RanchStrings.of(
               context,
-              '已保存的记录将按 UUID 去重；耳标和批次不会重复创建。',
-              'Saved records are deduplicated by UUID; ear tags and batches are not duplicated.',
-            ),
+            ).text('uiSavedRecordsAreDeduplicatedByUUIDEarc59b6e'),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: Text(_deviceText(context, '取消', 'Cancel')),
+              child: Text(RanchStrings.of(context).text('uiCancel0fbf79')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(_deviceText(context, '继续', 'Continue')),
+              child: Text(RanchStrings.of(context).text('uiContinueb0049c')),
             ),
           ],
         ),
@@ -146,7 +149,11 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
     try {
       final result = await ref
           .read(woolSyncServiceProvider)
-          .synchronize(widget.session, includeDelivered: _includeDelivered);
+          .synchronize(
+            widget.session,
+            includeDelivered: _includeDelivered,
+            expectedWriteEpoch: writeEpoch,
+          );
       if (!mounted) return;
       ref.read(woolActiveSessionProvider.notifier).state = widget.session;
       final current = ref.read(woolLastDeviceProvider);
@@ -182,6 +189,40 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
     }
   }
 
+  Future<void> _cloudSync({bool photos = false}) async {
+    if (_cloudBusy || !ref.read(woolCanImportProvider(widget.session.scope))) {
+      return;
+    }
+    setState(() => _cloudBusy = true);
+    try {
+      await ref.read(woolCloudSyncProvider).run(widget.session.scope);
+      var completed = true;
+      if (photos) {
+        completed = await ref
+            .read(woolCloudPhotoProvider)
+            .uploadCached(
+              widget.session.scope,
+              confirmCellular: (bytes) => confirmWoolPhotoData(context, bytes),
+            );
+      }
+      if (mounted && completed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              RanchStrings.of(
+                context,
+              ).text(photos ? 'backupDone' : 'cloudSyncDone'),
+            ),
+          ),
+        );
+      }
+    } on RanchFailure catch (failure) {
+      if (mounted) setState(() => _failure = failure);
+    } finally {
+      if (mounted) setState(() => _cloudBusy = false);
+    }
+  }
+
   Future<void> _openSettings() async {
     setState(() => _openingSettings = true);
     final opened = await openDeviceWifiSettings();
@@ -194,23 +235,24 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
               context: context,
               builder: (context) => AlertDialog(
                 title: Text(
-                  _deviceText(context, '已返回 App？', 'Back in the app?'),
+                  RanchStrings.of(context).text('uiBackInTheApp3e188e'),
                 ),
                 content: Text(
-                  _deviceText(
-                    context,
-                    '请确认已连接到 ${widget.session.identity.deviceSn} 的设备热点。',
-                    'Confirm connection to the ${widget.session.identity.deviceSn} device hotspot.',
+                  RanchStrings.of(context).text(
+                    'uiConfirmConnectionToTheDeviceHotspot194c13',
+                    {'p0': widget.session.identity.deviceSn},
                   ),
                 ),
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.pop(context, false),
-                    child: Text(_deviceText(context, '稍后', 'Later')),
+                    child: Text(RanchStrings.of(context).text('uiLater783600')),
                   ),
                   FilledButton(
                     onPressed: () => Navigator.pop(context, true),
-                    child: Text(_deviceText(context, '继续同步', 'Resume sync')),
+                    child: Text(
+                      RanchStrings.of(context).text('uiResumeSync8ce4c1'),
+                    ),
                   ),
                 ],
               ),
@@ -235,22 +277,20 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
     final abort = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(_deviceText(context, '中止本次同步？', 'Stop this sync?')),
+        title: Text(RanchStrings.of(context).text('uiStopThisSync5b352b')),
         content: Text(
-          _deviceText(
+          RanchStrings.of(
             context,
-            '已保存的记录会保留，尚未确认的 ACK 和分页会在下次连接时续办。',
-            'Saved records stay on this phone. Pending ACKs and pages resume next time.',
-          ),
+          ).text('uiSavedRecordsStayOnThisPhonePending1341d4'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: Text(_deviceText(context, '继续同步', 'Keep syncing')),
+            child: Text(RanchStrings.of(context).text('uiKeepSyncingc80bb7')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(_deviceText(context, '中止同步', 'Stop sync')),
+            child: Text(RanchStrings.of(context).text('uiStopSync534973')),
           ),
         ],
       ),
@@ -296,7 +336,9 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _deviceText(context, '测毛仪工作台', 'Analyzer workspace'),
+                          RanchStrings.of(
+                            context,
+                          ).text('uiAnalyzerWorkspacef938fb'),
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 4),
@@ -311,8 +353,10 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
               ),
               status: MoxtonStatusBadge(
                 label: widget.session.state == DeviceConnectionState.ready
-                    ? _deviceText(context, '设备已连接', 'Device ready')
-                    : _deviceText(context, '连接中断', 'Connection interrupted'),
+                    ? RanchStrings.of(context).text('uiDeviceReady754a92')
+                    : RanchStrings.of(
+                        context,
+                      ).text('uiConnectionInterrupted07f817'),
                 color: widget.session.state == DeviceConnectionState.ready
                     ? MoxtonColors.success
                     : MoxtonColors.warning,
@@ -329,23 +373,19 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
               onPressed: _openingSettings ? null : _openSettings,
               icon: const Icon(Icons.settings_outlined),
               label: Text(
-                _deviceText(
+                RanchStrings.of(
                   context,
-                  '去系统设置连接设备热点',
-                  'Open system settings to join the device hotspot',
-                ),
+                ).text('uiOpenSystemSettingsToJoinTheDeviced57e3f'),
               ),
             ),
             if (_openingSettings) const LinearProgressIndicator(),
           ],
           const SizedBox(height: 16),
           MoxtonSectionTitle(
-            title: _deviceText(context, '同步操作', 'Sync actions'),
-            subtitle: _deviceText(
+            title: RanchStrings.of(context).text('uiSyncActions9c4033'),
+            subtitle: RanchStrings.of(
               context,
-              '结构化记录先入本机，再确认设备 ACK',
-              'Structured records save locally before device ACK',
-            ),
+            ).text('uiStructuredRecordsSaveLocallyBeforeDeviceACKd020bf'),
           ),
           const SizedBox(height: 10),
           MoxtonCard(
@@ -355,14 +395,14 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
               onChanged: (value) => setState(() => _includeDelivered = value),
               activeThumbColor: MoxtonColors.accentBright,
               title: Text(
-                _deviceText(context, '重导已传记录', 'Re-import delivered records'),
+                RanchStrings.of(
+                  context,
+                ).text('uiReImportDeliveredRecordsee67b9'),
               ),
               subtitle: Text(
-                _deviceText(
+                RanchStrings.of(
                   context,
-                  '在保留期内重新读取已 ACK 的记录',
-                  'Read acknowledged records again while they are retained',
-                ),
+                ).text('uiReadAcknowledgedRecordsAgainWhileTheyArebef131'),
               ),
             ),
           ),
@@ -370,88 +410,95 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: _state == RanchViewState.loading
+              onPressed:
+                  !ref.watch(woolCanImportProvider(widget.session.scope)) ||
+                      _state == RanchViewState.loading
                   ? null
                   : () => _sync(confirm: true),
               icon: const Icon(Icons.sync),
-              label: Text(_deviceText(context, '同步检测记录', 'Sync test records')),
+              label: Text(
+                RanchStrings.of(context).text('uiSyncTestRecords3fe1aa'),
+              ),
             ),
           ),
           const SizedBox(height: 4),
           TextButton.icon(
-            onPressed: _state == RanchViewState.loading
+            onPressed:
+                !ref.watch(woolCanImportProvider(widget.session.scope)) ||
+                    _state == RanchViewState.loading
                 ? null
                 : _retryFailedAcks,
             icon: const Icon(Icons.refresh),
             label: Text(
-              _deviceText(context, '重试失败的设备确认', 'Retry failed device ACKs'),
+              RanchStrings.of(context).text('uiRetryFailedDeviceACKs1322cb'),
             ),
           ),
           const SizedBox(height: 16),
           MoxtonSectionTitle(
-            title: _deviceText(context, '本机同步进度', 'On-device sync progress'),
-            subtitle: _deviceText(
+            title: RanchStrings.of(
               context,
-              '设备确认与云端备份分别跟踪',
-              'Device ACK and cloud backup are tracked separately',
-            ),
+            ).text('uiOnDeviceSyncProgress6027b7'),
+            subtitle: RanchStrings.of(
+              context,
+            ).text('uiDeviceACKAndCloudBackupAreTrackedfaaba2'),
           ),
+          if (ref.watch(woolCanImportProvider(widget.session.scope))) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _cloudBusy ? null : () => _cloudSync(),
+              icon: const Icon(Icons.cloud_sync_outlined),
+              label: Text(RanchStrings.of(context).text('cloudSyncNow')),
+            ),
+            OutlinedButton.icon(
+              onPressed: _cloudBusy ? null : () => _cloudSync(photos: true),
+              icon: const Icon(Icons.cloud_upload_outlined),
+              label: Text(RanchStrings.of(context).text('backupPhotos')),
+            ),
+            if (_cloudBusy) const LinearProgressIndicator(),
+          ],
           const SizedBox(height: 10),
           MoxtonCard(
             child: RanchStateView(
               state: _state,
               title: switch (_state) {
-                RanchViewState.empty => _deviceText(
+                RanchViewState.empty => RanchStrings.of(
                   context,
-                  '设备中没有新的检测记录',
-                  'No new test records on the device',
-                ),
-                RanchViewState.offline => _deviceText(
+                ).text('uiNoNewTestRecordsOnTheDevice90cfca'),
+                RanchViewState.offline => RanchStrings.of(
                   context,
-                  '设备连接中断，已导入的记录已保存在本机',
-                  'Device connection lost; imported records are safe on this phone',
-                ),
+                ).text('uiDeviceConnectionLostImportedRecordsAreSafea02e25'),
                 RanchViewState.error =>
                   _failure?.code ??
-                      _deviceText(
+                      RanchStrings.of(
                         context,
-                        '同步失败，可重试',
-                        'Sync failed; you can retry',
-                      ),
-                RanchViewState.loading => _deviceText(
+                      ).text('uiSyncFailedYouCanRetryadce68'),
+                RanchViewState.loading => RanchStrings.of(
                   context,
-                  '正在导入并保存记录…',
-                  'Importing and saving records…',
-                ),
-                RanchViewState.ready => _deviceText(
+                ).text('uiImportingAndSavingRecordsd8c879'),
+                RanchViewState.ready => RanchStrings.of(
                   context,
-                  '最近同步结果',
-                  'Latest sync',
-                ),
+                ).text('uiLatestSync526715'),
               },
               description:
                   _state == RanchViewState.error ||
                       _state == RanchViewState.offline
-                  ? _deviceText(
+                  ? RanchStrings.of(
                       context,
-                      '已保存的检测不会删除。恢复设备连接后可从已保存游标继续。',
-                      'Saved tests are kept. Reconnect to continue from the saved cursor.',
-                    )
+                    ).text('uiSavedTestsAreKeptReconnectToContinueb9a93a')
                   : null,
               actionLabel:
                   _state == RanchViewState.error ||
                       _state == RanchViewState.offline
-                  ? _deviceText(context, '重试', 'Retry')
+                  ? RanchStrings.of(context).text('uiRetry376108')
                   : null,
               onAction: () => _sync(confirm: true),
               content: Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  _deviceText(
-                    context,
-                    '新增 $_imported 条 · 重复 $_duplicates 条',
-                    'Imported $_imported · Duplicates $_duplicates',
-                  ),
+                  RanchStrings.of(context).text('uiImportedDuplicatesd256ea', {
+                    'p0': '$_imported',
+                    'p1': '$_duplicates',
+                  }),
                 ),
               ),
             ),

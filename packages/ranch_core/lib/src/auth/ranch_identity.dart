@@ -107,6 +107,17 @@ final ranchCloudAuthorizedProvider = Provider<bool>((ref) {
 /// 宿主在最终退出前再次检查备份，避免确认弹窗期间新增记录绕过保护。
 final ranchAccountDepartureGuardProvider =
     Provider<Future<void> Function(String)>((ref) => (_) async {});
+final ranchAccountDepartureLeaseProvider =
+    Provider<Future<void Function()> Function(String)>(
+      (ref) =>
+          (_) async => () {},
+    );
+final ranchAccountsLeavingProvider = StateProvider<Set<String>>(
+  (ref) => const {},
+);
+final ranchCloudPausedRanchesProvider = StateProvider<Set<RanchScope>>(
+  (ref) => const {},
+);
 final activeRanchMembershipProvider = Provider<RanchMembership?>((ref) {
   final id = ref.watch(activeRanchIdProvider);
   return ref
@@ -129,6 +140,20 @@ final activeRanchScopeProvider = Provider<RanchScope?>((ref) {
 class RanchIdentityController {
   RanchIdentityController(this.ref);
   final Ref ref;
+  int _authEpoch = 0;
+  Future<void> _sessionWrites = Future.value();
+  Future<void> _serializeSession(Future<void> Function() action) async {
+    final previous = _sessionWrites;
+    final completed = Completer<void>();
+    _sessionWrites = completed.future;
+    try {
+      await previous;
+      await action();
+    } finally {
+      completed.complete();
+    }
+  }
+
   CloudHttpClient get client => ref.read(cloudHttpClientProvider);
   RanchSecureTokenStore get store => ref.read(ranchSecureTokenStoreProvider);
   String get accountId {
@@ -232,6 +257,8 @@ class RanchIdentityController {
     bool password = false,
     String? expectedUserId,
   }) async {
+    final epoch = ++_authEpoch;
+    final previousSession = ref.read(ranchAuthSessionProvider);
     final response = await client.publicRequest(
       'POST',
       '/auth/sessions',
@@ -256,35 +283,81 @@ class RanchIdentityController {
         code: 'ACCOUNT_SCOPE_MISMATCH',
       );
     }
-    await applySession(RanchAuthSession.fromJson(json), json);
+    final next = RanchAuthSession.fromJson(json);
+    if (previousSession != null &&
+        previousSession.userId == next.userId &&
+        previousSession.accessToken != next.accessToken) {
+      try {
+        await client.revokeSession(previousSession);
+      } on RanchFailure {
+        /* 新会话仍可使用，旧会话到期后撤销。 */
+      }
+    }
+    await applySession(next, json, epoch: epoch);
     await refreshIdentity();
   }
 
   Future<void> applySession(
     RanchAuthSession session,
-    Map<String, dynamic> json,
-  ) async {
-    final previous = ref.read(ranchAuthSessionProvider)?.userId;
-    if (previous != session.userId) {
-      ref.read(activeRanchIdProvider.notifier).state = null;
-      ref.read(ranchMembershipsProvider.notifier).state = [];
-    }
-    await store.write(session.userId, session);
-    ref.read(ranchAuthSessionProvider.notifier).state = session;
-    ref.read(ranchCloudPausedAccountsProvider.notifier).state = {
-      ...ref.read(ranchCloudPausedAccountsProvider),
-    }..remove(session.userId);
-    final user = json['user'] as Map<String, dynamic>;
-    ref.read(ranchUserProvider.notifier).state = user;
-    await store.cacheJson(session.userId, 'user', user);
+    Map<String, dynamic> json, {
+    int? epoch,
+    RanchAuthSession? expectedSession,
+  }) async {
+    final operation = epoch ?? _authEpoch;
+    await _serializeSession(() async {
+      final current = ref.read(ranchAuthSessionProvider);
+      if (expectedSession != null &&
+          (current?.accessToken != expectedSession.accessToken ||
+              current?.refreshToken != expectedSession.refreshToken)) {
+        return;
+      }
+      if (operation != _authEpoch ||
+          ref.read(ranchAccountsLeavingProvider).contains(session.userId)) {
+        throw const RanchFailure(
+          FailureKind.unauthorized,
+          code: 'ACCOUNT_CHANGED',
+        );
+      }
+      final previous = ref.read(ranchAuthSessionProvider)?.userId;
+      if (previous != session.userId) {
+        ref.read(activeRanchIdProvider.notifier).state = null;
+        ref.read(ranchMembershipsProvider.notifier).state = [];
+      }
+      await store.write(session.userId, session, activate: false);
+      if (operation != _authEpoch) {
+        throw const RanchFailure(
+          FailureKind.unauthorized,
+          code: 'ACCOUNT_CHANGED',
+        );
+      }
+      await store.activateAccount(session.userId);
+      ref.read(ranchAuthSessionProvider.notifier).state = session;
+      ref.read(ranchCloudPausedAccountsProvider.notifier).state = {
+        ...ref.read(ranchCloudPausedAccountsProvider),
+      }..remove(session.userId);
+      final user = json['user'] as Map<String, dynamic>;
+      ref.read(ranchUserProvider.notifier).state = user;
+      await store.cacheJson(session.userId, 'user', user);
+    });
   }
 
-  Future<void> pauseAccount(String account) async {
-    ref.read(ranchCloudPausedAccountsProvider.notifier).state = {
-      ...ref.read(ranchCloudPausedAccountsProvider),
-      account,
-    };
-    await store.delete(account);
+  Future<void> pauseAccount(
+    String account, {
+    RanchAuthSession? expectedSession,
+  }) async {
+    await _serializeSession(() async {
+      final current = ref.read(ranchAuthSessionProvider);
+      if (expectedSession != null &&
+          (current?.accessToken != expectedSession.accessToken ||
+              current?.refreshToken != expectedSession.refreshToken)) {
+        return;
+      }
+      ref.read(ranchCloudPausedAccountsProvider.notifier).state = {
+        ...ref.read(ranchCloudPausedAccountsProvider),
+        account,
+      };
+      await store.delete(account);
+    });
   }
 
   Future<void> refreshIdentity() async {
@@ -300,6 +373,9 @@ class RanchIdentityController {
     if (accountId != id) return;
     ref.read(ranchUserProvider.notifier).state = user;
     ref.read(ranchMembershipsProvider.notifier).state = ranches;
+    ref.read(ranchCloudPausedRanchesProvider.notifier).state = {
+      ...ref.read(ranchCloudPausedRanchesProvider),
+    }..removeWhere((scope) => scope.userId == id);
     _selectAvailable(
       ref.read(activeRanchIdProvider) ?? user['active_ranch_id'] as String?,
     );
@@ -361,6 +437,7 @@ class RanchIdentityController {
   }
 
   Future<void> updateProfile(String name, String locale) async {
+    final id = accountId;
     final user =
         jsonDecode(
               (await client.accountRequest(
@@ -370,8 +447,14 @@ class RanchIdentityController {
               )).body,
             )
             as Map<String, dynamic>;
+    if (ref.read(ranchAuthSessionProvider)?.userId != id || user['id'] != id) {
+      throw const RanchFailure(
+        FailureKind.unauthorized,
+        code: 'ACCOUNT_CHANGED',
+      );
+    }
     ref.read(ranchUserProvider.notifier).state = user;
-    await store.cacheJson(accountId, 'user', user);
+    await store.cacheJson(id, 'user', user);
   }
 
   String recentLoginToken() {
@@ -398,6 +481,7 @@ class RanchIdentityController {
           )
           as Map<String, dynamic>;
   Future<void> changeIdentifier(String challengeId, String code) async {
+    final id = accountId;
     final user =
         jsonDecode(
               (await client.accountRequest(
@@ -407,8 +491,14 @@ class RanchIdentityController {
               )).body,
             )
             as Map<String, dynamic>;
+    if (ref.read(ranchAuthSessionProvider)?.userId != id || user['id'] != id) {
+      throw const RanchFailure(
+        FailureKind.unauthorized,
+        code: 'ACCOUNT_CHANGED',
+      );
+    }
     ref.read(ranchUserProvider.notifier).state = user;
-    await store.cacheJson(accountId, 'user', user);
+    await store.cacheJson(id, 'user', user);
   }
 
   Future<List<Map<String, dynamic>>> invitations() async =>
@@ -547,29 +637,66 @@ class RanchIdentityController {
 
   Future<void> signOut({bool deleteAccount = false}) async {
     final id = accountId;
-    await ref.read(ranchAccountDepartureGuardProvider)(id);
-    if (deleteAccount) {
-      await client.accountRequest(
-        'DELETE',
-        '/me',
-        headers: {'X-Recent-Login-Token': recentLoginToken()},
+    if (ref.read(ranchAccountsLeavingProvider).contains(id)) {
+      throw const RanchFailure(
+        FailureKind.conflict,
+        code: 'ACCOUNT_DEPARTURE_IN_PROGRESS',
       );
-    } else if (ref.read(ranchCloudAuthorizedProvider)) {
-      try {
-        await client.accountRequest('DELETE', '/auth/sessions/current');
-      } on RanchFailure catch (failure) {
-        if (failure.kind != FailureKind.unauthorized &&
-            failure.kind != FailureKind.network) {
-          rethrow;
+    }
+    final epoch = ++_authEpoch;
+    ref.read(ranchAccountsLeavingProvider.notifier).state = {
+      ...ref.read(ranchAccountsLeavingProvider),
+      id,
+    };
+    void Function()? release;
+    try {
+      release = await ref.read(ranchAccountDepartureLeaseProvider)(id);
+      await ref.read(ranchAccountDepartureGuardProvider)(id);
+      if (epoch != _authEpoch ||
+          ref.read(ranchAuthSessionProvider)?.userId != id) {
+        throw const RanchFailure(
+          FailureKind.unauthorized,
+          code: 'ACCOUNT_CHANGED',
+        );
+      }
+      if (deleteAccount) {
+        await client.accountRequest(
+          'DELETE',
+          '/me',
+          headers: {'X-Recent-Login-Token': recentLoginToken()},
+        );
+      } else if (ref.read(ranchCloudAuthorizedProvider)) {
+        try {
+          await client.accountRequest('DELETE', '/auth/sessions/current');
+        } on RanchFailure catch (failure) {
+          if (failure.kind != FailureKind.unauthorized &&
+              failure.kind != FailureKind.network) {
+            rethrow;
+          }
         }
       }
+      if (ref.read(ranchAuthSessionProvider)?.userId != id) {
+        throw const RanchFailure(
+          FailureKind.unauthorized,
+          code: 'ACCOUNT_CHANGED',
+        );
+      }
+      await _serializeSession(() async {
+        if (epoch != _authEpoch) return;
+        await store.delete(id);
+        if (ref.read(ranchAuthSessionProvider)?.userId != id) return;
+        await store.clearActiveAccount();
+        ref.read(ranchAuthSessionProvider.notifier).state = null;
+        ref.read(ranchUserProvider.notifier).state = null;
+        ref.read(ranchMembershipsProvider.notifier).state = [];
+        ref.read(activeRanchIdProvider.notifier).state = null;
+      });
+    } finally {
+      release?.call();
+      ref.read(ranchAccountsLeavingProvider.notifier).state = {
+        ...ref.read(ranchAccountsLeavingProvider),
+      }..remove(id);
     }
-    await store.delete(id);
-    await store.clearActiveAccount();
-    ref.read(ranchAuthSessionProvider.notifier).state = null;
-    ref.read(ranchUserProvider.notifier).state = null;
-    ref.read(ranchMembershipsProvider.notifier).state = [];
-    ref.read(activeRanchIdProvider.notifier).state = null;
   }
 }
 

@@ -135,14 +135,54 @@ class RanchZoneRepository {
         .cast<Map<String, dynamic>>();
     // 网络或解析错误不会清掉之前已保存的数据。
     await database.transaction(() async {
-      await (database.delete(database.localZones)..where(
-            (r) =>
-                r.accountId.equals(scope.userId) &
-                r.ranchId.equals(scope.ranchId),
-          ))
-          .go();
+      final previous =
+          await (database.select(database.localZones)..where(
+                (r) =>
+                    r.accountId.equals(scope.userId) &
+                    r.ranchId.equals(scope.ranchId),
+              ))
+              .get();
+      final batches =
+          await (database.select(database.localBatches)..where(
+                (r) =>
+                    r.accountId.equals(scope.userId) &
+                    r.ranchId.equals(scope.ranchId),
+              ))
+              .get();
+      final devices =
+          await (database.select(database.localDevices)..where(
+                (r) =>
+                    r.accountId.equals(scope.userId) &
+                    r.ranchId.equals(scope.ranchId),
+              ))
+              .get();
+      final flocks =
+          await (database.select(database.localFlocks)..where(
+                (r) =>
+                    r.accountId.equals(scope.userId) &
+                    r.ranchId.equals(scope.ranchId),
+              ))
+              .get();
+      final referenced = {
+        ...batches.map((b) => b.zoneId),
+        ...devices.map((d) => d.zoneId),
+        ...flocks.map((f) => f.zoneId),
+      };
+      final incoming = zones.map((z) => z['id']).toSet();
       for (final zone in zones) {
         await _cache(scope, zone);
+      }
+      for (final old in previous) {
+        if (incoming.contains(old.zoneId) || referenced.contains(old.zoneId)) {
+          continue;
+        }
+        await (database.delete(database.localZones)..where(
+              (r) =>
+                  r.accountId.equals(scope.userId) &
+                  r.ranchId.equals(scope.ranchId) &
+                  r.zoneId.equals(old.zoneId),
+            ))
+            .go();
       }
     });
   }

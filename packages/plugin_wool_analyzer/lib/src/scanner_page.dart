@@ -1,3 +1,4 @@
+import 'package:ranch_ui/ranch_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -7,10 +8,8 @@ import 'package:ranch_device_api/ranch_device_api.dart';
 
 import 'connection_code.dart';
 import 'providers.dart';
+import 'cloud_providers.dart';
 import 'sync_service.dart';
-
-String _scannerText(BuildContext context, String zh, String en) =>
-    Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
 class WoolScannerPage extends StatefulWidget {
   const WoolScannerPage({
@@ -37,6 +36,9 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
 
   Future<void> _scan(BarcodeCapture capture) async {
     if (_busy) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    if (!container.read(woolCanImportProvider(widget.scope))) return;
+    final writeEpoch = widget.database.accountWriteEpoch(widget.scope.userId);
     final values = capture.barcodes
         .map((barcode) => barcode.rawValue)
         .whereType<String>()
@@ -68,24 +70,26 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
           barrierDismissible: false,
           builder: (context) => AlertDialog(
             title: Text(
-              _scannerText(context, '连接测毛仪热点', 'Join the analyzer hotspot'),
+              RanchStrings.of(context).text('uiJoinTheAnalyzerHotspot214f8b'),
             ),
             content: Text(
-              _scannerText(
+              RanchStrings.of(
                 context,
-                '请在系统网络设置中连接 ${target.hotspot?.ssid ?? '设备码页上显示的热点'}。返回 App 后会继续验证设备并同步。',
-                'Join ${target.hotspot?.ssid ?? 'the hotspot shown on the device'} in system network settings. Device validation and sync resume when you return.',
-              ),
+              ).text('uiJoinInSystemNetworkSettingsDeviceValidation848d6c', {
+                'p0':
+                    target.hotspot?.ssid ??
+                    RanchStrings.of(context).text('hotspotNameFallback'),
+              }),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
-                child: Text(_scannerText(context, '取消', 'Cancel')),
+                child: Text(RanchStrings.of(context).text('uiCancel0fbf79')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context, true),
                 child: Text(
-                  _scannerText(context, '打开 Wi-Fi 设置', 'Open network settings'),
+                  RanchStrings.of(context).text('uiOpenNetworkSettings492166'),
                 ),
               ),
             ],
@@ -117,7 +121,11 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
         return;
       }
       _pendingSession = session;
-      final container = ProviderScope.containerOf(context);
+      widget.database.checkAccountWriteEpoch(widget.scope.userId, writeEpoch);
+      if (!container.read(woolCanImportProvider(widget.scope))) {
+        await session.close();
+        return;
+      }
       container.read(woolActiveSessionProvider.notifier).state = session;
       container.read(woolLastDeviceProvider.notifier).state = WoolLastDevice(
         origin: target.localBaseUri,
@@ -126,7 +134,7 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
       );
       final result = await WoolAnalyzerSyncService(
         widget.database,
-      ).synchronize(session);
+      ).synchronize(session, expectedWriteEpoch: writeEpoch);
       if (!mounted) {
         await session.close();
         return;
@@ -134,11 +142,10 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            _scannerText(
-              context,
-              '已导入 ${result.imported} 条，重复 ${result.duplicates} 条',
-              'Imported ${result.imported} · Duplicates ${result.duplicates}',
-            ),
+            RanchStrings.of(context).text('uiImportedDuplicates7734e8', {
+              'p0': '${result.imported}',
+              'p1': '${result.duplicates}',
+            }),
           ),
         ),
       );
@@ -169,7 +176,7 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(_scannerText(context, '扫描测毛仪', 'Scan wool analyzer')),
+      title: Text(RanchStrings.of(context).text('uiScanWoolAnalyzera9a2ce')),
     ),
     body: SafeArea(
       top: false,
@@ -186,16 +193,11 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      _scannerText(
-                        context,
+                      RanchStrings.of(context).text(
                         error.errorCode ==
                                 MobileScannerErrorCode.permissionDenied
-                            ? '请在系统设置中允许相机权限后重试。'
-                            : '扫码暂时无法启动，请检查相机后重试。',
-                        error.errorCode ==
-                                MobileScannerErrorCode.permissionDenied
-                            ? 'Allow camera access in system settings, then retry.'
-                            : 'The scanner could not start. Check the camera and retry.',
+                            ? 'cameraDenied'
+                            : 'cameraStartFailed',
                       ),
                       textAlign: TextAlign.center,
                     ),
@@ -215,7 +217,9 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
                           }
                         }
                       },
-                      child: Text(_scannerText(context, '重试扫码', 'Retry scan')),
+                      child: Text(
+                        RanchStrings.of(context).text('uiRetryScan5c3f7c'),
+                      ),
                     ),
                   ],
                 ),
@@ -233,16 +237,12 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
                 children: [
                   Text(
                     _busy
-                        ? _scannerText(
+                        ? RanchStrings.of(
                             context,
-                            '已读取二维码，正在验证并同步数据…',
-                            'QR read; validating and syncing…',
-                          )
-                        : _scannerText(
+                          ).text('uiQRReadValidatingAndSyncing34f269')
+                        : RanchStrings.of(
                             context,
-                            '扫描设备码后将通过独立的板端会话读取检测记录',
-                            'Scan the device code to sync through its isolated local session',
-                          ),
+                          ).text('uiScanTheDeviceCodeToSyncThrough3251eb'),
                     style: const TextStyle(color: Colors.white, fontSize: 16),
                     textAlign: TextAlign.center,
                   ),
@@ -250,20 +250,14 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
                     const SizedBox(height: 10),
                     Text(
                       switch (_failure!.code) {
-                        'INVALID_DEVICE_CODE' => _scannerText(
+                        'INVALID_DEVICE_CODE' => RanchStrings.of(
                           context,
-                          '二维码地址或令牌无效，请扫描测毛仪同步码',
-                          'Invalid QR code. Scan a wool analyzer sync code.',
-                        ),
-                        'PHOTO_GONE' => _scannerText(
+                        ).text('uiInvalidQRCodeScanAWoolAnalyzerd0939e'),
+                        'PHOTO_GONE' => RanchStrings.of(
                           context,
-                          '图片已被设备清理；结构化记录保持安全',
-                          'The device removed this image; the test record remains safe.',
-                        ),
-                        _ => _scannerText(
-                          context,
-                          '设备连接中断。已保存的记录不会丢失，请检查网络后重试。',
-                          'Device connection interrupted. Saved records are safe; check the connection and retry.',
+                        ).text('uiTheDeviceRemovedThisImageTheTestce6dae'),
+                        _ => RanchStrings.of(context).text(
+                          'uiDeviceConnectionInterruptedSavedRecordsAreSafe233624',
                         ),
                       },
                       style: const TextStyle(color: Colors.white),
@@ -276,11 +270,9 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
                           Navigator.of(context).pop(_pendingSession),
                       icon: const Icon(Icons.sync),
                       label: Text(
-                        _scannerText(
+                        RanchStrings.of(
                           context,
-                          '继续上次设备同步',
-                          'Continue previous device sync',
-                        ),
+                        ).text('uiContinuePreviousDeviceSync7bf36c'),
                       ),
                     ),
                   if (_busy) const LinearProgressIndicator(),

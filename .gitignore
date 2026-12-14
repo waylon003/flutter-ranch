@@ -16,3 +16,10 @@ Pods/
 __pycache__/
 **/__pycache__/
 *.py[cod]
+**/local.properties
+**/key.properties
+**/MapsSecrets.xcconfig
+**/board_simulator/output/
+*.claim.key
+/.local/
+**/flutter_*.log

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:drift/drift.dart' show Value;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -45,6 +46,41 @@ void main() {
       probe: () async => online,
     );
   }
+
+  test('刷新分区更新version并保留本机批次外键', () async {
+    final repo = repository(
+      (_) async => http.Response(jsonEncode([zone()]), 200),
+    );
+    await repo.refresh(scope);
+    await db
+        .into(db.localDevices)
+        .insert(
+          LocalDevicesCompanion.insert(
+            accountId: scope.userId,
+            ranchId: scope.ranchId,
+            deviceSn: 'WA',
+            productType: 'wool_analyzer',
+            name: 'WA',
+            status: 'active',
+            updatedAt: DateTime.now(),
+          ),
+        );
+    await db
+        .into(db.localBatches)
+        .insert(
+          LocalBatchesCompanion.insert(
+            accountId: scope.userId,
+            ranchId: scope.ranchId,
+            deviceSn: 'WA',
+            sourceBatchId: 1,
+            batchName: 'batch',
+            zoneId: const Value('zone-a'),
+          ),
+        );
+    await repo.refresh(scope);
+    expect((await db.select(db.localBatches).get()).single.zoneId, 'zone-a');
+    expect((await db.select(db.localZones).get()).single.version, 4);
+  });
 
   test('草稿按账号、牧场、分区隔离，删除草稿不会影响其他范围', () async {
     final repo = repository((_) async => http.Response('', 500));

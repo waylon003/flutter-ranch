@@ -33,6 +33,35 @@ LocalZone cachedZone() => LocalZone(
   updatedAt: DateTime.utc(2026),
 );
 
+class FailedOnceDraftRepository extends RanchZoneRepository {
+  FailedOnceDraftRepository(RanchDatabase db, CloudHttpClient client)
+    : super(database: db, client: client, canManage: (_) => true);
+  int reads = 0, writes = 0;
+  @override
+  Future<ZoneDraft?> readDraft(RanchScope scope, String? zoneId) async {
+    if (++reads == 1) throw StateError('temporary storage read failure');
+    return const ZoneDraft(
+      name: 'Recovered draft',
+      vertices: [
+        ZoneVertex(150, -30),
+        ZoneVertex(151, -30),
+        ZoneVertex(151, -31),
+      ],
+      version: 7,
+      boundaryEdited: true,
+    );
+  }
+
+  @override
+  Future<void> writeDraft(
+    RanchScope scope,
+    String? zoneId,
+    ZoneDraft draft,
+  ) async {
+    writes++;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
@@ -53,6 +82,8 @@ void main() {
     double scale = 1,
     Size size = const Size(390, 844),
     GlobalKey? capture,
+    RanchZoneRepository Function(RanchDatabase, CloudHttpClient)?
+    repositoryFactory,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -68,6 +99,10 @@ void main() {
       overrides: [
         ranchDatabaseProvider.overrideWithValue(db),
         cloudHttpClientProvider.overrideWithValue(client),
+        if (repositoryFactory != null)
+          ranchZoneRepositoryProvider.overrideWithValue(
+            repositoryFactory(db, client),
+          ),
         ranchInternetProvider.overrideWith((ref) => Stream.value(online)),
         ranchMapsConfiguredProvider.overrideWith((ref) async => configured),
         ranchAuthSessionProvider.overrideWith(
@@ -137,6 +172,27 @@ void main() {
       find.text('Offline outlines, not satellite imagery'),
       findsOneWidget,
     );
+  });
+  testWidgets('草稿恢复失败锁定编辑，重试后完整恢复顶点与版本', (tester) async {
+    late FailedOnceDraftRepository repo;
+    await mount(
+      tester,
+      RanchZoneEditorPage(scope: scope, zone: cachedZone()),
+      online: true,
+      repositoryFactory: (db, client) =>
+          repo = FailedOnceDraftRepository(db, client),
+    );
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    expect(repo.writes, 0);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+      'Recovered draft',
+    );
+    expect(find.textContaining('3'), findsWidgets);
+    expect(repo.writes, 0);
   });
   testWidgets('断网时即使已配置Key也不构造原生卫星地图', (tester) async {
     await mount(

@@ -18,6 +18,8 @@ class RanchStrings {
   static RanchStrings of(BuildContext context) =>
       Localizations.of<RanchStrings>(context, RanchStrings)!;
   static const delegate = _RanchStringsDelegate();
+  static Future<RanchStrings> loadLocale(String locale) =>
+      delegate.load(Locale(locale.startsWith('zh') ? 'zh' : 'en'));
 }
 
 class _RanchStringsDelegate extends LocalizationsDelegate<RanchStrings> {

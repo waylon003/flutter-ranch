@@ -433,7 +433,8 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
       _dirty = false,
       _boundaryEdited = false,
       _allowPop = false,
-      _restored = false;
+      _restored = false,
+      _restoreFailed = false;
   String? _error;
   Future<void> _writes = Future.value();
   @override
@@ -443,6 +444,13 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
   }
 
   Future<void> _load() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _restoreFailed = false;
+        _error = null;
+      });
+    }
     try {
       final draft = await ref
           .read(ranchZoneRepositoryProvider)
@@ -465,6 +473,7 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
         setState(() {
           _loading = false;
           _error = 'zoneDraftReadFailed';
+          _restoreFailed = true;
         });
       }
     }
@@ -477,6 +486,9 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
     boundaryEdited: _boundaryEdited,
   );
   Future<void> _persist() {
+    if (_restoreFailed) {
+      throw StateError('Draft must be restored before editing');
+    }
     final repository = ref.read(ranchZoneRepositoryProvider), draft = _draft;
     _writes = _writes
         .catchError((Object _) {})
@@ -625,7 +637,7 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
     final online = ref.watch(ranchInternetProvider).valueOrNull == true;
     final configured =
         ref.watch(ranchMapsConfiguredProvider).valueOrNull == true;
-    final enabled = manager && online && !_busy && !_loading;
+    final enabled = manager && online && !_busy && !_loading && !_restoreFailed;
     final canDraw = enabled && configured;
     return PopScope(
       canPop: _allowPop || (!_dirty && !_busy),
@@ -643,6 +655,13 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
             : ListView(
                 padding: const EdgeInsets.all(20),
                 children: [
+                  if (_restoreFailed) ...[
+                    Text(strings.text('zoneDraftReadFailed')),
+                    OutlinedButton(
+                      onPressed: _load,
+                      child: Text(strings.text('retry')),
+                    ),
+                  ],
                   if (_restored) Text(strings.text('zoneDraftRestored')),
                   TextField(
                     controller: _name,

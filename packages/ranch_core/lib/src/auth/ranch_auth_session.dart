@@ -53,24 +53,53 @@ class RanchSecureTokenStore {
     : _storage = storage ?? FlutterSecureKeyValueStorage();
   final RanchKeyValueStorage _storage;
   String _key(String accountId, String token) => 'ranch.$accountId.$token';
-  Future<void> write(String accountId, RanchAuthSession session) async {
-    await _storage.write(
-      key: _key(accountId, 'access'),
-      value: session.accessToken,
-    );
-    await _storage.write(key: 'ranch.active-account', value: accountId);
-    if (session.refreshToken case final refresh?) {
-      await _storage.write(key: _key(accountId, 'refresh'), value: refresh);
-    } else {
-      await _storage.delete(key: _key(accountId, 'refresh'));
+  Future<void> write(
+    String accountId,
+    RanchAuthSession session, {
+    bool activate = true,
+  }) async {
+    if (accountId != session.userId) {
+      throw ArgumentError('Session account mismatch');
     }
     await _storage.write(
-      key: _key(accountId, 'expires'),
-      value: session.expiresAt.toUtc().toIso8601String(),
+      key: _key(accountId, 'session'),
+      value: jsonEncode({
+        'access': session.accessToken,
+        'refresh': session.refreshToken,
+        'expires': session.expiresAt.toUtc().toIso8601String(),
+        'recent': session.recentLoginToken,
+        'recent_expires': session.recentLoginExpiresAt
+            ?.toUtc()
+            .toIso8601String(),
+      }),
     );
+    if (activate) await activateAccount(accountId);
   }
 
+  Future<void> activateAccount(String accountId) =>
+      _storage.write(key: 'ranch.active-account', value: accountId);
+
   Future<RanchAuthSession?> read(String accountId) async {
+    final encoded = await _storage.read(key: _key(accountId, 'session'));
+    if (encoded != null) {
+      try {
+        final json = jsonDecode(encoded) as Map<String, dynamic>;
+        return RanchAuthSession(
+          userId: accountId,
+          accessToken: json['access'] as String,
+          refreshToken: json['refresh'] as String?,
+          expiresAt: DateTime.parse(json['expires'] as String),
+          recentLoginToken: json['recent'] as String?,
+          recentLoginExpiresAt: DateTime.tryParse(
+            json['recent_expires'] as String? ?? '',
+          ),
+        );
+      } on FormatException {
+        return null;
+      } on TypeError {
+        return null;
+      }
+    }
     final access = await _storage.read(key: _key(accountId, 'access'));
     final expires = await _storage.read(key: _key(accountId, 'expires'));
     if (access == null || expires == null) return null;
@@ -85,6 +114,7 @@ class RanchSecureTokenStore {
   }
 
   Future<void> delete(String accountId) async {
+    await _storage.delete(key: _key(accountId, 'session'));
     await _storage.delete(key: _key(accountId, 'access'));
     await _storage.delete(key: _key(accountId, 'refresh'));
     await _storage.delete(key: _key(accountId, 'expires'));

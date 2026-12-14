@@ -25,7 +25,17 @@ class WoolAnalyzerSyncService {
   Future<WoolSyncResult> synchronize(
     DeviceSession session, {
     bool includeDelivered = false,
+    int? expectedWriteEpoch,
   }) async {
+    final writeEpoch =
+        expectedWriteEpoch ?? database.accountWriteEpoch(session.scope.userId);
+    database.checkAccountWriteEpoch(session.scope.userId, writeEpoch);
+    if (session.isCancelled) {
+      throw const RanchFailure(
+        FailureKind.conflict,
+        code: 'ACCOUNT_OPERATION_CANCELLED',
+      );
+    }
     var imported = 0;
     var duplicates = 0;
     var restartedExpiredCursor = false;
@@ -115,7 +125,10 @@ class WoolAnalyzerSyncService {
               code: 'INVALID_BOARD_RECORD',
             );
           }
-          final outcome = await database.persistBoardImport(boardImport);
+          final outcome = await database.persistBoardImport(
+            boardImport,
+            expectedWriteEpoch: writeEpoch,
+          );
           if (outcome == ImportOutcome.inserted) {
             imported++;
           } else {

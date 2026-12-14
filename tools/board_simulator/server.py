@@ -148,11 +148,18 @@ def generate_assets(state, output_directory, port, lan_ip=None):
         addresses["lan_qr"] = private_ip
 
     paths = {}
+    connection_codes = {}
     for name, address in addresses.items():
         query = f"mode=sync&sn={quote(state.device_sn)}&token={quote(state.qr_token)}&net=lan"
         path = output_directory / f"{name}.png"
-        qrcode.make(f"http://{address}:{port}/?{query}").save(path)
+        connection_codes[name] = f"http://{address}:{port}/?{query}"
+        qrcode.make(connection_codes[name]).save(path)
         paths[name] = path
+
+    # 仅写入调用者指定的本机私有输出目录；不向终端或访问日志输出 token。
+    (output_directory / "connection-codes.json").write_text(
+        json.dumps(connection_codes), encoding="utf-8"
+    )
 
     photo_path = output_directory / "test-photo.jpg"
     photo = Image.new("RGB", (640, 400), "#ecf0e8")
@@ -516,10 +523,14 @@ def main():
     parser.add_argument("--port", type=int, default=8080, help="板端契约端口")
     parser.add_argument("--output", type=Path, default=Path(__file__).parent / "output", help="生成二维码和测试照片的目录")
     parser.add_argument("--lan-ip", help="手动指定私网 IPv4，用于有多块网卡的电脑")
+    parser.add_argument("--qr-ttl-seconds", type=int, default=QR_TOKEN_TTL, help="测试二维码有效期，默认600秒，最长3600秒")
     arguments = parser.parse_args()
     if not 1 <= arguments.port <= 65535:
         parser.error("--port must be between 1 and 65535")
+    if not 1 <= arguments.qr_ttl_seconds <= 3600:
+        parser.error("--qr-ttl-seconds must be between 1 and 3600")
     state = BoardSimulatorState.demo()
+    state.qr_expires_at=time.time()+arguments.qr_ttl_seconds
     assets = generate_assets(state, arguments.output, arguments.port, arguments.lan_ip)
     server = create_server(state, arguments.host, arguments.port)
     print(f"服务已启动：http://127.0.0.1:{arguments.port}/")

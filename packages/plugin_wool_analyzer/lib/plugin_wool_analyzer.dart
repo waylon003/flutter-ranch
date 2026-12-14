@@ -9,3 +9,5 @@ export 'src/report_export.dart';
 export 'src/report_widgets.dart';
 export 'src/scanner_page.dart';
 export 'src/sync_service.dart';
+export 'src/cloud_photo_service.dart';
+export 'src/cloud_providers.dart';

@@ -19,9 +19,6 @@ final ranchLocalSummaryProvider = StreamProvider.autoDispose
       (ref, scope) => ref.watch(ranchDatabaseProvider).watchSyncSummary(scope),
     );
 
-String _text(BuildContext context, String zh, String en) =>
-    Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
-
 // 只读呈现既有账号与牧场范围的缓存。
 final ranchCachedZonesProvider = StreamProvider.autoDispose
     .family<List<LocalZone>, RanchScope>((ref, scope) {
@@ -155,7 +152,9 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
                 ),
                 IconButton(
                   onPressed: onScan,
-                  tooltip: _text(context, '扫描测毛仪', 'Scan wool analyzer'),
+                  tooltip: RanchStrings.of(
+                    context,
+                  ).text('uiScanWoolAnalyzera9a2ce'),
                   icon: const Icon(
                     Icons.qr_code_scanner,
                     size: MoxtonIconSize.prominent,
@@ -175,14 +174,16 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
               onSelected: (id) => setState(() => _zoneId = id),
             ),
             const SizedBox(height: 24),
-            MoxtonSectionTitle(title: _text(context, '分区', 'Zones')),
+            MoxtonSectionTitle(
+              title: RanchStrings.of(context).text('uiZones2591b4'),
+            ),
             const SizedBox(height: 12),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
                   _ZoneChip(
-                    label: _text(context, '全部分区', 'All zones'),
+                    label: RanchStrings.of(context).text('uiAllZonesc6f34d'),
                     selected: selectedZone == null,
                     onSelected: () => setState(() => _zoneId = null),
                   ),
@@ -199,12 +200,10 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
             ),
             const SizedBox(height: 20),
             MoxtonSectionTitle(
-              title: _text(context, '测毛仪', 'Wool analyzer'),
-              subtitle: _text(
+              title: RanchStrings.of(context).text('uiWoolAnalyzer58ffb8'),
+              subtitle: RanchStrings.of(
                 context,
-                '检测记录先保存到本机',
-                'Test records are saved on this phone first',
-              ),
+              ).text('uiTestRecordsAreSavedOnThisPhone3bf6df'),
             ),
             const SizedBox(height: 10),
             ref
@@ -214,11 +213,9 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
                   error: (error, stack) => MoxtonCard(
                     child: RanchStateView(
                       state: RanchViewState.error,
-                      title: _text(
+                      title: RanchStrings.of(
                         context,
-                        '无法读取本地摘要',
-                        'Could not read local summary',
-                      ),
+                      ).text('uiCouldNotReadLocalSummary310263'),
                     ),
                   ),
                   data: (summary) => StreamBuilder<List<LocalWoolRecord>>(
@@ -268,22 +265,18 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              _text(
+                              RanchStrings.of(
                                 context,
-                                '本机已缓存 · 扫码检查连接',
-                                'Cached on this phone · scan to connect',
-                              ),
+                              ).text('uiCachedOnThisPhoneScanToConnect275552'),
                             ),
                           ],
                         ),
                       ),
                       IconButton(
                         onPressed: onScan,
-                        tooltip: _text(
+                        tooltip: RanchStrings.of(
                           context,
-                          '扫码同步此设备',
-                          'Scan to sync this device',
-                        ),
+                        ).text('uiScanToSyncThisDevice4056a4'),
                         icon: const Icon(
                           Icons.qr_code_scanner,
                           size: MoxtonIconSize.regular,
@@ -389,22 +382,19 @@ class _AnalyzerOverviewCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _text(context, '设备与同步', 'Device and sync'),
+                        RanchStrings.of(context).text('uiDeviceAndSync973a71'),
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 3),
                       Text(
                         hasDevices
-                            ? _text(
-                                context,
-                                '本机已记录 ${summary.deviceCount} 台测毛仪',
-                                '${summary.deviceCount} analyzer(s) recorded on this phone',
+                            ? RanchStrings.of(context).text(
+                                'uiAnalyzerSRecordedOnThisPhonecd706c',
+                                {'p0': '${summary.deviceCount}'},
                               )
-                            : _text(
+                            : RanchStrings.of(
                                 context,
-                                '尚未同步测毛仪',
-                                'No analyzer synced yet',
-                              ),
+                              ).text('uiNoAnalyzerSyncedYet4e33f8'),
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                     ],
@@ -414,8 +404,8 @@ class _AnalyzerOverviewCard extends StatelessWidget {
             ),
             status: MoxtonStatusBadge(
               label: hasDevices
-                  ? _text(context, '本机可用', 'On this phone')
-                  : _text(context, '待扫码', 'Ready to scan'),
+                  ? RanchStrings.of(context).text('uiOnThisPhonec3d07f')
+                  : RanchStrings.of(context).text('uiReadyToScan0705f9'),
               color: hasDevices ? MoxtonColors.success : MoxtonColors.warning,
               icon: hasDevices ? Icons.check_circle_outline : Icons.qr_code_2,
             ),
@@ -425,12 +415,12 @@ class _AnalyzerOverviewCard extends StatelessWidget {
           const SizedBox(height: 13),
           if (latest == null)
             Text(
-              _text(context, '暂无本机检测记录', 'No local test records yet'),
+              RanchStrings.of(context).text('uiNoLocalTestRecordsYeteff9bf'),
               style: Theme.of(context).textTheme.bodyMedium,
             )
           else ...[
             Text(
-              _text(context, '最近检测', 'Latest test'),
+              RanchStrings.of(context).text('uiLatestTest4cfe13'),
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: MoxtonColors.textSecondary,
               ),
@@ -463,21 +453,21 @@ class _AnalyzerOverviewCard extends StatelessWidget {
               Expanded(
                 child: _homeMetric(
                   context,
-                  _text(context, '检测记录', 'Tests'),
+                  RanchStrings.of(context).text('uiTestsd1bfb6'),
                   summary.recordCount,
                 ),
               ),
               Expanded(
                 child: _homeMetric(
                   context,
-                  _text(context, '不同耳标', 'Ear tags'),
+                  RanchStrings.of(context).text('uiEarTags9ed051'),
                   summary.uniqueAnimalCount,
                 ),
               ),
               Expanded(
                 child: _homeMetric(
                   context,
-                  _text(context, '待上云', 'Waiting for cloud'),
+                  RanchStrings.of(context).text('uiWaitingForCloud741f26'),
                   summary.pendingCloudCount,
                 ),
               ),
@@ -489,17 +479,18 @@ class _AnalyzerOverviewCard extends StatelessWidget {
             child: FilledButton.icon(
               onPressed: onScan,
               icon: const Icon(Icons.qr_code_scanner),
-              label: Text(_text(context, '扫码同步测毛仪', 'Scan and sync analyzer')),
+              label: Text(
+                RanchStrings.of(context).text('uiScanAndSyncAnalyzer362baa'),
+              ),
             ),
           ),
           if (summary.pendingAckCount > 0 || summary.failedAckCount > 0) ...[
             const SizedBox(height: 6),
             Text(
-              _text(
-                context,
-                '设备确认待处理 ${summary.pendingAckCount} 条 · 失败 ${summary.failedAckCount} 条',
-                '${summary.pendingAckCount} device ACK pending · ${summary.failedAckCount} failed',
-              ),
+              RanchStrings.of(context).text('uiDeviceACKPendingFailede61185', {
+                'p0': '${summary.pendingAckCount}',
+                'p1': '${summary.failedAckCount}',
+              }),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -542,7 +533,7 @@ class RanchProfilePage extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
         children: [
           Text(
-            _text(context, '我的', 'Profile'),
+            RanchStrings.of(context).text('uiProfilea4cea4'),
             style: Theme.of(context).textTheme.headlineSmall,
           ),
           const SizedBox(height: 16),
@@ -575,16 +566,12 @@ class RanchProfilePage extends ConsumerWidget {
                       const SizedBox(height: 4),
                       Text(
                         developmentBootstrap
-                            ? _text(
+                            ? RanchStrings.of(
                                 context,
-                                '本机开发账号',
-                                'Local development account',
-                              )
-                            : _text(
+                              ).text('uiLocalDevelopmentAccount4bcddd')
+                            : RanchStrings.of(
                                 context,
-                                'Moxton 牧场账号',
-                                'Moxton ranch account',
-                              ),
+                              ).text('uiMoxtonRanchAccounte05140'),
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                     ],
@@ -636,7 +623,7 @@ class RanchProfilePage extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 MoxtonSectionTitle(
-                  title: _text(context, '语言', 'Language'),
+                  title: RanchStrings.of(context).text('uiLanguage3572fe'),
                   trailing: const Icon(
                     Icons.translate,
                     color: MoxtonColors.accent,
@@ -670,11 +657,9 @@ class RanchProfilePage extends ConsumerWidget {
                 error: (error, stack) => MoxtonCard(
                   child: RanchStateView(
                     state: RanchViewState.error,
-                    title: _text(
+                    title: RanchStrings.of(
                       context,
-                      '无法读取本机状态',
-                      'Could not read local status',
-                    ),
+                    ).text('uiCouldNotReadLocalStatuse9f2a4'),
                   ),
                 ),
                 data: (value) => _LocalSyncCard(value: value),
@@ -733,7 +718,7 @@ class _LocalSyncCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         MoxtonSectionTitle(
-          title: _text(context, '本机同步摘要', 'On-device sync summary'),
+          title: RanchStrings.of(context).text('uiOnDeviceSyncSummary9835a6'),
           trailing: const Icon(
             Icons.sync,
             color: MoxtonColors.accent,
@@ -747,22 +732,22 @@ class _LocalSyncCard extends StatelessWidget {
           children: [
             _syncCount(
               context,
-              _text(context, '记录', 'Records'),
+              RanchStrings.of(context).text('uiRecordsd9d4fb'),
               value.recordCount,
             ),
             _syncCount(
               context,
-              _text(context, '耳标', 'Ear tags'),
+              RanchStrings.of(context).text('uiEarTags892cab'),
               value.uniqueAnimalCount,
             ),
             _syncCount(
               context,
-              _text(context, '待 ACK', 'ACK pending'),
+              RanchStrings.of(context).text('uiACKPendingbd4cdb'),
               value.pendingAckCount,
             ),
             _syncCount(
               context,
-              _text(context, '待上云', 'Cloud pending'),
+              RanchStrings.of(context).text('uiCloudPendingb171b2'),
               value.pendingCloudCount,
             ),
           ],

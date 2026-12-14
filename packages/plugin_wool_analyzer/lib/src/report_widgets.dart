@@ -11,12 +11,11 @@ import 'package:share_plus/share_plus.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
 import 'histogram.dart';
+import 'cloud_providers.dart';
+import 'cloud_photo_actions.dart';
 import 'photo_service.dart';
 import 'providers.dart';
 import 'report_export.dart';
-
-String _woolText(BuildContext context, String zh, String en) =>
-    Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
 class WoolReportsPage extends ConsumerStatefulWidget {
   const WoolReportsPage({required this.scope, super.key});
@@ -30,32 +29,139 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
   String? _batch;
   String? _animal;
   String? _device;
+  String? _flock;
+  Map<String, String> _flockNames = {};
+  DateTimeRange? _dates;
+  var _measuredTime = false;
+  bool _refreshing = false;
+  bool _backingUp = false;
+  Object? _cloudError;
+  Future<void> _backupPhotos() async {
+    final scope = widget.scope;
+    if (_backingUp || !ref.read(woolCanImportProvider(scope))) return;
+    setState(() => _backingUp = true);
+    try {
+      await ref.read(woolCloudSyncProvider).run(scope);
+      if (!mounted || widget.scope != scope) return;
+      final complete = await ref
+          .read(woolCloudPhotoProvider)
+          .uploadCached(
+            scope,
+            confirmCellular: (bytes) => confirmWoolPhotoData(context, bytes),
+          );
+      if (mounted && widget.scope == scope && complete) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(RanchStrings.of(context).text('backupDone'))),
+        );
+      }
+    } catch (error) {
+      if (mounted && widget.scope == scope) setState(() => _cloudError = error);
+    } finally {
+      if (mounted && widget.scope == scope) setState(() => _backingUp = false);
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (!mounted) return;
+    final scope = widget.scope;
+    final repo = ref.read(woolCloudReportsProvider);
+    if (repo == null || _refreshing) return;
+    setState(() {
+      _refreshing = true;
+      _cloudError = null;
+    });
+    try {
+      await repo.refresh(scope);
+    } catch (e) {
+      if (mounted && widget.scope == scope) setState(() => _cloudError = e);
+    } finally {
+      if (mounted && widget.scope == scope) {
+        final value = await ref
+            .read(woolDatabaseProvider)
+            .readCloudCache(widget.scope, 'cloud:flocks');
+        if (mounted && value is List) {
+          setState(
+            () => _flockNames = {
+              for (final flock in value.cast<Map<String, dynamic>>())
+                flock['id'] as String: flock['name'] as String,
+            },
+          );
+        }
+        if (mounted) setState(() => _refreshing = false);
+      }
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(_refresh);
+  }
+
+  @override
+  void didUpdateWidget(covariant WoolReportsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != widget.scope) {
+      _batch = null;
+      _animal = null;
+      _device = null;
+      _flock = null;
+      _dates = null;
+      _flockNames = {};
+      _measuredTime = false;
+      _refreshing = false;
+      _backingUp = false;
+      _cloudError = null;
+      Future.microtask(_refresh);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final database = ref.watch(woolDatabaseProvider);
-    final records = database.watchRecords(widget.scope);
+    final repo = ref.watch(woolCloudReportsProvider);
+    final records =
+        repo?.watch(widget.scope) ?? database.watchRecords(widget.scope);
     return Scaffold(
       appBar: AppBar(
-        title: Text(_woolText(context, '牧场检测报告', 'Ranch reports')),
+        title: Text(RanchStrings.of(context).text('uiRanchReports8af319')),
+        actions: [
+          if (ref.watch(woolCanImportProvider(widget.scope)))
+            IconButton(
+              onPressed: _backingUp ? null : _backupPhotos,
+              tooltip: RanchStrings.of(context).text('backupPhotos'),
+              icon: _backingUp
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(),
+                    )
+                  : const Icon(Icons.cloud_upload_outlined),
+            ),
+          if (repo != null)
+            IconButton(
+              onPressed: _refreshing ? null : _refresh,
+              tooltip: RanchStrings.of(context).text('refreshCloudReports'),
+              icon: const Icon(Icons.cloud_sync_outlined),
+            ),
+        ],
       ),
       body: StreamBuilder<List<LocalWoolRecord>>(
+        key: ValueKey(widget.scope),
         stream: records,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return RanchStateView(
               state: RanchViewState.error,
-              title: _woolText(
+              title: RanchStrings.of(
                 context,
-                '本地报告读取失败',
-                'Local reports could not be loaded',
-              ),
+              ).text('uiLocalReportsCouldNotBeLoaded7b5785'),
             );
           }
           if (!snapshot.hasData) {
             return RanchStateView(
               state: RanchViewState.loading,
-              title: _woolText(context, '正在读取报告…', 'Loading reports…'),
+              title: RanchStrings.of(context).text('uiLoadingReportsae7c93'),
             );
           }
           final all = snapshot.data!;
@@ -70,9 +176,20 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                 (record) =>
                     (_batch == null || record.batchName == _batch) &&
                     (_animal == null || record.animalId == _animal) &&
-                    (_device == null || record.deviceSn == _device),
+                    (_device == null || record.deviceSn == _device) &&
+                    (_flock == null || record.flockId == _flock) &&
+                    (!_measuredTime || record.record['measured_at'] != null) &&
+                    _matchesDate(record),
               )
               .toList(growable: false);
+          filtered.sort((a, b) {
+            final left = _date(a), right = _date(b);
+            return left == null
+                ? (right == null ? 0 : 1)
+                : right == null
+                ? -1
+                : right.compareTo(left);
+          });
           final width = MediaQuery.sizeOf(context).width;
           return ListView(
             padding: const EdgeInsets.all(20),
@@ -82,50 +199,97 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                 runSpacing: 8,
                 children: [
                   _filter(
-                    _woolText(context, '全部批次', 'All batches'),
+                    RanchStrings.of(context).text('uiAllBatches3f37df'),
                     _batch,
                     batches,
                     (value) => setState(() => _batch = value),
                   ),
                   _filter(
-                    _woolText(context, '全部耳标', 'All ear tags'),
+                    RanchStrings.of(context).text('uiAllEarTags56fea5'),
                     _animal,
                     animals,
                     (value) => setState(() => _animal = value),
                   ),
                   _filter(
-                    _woolText(context, '全部设备', 'All devices'),
+                    RanchStrings.of(context).text('uiAllDevices25b606'),
                     _device,
                     devices,
                     (value) => setState(() => _device = value),
                   ),
+                  _filter(
+                    RanchStrings.of(context).text('allFlocks'),
+                    _flock,
+                    {
+                      ..._flockNames.keys,
+                      ...all.map((r) => r.flockId).whereType<String>(),
+                    }.toList(),
+                    (value) => setState(() => _flock = value),
+                    labels: _flockNames,
+                  ),
+                ],
+              ),
+              if (_refreshing) const LinearProgressIndicator(),
+              if (_cloudError != null)
+                Text(RanchStrings.of(context).text('cloudReportsCached')),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  RanchStrings.of(context).text(
+                    _measuredTime ? 'timeBasisMeasured' : 'timeBasisReceived',
+                  ),
+                ),
+                value: _measuredTime,
+                subtitle: Text(
+                  RanchStrings.of(context).text('timeBasisExplanation'),
+                ),
+                onChanged: (value) => setState(() => _measuredTime = value),
+              ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final selected = await showDateRangePicker(
+                        context: context,
+                        firstDate: DateTime(1970),
+                        lastDate: DateTime(2100),
+                        initialDateRange: _dates,
+                      );
+                      if (mounted && selected != null) {
+                        setState(() => _dates = selected);
+                      }
+                    },
+                    icon: const Icon(Icons.date_range),
+                    label: Text(
+                      _dates == null
+                          ? RanchStrings.of(context).text('filterDates')
+                          : '${_dates!.start.toIso8601String().split('T').first} – ${_dates!.end.toIso8601String().split('T').first}',
+                    ),
+                  ),
+                  if (_dates != null)
+                    TextButton(
+                      onPressed: () => setState(() => _dates = null),
+                      child: Text(RanchStrings.of(context).text('clearDates')),
+                    ),
                 ],
               ),
               const SizedBox(height: 16),
               if (filtered.isEmpty)
                 RanchEmptyState(
                   title: all.isEmpty
-                      ? _woolText(
+                      ? RanchStrings.of(
                           context,
-                          '还没有本地检测记录',
-                          'No local test records yet',
-                        )
-                      : _woolText(
+                        ).text('uiNoLocalTestRecordsYet4ba0a9')
+                      : RanchStrings.of(
                           context,
-                          '没有匹配的检测记录',
-                          'No tests match these filters',
-                        ),
+                        ).text('uiNoTestsMatchTheseFilters3d450a'),
                   description: all.isEmpty
-                      ? _woolText(
+                      ? RanchStrings.of(
                           context,
-                          '扫描测毛仪并同步结构化数据后，报告会自动出现在这里。',
-                          'Scan a wool analyzer and sync its records to see reports here.',
-                        )
-                      : _woolText(
+                        ).text('uiScanAWoolAnalyzerAndSyncItsd1cb46')
+                      : RanchStrings.of(
                           context,
-                          '请清除或调整批次、耳标或设备筛选。',
-                          'Clear or adjust the batch, ear tag or device filters.',
-                        ),
+                        ).text('uiClearOrAdjustTheBatchEarTag53185d'),
                   level: RanchEmptyLevel.page,
                 )
               else ...[
@@ -141,7 +305,12 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                     expanded: width >= 720,
                   ),
                   for (final record in group)
-                    _recordRow(context, widget.scope, record),
+                    _recordRow(
+                      context,
+                      widget.scope,
+                      record,
+                      measuredTime: _measuredTime,
+                    ),
                 ],
               ],
             ],
@@ -149,6 +318,18 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
         },
       ),
     );
+  }
+
+  DateTime? _date(LocalWoolRecord record) => _measuredTime
+      ? DateTime.tryParse(record.record['measured_at'] as String? ?? '')
+      : record.receivedAt;
+  bool _matchesDate(LocalWoolRecord record) {
+    if (_dates == null) return true;
+    final date = _date(record)?.toLocal();
+    if (date == null) return false;
+    final end = _dates!.end;
+    return !date.isBefore(_dates!.start) &&
+        date.isBefore(DateTime(end.year, end.month, end.day + 1));
   }
 }
 
@@ -168,8 +349,9 @@ Widget _filter(
   String label,
   String? selected,
   List<String> values,
-  ValueChanged<String?> onChanged,
-) => Container(
+  ValueChanged<String?> onChanged, {
+  Map<String, String> labels = const {},
+}) => Container(
   constraints: const BoxConstraints(minHeight: 48),
   padding: const EdgeInsetsDirectional.only(start: 12, end: 8),
   decoration: BoxDecoration(
@@ -188,7 +370,10 @@ Widget _filter(
       items: [
         DropdownMenuItem<String?>(value: null, child: Text(label)),
         for (final value in values)
-          DropdownMenuItem<String?>(value: value, child: Text(value)),
+          DropdownMenuItem<String?>(
+            value: value,
+            child: Text(labels[value] ?? value),
+          ),
       ],
       onChanged: onChanged,
     ),
@@ -202,19 +387,19 @@ Widget _summary(BuildContext context, List<LocalWoolRecord> records) {
       children: [
         Expanded(
           child: _metric(
-            _woolText(context, '检测数', 'Tests'),
+            RanchStrings.of(context).text('uiTests1e8df2'),
             '${records.length}',
           ),
         ),
         Expanded(
           child: _metric(
-            _woolText(context, '去重耳标数', 'Unique ear tags'),
+            RanchStrings.of(context).text('uiUniqueEarTagsa8ca6e'),
             '${records.map((record) => record.animalId).toSet().length}',
           ),
         ),
         Expanded(
           child: _metric(
-            _woolText(context, '设备数', 'Devices'),
+            RanchStrings.of(context).text('uiDevicesfd8052'),
             '${records.map((record) => record.deviceSn).toSet().length}',
           ),
         ),
@@ -268,11 +453,10 @@ Widget _batchReport(
       children: [
         Text(batch, style: Theme.of(context).textTheme.titleLarge),
         Text(
-          _woolText(
-            context,
-            '检测数 ${records.length}  ·  去重耳标数 $count',
-            'Tests ${records.length}  ·  Unique ear tags $count',
-          ),
+          RanchStrings.of(context).text('uiTestsUniqueEarTags5b0e66', {
+            'p0': '${records.length}',
+            'p1': '$count',
+          }),
           style: Theme.of(context).textTheme.bodyMedium,
         ),
         const SizedBox(height: 12),
@@ -287,15 +471,12 @@ Widget _batchReport(
             Expanded(
               child: Text(
                 merged != null
-                    ? _woolText(
-                        context,
-                        '合并 256 档  ·  ${merged.stepLabel}  ·  基于分箱估算',
-                        'Merged 256 bins · ${merged.stepLabel} · Estimated from bins',
+                    ? RanchStrings.of(context).text(
+                        'uiMerged256BinsEstimatedFromBinsff2326',
+                        {'p0': merged.stepLabel},
                       )
-                    : _woolText(
-                        context,
-                        '各检测步长不同，不能直接合并分布',
-                        'Bin widths differ; distributions cannot be merged',
+                    : RanchStrings.of(context).text(
+                        'uiBinWidthsDifferDistributionsCannotBeMerged36a55c',
                       ),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -335,7 +516,7 @@ Widget _batchReport(
                   title: batch,
                 ),
                 icon: const Icon(Icons.image_outlined),
-                label: Text(_woolText(context, '长图', 'Long image')),
+                label: Text(RanchStrings.of(context).text('uiLongImageb5fd0d')),
               ),
             ],
           ),
@@ -443,11 +624,14 @@ Future<Map<String, List<Uint8List>>> _cachedPreviews(
 Widget _recordRow(
   BuildContext context,
   RanchScope scope,
-  LocalWoolRecord record,
-) => ListTile(
+  LocalWoolRecord record, {
+  bool measuredTime = false,
+}) => ListTile(
   contentPadding: EdgeInsets.zero,
   title: Text(record.animalId),
-  subtitle: Text('${record.record['time']}  ·  ${record.deviceSn}'),
+  subtitle: Text(
+    '${measuredTime ? record.record['measured_at'] : record.receivedAt?.toLocal().toIso8601String() ?? RanchStrings.of(context).text('notInCloud')}  ·  ${record.deviceSn}',
+  ),
   trailing: Text(
     '${record.record['stats']['mean']} μm  ·  ${record.record['stats']['cv']}%',
   ),
@@ -549,7 +733,10 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
   Future<void> _load() async {
     try {
       final database = ref.read(woolDatabaseProvider);
-      final record = await database.readRecord(widget.scope, widget.recordId);
+      final repo = ref.read(woolCloudReportsProvider);
+      final record = repo == null
+          ? await database.readRecord(widget.scope, widget.recordId)
+          : await repo.read(widget.scope, widget.recordId);
       final photos = await database.listPhotos(widget.scope, widget.recordId);
       if (!mounted) return;
       setState(() {
@@ -568,11 +755,29 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
 
   Future<void> _connectAndDownload([PhotoIndexData? selected]) async {
     if (_downloading) return;
+    if (!ref.read(woolCanImportProvider(widget.scope))) return;
+    final writeEpoch = ref
+        .read(woolDatabaseProvider)
+        .accountWriteEpoch(widget.scope.userId);
     setState(() {
       _downloading = true;
       _failure = null;
     });
     try {
+      if (selected != null &&
+          selected.uploadState == 'uploaded' &&
+          _record?.cloudStatus != 'conflict') {
+        await ref
+            .read(woolCloudPhotoProvider)
+            .download(
+              widget.scope,
+              recordId: widget.recordId,
+              photoIndex: selected.photoIndex,
+              variant: selected.variant,
+              expectedWriteEpoch: writeEpoch,
+            );
+        return;
+      }
       var session = ref.read(woolActiveSessionProvider);
       var previous = ref.read(woolLastDeviceProvider);
       if (previous == null) {
@@ -634,6 +839,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
             recordId: widget.recordId,
             photoIndex: photo.photoIndex,
             variant: photo.variant,
+            expectedWriteEpoch: writeEpoch,
           );
       if (mounted) await _load();
     } on RanchFailure catch (failure) {
@@ -669,23 +875,25 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(_woolText(context, '单次检测', 'Test details'))),
+    appBar: AppBar(
+      title: Text(RanchStrings.of(context).text('uiTestDetails7c43bb')),
+    ),
     body: _loading
         ? const Center(child: CircularProgressIndicator())
         : _failure != null && _record == null
         ? Center(
             child: Text(
               _failure!.code ??
-                  _woolText(context, '读取失败', 'Could not load the record'),
+                  RanchStrings.of(
+                    context,
+                  ).text('uiCouldNotLoadTheRecord433da0'),
             ),
           )
         : _record == null
         ? RanchEmptyState(
-            title: _woolText(
+            title: RanchStrings.of(
               context,
-              '本机未找到该检测记录',
-              'Record not found on this device',
-            ),
+            ).text('uiRecordNotFoundOnThisDevicef8c7f5'),
             level: RanchEmptyLevel.page,
           )
         : _content(_record!),
@@ -720,7 +928,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _woolText(context, '耳标', 'Ear tag'),
+                RanchStrings.of(context).text('uiEarTagf05681'),
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                   color: MoxtonColors.textSecondary,
                 ),
@@ -750,7 +958,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
             Expanded(
               child: _heroMetric(
                 context,
-                _woolText(context, '平均细度', 'Mean diameter'),
+                RanchStrings.of(context).text('uiMeanDiameterbeb931'),
                 '${stats['mean']}',
                 'μm',
                 Icons.straighten,
@@ -772,11 +980,11 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
         MoxtonCard(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Text(
-            _woolText(
-              context,
-              '最小 ${stats['minimum']} μm  ·  最大 ${stats['maximum']} μm  ·  中位数 ${stats['median']} μm',
-              'Min ${stats['minimum']} μm · Max ${stats['maximum']} μm · Median ${stats['median']} μm',
-            ),
+            RanchStrings.of(context).text('uiMinMMaxMMedianMcf5838', {
+              'p0': '${stats['minimum']}',
+              'p1': '${stats['maximum']}',
+              'p2': '${stats['median']}',
+            }),
             style: Theme.of(context).textTheme.bodyMedium,
           ),
         ),
@@ -789,8 +997,8 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: 6, end: 6),
                 child: MoxtonSectionTitle(
-                  title: _woolText(context, '31 档展示分布', '31-bin overview'),
-                  subtitle: _woolText(context, '每档 1 μm', '1 μm per bin'),
+                  title: RanchStrings.of(context).text('ui31BinOverview503795'),
+                  subtitle: RanchStrings.of(context).text('ui1MPerBin498338'),
                   trailing: const Icon(
                     Icons.bar_chart_rounded,
                     color: MoxtonColors.accentBright,
@@ -803,11 +1011,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                 child: WoolHistogramChart(
                   bins: record.statsBins,
                   binWidthUm: 1,
-                  stepLabel: _woolText(
-                    context,
-                    '31 档 · 1 μm',
-                    '31 bins · 1 μm',
-                  ),
+                  stepLabel: RanchStrings.of(context).text('ui31Bins1Mda7a8a'),
                 ),
               ),
             ],
@@ -822,12 +1026,10 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: 6, end: 6),
                 child: MoxtonSectionTitle(
-                  title: _woolText(context, '256 档高精度分布', '256-bin detail'),
-                  subtitle: _woolText(
+                  title: RanchStrings.of(context).text('ui256BinDetail571836'),
+                  subtitle: RanchStrings.of(
                     context,
-                    '步长 ${record.binWidthUm} μm',
-                    '${record.binWidthUm} μm per bin',
-                  ),
+                  ).text('uiMPerBin822c18', {'p0': '${record.binWidthUm}'}),
                   trailing: const Icon(
                     Icons.multiline_chart,
                     color: MoxtonColors.accentBright,
@@ -851,18 +1053,22 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
           builder: (context, snapshot) =>
               snapshot.hasData && snapshot.data!.isNotEmpty
               ? Text(
-                  _woolText(
-                    context,
-                    '复测 / 对比：${snapshot.data!.map((value) => value.animalId).join('、')}',
-                    'Retest / comparison: ${snapshot.data!.map((value) => value.animalId).join(', ')}',
-                  ),
+                  RanchStrings.of(context).text('uiRetestComparison5f7e58', {
+                    'p0': Localizations.localeOf(context).languageCode == 'zh'
+                        ? (snapshot.data!
+                              .map((value) => value.animalId)
+                              .join('、'))
+                        : (snapshot.data!
+                              .map((value) => value.animalId)
+                              .join(', ')),
+                  }),
                 )
               : Text(
-                  _woolText(
-                    context,
-                    '复测组 ${record.record['retest_group'] ?? '—'}  ·  序号 ${record.record['retest_number']}  ·  耗时 ${record.record['elapsed_seconds'] ?? '—'} s',
-                    'Retest group ${record.record['retest_group'] ?? '—'} · No. ${record.record['retest_number']} · ${record.record['elapsed_seconds'] ?? '—'} s',
-                  ),
+                  RanchStrings.of(context).text('uiRetestGroupNoS8c793d', {
+                    'p0': '${record.record['retest_group'] ?? '—'}',
+                    'p1': '${record.record['retest_number']}',
+                    'p2': '${record.record['elapsed_seconds'] ?? '—'}',
+                  }),
                 ),
         ),
         for (final photo in _photos)
@@ -878,60 +1084,62 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                   )
                 : const Icon(Icons.photo_outlined),
             title: Text(
-              _woolText(
-                context,
+              RanchStrings.of(context).text(
                 photo.downloadState == 'cached'
-                    ? '已下载图片'
+                    ? 'photoCached'
                     : photo.downloadState == 'unavailable'
-                    ? '图片已被设备清理'
-                    : '设备图片 ${photo.variant}',
-                photo.downloadState == 'cached'
-                    ? 'Image downloaded'
-                    : photo.downloadState == 'unavailable'
-                    ? 'Image removed from device'
-                    : 'Device image ${photo.variant}',
+                    ? 'photoGone'
+                    : 'devicePhotoKind',
+                {'variant': photo.variant},
               ),
             ),
             subtitle: Text(
               photo.localPath ??
                   (photo.downloadState == 'unavailable'
                       ? 'PHOTO_GONE'
-                      : _woolText(
+                      : RanchStrings.of(
                           context,
-                          '图片未下载，不影响检测数据和 ACK',
-                          'Image not downloaded; record and ACK are unaffected',
-                        )),
+                        ).text('uiImageNotDownloadedRecordAndACKAref8c391')),
             ),
             trailing: photo.downloadState == 'cached'
                 ? null
                 : IconButton(
                     onPressed:
-                        _downloading || photo.downloadState == 'unavailable'
+                        !ref.watch(woolCanImportProvider(widget.scope)) ||
+                            _downloading ||
+                            photo.downloadState == 'unavailable'
                         ? null
                         : () => _connectAndDownload(photo),
-                    tooltip: _woolText(context, '下载图片', 'Download image'),
+                    tooltip: RanchStrings.of(
+                      context,
+                    ).text('uiDownloadImage196f30'),
                     icon: const Icon(Icons.download),
                   ),
           ),
         if (_photos.isEmpty) ...[
-          Text(_woolText(context, '未下载图片', 'Images not downloaded')),
+          Text(RanchStrings.of(context).text('uiImagesNotDownloaded6a31d1')),
           OutlinedButton.icon(
-            onPressed: _downloading ? null : _connectAndDownload,
+            onPressed:
+                !ref.watch(woolCanImportProvider(widget.scope)) || _downloading
+                ? null
+                : _connectAndDownload,
             icon: const Icon(Icons.photo_outlined),
-            label: Text(_woolText(context, '查看设备图片', 'View device images')),
+            label: Text(
+              RanchStrings.of(context).text('uiViewDeviceImagesf169ef'),
+            ),
           ),
         ],
         if (_downloading) const LinearProgressIndicator(),
         if (_failure != null)
           Text(
             _failure!.code == 'PHOTO_GONE'
-                ? _woolText(
+                ? RanchStrings.of(
                     context,
-                    '图片已被设备清理（410 PHOTO_GONE）',
-                    'Image removed from device (410 PHOTO_GONE)',
-                  )
+                  ).text('uiImageRemovedFromDevice410PHOTOGONEffe461')
                 : _failure!.code ??
-                      _woolText(context, '图片下载失败', 'Image download failed'),
+                      RanchStrings.of(
+                        context,
+                      ).text('uiImageDownloadFaileda1bfb8'),
           ),
         Wrap(
           spacing: 8,
@@ -945,7 +1153,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                 batchName: '${record.animalId} · ${record.batchName}',
               ),
               icon: const Icon(Icons.picture_as_pdf_outlined),
-              label: Text(_woolText(context, '分享 PDF', 'Share PDF')),
+              label: Text(RanchStrings.of(context).text('uiSharePDF60b9be')),
             ),
             OutlinedButton.icon(
               onPressed: () => _exportLongImage(
@@ -956,7 +1164,9 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                 title: '${record.animalId} · ${record.batchName}',
               ),
               icon: const Icon(Icons.image_outlined),
-              label: Text(_woolText(context, '分享长图', 'Share long image')),
+              label: Text(
+                RanchStrings.of(context).text('uiShareLongImageaaeeb7'),
+              ),
             ),
           ],
         ),
@@ -970,7 +1180,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                   children: [
                     const Divider(),
                     Text(
-                      _woolText(context, '耳标历次检测', 'Ear tag history'),
+                      RanchStrings.of(context).text('uiEarTagHistory7353a9'),
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                     for (final previous in snapshot.data!)
@@ -1011,11 +1221,9 @@ class WoolHistogramChart extends StatelessWidget {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     return Semantics(
-      label: _woolText(
+      label: RanchStrings.of(
         context,
-        '${bins.length} 档直方图，$stepLabel',
-        '${bins.length}-bin histogram, $stepLabel',
-      ),
+      ).text('uiBinHistogramb0b0bb', {'p0': '${bins.length}', 'p1': stepLabel}),
       child: Padding(
         padding: const EdgeInsetsDirectional.only(top: 12, end: 8, bottom: 8),
         child: BarChart(

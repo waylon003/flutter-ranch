@@ -94,7 +94,17 @@ class WoolPhotoService {
     required String recordId,
     required int photoIndex,
     required String variant,
+    int? expectedWriteEpoch,
   }) async {
+    final writeEpoch =
+        expectedWriteEpoch ?? database.accountWriteEpoch(session.scope.userId);
+    database.checkAccountWriteEpoch(session.scope.userId, writeEpoch);
+    if (session.isCancelled) {
+      throw const RanchFailure(
+        FailureKind.conflict,
+        code: 'ACCOUNT_OPERATION_CANCELLED',
+      );
+    }
     if (!_isUuid(recordId) ||
         photoIndex < 0 ||
         variant != 'preview' && variant != 'original') {
@@ -160,7 +170,7 @@ class WoolPhotoService {
     final directory =
         supportDirectory ?? await getApplicationSupportDirectory();
     final relativeName =
-        'wool/$recordId/$photoIndex-$variant-${verified.sha256.substring(0, 12)}.${_extension(response.headers['content-type'])}';
+        'wool/${base64Url.encode(utf8.encode(session.scope.userId))}/${base64Url.encode(utf8.encode(session.scope.ranchId))}/$recordId/$photoIndex-$variant-${verified.sha256.substring(0, 12)}.${_extension(response.headers['content-type'])}';
     final target = File(
       '${directory.path}${Platform.pathSeparator}${relativeName.replaceAll('/', Platform.pathSeparator)}',
     );
@@ -188,6 +198,7 @@ class WoolPhotoService {
         path: target.path,
         byteSize: expectedSize,
         sha256: verified.sha256,
+        expectedWriteEpoch: writeEpoch,
       );
     } catch (_) {
       if (await target.exists()) await target.delete();

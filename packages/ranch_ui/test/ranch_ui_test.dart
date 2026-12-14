@@ -51,6 +51,8 @@ void main() {
     var submitted = false;
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: ranchLocalizationsDelegates,
+        supportedLocales: ranchSupportedLocales,
         theme: moxtonTheme(),
         home: Scaffold(
           body: SingleChildScrollView(
@@ -75,6 +77,8 @@ void main() {
     var retries = 0;
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: ranchLocalizationsDelegates,
+        supportedLocales: ranchSupportedLocales,
         theme: moxtonTheme(),
         home: Scaffold(
           body: RanchStateView(
@@ -98,6 +102,8 @@ void main() {
   testWidgets('empty states support page and section levels', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
+        localizationsDelegates: ranchLocalizationsDelegates,
+        supportedLocales: ranchSupportedLocales,
         home: Scaffold(
           body: Column(
             children: [

@@ -183,6 +183,8 @@ void main() {
       ProviderScope(
         overrides: [ranchDatabaseProvider.overrideWithValue(database)],
         child: MaterialApp(
+          localizationsDelegates: ranchLocalizationsDelegates,
+          supportedLocales: ranchSupportedLocales,
           theme: moxtonTheme(),
           home: RanchHomePage(scope: scope, onScan: () {}),
         ),

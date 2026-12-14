@@ -53,3 +53,10 @@ python tools/contract_validation.py
 ```
 
 测试覆盖短会话鉴权、ACK 后稳定续页和相同游标重试、游标查询条件绑定、ACK 幂等与紧凑字段、已传记录重导、照片长度和校验和、`410 PHOTO_GONE`、二维码/照片资产生成，以及所有样例记录的 `BoardRecord` 契约校验。
+# 4B-2 云端联调补充
+
+云端 Go 服务使用 `HTTP_ADDR=:18080`，把 `:8080` 留给板端。完整步骤、AVD 实测结果及 V2515A 操作见 [端云联调与验收](../../docs/04b2-cloud-e2e-acceptance.md)。
+
+使用 `python -m tools.board_simulator.claim --key-file <本机私钥路径> --output <本机输出目录>` 生成测试 Ed25519 密钥及 `device-claim-public-keys.json`。将公钥 JSON 配入 `DEVICE_CLAIM_PUBLIC_KEYS`；取得真实登录账号与牧场后，再加 `--user-id <UUID> --ranch-id <UUID>` 生成 `claim-proof.txt`。证明绑定账号、牧场与设备，最多有效 5 分钟，不能用 SN 或扫码 token 替代。
+
+二维码及 `connection-codes.json` 含短时设备令牌，只写入本机输出目录。`--qr-ttl-seconds` 默认 600，联调可显式设为 3600；不要把输出、私钥或测试密码提交到 Git。
