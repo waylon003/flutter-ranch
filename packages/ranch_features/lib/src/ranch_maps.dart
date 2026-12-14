@@ -53,10 +53,10 @@ Set<Polygon> _polygons(
     Polygon(
       polygonId: PolygonId(entry.key),
       points: entry.value.map((p) => LatLng(p.latitude, p.longitude)).toList(),
-      strokeColor: selected == null || selected == entry.key
-          ? MoxtonColors.accentBright
-          : MoxtonColors.textSecondary,
-      fillColor: MoxtonColors.accentBright.withValues(alpha: .18),
+      strokeColor: MoxtonColors.accentBright,
+      fillColor: MoxtonColors.accentBright.withValues(
+        alpha: selected == null || selected == entry.key ? .18 : .12,
+      ),
       strokeWidth: selected == entry.key ? 3 : 2,
       consumeTapEvents: onSelected != null,
       onTap: onSelected == null ? null : () => onSelected(entry.key),
@@ -402,16 +402,21 @@ class _BoundaryPainter extends CustomPainter {
         }
       }
       path.close();
-      final color = selectedZoneId == null || selectedZoneId == entry.key
-          ? MoxtonColors.accentBright
-          : MoxtonColors.textSecondary;
-      canvas.drawPath(path, Paint()..color = color.withValues(alpha: .12));
+      const color = MoxtonColors.accentBright;
+      final selected = selectedZoneId == entry.key;
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color.withValues(
+            alpha: selectedZoneId == null || selected ? .18 : .12,
+          ),
+      );
       canvas.drawPath(
         path,
         Paint()
           ..color = color
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
+          ..strokeWidth = selected ? 3 : 2,
       );
     }
   }
