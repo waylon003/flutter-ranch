@@ -54,6 +54,36 @@ void main() {
   setUp(() => database = RanchDatabase.memory());
   tearDown(() => database.close());
 
+  test('remote photo cleanup preserves the validated local cache', () async {
+    await database.persistBoardImport(boardImport());
+    await database.saveBoardPhotoManifest(scope, recordId, [
+      {
+        'photo_index': 0,
+        'variant': 'preview',
+        'available': true,
+        'sha256': '0' * 64,
+        'byte_size': 123,
+      },
+    ]);
+    await database.markPhotoCached(
+      scope: scope,
+      recordId: recordId,
+      photoIndex: 0,
+      variant: 'preview',
+      path: 'photo.jpg',
+      byteSize: 123,
+      sha256: '0' * 64,
+    );
+    await database.saveBoardPhotoManifest(scope, recordId, [
+      {'photo_index': 0, 'variant': 'preview', 'available': false},
+    ]);
+    final photo = (await database.listPhotos(scope, recordId)).single;
+    expect(photo.downloadState, 'cached');
+    expect(photo.localPath, 'photo.jpg');
+    expect(photo.sha256, '0' * 64);
+    expect(photo.byteSize, 123);
+  });
+
   test('failed queue write rolls back import and never exposes an ACK', () async {
     await database.customStatement(
       'CREATE TRIGGER fail_cloud BEFORE INSERT ON cloud_queue BEGIN SELECT RAISE(ABORT, "write failed"); END',
@@ -112,6 +142,72 @@ void main() {
       );
       expect(() => boardImport(bins: 30), throwsFormatException);
       expect(() => boardImport(animalId: ' 000017'), throwsFormatException);
+    },
+  );
+
+  test(
+    'failed ACKs can be retried and update the local sync summary',
+    () async {
+      await database.persistBoardImport(boardImport());
+      await database.markAckFailed(scope, 'WA-007', recordId, 'DEVICE_BUSY');
+      final failed = await database.readSyncSummary(scope);
+      expect(failed.failedAckCount, 1);
+      expect(failed.recordCount, 1);
+      expect(failed.uniqueAnimalCount, 1);
+      expect(await database.retryFailedAcks(scope, 'WA-007'), 1);
+      expect(await database.pendingAcks(scope, 'WA-007'), hasLength(1));
+      final retry = await database.readSyncSummary(scope);
+      expect(retry.failedAckCount, 0);
+      expect(retry.pendingAckCount, 1);
+    },
+  );
+
+  test(
+    'cached photo index requires a matching committed manifest entry',
+    () async {
+      await database.persistBoardImport(boardImport());
+      await expectLater(
+        database.markPhotoCached(
+          scope: scope,
+          recordId: recordId,
+          photoIndex: 0,
+          variant: 'preview',
+          path: 'photo.jpg',
+          byteSize: 1,
+          sha256: '0' * 64,
+        ),
+        throwsA(
+          isA<RanchFailure>().having(
+            (failure) => failure.code,
+            'code',
+            'PHOTO_MANIFEST_ENTRY_MISSING',
+          ),
+        ),
+      );
+      expect(await database.listPhotos(scope, recordId), isEmpty);
+    },
+  );
+
+  test(
+    'server rejection keeps ACK retryable without changing the record',
+    () async {
+      await database.persistBoardImport(boardImport());
+      final failureSummary = database
+          .watchSyncSummary(scope)
+          .firstWhere((summary) => summary.failedAckCount == 1);
+      await database.markAckFailed(scope, 'WA-007', recordId, 'DEVICE_BUSY');
+      expect((await failureSummary).pendingAckCount, 0);
+      final before = await database.readRecord(scope, recordId);
+      final retrySummary = database
+          .watchSyncSummary(scope)
+          .firstWhere((summary) => summary.failedAckCount == 0);
+      expect(await database.retryFailedAcks(scope, 'WA-007'), 1);
+      final updated = await retrySummary;
+      expect(updated.pendingAckCount, 1);
+      expect(await database.pendingAcks(scope, 'WA-007'), hasLength(1));
+      final after = await database.readRecord(scope, recordId);
+      expect(after!.record, before!.record);
+      expect(after.animalId, '000017');
     },
   );
 }

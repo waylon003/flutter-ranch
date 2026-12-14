@@ -1,12 +1,47 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:plugin_wool_analyzer/plugin_wool_analyzer.dart';
 import 'package:ranch_core/ranch_core.dart';
+import 'package:ranch_data/ranch_data.dart';
+import 'package:ranch_features/ranch_features.dart';
 import 'package:ranch_ui/ranch_ui.dart';
+
 import 'l10n/generated/app_localizations.dart';
 
-final activeRanchIdProvider = StateProvider<String?>((ref) => null);
+const allowDevRanchBootstrap =
+    kDebugMode && bool.fromEnvironment('ALLOW_DEV_RANCH_BOOTSTRAP');
+
+final activeRanchIdProvider = StateProvider<String?>(
+  (ref) => allowDevRanchBootstrap ? 'development-ranch' : null,
+);
+
+final appLocaleProvider = StateProvider<Locale?>((ref) => null);
+
+final appRanchDatabaseProvider = Provider<RanchDatabase>((ref) {
+  final database = RanchDatabase();
+  ref.onDispose(database.close);
+  return database;
+});
+
+final appRanchScopeProvider = Provider<RanchScope>((ref) {
+  final auth = ref.watch(ranchAuthSessionProvider);
+  final ranchId = ref.watch(activeRanchIdProvider);
+  if (ranchId == null) throw StateError('An active ranch is required.');
+  if (auth == null && !allowDevRanchBootstrap) {
+    throw StateError('An authenticated session is required.');
+  }
+  return RanchScope(
+    userId: auth?.userId ?? 'development-local-account',
+    ranchId: ranchId,
+  );
+});
+
+final woolPluginProvider = Provider<WoolAnalyzerPlugin>(
+  (ref) => WoolAnalyzerPlugin(database: ref.watch(appRanchDatabaseProvider)),
+);
 
 final routerProvider = Provider<GoRouter>((ref) {
   final refresh = _RouteRefresh();
@@ -16,15 +51,21 @@ final routerProvider = Provider<GoRouter>((ref) {
 
   return GoRouter(
     refreshListenable: refresh,
+    initialLocation: '/pasture',
     redirect: (context, state) {
       final authenticated = ref.read(ranchAuthSessionProvider) != null;
+      final devBootstrap = allowDevRanchBootstrap;
       final hasRanch = ref.read(activeRanchIdProvider) != null;
       final location = state.matchedLocation;
-      if (!authenticated && location != '/sign-in') return '/sign-in';
-      if (authenticated && !hasRanch && location != '/select-ranch') {
+      if (!authenticated && !devBootstrap && location != '/sign-in') {
+        return '/sign-in';
+      }
+      if ((authenticated || devBootstrap) &&
+          !hasRanch &&
+          location != '/select-ranch') {
         return '/select-ranch';
       }
-      if (authenticated &&
+      if ((authenticated || devBootstrap) &&
           hasRanch &&
           (location == '/' ||
               location == '/sign-in' ||
@@ -44,6 +85,30 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) =>
             _AccessGate(label: (l10n) => l10n.ranchRequired),
       ),
+      GoRoute(
+        path: '/scan',
+        builder: (context, state) {
+          final scope = ref.read(appRanchScopeProvider);
+          return WoolScannerPage(
+            scope: scope,
+            database: ref.read(appRanchDatabaseProvider),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/device',
+        builder: (context, state) {
+          final session = ref.read(woolActiveSessionProvider);
+          if (session == null) {
+            return Scaffold(
+              body: Center(
+                child: Text(AppLocalizations.of(context)!.deviceReconnect),
+              ),
+            );
+          }
+          return ref.read(woolPluginProvider).buildDevicePage(session);
+        },
+      ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, shell) => _TabShell(shell: shell),
         branches: [
@@ -51,8 +116,20 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/pasture',
-                builder: (context, state) =>
-                    _TabPage(title: (l10n) => l10n.pastureHome),
+                builder: (context, state) => RanchHomePage(
+                  scope: ref.read(appRanchScopeProvider),
+                  onScan: () async {
+                    final session = await context.push<DeviceSession>('/scan');
+                    ref.invalidate(
+                      ranchLocalSummaryProvider(
+                        ref.read(appRanchScopeProvider),
+                      ),
+                    );
+                    if (session != null && context.mounted) {
+                      await context.push('/device');
+                    }
+                  },
+                ),
               ),
             ],
           ),
@@ -60,8 +137,9 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/reports',
-                builder: (context, state) =>
-                    _TabPage(title: (l10n) => l10n.reportHome),
+                builder: (context, state) => ref
+                    .read(woolPluginProvider)
+                    .buildReportsPage(ref.read(appRanchScopeProvider)),
               ),
             ],
           ),
@@ -69,8 +147,12 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/profile',
-                builder: (context, state) =>
-                    _TabPage(title: (l10n) => l10n.profileHome),
+                builder: (context, state) => RanchProfilePage(
+                  scope: ref.read(appRanchScopeProvider),
+                  developmentBootstrap: allowDevRanchBootstrap,
+                  onLocaleChanged: (locale) =>
+                      ref.read(appLocaleProvider.notifier).state = locale,
+                ),
               ),
             ],
           ),
@@ -80,7 +162,19 @@ final routerProvider = Provider<GoRouter>((ref) {
   );
 });
 
-void main() => runApp(const ProviderScope(child: MainApp()));
+void main() => runApp(
+  ProviderScope(
+    overrides: [
+      ranchDatabaseProvider.overrideWith(
+        (ref) => ref.watch(appRanchDatabaseProvider),
+      ),
+      woolDatabaseProvider.overrideWith(
+        (ref) => ref.watch(appRanchDatabaseProvider),
+      ),
+    ],
+    child: const MainApp(),
+  ),
+);
 
 class MainApp extends ConsumerWidget {
   const MainApp({super.key});
@@ -88,6 +182,7 @@ class MainApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) => MaterialApp.router(
     onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
+    locale: ref.watch(appLocaleProvider),
     localizationsDelegates: const [
       AppLocalizations.delegate,
       GlobalMaterialLocalizations.delegate,
@@ -134,15 +229,6 @@ class _TabShell extends StatelessWidget {
       ),
     );
   }
-}
-
-class _TabPage extends StatelessWidget {
-  const _TabPage({required this.title});
-  final String Function(AppLocalizations) title;
-
-  @override
-  Widget build(BuildContext context) =>
-      Scaffold(body: Center(child: Text(title(AppLocalizations.of(context)!))));
 }
 
 class _AccessGate extends StatelessWidget {

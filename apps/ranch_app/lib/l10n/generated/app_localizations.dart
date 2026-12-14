@@ -153,6 +153,12 @@ abstract class AppLocalizations {
   /// In en_AU, this message translates to:
   /// **'Select a ranch to continue'**
   String get ranchRequired;
+
+  /// No description provided for @deviceReconnect.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Scan the analyzer to reconnect'**
+  String get deviceReconnect;
 }
 
 class _AppLocalizationsDelegate

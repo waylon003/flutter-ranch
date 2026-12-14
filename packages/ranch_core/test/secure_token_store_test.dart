@@ -32,6 +32,12 @@ void main() {
       token: 'device-a',
       expiresAt: expiry,
     );
+    await store.writeLastDeviceTarget(
+      accountId: 'account-a',
+      deviceSn: 'WA-007',
+      origin: Uri.parse('http://192.168.1.40:8080'),
+      mode: 'lan',
+    );
     await store.write(
       'account-b',
       RanchAuthSession(
@@ -53,6 +59,12 @@ void main() {
       await store.readDeviceToken(accountId: 'account-b', deviceSn: 'WA-007'),
       isNull,
     );
+    expect(await store.readLastDeviceTarget('account-a'), (
+      deviceSn: 'WA-007',
+      origin: Uri.parse('http://192.168.1.40:8080'),
+      mode: 'lan',
+    ));
+    expect(await store.readLastDeviceTarget('account-b'), isNull);
     expect(backing.values['ranch.account-a.device.WA-007.session'], 'device-a');
     expect(
       backing.values.containsKey('ranch.account-b.device.WA-007.session'),
@@ -88,6 +100,33 @@ void main() {
         token: 'expired',
         expiresAt: DateTime.utc(2000),
       );
+      expect(
+        await store.readDeviceToken(accountId: 'account', deviceSn: 'WA-007'),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'device origin settings are removed with that device secure session',
+    () async {
+      final store = RanchSecureTokenStore(storage: MemorySecureStore());
+      await store.writeLastDeviceTarget(
+        accountId: 'account',
+        deviceSn: 'WA-007',
+        origin: Uri.parse('http://10.42.0.1:8080'),
+        mode: 'ap',
+      );
+      await store.writeDeviceToken(
+        accountId: 'account',
+        deviceSn: 'WA-007',
+        token: 'device-session',
+        expiresAt: DateTime.utc(2100),
+      );
+
+      await store.deleteDeviceToken(accountId: 'account', deviceSn: 'WA-007');
+
+      expect(await store.readLastDeviceTarget('account'), isNull);
       expect(
         await store.readDeviceToken(accountId: 'account', deviceSn: 'WA-007'),
         isNull,

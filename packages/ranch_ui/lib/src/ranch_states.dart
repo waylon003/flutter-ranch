@@ -110,11 +110,17 @@ class RanchStateView extends StatelessWidget {
         child: Padding(padding: const EdgeInsets.all(16), child: message),
       );
     }
-    return Column(
-      children: [
-        Padding(padding: const EdgeInsets.all(8), child: message),
-        Expanded(child: content!),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(padding: const EdgeInsets.all(8), child: message),
+          if (constraints.hasBoundedHeight)
+            Expanded(child: content!)
+          else
+            content!,
+        ],
+      ),
     );
   }
 }

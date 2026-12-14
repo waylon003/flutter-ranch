@@ -2,16 +2,49 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ranch_core/ranch_core.dart';
+import 'package:ranch_data/ranch_data.dart';
+import 'package:ranch_features/ranch_features.dart';
+import 'package:plugin_wool_analyzer/plugin_wool_analyzer.dart';
 import 'package:ranch_app/main.dart';
 
 void main() {
-  testWidgets('route guard requires an authenticated session', (tester) async {
-    await tester.pumpWidget(const ProviderScope(child: MainApp()));
-    await tester.pumpAndSettle();
+  late RanchDatabase database;
+  setUp(() => database = RanchDatabase.memory());
+  tearDown(() => database.close());
 
-    expect(find.text('Sign in to continue'), findsOneWidget);
-    expect(find.byType(NavigationBar), findsNothing);
-  });
+  testWidgets(
+    'route guard uses sign-in unless the explicit debug bootstrap is on',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appRanchDatabaseProvider.overrideWith((ref) => database),
+            ranchDatabaseProvider.overrideWith((ref) => database),
+            woolDatabaseProvider.overrideWith((ref) => database),
+          ],
+          child: const MainApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      if (allowDevRanchBootstrap) {
+        expect(find.text('My ranch'), findsOneWidget);
+        expect(find.byType(NavigationBar), findsOneWidget);
+        await tester.tap(find.text('Profile'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Development ranch · cloud sign-in is not active'),
+          findsOneWidget,
+        );
+      } else {
+        expect(find.text('Sign in to continue'), findsOneWidget);
+        expect(find.byType(NavigationBar), findsNothing);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump();
+    },
+  );
 
   testWidgets('host exposes three tabs and preserves branch navigation', (
     tester,
@@ -19,6 +52,9 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          appRanchDatabaseProvider.overrideWith((ref) => database),
+          ranchDatabaseProvider.overrideWith((ref) => database),
+          woolDatabaseProvider.overrideWith((ref) => database),
           ranchAuthSessionProvider.overrideWith(
             (ref) => RanchAuthSession(
               userId: 'account',
@@ -37,15 +73,57 @@ void main() {
     expect(find.text('Ranch'), findsOneWidget);
     expect(find.text('Reports'), findsOneWidget);
     expect(find.text('Profile'), findsOneWidget);
-    expect(find.text('Ranch home'), findsOneWidget);
+    expect(find.text('My ranch'), findsOneWidget);
 
     await tester.tap(find.text('Reports'));
     await tester.pumpAndSettle();
-    expect(find.text('Reports home'), findsOneWidget);
-    await tester.tap(find.text('Ranch'));
+    expect(find.text('Ranch reports'), findsOneWidget);
+    tester
+        .widget<NavigationBar>(find.byType(NavigationBar))
+        .onDestinationSelected!(0);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Reports'));
+    tester
+        .widget<NavigationBar>(find.byType(NavigationBar))
+        .onDestinationSelected!(1);
     await tester.pumpAndSettle();
-    expect(find.text('Reports home'), findsOneWidget);
+    expect(find.text('Ranch reports'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+  });
+
+  testWidgets('profile switches app language between Chinese and English', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appRanchDatabaseProvider.overrideWith((ref) => database),
+          ranchDatabaseProvider.overrideWith((ref) => database),
+          woolDatabaseProvider.overrideWith((ref) => database),
+          ranchAuthSessionProvider.overrideWith(
+            (ref) => RanchAuthSession(
+              userId: 'account',
+              accessToken: 'token',
+              expiresAt: DateTime.utc(2100),
+            ),
+          ),
+          activeRanchIdProvider.overrideWith((ref) => 'ranch'),
+        ],
+        child: const MainApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Profile'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('简体中文'));
+    await tester.pumpAndSettle();
+    expect(find.text('我的'), findsNWidgets(2));
+    await tester.tap(find.text('English'));
+    await tester.pumpAndSettle();
+    expect(find.text('Profile'), findsNWidgets(2));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
   });
 }

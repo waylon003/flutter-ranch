@@ -12,12 +12,14 @@
 
 ## 当前阶段
 
-已完成 v1 产品、客户端架构与后端/设备同步契约定稿，并创建第 1 步工程空壳：Go + Gin 后端、Flutter/Melos workspace 六个包与 Android/iOS 宿主。当前只有 `/healthz` 与契约校验，无业务实现；第 1.5 步原生构建和 Shorebird 链路尚未开始。旧项目保持只读。
+第 1 步工程骨架、第 1.5 步 Shorebird 基线、第 2 步核心基础设施和第 3 步端侧本地闭环已落地。当前等待 V2505A 真机扫码及热点入网验收；Go 云端业务接口、在线卫星地图编辑和真实固件联调属于第 4 步。
 
 ## 初始化与校验
 
 - 后端：`cd backend; go test ./...; go run ./cmd/api`，健康检查：`GET /healthz`。
 - Flutter：`melos bootstrap; flutter analyze; flutter test apps/ranch_app`。
+- 客户端开发验收：`cd apps/ranch_app; flutter run --dart-define=ALLOW_DEV_RANCH_BOOTSTRAP=true`。此入口仅在 Debug 构建启用。
+- 测毛仪仿真器：`python -m tools.board_simulator.server`，详见 `tools/board_simulator/README.md`。
 - 契约：`python -m pip install -r tools/requirements-contract.txt; python -m unittest discover -s tools/tests -v; python -m tools.contract_validation`。
 - Monorepo 包：`apps/ranch_app` 与 `packages/{ranch_core,ranch_device_api,ranch_data,ranch_ui,ranch_features,plugin_wool_analyzer}`。
 

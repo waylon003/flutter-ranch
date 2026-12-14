@@ -8,5 +8,6 @@
   "reportHome": "Reports home",
   "profileHome": "Profile",
   "signInRequired": "Sign in to continue",
-  "ranchRequired": "Select a ranch to continue"
+  "ranchRequired": "Select a ranch to continue",
+  "deviceReconnect": "Scan the analyzer to reconnect"
 }

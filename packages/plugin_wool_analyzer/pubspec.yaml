@@ -8,6 +8,23 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_riverpod: ^2.6.1
+  crypto: ^3.0.8
+  fl_chart: ^1.1.1
+  http: ^1.7.0
+  image: 4.10.2
+  mobile_scanner: ^7.2.0
+  path_provider: ^2.1.5
+  pdf: ^3.11.3
+  printing: ^5.14.2
   ranch_core: ^0.1.0
+  ranch_data: ^0.1.0
   ranch_device_api: ^0.1.0
   ranch_ui: ^0.1.0
+  share_plus: ^13.0.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  assets:
+    - assets/fonts/NotoSansSC-Regular.ttf

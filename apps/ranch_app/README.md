@@ -1,3 +1,63 @@
-# ranch_app
+# Moxton Ranch 移动端
 
-A new Flutter project.
+第 3 步已完成三 Tab 本地宿主、测毛仪扫码同步、离线报告和导出，当前等待真机验收。开发登录接口会在第 4 步接入。
+
+## 本地验收启动
+
+开发牧场入口只在 Debug 构建且显式指定 `ALLOW_DEV_RANCH_BOOTSTRAP=true` 时开启。它使用隔离的 `development-local-account / development-ranch` Drift 命名空间，不伪造云端登录 Token；Release 构建即使带相同 define 也不会跳过登录守卫。
+
+```powershell
+cd apps/ranch_app
+flutter run --dart-define=ALLOW_DEV_RANCH_BOOTSTRAP=true
+```
+
+运行 `python -m tools.board_simulator.server` 后，用「牧场 → 同步测毛仪」扫描仿真器的 `lan_qr.png`；Android AVD 扫描 `avd_qr.png`。V2515A 真机须与开发电脑连接同一局域网。完整仿真器说明见 [tools/board_simulator/README.md](../../tools/board_simulator/README.md)。
+
+## 第 3 步真机与 AVD 验收
+
+从仓库根目录的 PowerShell 7 启动仿真器，保持终端运行：
+
+```powershell
+python -m tools.board_simulator.server
+```
+
+另开终端选择手机或 AVD 设备 ID，并运行开发构建：
+
+```powershell
+flutter devices
+Set-Location apps/ranch_app
+$deviceId = Read-Host '输入 flutter devices 显示的设备 ID'
+flutter run -d $deviceId --dart-define=ALLOW_DEV_RANCH_BOOTSTRAP=true
+```
+
+也可从仓库根目录安装已构建 APK：
+
+```powershell
+$ranchAdb = "$env:LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe"
+& $ranchAdb devices -l
+$deviceId = Read-Host '输入 adb devices 显示的设备 ID'
+& $ranchAdb -s $deviceId install -r apps/ranch_app/build/app/outputs/flutter-apk/app-debug.apk
+```
+
+V2515A 开启 USB 调试并授权电脑，连接与电脑相同的 Wi-Fi，扫描 `tools/board_simulator/output/lan_qr.png`。多网卡用 `--lan-ip` 指定手机可达地址；Windows 防火墙允许专用网络 Python TCP 8080。二维码启动后 10 分钟到期，过期需重启仿真器生成新码。
+
+AVD 使用 `avd_qr.png`，地址为 `10.0.2.2:8080`。相机须能实际看到二维码：可配置电脑摄像头，或在模拟器扩展控制的虚拟场景图片中加载二维码并将虚拟镜头移到对应海报；默认房间画面不保证正对海报。
+
+验收顺序：
+
+1. 切换三 Tab 和中英文；扫码导入后应为 **5 条检测、3 个去重耳标、1 台设备**，待设备 ACK 为 0，待上云为 5。
+2. 按批次、耳标、设备筛选；两个批次分别 2/3 条，多次检测仍保留，耳标前导零不丢失。
+3. 检查原始 `μm`、`cv%`、31/256 档直方图；256 档按 2 μm 步长显示，批次合并标为“基于分箱估算”。
+4. 单次详情点击“查看设备图片”，按需下载预览/原图；未下载图片也可导出，并明确显示缺图提示。
+5. 关闭网络后查看并分享 PDF/长图；恢复网络勾选“重导已传记录”，总数仍为 5。
+6. 断网或结束进程后重试；已落库记录保留，待 ACK 可继续。热点入网和系统设置往返需在能提供真实热点的环境另行验收。
+
+本次验证覆盖范围见 [第 3 步交付记录](../../docs/step-3-handoff.md)。实机验收通过前不进入第 4 步。
+
+## 全仓检查
+
+```powershell
+dart run melos run format:all
+dart run melos run analyze:all
+dart run melos run test:all --no-select
+```

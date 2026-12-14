@@ -80,6 +80,39 @@ class RanchSecureTokenStore {
     );
   }
 
+  Future<void> writeLastDeviceTarget({
+    required String accountId,
+    required String deviceSn,
+    required Uri origin,
+    required String mode,
+  }) async {
+    final key = _key(accountId, 'last-device');
+    await _storage.write(key: '$key.sn', value: deviceSn);
+    await _storage.write(key: '$key.origin', value: origin.toString());
+    await _storage.write(key: '$key.mode', value: mode);
+  }
+
+  Future<({String deviceSn, Uri origin, String mode})?> readLastDeviceTarget(
+    String accountId,
+  ) async {
+    final key = _key(accountId, 'last-device');
+    final deviceSn = await _storage.read(key: '$key.sn');
+    final origin = Uri.tryParse(await _storage.read(key: '$key.origin') ?? '');
+    final mode = await _storage.read(key: '$key.mode');
+    if (deviceSn == null ||
+        deviceSn.isEmpty ||
+        origin == null ||
+        origin.scheme != 'http' ||
+        origin.port != 8080 ||
+        origin.userInfo.isNotEmpty ||
+        origin.hasQuery ||
+        origin.hasFragment ||
+        !{'lan', 'ap', 'manual'}.contains(mode)) {
+      return null;
+    }
+    return (deviceSn: deviceSn, origin: origin, mode: mode!);
+  }
+
   Future<({String token, DateTime expiresAt})?> readDeviceToken({
     required String accountId,
     required String deviceSn,
@@ -103,6 +136,13 @@ class RanchSecureTokenStore {
     final key = _key(accountId, 'device.$deviceSn');
     await _storage.delete(key: '$key.session');
     await _storage.delete(key: '$key.expires');
+    final target = await readLastDeviceTarget(accountId);
+    if (target?.deviceSn == deviceSn) {
+      final lastDeviceKey = _key(accountId, 'last-device');
+      await _storage.delete(key: '$lastDeviceKey.sn');
+      await _storage.delete(key: '$lastDeviceKey.origin');
+      await _storage.delete(key: '$lastDeviceKey.mode');
+    }
   }
 }
 

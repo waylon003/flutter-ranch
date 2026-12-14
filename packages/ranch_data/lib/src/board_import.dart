@@ -30,9 +30,59 @@ class BoardImport {
     required String deviceSn,
     required Map<String, dynamic> item,
   }) {
+    if (deviceSn.isEmpty || deviceSn.length > 128) {
+      throw const FormatException('device_sn must be 1–128 characters');
+    }
+    _keys(
+      item,
+      'item',
+      const {'record', 'batch_name', 'availability', 'delivery_state'},
+      const {'payload_sha256'},
+    );
+    if (item['delivery_state'] != 'MC_SYNC_PENDING' &&
+        item['delivery_state'] != 'MC_SYNC_DELIVERED') {
+      throw const FormatException('Invalid delivery_state');
+    }
     final record = _map(item['record'], 'record');
+    _keys(
+      record,
+      'record',
+      const {
+        'record_id',
+        'batch_id',
+        'animal_id',
+        'time',
+        'measured_at',
+        'mode',
+        'source',
+        'unit',
+        'stats',
+        'distribution',
+        'complete',
+        'requested',
+        'captured',
+        'analyzed',
+        'light',
+        'comparison_id',
+        'comparison_round',
+        'retest_group',
+        'retest_number',
+      },
+      const {'elapsed_seconds'},
+    );
     final stats = _map(record['stats'], 'record.stats');
+    _keys(stats, 'record.stats', const {
+      'mean',
+      'stddev',
+      'cv',
+      'minimum',
+      'maximum',
+      'median',
+      'points',
+      'bins',
+    });
     final distribution = _map(record['distribution'], 'record.distribution');
+    _keys(distribution, 'record.distribution', const {'bin_width_um', 'bins'});
     final recordId = _string(record['record_id'], 'record.record_id');
     if (!RegExp(
       r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$',
@@ -50,6 +100,18 @@ class BoardImport {
       throw const FormatException('batch_id must be positive');
     }
     final points = _uint32(stats['points'], 'record.stats.points');
+    for (final key in const [
+      'mean',
+      'stddev',
+      'cv',
+      'minimum',
+      'maximum',
+      'median',
+    ]) {
+      if (stats[key] is! num || (stats[key] as num) < 0) {
+        throw FormatException('record.stats.$key must be non-negative');
+      }
+    }
     final statsBins = _bins(stats['bins'], 31, 'record.stats.bins');
     final distributionBins = _bins(
       distribution['bins'],
@@ -72,7 +134,80 @@ class BoardImport {
         'Incomplete board records cannot be acknowledged',
       );
     }
+    if (record['unit'] != 'μm' ||
+        record['mode'] is! int ||
+        (record['mode'] as int) < 0 ||
+        (record['mode'] as int) > 2 ||
+        record['source'] is! int ||
+        (record['source'] as int) < 0 ||
+        (record['source'] as int) > 2) {
+      throw const FormatException('Invalid measurement unit, mode, or source');
+    }
+    final time = _string(record['time'], 'record.time');
+    final timeMatch = RegExp(
+      r'^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$',
+    ).firstMatch(time);
+    final timestamp = timeMatch == null
+        ? null
+        : DateTime.tryParse(time.replaceFirst(' ', 'T'));
+    if (timeMatch == null ||
+        timestamp == null ||
+        timestamp.year != int.parse(timeMatch.group(1)!) ||
+        timestamp.month != int.parse(timeMatch.group(2)!) ||
+        timestamp.day != int.parse(timeMatch.group(3)!) ||
+        timestamp.hour != int.parse(timeMatch.group(4)!) ||
+        timestamp.minute != int.parse(timeMatch.group(5)!) ||
+        timestamp.second != int.parse(timeMatch.group(6)!)) {
+      throw const FormatException('record.time is not a valid local timestamp');
+    }
+    final measuredAt = record['measured_at'];
+    if (measuredAt != null &&
+        (measuredAt is! String ||
+            !RegExp(r'(?:Z|[+-]\d{2}:\d{2})$').hasMatch(measuredAt) ||
+            DateTime.tryParse(measuredAt) == null)) {
+      throw const FormatException(
+        'record.measured_at must include a valid time zone or be null',
+      );
+    }
+    for (final key in const [
+      'requested',
+      'captured',
+      'analyzed',
+      'comparison_round',
+      'retest_number',
+    ]) {
+      _uint32(record[key], 'record.$key');
+    }
+    final light = record['light'];
+    if (light != null && (light is! int || light < 0 || light > 100)) {
+      throw const FormatException(
+        'record.light must be between 0 and 100 or null',
+      );
+    }
+    if (record['comparison_id'] is! String ||
+        (record['comparison_id'] as String).length > 128) {
+      throw const FormatException('record.comparison_id is invalid');
+    }
+    final retestGroup = record['retest_group'];
+    if (retestGroup != null &&
+        (retestGroup is String &&
+                (retestGroup.isEmpty || retestGroup.length > 128) ||
+            retestGroup is int && retestGroup < 0 ||
+            retestGroup is! String && retestGroup is! int)) {
+      throw const FormatException('record.retest_group is invalid');
+    }
+    final elapsedSeconds = record['elapsed_seconds'];
+    if (elapsedSeconds != null &&
+        (elapsedSeconds is! num || elapsedSeconds < 0)) {
+      throw const FormatException(
+        'record.elapsed_seconds must be non-negative or null',
+      );
+    }
     final availability = _map(item['availability'], 'availability');
+    _keys(availability, 'availability', const {
+      'details_available',
+      'original_count',
+    });
     if (availability['details_available'] is! bool) {
       throw const FormatException(
         'availability.details_available must be boolean',
@@ -89,6 +224,12 @@ class BoardImport {
     if (batchName.isEmpty || batchName.length > 120) {
       throw const FormatException('batch_name must be 1–120 characters');
     }
+    final payloadSha256 = item['payload_sha256'];
+    if (payloadSha256 != null &&
+        (payloadSha256 is! String ||
+            !RegExp(r'^[a-f0-9]{64}$').hasMatch(payloadSha256))) {
+      throw const FormatException('payload_sha256 must be lowercase SHA-256');
+    }
     return BoardImport(
       scope: scope,
       deviceSn: deviceSn,
@@ -98,7 +239,7 @@ class BoardImport {
       animalId: animalId,
       record: record,
       availability: availability,
-      payloadSha256: item['payload_sha256'] as String?,
+      payloadSha256: payloadSha256 as String?,
     );
   }
 
@@ -107,6 +248,20 @@ class BoardImport {
       value is Map<String, dynamic>
       ? value
       : throw FormatException('$field must be an object');
+  static void _keys(
+    Map<String, dynamic> value,
+    String field,
+    Set<String> required, [
+    Set<String> optional = const {},
+  ]) {
+    if (!value.keys.toSet().containsAll(required) ||
+        value.keys.any(
+          (key) => !required.contains(key) && !optional.contains(key),
+        )) {
+      throw FormatException('$field does not match the board protocol');
+    }
+  }
+
   static String _string(Object? value, String field) => value is String
       ? value
       : throw FormatException('$field must be a string');
@@ -139,15 +294,25 @@ class LocalWoolRecord {
   const LocalWoolRecord({
     required this.recordId,
     required this.animalId,
+    required this.deviceSn,
+    required this.batchId,
+    required this.batchName,
+    required this.record,
     required this.statsBins,
     required this.distributionBins,
     required this.binWidthUm,
     required this.originalCount,
+    required this.detailsAvailable,
   });
   final String recordId;
   final String animalId;
+  final String deviceSn;
+  final int batchId;
+  final String batchName;
+  final Map<String, dynamic> record;
   final List<int> statsBins;
   final List<int> distributionBins;
   final double binWidthUm;
   final int originalCount;
+  final bool detailsAvailable;
 }

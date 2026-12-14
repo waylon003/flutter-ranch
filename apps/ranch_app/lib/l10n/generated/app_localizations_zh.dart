@@ -34,6 +34,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get ranchRequired => '请先选择牧场';
+
+  @override
+  String get deviceReconnect => '请扫描测毛仪重新连接';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -66,4 +69,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get ranchRequired => '请先选择牧场';
+
+  @override
+  String get deviceReconnect => '请扫描测毛仪重新连接';
 }

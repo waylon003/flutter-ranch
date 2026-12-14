@@ -22,6 +22,8 @@ melos:
     analyze:all:
       exec: flutter analyze
     test:all:
-      exec: flutter test
+      exec:
+        command: flutter test
+        concurrency: 1
       packageFilters:
         dirExists: test

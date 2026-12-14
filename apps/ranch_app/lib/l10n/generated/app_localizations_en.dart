@@ -34,6 +34,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get ranchRequired => 'Select a ranch to continue';
+
+  @override
+  String get deviceReconnect => 'Scan the analyzer to reconnect';
 }
 
 /// The translations for English, as used in Australia (`en_AU`).
@@ -66,4 +69,7 @@ class AppLocalizationsEnAu extends AppLocalizationsEn {
 
   @override
   String get ranchRequired => 'Select a ranch to continue';
+
+  @override
+  String get deviceReconnect => 'Scan the analyzer to reconnect';
 }
