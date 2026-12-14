@@ -25,6 +25,36 @@ Map<String, Object?> zone({String ranch = 'ranch-a', int version = 4}) => {
 };
 
 void main() {
+  test('版本元数据不可用仍证明云端可达，不应让卫星地图误入离线', () async {
+    final client = CloudHttpClient(
+      Uri.parse('https://cloud.invalid'),
+      transport: MockClient(
+        (request) async =>
+            http.Response(jsonEncode({'code': 'APP_VERSION_UNAVAILABLE'}), 503),
+      ),
+    );
+    addTearDown(client.close);
+    expect(await probeRanchInternet(client), true);
+  });
+  test('连接失败与跨源重定向均不能证明云端可达', () async {
+    for (final redirect in [false, true]) {
+      final client = CloudHttpClient(
+        Uri.parse('https://cloud.invalid'),
+        transport: MockClient((request) async {
+          if (redirect)
+            return http.Response(
+              '',
+              302,
+              headers: {'location': 'https://other.invalid'},
+              isRedirect: true,
+            );
+          throw http.ClientException('network unavailable');
+        }),
+      );
+      addTearDown(client.close);
+      expect(await probeRanchInternet(client), false);
+    }
+  });
   late RanchDatabase db;
   setUp(() => db = RanchDatabase.memory());
   tearDown(() => db.close());

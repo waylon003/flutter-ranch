@@ -115,6 +115,17 @@ $env:NO_PROXY = '127.0.0.1,localhost,::1,10.0.2.2'
 flutter drive --no-pub --driver=test_driver/maps_driver.dart --target=integration_test/maps_sdk_test.dart -d $deviceSerial
 ```
 
+可交互验收使用有窗口的 `Android Emulator - Moxton_Maps_API36:5560`，不要加 `-no-window`。自动化 `flutter drive` 结束后会退出测试应用，截图成功不代表应用仍停留在地图页。需要手动验收时，应运行正式入口 `lib/main.dart`，恢复真实联调账号并保持本机后端运行。
+
+更新后的 Google 地图服务还需要 Android 系统代理。采用 ADB 转发直接连接电脑 Clash，避免只依赖模拟器网络层的启动代理：
+
+```powershell
+& $adbPath -s $deviceSerial reverse tcp:7897 tcp:7897
+& $adbPath -s $deviceSerial shell settings put global http_proxy 127.0.0.1:7897
+```
+
+这两个设置已在可见 AVD 上实测，正式牧场首页成功显示卫星影像和分区。另修复了联网探测：`/system/app-version` 返回 `APP_VERSION_UNAVAILABLE` 等 HTTP 错误时，仍说明云端连接成功；不能把版本发布配置错误当作断网。网络连接失败、超时和重定向仍进入离线轮廓，新增两项回归覆盖此区别。
+
 iOS Key 已在本机 `MapsSecrets.xcconfig` 中配置，格式、Git 忽略、Debug/Release 到 Info.plist 的引用均已核对。iOS 最低版本为 14；本机为 Windows，iOS 原生编译与卫星显示仍需 macOS/Xcode 和 iPhone 验证。
 
 Google Maps 和其他原生依赖变化需发布新的基础包。Release/Shorebird 默认仍走真实认证，开发 bootstrap 和本机明文云 HTTP 仅在 Debug 显式开启时有效。

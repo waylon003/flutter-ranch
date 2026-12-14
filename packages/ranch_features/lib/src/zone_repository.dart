@@ -22,6 +22,10 @@ Future<bool> probeRanchInternet(CloudHttpClient client) async {
         .publicRequest('GET', '/system/app-version')
         .timeout(const Duration(seconds: 6));
     return true;
+  } on RanchFailure catch (failure) {
+    // 收到云端 HTTP 错误响应同样证明连接成功；版本发布配置不决定地图联网状态。
+    return failure.kind != FailureKind.network &&
+        failure.kind != FailureKind.redirect;
   } on Object {
     return false;
   }
