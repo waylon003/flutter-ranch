@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_riverpod: ^2.6.1
+  google_maps_flutter: ^2.14.2
   ranch_core: ^0.1.0
   ranch_data: ^0.1.0
   ranch_ui: ^0.1.0

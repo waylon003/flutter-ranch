@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.Base64
 
 plugins {
     id("com.android.application")
@@ -26,6 +27,19 @@ check(!localSigningRequested || localSigningReady) {
         "ANDROID_KEY_PASSWORD or all matching entries in android/key.properties."
 }
 
+// 地图密钥仅来自忽略的本机配置或构建环境，不写入源码。
+val localMapsProperties = Properties().apply {
+    val propertiesFile = rootProject.file("local.properties")
+    if (propertiesFile.isFile) propertiesFile.inputStream().use { load(it) }
+}
+val dartMapsKey = (project.findProperty("dart-defines") as String?)
+    ?.split(",")?.mapNotNull { encoded ->
+        runCatching { String(Base64.getDecoder().decode(encoded), Charsets.UTF_8) }.getOrNull()
+    }?.firstOrNull { it.startsWith("GOOGLE_MAPS_API_KEY=") }?.substringAfter("=")
+val mapsApiKey = (System.getenv("GOOGLE_MAPS_API_KEY")
+    ?: localMapsProperties.getProperty("GOOGLE_MAPS_API_KEY")
+    ?: dartMapsKey ?: "").trim()
+
 android {
     namespace = "com.moxton.ranch.ranch_app"
     compileSdk = flutter.compileSdkVersion
@@ -45,10 +59,11 @@ android {
         applicationId = "com.moxton.ranch.ranch_app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = maxOf(flutter.minSdkVersion, 24)
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["GOOGLE_MAPS_API_KEY"] = mapsApiKey
     }
 
     buildTypes {

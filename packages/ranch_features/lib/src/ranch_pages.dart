@@ -1,5 +1,4 @@
-import 'dart:convert';
-import 'dart:math' as math;
+import 'package:drift/drift.dart' show BooleanExpressionOperators;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +7,8 @@ import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 import 'identity_pages.dart';
 import 'system_pages.dart';
+import 'device_management.dart';
+import 'ranch_maps.dart';
 
 final ranchDatabaseProvider = Provider<RanchDatabase>(
   (ref) => throw StateError('Override ranchDatabaseProvider in the host app.'),
@@ -25,25 +26,23 @@ String _text(BuildContext context, String zh, String en) =>
 final ranchCachedZonesProvider = StreamProvider.autoDispose
     .family<List<LocalZone>, RanchScope>((ref, scope) {
       final database = ref.watch(ranchDatabaseProvider);
-      return (database.select(
-        database.localZones,
-      )..where((row) => row.accountId.equals(scope.userId))).watch().map(
-        (rows) => rows
-            .where((row) => row.ranchId == scope.ranchId)
-            .toList(growable: false),
-      );
+      return (database.select(database.localZones)..where(
+            (row) =>
+                row.accountId.equals(scope.userId) &
+                row.ranchId.equals(scope.ranchId),
+          ))
+          .watch();
     });
 
 final ranchCachedDevicesProvider = StreamProvider.autoDispose
     .family<List<LocalDevice>, RanchScope>((ref, scope) {
       final database = ref.watch(ranchDatabaseProvider);
-      return (database.select(
-        database.localDevices,
-      )..where((row) => row.accountId.equals(scope.userId))).watch().map(
-        (rows) => rows
-            .where((row) => row.ranchId == scope.ranchId)
-            .toList(growable: false),
-      );
+      return (database.select(database.localDevices)..where(
+            (row) =>
+                row.accountId.equals(scope.userId) &
+                row.ranchId.equals(scope.ranchId),
+          ))
+          .watch();
     });
 
 class RanchHomePage extends ConsumerStatefulWidget {
@@ -64,7 +63,10 @@ class RanchHomePage extends ConsumerStatefulWidget {
 class _RanchHomePageState extends ConsumerState<RanchHomePage> {
   String? _zoneId;
   RanchScope get scope => widget.scope;
-  VoidCallback get onScan => widget.onScan;
+  VoidCallback? get onScan =>
+      (ref.read(activeRanchRoleProvider)?.canImport ?? false)
+      ? widget.onScan
+      : null;
 
   @override
   void didUpdateWidget(covariant RanchHomePage oldWidget) {
@@ -80,6 +82,8 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
     final devices =
         ref.watch(ranchCachedDevicesProvider(scope)).valueOrNull ??
         const <LocalDevice>[];
+    final manager =
+        ref.watch(activeRanchRoleProvider)?.canManageDevices ?? false;
     final selectedZone = zones
         .where((zone) => zone.zoneId == _zoneId)
         .firstOrNull;
@@ -140,6 +144,16 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
                   ),
                 ),
                 IconButton(
+                  tooltip: RanchStrings.of(context).text('cloudQueue'),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => RanchCloudQueuePage(scope: scope),
+                    ),
+                  ),
+                  icon: const Icon(Icons.cloud_sync_outlined),
+                ),
+                IconButton(
                   onPressed: onScan,
                   tooltip: _text(context, '扫描测毛仪', 'Scan wool analyzer'),
                   icon: const Icon(
@@ -154,9 +168,11 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
               ],
             ),
             const SizedBox(height: 20),
-            _RanchMapPreview(
+            RanchMapCard(
+              scope: scope,
               zones: zones,
               selectedZoneId: selectedZone?.zoneId,
+              onSelected: (id) => setState(() => _zoneId = id),
             ),
             const SizedBox(height: 24),
             MoxtonSectionTitle(title: _text(context, '分区', 'Zones')),
@@ -221,47 +237,60 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
                   selectedZone == null || device.zoneId == selectedZone.zoneId,
             )) ...[
               const SizedBox(height: 12),
-              MoxtonCard(
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.sensors_outlined,
-                      size: MoxtonIconSize.prominent,
-                      color: MoxtonColors.accentBright,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            device.name,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            _text(
-                              context,
-                              '本机已缓存 · 扫码检查连接',
-                              'Cached on this phone · scan to connect',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: onScan,
-                      tooltip: _text(
+              GestureDetector(
+                onLongPress: manager
+                    ? () => Navigator.push(
                         context,
-                        '扫码同步此设备',
-                        'Scan to sync this device',
+                        MaterialPageRoute<void>(
+                          builder: (_) => RanchDeviceManagementPage(
+                            scope: scope,
+                            sn: device.deviceSn,
+                          ),
+                        ),
+                      )
+                    : null,
+                child: MoxtonCard(
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.sensors_outlined,
+                        size: MoxtonIconSize.prominent,
+                        color: MoxtonColors.accentBright,
                       ),
-                      icon: const Icon(
-                        Icons.qr_code_scanner,
-                        size: MoxtonIconSize.regular,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              device.name,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _text(
+                                context,
+                                '本机已缓存 · 扫码检查连接',
+                                'Cached on this phone · scan to connect',
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                      IconButton(
+                        onPressed: onScan,
+                        tooltip: _text(
+                          context,
+                          '扫码同步此设备',
+                          'Scan to sync this device',
+                        ),
+                        icon: const Icon(
+                          Icons.qr_code_scanner,
+                          size: MoxtonIconSize.regular,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -270,201 +299,6 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
       ),
     );
   }
-}
-
-class _RanchMapPreview extends StatelessWidget {
-  const _RanchMapPreview({required this.zones, this.selectedZoneId});
-  final List<LocalZone> zones;
-  final String? selectedZoneId;
-
-  @override
-  Widget build(BuildContext context) {
-    final boundaries = <String, List<Offset>>{};
-    for (final zone in zones) {
-      try {
-        final json =
-            jsonDecode(zone.boundaryGeoJson ?? '{}') as Map<String, dynamic>;
-        if (json['type'] != 'Polygon') continue;
-        final ring = (json['coordinates'] as List).first as List;
-        final points = ring
-            .map(
-              (point) => Offset(
-                (point[0] as num).toDouble(),
-                (point[1] as num).toDouble(),
-              ),
-            )
-            .toList();
-        if (points.length >= 4 &&
-            points.every((point) => point.dx.isFinite && point.dy.isFinite)) {
-          boundaries[zone.zoneId] = points;
-        }
-      } on Object {
-        // 无法解析的缓存几何不进入只读轮廓预览。
-      }
-    }
-    return MoxtonCard(
-      padding: const EdgeInsets.all(MoxtonSpace.md),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 160),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            MoxtonAdaptiveHeader(
-              title: Row(
-                children: [
-                  const Icon(
-                    Icons.satellite_alt_outlined,
-                    color: MoxtonColors.accentBright,
-                    size: MoxtonIconSize.regular,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _text(context, '牧场地图', 'Ranch map'),
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                ],
-              ),
-              status: MoxtonStatusBadge(
-                label: boundaries.isEmpty
-                    ? _text(context, '无离线缓存', 'No offline cache')
-                    : _text(context, '离线轮廓', 'Offline outlines'),
-                color: MoxtonColors.textSecondary,
-                icon: Icons.cloud_off_outlined,
-              ),
-            ),
-            if (boundaries.isNotEmpty)
-              SizedBox(
-                height: 96,
-                width: double.infinity,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Semantics(
-                    label: _text(
-                      context,
-                      '缓存分区边界，非卫星底图',
-                      'Cached zone boundaries, not satellite imagery',
-                    ),
-                    child: CustomPaint(
-                      size: Size.infinite,
-                      painter: _BoundaryPainter(boundaries, selectedZoneId),
-                    ),
-                  ),
-                ),
-              )
-            else
-              const SizedBox(height: 40),
-            if (boundaries.isEmpty)
-              Row(
-                children: [
-                  const Icon(
-                    Icons.map_outlined,
-                    color: MoxtonColors.textMuted,
-                    size: MoxtonIconSize.prominent,
-                  ),
-                  const SizedBox(width: MoxtonSpace.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _text(
-                            context,
-                            '暂无已缓存的分区边界',
-                            'No cached zone boundaries',
-                          ),
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _text(
-                            context,
-                            '卫星地图接入后可查看牧场边界',
-                            'Ranch boundaries appear when maps are connected',
-                          ),
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            if (boundaries.isNotEmpty)
-              Text(
-                _text(
-                  context,
-                  '离线轮廓，非卫星底图',
-                  'Offline outlines, not satellite imagery',
-                ),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BoundaryPainter extends CustomPainter {
-  const _BoundaryPainter(this.boundaries, this.selectedZoneId);
-  final Map<String, List<Offset>> boundaries;
-  final String? selectedZoneId;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final all = boundaries.values.expand((points) => points);
-    final minX = all.map((point) => point.dx).reduce(math.min);
-    final maxX = all.map((point) => point.dx).reduce(math.max);
-    final minY = all.map((point) => point.dy).reduce(math.min);
-    final maxY = all.map((point) => point.dy).reduce(math.max);
-    // 局部投影保持牧场附近经纬度方向的比例。
-    final longitudeScale = math
-        .cos((minY + maxY) / 2 * math.pi / 180)
-        .abs()
-        .clamp(.01, 1.0);
-    final width = math.max((maxX - minX) * longitudeScale, 1e-8);
-    final height = math.max(maxY - minY, 1e-8);
-    final scale = math.min(
-      (size.width - 16) / width,
-      (size.height - 16) / height,
-    );
-    final origin = Offset(
-      (size.width - width * scale) / 2,
-      (size.height - height * scale) / 2,
-    );
-    for (final entry in boundaries.entries) {
-      final path = Path();
-      for (var i = 0; i < entry.value.length; i++) {
-        final point = entry.value[i];
-        final x = origin.dx + (point.dx - minX) * longitudeScale * scale;
-        final y = origin.dy + (maxY - point.dy) * scale;
-        if (i == 0) {
-          path.moveTo(x, y);
-        } else {
-          path.lineTo(x, y);
-        }
-      }
-      path.close();
-      final color = entry.key == selectedZoneId || selectedZoneId == null
-          ? MoxtonColors.accentBright
-          : MoxtonColors.textSecondary;
-      canvas.drawPath(path, Paint()..color = color.withValues(alpha: .10));
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _BoundaryPainter oldDelegate) =>
-      oldDelegate.boundaries != boundaries ||
-      oldDelegate.selectedZoneId != selectedZoneId;
 }
 
 class _ZoneChip extends StatelessWidget {
@@ -513,7 +347,7 @@ class _AnalyzerOverviewCard extends StatelessWidget {
 
   final LocalSyncSummary summary;
   final List<LocalWoolRecord> records;
-  final VoidCallback onScan;
+  final VoidCallback? onScan;
 
   LocalWoolRecord? _latestRecord() {
     if (records.isEmpty) return null;

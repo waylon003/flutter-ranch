@@ -1,0 +1,220 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:ranch_core/ranch_core.dart';
+import 'package:ranch_data/ranch_data.dart';
+import 'package:ranch_features/ranch_features.dart';
+
+const scope = RanchScope(userId: 'user-a', ranchId: 'ranch-a');
+const draft = ZoneDraft(
+  name: 'North',
+  vertices: [],
+  version: 3,
+  boundaryEdited: false,
+);
+Map<String, Object?> zone({String ranch = 'ranch-a', int version = 4}) => {
+  'id': 'zone-a',
+  'ranch_id': ranch,
+  'name': 'North',
+  'version': version,
+  'boundary_geojson': null,
+  'updated_at': '2026-12-14T00:00:00Z',
+};
+
+void main() {
+  late RanchDatabase db;
+  setUp(() => db = RanchDatabase.memory());
+  tearDown(() => db.close());
+  RanchZoneRepository repository(
+    Future<http.Response> Function(http.Request) send, {
+    bool authorized = true,
+    bool online = true,
+  }) {
+    final client = CloudHttpClient(
+      Uri.parse('https://cloud.invalid'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient(send),
+    );
+    addTearDown(client.close);
+    return RanchZoneRepository(
+      database: db,
+      client: client,
+      canManage: (_) => authorized,
+      probe: () async => online,
+    );
+  }
+
+  test('草稿按账号、牧场、分区隔离，删除草稿不会影响其他范围', () async {
+    final repo = repository((_) async => http.Response('', 500));
+    await repo.writeDraft(scope, 'zone-a', draft);
+    await repo.writeDraft(
+      scope,
+      'zone-b',
+      const ZoneDraft(
+        name: 'South',
+        vertices: [],
+        version: 1,
+        boundaryEdited: true,
+      ),
+    );
+    expect((await repo.readDraft(scope, 'zone-a'))?.name, 'North');
+    expect(
+      await repo.readDraft(
+        const RanchScope(userId: 'user-b', ranchId: 'ranch-a'),
+        'zone-a',
+      ),
+      isNull,
+    );
+    expect(
+      await repo.readDraft(
+        const RanchScope(userId: 'user-a', ranchId: 'ranch-b'),
+        'zone-a',
+      ),
+      isNull,
+    );
+    expect(await repo.readDraft(scope, null), isNull);
+    await repo.clearDraft(scope, 'zone-a');
+    expect(await repo.readDraft(scope, 'zone-a'), isNull);
+    expect((await repo.readDraft(scope, 'zone-b'))?.name, 'South');
+  });
+  test('离线时包括只填名称创建也不会提交，草稿保留', () async {
+    var calls = 0;
+    final repo = repository((_) async {
+      calls++;
+      return http.Response('{}', 201);
+    }, online: false);
+    await expectLater(
+      repo.save(scope, null, draft),
+      throwsA(
+        isA<RanchFailure>().having((e) => e.kind, 'kind', FailureKind.network),
+      ),
+    );
+    expect(calls, 0);
+    expect((await repo.readDraft(scope, null))?.name, 'North');
+  });
+  test('只读或操作员无法保存且不会发送请求', () async {
+    var calls = 0;
+    final repo = repository((_) async {
+      calls++;
+      return http.Response('{}', 200);
+    }, authorized: false);
+    await expectLater(
+      repo.save(scope, 'zone-a', draft),
+      throwsA(
+        isA<RanchFailure>().having(
+          (e) => e.kind,
+          'kind',
+          FailureKind.forbidden,
+        ),
+      ),
+    );
+    expect(calls, 0);
+    expect((await repo.readDraft(scope, 'zone-a'))?.version, 3);
+  });
+  test('只填名称在线创建边界为 null，成功后清草稿并更新缓存', () async {
+    final repo = repository((request) async {
+      expect(request.method, 'POST');
+      expect(request.url.path, '/api/v1/ranches/ranch-a/zones');
+      expect(jsonDecode(request.body), {
+        'name': 'North',
+        'boundary_geojson': null,
+      });
+      return http.Response(jsonEncode(zone(version: 1)), 201);
+    });
+    await repo.save(scope, null, draft);
+    expect(await repo.readDraft(scope, null), isNull);
+    final cached = await db.select(db.localZones).getSingle();
+    expect(cached.version, 1);
+    expect(cached.boundaryGeoJson, isNull);
+  });
+  test('PATCH携带旧version，409保留名称、顶点及版本草稿且不覆盖缓存', () async {
+    final edited = ZoneDraft(
+      name: 'North',
+      vertices: [
+        const ZoneVertex(150, -30),
+        const ZoneVertex(151, -30),
+        const ZoneVertex(151, -31),
+      ],
+      version: 3,
+      boundaryEdited: true,
+    );
+    final repo = repository((request) async {
+      expect(request.method, 'PATCH');
+      final body = jsonDecode(request.body) as Map;
+      expect(body['version'], 3);
+      expect(ZoneGeometry.read(body['boundary_geojson']), edited.vertices);
+      return http.Response('{"code":"VERSION_CONFLICT"}', 409);
+    });
+    await expectLater(
+      repo.save(scope, 'zone-a', edited),
+      throwsA(
+        isA<RanchFailure>().having((e) => e.kind, 'kind', FailureKind.conflict),
+      ),
+    );
+    final stored = await repo.readDraft(scope, 'zone-a');
+    expect(stored?.name, 'North');
+    expect(stored?.version, 3);
+    expect(stored?.vertices, edited.vertices);
+    expect(await db.select(db.localZones).get(), isEmpty);
+  });
+  test('只改名称时PATCH省略边界，显式清除时提交null', () async {
+    var i = 0;
+    final repo = repository((request) async {
+      final body = jsonDecode(request.body) as Map;
+      if (i++ == 0) {
+        expect(body.containsKey('boundary_geojson'), false);
+      } else {
+        expect(body['boundary_geojson'], isNull);
+        expect(body.containsKey('boundary_geojson'), true);
+      }
+      return http.Response(jsonEncode(zone()), 200);
+    });
+    await repo.save(scope, 'zone-a', draft);
+    await repo.save(
+      scope,
+      'zone-a',
+      const ZoneDraft(
+        name: 'North',
+        vertices: [],
+        version: 4,
+        boundaryEdited: true,
+      ),
+    );
+  });
+  test('刷新只更新当前账号牧场，失败保留已有轮廓', () async {
+    final repo = repository(
+      (_) async => http.Response(jsonEncode([zone()]), 200),
+    );
+    await repo.refresh(scope);
+    final other = repository(
+      (_) async => http.Response(jsonEncode([zone(ranch: 'ranch-b')]), 200),
+    );
+    await other.refresh(const RanchScope(userId: 'user-a', ranchId: 'ranch-b'));
+    await other.refresh(const RanchScope(userId: 'user-b', ranchId: 'ranch-b'));
+    final failed = repository((_) async => http.Response('offline', 503));
+    await expectLater(failed.refresh(scope), throwsA(isA<RanchFailure>()));
+    expect(await db.select(db.localZones).get(), hasLength(3));
+    final mismatch = repository(
+      (_) async => http.Response(jsonEncode([zone(ranch: 'wrong')]), 200),
+    );
+    await expectLater(mismatch.refresh(scope), throwsA(isA<RanchFailure>()));
+    expect(await db.select(db.localZones).get(), hasLength(3));
+  });
+  test('互联网探测使用公开API且不依赖登录状态', () async {
+    var calls = 0;
+    final client = CloudHttpClient(
+      Uri.parse('https://cloud.invalid'),
+      transport: MockClient((request) async {
+        calls++;
+        expect(request.url.path, '/api/v1/system/app-version');
+        expect(request.headers.containsKey('authorization'), false);
+        return http.Response('{}', 200);
+      }),
+    );
+    addTearDown(client.close);
+    expect(await probeRanchInternet(client), true);
+    expect(calls, 1);
+  });
+}

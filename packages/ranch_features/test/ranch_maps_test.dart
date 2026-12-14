@@ -1,0 +1,314 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:ranch_core/ranch_core.dart';
+import 'package:ranch_data/ranch_data.dart';
+import 'package:ranch_features/ranch_features.dart';
+import 'package:ranch_ui/ranch_ui.dart';
+
+const scope = RanchScope(userId: 'user-a', ranchId: 'ranch-a');
+final boundary = ZoneGeometry.polygon([
+  const ZoneVertex(150, -30),
+  const ZoneVertex(150.02, -30),
+  const ZoneVertex(150.02, -30.02),
+  const ZoneVertex(150, -30.02),
+]);
+LocalZone cachedZone() => LocalZone(
+  accountId: scope.userId,
+  ranchId: scope.ranchId,
+  zoneId: 'zone-a',
+  name: 'North paddock',
+  boundaryGeoJson: jsonEncode(boundary),
+  version: 2,
+  updatedAt: DateTime.utc(2026),
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    final font = FontLoader('MapTestFont');
+    font.addFont(
+      File(
+        '../plugin_wool_analyzer/assets/fonts/NotoSansSC-Regular.ttf',
+      ).readAsBytes().then((bytes) => ByteData.sublistView(bytes)),
+    );
+    await font.load();
+  });
+  Future<ProviderContainer> mount(
+    WidgetTester tester,
+    Widget page, {
+    RanchRole role = RanchRole.owner,
+    bool online = false,
+    bool configured = false,
+    double scale = 1,
+    Size size = const Size(390, 844),
+    GlobalKey? capture,
+  }) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = RanchDatabase.memory();
+    final client = CloudHttpClient(
+      Uri.parse('https://cloud.invalid'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((_) async => http.Response('[]', 200)),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        ranchDatabaseProvider.overrideWithValue(db),
+        cloudHttpClientProvider.overrideWithValue(client),
+        ranchInternetProvider.overrideWith((ref) => Stream.value(online)),
+        ranchMapsConfiguredProvider.overrideWith((ref) async => configured),
+        ranchAuthSessionProvider.overrideWith(
+          (ref) => RanchAuthSession(
+            userId: scope.userId,
+            accessToken: 'token',
+            expiresAt: DateTime.now().add(const Duration(hours: 1)),
+          ),
+        ),
+        activeRanchIdProvider.overrideWith((ref) => scope.ranchId),
+        ranchMembershipsProvider.overrideWith(
+          (ref) => [
+            RanchMembership(
+              ranch: {'id': scope.ranchId, 'name': 'Moxton station'},
+              role: role,
+            ),
+          ],
+        ),
+      ],
+    );
+    addTearDown(() async {
+      container.dispose();
+      client.close();
+      await db.close();
+    });
+    var theme = moxtonTheme();
+    theme = theme.copyWith(
+      textTheme: theme.textTheme.apply(fontFamily: 'MapTestFont'),
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: RepaintBoundary(
+          key: capture,
+          child: MaterialApp(
+            theme: theme,
+            locale: const Locale('en', 'AU'),
+            supportedLocales: ranchSupportedLocales,
+            localizationsDelegates: ranchLocalizationsDelegates,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: page,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return container;
+  }
+
+  testWidgets('缺Key且在线时不构造GoogleMap，显示缓存轮廓和解释', (tester) async {
+    await mount(
+      tester,
+      Scaffold(
+        body: RanchMapCard(scope: scope, zones: [cachedZone()]),
+      ),
+      online: true,
+    );
+    expect(find.byType(GoogleMap), findsNothing);
+    expect(find.byType(RanchOfflineOutline), findsOneWidget);
+    expect(find.textContaining('not configured'), findsOneWidget);
+    expect(
+      find.text('Offline outlines, not satellite imagery'),
+      findsOneWidget,
+    );
+  });
+  testWidgets('断网时即使已配置Key也不构造原生卫星地图', (tester) async {
+    await mount(
+      tester,
+      Scaffold(
+        body: RanchMapCard(scope: scope, zones: [cachedZone()]),
+      ),
+      configured: true,
+    );
+    expect(find.byType(GoogleMap), findsNothing);
+    expect(find.byType(RanchOfflineOutline), findsOneWidget);
+  });
+  testWidgets('平台channel缺Key布尔值不会作为字符串或Key暴露', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final calls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(ranchNetworkSettingsChannel, (call) async {
+          calls.add(call.method);
+          return false;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(ranchNetworkSettingsChannel, null),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    expect(await container.read(ranchMapsConfiguredProvider.future), false);
+    expect(calls, ['mapsConfigured']);
+    debugDefaultTargetPlatformOverride = null;
+  });
+  testWidgets('viewer首页扫码禁用，云同步详情仍可访问', (tester) async {
+    var scans = 0;
+    await mount(
+      tester,
+      RanchHomePage(scope: scope, onScan: () => scans++),
+      role: RanchRole.viewer,
+    );
+    final scan = tester.widget<IconButton>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is IconButton && widget.tooltip == 'Scan wool analyzer',
+      ),
+    );
+    expect(scan.onPressed, isNull);
+    expect(scans, 0);
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is IconButton &&
+                  widget.tooltip == 'Cloud sync and conflicts',
+            ),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    await tester.tap(find.byTooltip('Cloud sync and conflicts'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchCloudQueuePage), findsOneWidget);
+  });
+  for (final role in [RanchRole.operator, RanchRole.viewer]) {
+    testWidgets('${role.name}不能创建或编辑分区', (tester) async {
+      await mount(
+        tester,
+        const RanchZoneManagementPage(scope: scope),
+        role: role,
+        online: true,
+      );
+      expect(find.text('New zone'), findsNothing);
+      expect(find.textContaining('Only ranch owners'), findsOneWidget);
+    });
+  }
+  testWidgets('在线缺Key可只填名称，未提交离开要确认并保留隔离草稿', (tester) async {
+    final container = await mount(
+      tester,
+      Builder(
+        builder: (context) => Scaffold(
+          body: FilledButton(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => const RanchZoneEditorPage(scope: scope),
+              ),
+            ),
+            child: const Text('Open editor'),
+          ),
+        ),
+      ),
+      online: true,
+    );
+    await tester.tap(find.text('Open editor'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, true);
+    await tester.enterText(find.byType(TextField), 'Draft north');
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Keep your unsubmitted draft?'), findsOneWidget);
+    await tester.tap(find.text('Keep and leave'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchZoneEditorPage), findsNothing);
+    final repo = container.read(ranchZoneRepositoryProvider);
+    expect((await repo.readDraft(scope, null))?.name, 'Draft north');
+    expect(
+      await repo.readDraft(
+        const RanchScope(userId: 'other', ranchId: 'ranch-a'),
+        null,
+      ),
+      isNull,
+    );
+    await tester.tap(find.text('Open editor'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Restored the unsubmitted draft'),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+      'Draft north',
+    );
+  });
+  testWidgets('离线编辑页不能修改名称和保存', (tester) async {
+    await mount(
+      tester,
+      RanchZoneEditorPage(scope: scope, zone: cachedZone()),
+      configured: true,
+    );
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, false);
+    await tester.ensureVisible(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
+          .onPressed,
+      isNull,
+    );
+    expect(find.byType(GoogleMap), findsNothing);
+  });
+  for (final fixture in [
+    (const Size(390, 844), 1.0),
+    (const Size(1024, 800), 2.0),
+  ]) {
+    testWidgets('离线地图视觉与文字放大 ${fixture.$1} x${fixture.$2}', (tester) async {
+      final capture = GlobalKey();
+      await mount(
+        tester,
+        Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: RanchMapCard(scope: scope, zones: [cachedZone()]),
+          ),
+        ),
+        size: fixture.$1,
+        scale: fixture.$2,
+        capture: capture,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.runAsync(() async {
+        final image =
+            await (capture.currentContext!.findRenderObject()
+                    as RenderRepaintBoundary)
+                .toImage();
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        final dir = Directory('../../.superpowers/sdd/4b2/map-shots')
+          ..createSync(recursive: true);
+        await File(
+          '${dir.path}/outline-${fixture.$1.width.toInt()}-${fixture.$2}.png',
+        ).writeAsBytes(bytes!.buffer.asUint8List());
+        image.dispose();
+      });
+    });
+  }
+}

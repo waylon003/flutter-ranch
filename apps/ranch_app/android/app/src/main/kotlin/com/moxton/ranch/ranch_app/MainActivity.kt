@@ -1,6 +1,9 @@
 package com.moxton.ranch.ranch_app
 
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
 import io.flutter.embedding.engine.FlutterEngine
@@ -13,6 +16,19 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moxton.ranch/network_settings")
             .setMethodCallHandler { call, result ->
+                if (call.method == "mapsConfigured") {
+                    val key = packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA)
+                        .metaData?.getString("com.google.android.geo.API_KEY")?.trim().orEmpty()
+                    result.success(Regex("^AIza[0-9A-Za-z_-]{35}$").matches(key))
+                    return@setMethodCallHandler
+                }
+                if (call.method == "connectionType") {
+                    val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+                    val network = manager.activeNetwork
+                    val capabilities = manager.getNetworkCapabilities(network)
+                    result.success(if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true) "unmetered" else "metered")
+                    return@setMethodCallHandler
+                }
                 if (call.method != "openWifi") {
                     result.notImplemented()
                     return@setMethodCallHandler
