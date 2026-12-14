@@ -9,6 +9,7 @@ import 'identity_pages.dart';
 import 'system_pages.dart';
 import 'device_management.dart';
 import 'ranch_maps.dart';
+import 'zone_repository.dart';
 
 final ranchDatabaseProvider = Provider<RanchDatabase>(
   (ref) => throw StateError('Override ranchDatabaseProvider in the host app.'),
@@ -47,11 +48,13 @@ class RanchHomePage extends ConsumerStatefulWidget {
     required this.scope,
     required this.onScan,
     this.onSelectRanch,
+    this.onDeviceTap,
     super.key,
   });
   final RanchScope scope;
   final VoidCallback onScan;
   final VoidCallback? onSelectRanch;
+  final ValueChanged<LocalDevice>? onDeviceTap;
 
   @override
   ConsumerState<RanchHomePage> createState() => _RanchHomePageState();
@@ -61,456 +64,392 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage> {
   String? _zoneId;
   RanchScope get scope => widget.scope;
   VoidCallback? get onScan =>
-      (ref.read(activeRanchRoleProvider)?.canImport ?? false)
+      ref.read(activeRanchRoleProvider)?.canImport == true
       ? widget.onScan
       : null;
-
   @override
   void didUpdateWidget(covariant RanchHomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scope != scope) _zoneId = null;
   }
 
+  Future<void> _newZone() async {
+    final canDraw = ref.read(ranchMapsConfiguredProvider).valueOrNull == true;
+    final draw = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.draw_outlined),
+              title: Text(RanchStrings.of(context).text('mapDrawZone')),
+              enabled: canDraw,
+              onTap: canDraw ? () => Navigator.pop(context, true) : null,
+            ),
+            ListTile(
+              leading: const Icon(Icons.add),
+              title: Text(RanchStrings.of(context).text('mapQuickZone')),
+              onTap: () => Navigator.pop(context, false),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (draw == null || !mounted) return;
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RanchZoneEditorPage(scope: scope, startDrawing: draw),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final strings = RanchStrings.of(context);
     final zones =
-        ref.watch(ranchCachedZonesProvider(scope)).valueOrNull ??
-        const <LocalZone>[];
+        ref.watch(ranchCachedZonesProvider(scope)).valueOrNull ?? <LocalZone>[];
     final devices =
         ref.watch(ranchCachedDevicesProvider(scope)).valueOrNull ??
-        const <LocalDevice>[];
+        <LocalDevice>[];
+    final selected = zones.where((z) => z.zoneId == _zoneId).firstOrNull;
+    final visible = devices
+        .where((d) => selected == null || d.zoneId == selected.zoneId)
+        .toList();
     final manager =
-        ref.watch(activeRanchRoleProvider)?.canManageDevices ?? false;
-    final selectedZone = zones
-        .where((zone) => zone.zoneId == _zoneId)
-        .firstOrNull;
+        ref.watch(activeRanchRoleProvider)?.canManageDevices == true;
     return Scaffold(
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-          children: [
-            Row(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final columns = constraints.maxWidth >= 700
+                ? 3
+                : constraints.maxWidth >= 350 && textScale < 1.4
+                ? 2
+                : 1;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Moxton Ranch',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: MoxtonColors.accentBright,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      TextButton(
-                        onPressed:
-                            widget.onSelectRanch ??
-                            () => Navigator.push(
-                              context,
-                              MaterialPageRoute<void>(
-                                builder: (_) => const RanchSelectionPage(),
-                              ),
-                            ),
-                        style: TextButton.styleFrom(
-                          padding: EdgeInsets.zero,
-                          alignment: AlignmentDirectional.centerStart,
-                          foregroundColor: MoxtonColors.textPrimary,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                ref
-                                        .watch(activeRanchMembershipProvider)
-                                        ?.name ??
-                                    scope.ranchId,
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            const Icon(
-                              Icons.expand_more,
-                              size: MoxtonIconSize.regular,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: RanchStrings.of(context).text('cloudQueue'),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => RanchCloudQueuePage(scope: scope),
-                    ),
-                  ),
-                  icon: const Icon(Icons.cloud_sync_outlined),
-                ),
-                IconButton(
-                  onPressed: onScan,
-                  tooltip: RanchStrings.of(
-                    context,
-                  ).text('uiScanWoolAnalyzera9a2ce'),
-                  icon: const Icon(
-                    Icons.qr_code_scanner,
-                    size: MoxtonIconSize.prominent,
-                  ),
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(52, 52),
-                    foregroundColor: MoxtonColors.accentBright,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            RanchMapCard(
-              scope: scope,
-              zones: zones,
-              selectedZoneId: selectedZone?.zoneId,
-              onSelected: (id) => setState(() => _zoneId = id),
-            ),
-            const SizedBox(height: 24),
-            MoxtonSectionTitle(
-              title: RanchStrings.of(context).text('uiZones2591b4'),
-            ),
-            const SizedBox(height: 12),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _ZoneChip(
-                    label: RanchStrings.of(context).text('uiAllZonesc6f34d'),
-                    selected: selectedZone == null,
-                    onSelected: () => setState(() => _zoneId = null),
-                  ),
-                  for (final zone in zones) ...[
-                    const SizedBox(width: 8),
-                    _ZoneChip(
-                      label: zone.name,
-                      selected: selectedZone?.zoneId == zone.zoneId,
-                      onSelected: () => setState(() => _zoneId = zone.zoneId),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-            MoxtonSectionTitle(
-              title: RanchStrings.of(context).text('uiWoolAnalyzer58ffb8'),
-              subtitle: RanchStrings.of(
-                context,
-              ).text('uiTestRecordsAreSavedOnThisPhone3bf6df'),
-            ),
-            const SizedBox(height: 10),
-            ref
-                .watch(ranchLocalSummaryProvider(scope))
-                .when(
-                  loading: () => const _HomeLoadingCard(),
-                  error: (error, stack) => MoxtonCard(
-                    child: RanchStateView(
-                      state: RanchViewState.error,
-                      title: RanchStrings.of(
-                        context,
-                      ).text('uiCouldNotReadLocalSummary310263'),
-                    ),
-                  ),
-                  data: (summary) => StreamBuilder<List<LocalWoolRecord>>(
-                    stream: ref
-                        .watch(ranchDatabaseProvider)
-                        .watchRecords(scope),
-                    builder: (context, snapshot) => _AnalyzerOverviewCard(
-                      summary: summary,
-                      records: snapshot.data ?? const [],
-                      onScan: onScan,
-                    ),
-                  ),
-                ),
-            for (final device in devices.where(
-              (device) =>
-                  selectedZone == null || device.zoneId == selectedZone.zoneId,
-            )) ...[
-              const SizedBox(height: 12),
-              GestureDetector(
-                onLongPress: manager
-                    ? () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => RanchDeviceManagementPage(
-                            scope: scope,
-                            sn: device.deviceSn,
-                          ),
-                        ),
-                      )
-                    : null,
-                child: MoxtonCard(
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
                   child: Row(
                     children: [
-                      const Icon(
-                        Icons.sensors_outlined,
-                        size: MoxtonIconSize.prominent,
-                        color: MoxtonColors.accentBright,
-                      ),
-                      const SizedBox(width: 12),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              device.name,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              RanchStrings.of(
+                        child: TextButton(
+                          onPressed:
+                              widget.onSelectRanch ??
+                              () => Navigator.push(
                                 context,
-                              ).text('uiCachedOnThisPhoneScanToConnect275552'),
-                            ),
-                          ],
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const RanchSelectionPage(),
+                                ),
+                              ),
+                          style: TextButton.styleFrom(
+                            alignment: Alignment.centerLeft,
+                            padding: EdgeInsets.zero,
+                            foregroundColor: MoxtonColors.textPrimary,
+                          ),
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  ref
+                                          .watch(activeRanchMembershipProvider)
+                                          ?.name ??
+                                      scope.ranchId,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              const Icon(Icons.expand_more, size: 22),
+                            ],
+                          ),
                         ),
                       ),
                       IconButton(
-                        onPressed: onScan,
-                        tooltip: RanchStrings.of(
+                        tooltip: strings.text('cloudQueue'),
+                        onPressed: () => Navigator.push(
                           context,
-                        ).text('uiScanToSyncThisDevice4056a4'),
+                          MaterialPageRoute<void>(
+                            builder: (_) => RanchCloudQueuePage(scope: scope),
+                          ),
+                        ),
+                        icon: const Icon(Icons.cloud_sync_outlined),
+                      ),
+                      IconButton(
+                        tooltip: strings.text('uiScanWoolAnalyzera9a2ce'),
+                        onPressed: onScan,
                         icon: const Icon(
-                          Icons.qr_code_scanner,
-                          size: MoxtonIconSize.regular,
+                          Icons.add_circle_outline,
+                          color: MoxtonColors.accentBright,
                         ),
                       ),
                     ],
                   ),
                 ),
-              ),
-            ],
-          ],
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: RanchMapCard(
+                    scope: scope,
+                    zones: zones,
+                    height: (constraints.maxHeight * .35).clamp(150, 240),
+                    selectedZoneId: selected?.zoneId,
+                    onSelected: (id) => setState(() => _zoneId = id),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.only(left: 16),
+                        child: Row(
+                          children: [
+                            _HomeZoneTab(
+                              label: strings.text('uiAllZonesc6f34d'),
+                              selected: selected == null,
+                              onTap: () => setState(() => _zoneId = null),
+                            ),
+                            for (final zone in zones)
+                              _HomeZoneTab(
+                                label: zone.name,
+                                selected: zone.zoneId == selected?.zoneId,
+                                onTap: () =>
+                                    setState(() => _zoneId = zone.zoneId),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (manager)
+                      IconButton(
+                        tooltip: strings.text('zoneNew'),
+                        onPressed: _newZone,
+                        icon: const Icon(Icons.add),
+                      )
+                    else
+                      const SizedBox(width: 8),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 2, 20, 8),
+                  child: ref
+                      .watch(ranchLocalSummaryProvider(scope))
+                      .when(
+                        loading: () => const LinearProgressIndicator(),
+                        error: (_, _) => const SizedBox.shrink(),
+                        data: (summary) => Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                strings.text('homeDetectionSummary', {
+                                  'records': summary.recordCount,
+                                  'pending': summary.pendingCloudCount,
+                                }),
+                                style: Theme.of(context).textTheme.bodySmall,
+                                maxLines: 2,
+                              ),
+                            ),
+                            Text(
+                              strings.text('homeDeviceCount', {
+                                'count': visible.length,
+                              }),
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                ),
+                Expanded(
+                  child: visible.isEmpty
+                      ? Center(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.sensors_outlined,
+                                  size: 36,
+                                  color: MoxtonColors.textMuted,
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  strings.text('homeNoDevices'),
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.titleMedium,
+                                  textAlign: TextAlign.center,
+                                ),
+                                const SizedBox(height: 8),
+                                if (onScan != null)
+                                  FilledButton.icon(
+                                    onPressed: onScan,
+                                    icon: const Icon(Icons.qr_code_scanner),
+                                    label: Text(
+                                      strings.text('homeAddAnalyzer'),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : GridView.builder(
+                          key: PageStorageKey(
+                            'devices-${scope.userId}-${scope.ranchId}-${selected?.zoneId}',
+                          ),
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: columns,
+                                mainAxisSpacing: 12,
+                                crossAxisSpacing: 12,
+                                mainAxisExtent: columns == 1
+                                    ? 116 * textScale
+                                    : 164 * textScale,
+                              ),
+                          itemCount: visible.length,
+                          itemBuilder: (context, index) {
+                            final device = visible[index];
+                            final zone = zones
+                                .where((z) => z.zoneId == device.zoneId)
+                                .firstOrNull;
+                            return Material(
+                              color: MoxtonColors.surface,
+                              borderRadius: BorderRadius.circular(
+                                MoxtonRadius.card,
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: widget.onDeviceTap != null
+                                    ? () => widget.onDeviceTap!(device)
+                                    : onScan,
+                                onLongPress: manager
+                                    ? () => Navigator.push(
+                                        context,
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              RanchDeviceManagementPage(
+                                                scope: scope,
+                                                sn: device.deviceSn,
+                                              ),
+                                        ),
+                                      )
+                                    : null,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.sensors_outlined,
+                                            color: MoxtonColors.accentBright,
+                                            size: 30,
+                                          ),
+                                          const Spacer(),
+                                          Flexible(
+                                            child: Text(
+                                              zone?.name ??
+                                                  strings.text('noZone'),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: Theme.of(
+                                                context,
+                                              ).textTheme.labelSmall,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const Spacer(),
+                                      Text(
+                                        device.name,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleMedium,
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        device.deviceSn,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
   }
 }
 
-class _ZoneChip extends StatelessWidget {
-  const _ZoneChip({
+class _HomeZoneTab extends StatelessWidget {
+  const _HomeZoneTab({
     required this.label,
     required this.selected,
-    required this.onSelected,
+    required this.onTap,
   });
   final String label;
   final bool selected;
-  final VoidCallback onSelected;
-
+  final VoidCallback onTap;
   @override
-  Widget build(BuildContext context) => ChoiceChip(
-    label: Text(label),
+  Widget build(BuildContext context) => Semantics(
     selected: selected,
-    onSelected: (_) => onSelected(),
-    showCheckmark: false,
-    labelStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
-      color: selected ? MoxtonColors.accentBright : MoxtonColors.textSecondary,
-    ),
-    side: BorderSide(
-      color: selected ? MoxtonColors.accent : MoxtonColors.border,
+    button: true,
+    child: InkWell(
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: selected ? MoxtonColors.accentBright : Colors.transparent,
+              width: 3,
+            ),
+          ),
+        ),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+            color: selected
+                ? MoxtonColors.accentBright
+                : MoxtonColors.textSecondary,
+          ),
+        ),
+      ),
     ),
   );
 }
 
 class _HomeLoadingCard extends StatelessWidget {
   const _HomeLoadingCard();
-
   @override
   Widget build(BuildContext context) => const MoxtonCard(
     child: Padding(
-      padding: EdgeInsets.symmetric(vertical: 20),
+      padding: EdgeInsets.all(16),
       child: Center(child: CircularProgressIndicator()),
     ),
-  );
-}
-
-class _AnalyzerOverviewCard extends StatelessWidget {
-  const _AnalyzerOverviewCard({
-    required this.summary,
-    required this.records,
-    required this.onScan,
-  });
-
-  final LocalSyncSummary summary;
-  final List<LocalWoolRecord> records;
-  final VoidCallback? onScan;
-
-  LocalWoolRecord? _latestRecord() {
-    if (records.isEmpty) return null;
-    final sorted = [...records]
-      ..sort((a, b) => _recordDate(b).compareTo(_recordDate(a)));
-    return sorted.first;
-  }
-
-  DateTime _recordDate(LocalWoolRecord record) {
-    final value = record.record['measured_at'] ?? record.record['time'];
-    if (value is String) return DateTime.tryParse(value) ?? DateTime(0);
-    return DateTime(0);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final latest = _latestRecord();
-    final hasDevices = summary.deviceCount > 0;
-    return MoxtonCard(
-      padding: const EdgeInsets.all(MoxtonSpace.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          MoxtonAdaptiveHeader(
-            title: Row(
-              children: [
-                const SizedBox(
-                  width: 44,
-                  height: 44,
-                  child: Icon(
-                    Icons.sensors_outlined,
-                    color: MoxtonColors.accentBright,
-                    size: MoxtonIconSize.prominent,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        RanchStrings.of(context).text('uiDeviceAndSync973a71'),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        hasDevices
-                            ? RanchStrings.of(context).text(
-                                'uiAnalyzerSRecordedOnThisPhonecd706c',
-                                {'p0': '${summary.deviceCount}'},
-                              )
-                            : RanchStrings.of(
-                                context,
-                              ).text('uiNoAnalyzerSyncedYet4e33f8'),
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            status: MoxtonStatusBadge(
-              label: hasDevices
-                  ? RanchStrings.of(context).text('uiOnThisPhonec3d07f')
-                  : RanchStrings.of(context).text('uiReadyToScan0705f9'),
-              color: hasDevices ? MoxtonColors.success : MoxtonColors.warning,
-              icon: hasDevices ? Icons.check_circle_outline : Icons.qr_code_2,
-            ),
-          ),
-          const SizedBox(height: 14),
-          const Divider(),
-          const SizedBox(height: 13),
-          if (latest == null)
-            Text(
-              RanchStrings.of(context).text('uiNoLocalTestRecordsYeteff9bf'),
-              style: Theme.of(context).textTheme.bodyMedium,
-            )
-          else ...[
-            Text(
-              RanchStrings.of(context).text('uiLatestTest4cfe13'),
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: MoxtonColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 5),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${latest.animalId}  ·  ${latest.deviceSn}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyLarge,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  '${latest.record['stats']['mean']} μm',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: MoxtonColors.accentBright,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: _homeMetric(
-                  context,
-                  RanchStrings.of(context).text('uiTestsd1bfb6'),
-                  summary.recordCount,
-                ),
-              ),
-              Expanded(
-                child: _homeMetric(
-                  context,
-                  RanchStrings.of(context).text('uiEarTags9ed051'),
-                  summary.uniqueAnimalCount,
-                ),
-              ),
-              Expanded(
-                child: _homeMetric(
-                  context,
-                  RanchStrings.of(context).text('uiWaitingForCloud741f26'),
-                  summary.pendingCloudCount,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: onScan,
-              icon: const Icon(Icons.qr_code_scanner),
-              label: Text(
-                RanchStrings.of(context).text('uiScanAndSyncAnalyzer362baa'),
-              ),
-            ),
-          ),
-          if (summary.pendingAckCount > 0 || summary.failedAckCount > 0) ...[
-            const SizedBox(height: 6),
-            Text(
-              RanchStrings.of(context).text('uiDeviceACKPendingFailede61185', {
-                'p0': '${summary.pendingAckCount}',
-                'p1': '${summary.failedAckCount}',
-              }),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _homeMetric(BuildContext context, String label, int value) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(label, style: Theme.of(context).textTheme.bodySmall),
-      const SizedBox(height: 3),
-      Text(
-        '$value',
-        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
-    ],
   );
 }
 

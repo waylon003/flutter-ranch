@@ -62,6 +62,13 @@ class FailedOnceDraftRepository extends RanchZoneRepository {
   }
 }
 
+class CachedZonesRepository extends RanchZoneRepository {
+  CachedZonesRepository(RanchDatabase db, CloudHttpClient client)
+    : super(database: db, client: client, canManage: (_) => true);
+  @override
+  Future<void> refresh(RanchScope scope) async {}
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
@@ -84,6 +91,7 @@ void main() {
     GlobalKey? capture,
     RanchZoneRepository Function(RanchDatabase, CloudHttpClient)?
     repositoryFactory,
+    Future<void> Function(RanchDatabase)? seed,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -95,6 +103,7 @@ void main() {
       credentials: const CloudCredential('token'),
       transport: MockClient((_) async => http.Response('[]', 200)),
     );
+    if (seed != null) await seed(db);
     final container = ProviderContainer(
       overrides: [
         ranchDatabaseProvider.overrideWithValue(db),
@@ -173,6 +182,52 @@ void main() {
       findsOneWidget,
     );
   });
+  testWidgets('首页可一步进入全屏地图，分区详情直接进入编辑而不经过列表', (tester) async {
+    await mount(
+      tester,
+      RanchHomePage(scope: scope, onScan: () {}),
+      online: true,
+      repositoryFactory: (db, client) => CachedZonesRepository(db, client),
+      seed: (db) async {
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-a',
+            'North paddock',
+            jsonEncode(boundary),
+          ],
+        );
+      },
+    );
+    await tester.tap(find.byTooltip('Expand map'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchMapWorkspacePage), findsOneWidget);
+    await tester.tap(find.text('North paddock'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('devices ·'), findsOneWidget);
+    await tester.tap(find.text('Edit zone'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchZoneEditorPage), findsOneWidget);
+    expect(find.byType(RanchZoneManagementPage), findsNothing);
+  });
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('全屏快速建区在390宽和$scale倍文字仍可填写保存', (tester) async {
+      await mount(
+        tester,
+        const RanchZoneEditorPage(scope: scope),
+        online: true,
+        scale: scale,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.enterText(find.byType(TextField), 'North paddock');
+      await tester.pumpAndSettle();
+      expect(find.text('North paddock'), findsOneWidget);
+      await tester.ensureVisible(find.text('Save'));
+      expect(tester.takeException(), isNull);
+    });
+  }
   testWidgets('草稿恢复失败锁定编辑，重试后完整恢复顶点与版本', (tester) async {
     late FailedOnceDraftRepository repo;
     await mount(

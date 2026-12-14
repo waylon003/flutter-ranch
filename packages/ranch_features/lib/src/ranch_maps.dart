@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:ranch_core/ranch_core.dart';
@@ -12,6 +14,11 @@ import 'identity_pages.dart';
 import 'ranch_pages.dart';
 import 'zone_geometry.dart';
 import 'zone_repository.dart';
+import 'map_interaction.dart';
+import 'zone_map_bitmaps.dart';
+
+part 'ranch_map_workspace.dart';
+part 'zone_editor.dart';
 
 bool _manager(WidgetRef ref, RanchScope scope) =>
     ref.watch(ranchAuthSessionProvider)?.userId == scope.userId &&
@@ -63,21 +70,24 @@ class RanchMapCard extends ConsumerStatefulWidget {
     required this.zones,
     this.selectedZoneId,
     this.onSelected,
+    this.height = 240,
     super.key,
   });
   final RanchScope scope;
   final List<LocalZone> zones;
   final String? selectedZoneId;
   final ValueChanged<String>? onSelected;
+  final double height;
   @override
   ConsumerState<RanchMapCard> createState() => _RanchMapCardState();
 }
 
 class _RanchMapCardState extends ConsumerState<RanchMapCard>
     with WidgetsBindingObserver {
-  String? _error;
-  RanchScope? _refreshingScope;
   GoogleMapController? _map;
+  String? _error;
+  bool _refreshing = false;
+  bool _restoringCamera = false;
   @override
   void initState() {
     super.initState();
@@ -91,173 +101,232 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard>
   }
 
   @override
-  void didUpdateWidget(covariant RanchMapCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.scope != widget.scope) {
-      _error = null;
-      unawaited(_refresh());
-    }
-    if (oldWidget.zones != widget.zones ||
-        oldWidget.selectedZoneId != widget.selectedZoneId) {
-      unawaited(_fit());
-    }
-  }
-
-  Future<void> _fit() async {
-    final map = _map;
-    if (map == null) return;
-    final boundaries = _boundaries(widget.zones);
-    final selected = boundaries[widget.selectedZoneId];
-    final points = selected ?? boundaries.values.expand((p) => p).toList();
-    if (points.isEmpty) return;
-    try {
-      await map.animateCamera(
-        CameraUpdate.newLatLngBounds(
-          LatLngBounds(
-            southwest: LatLng(
-              points.map((p) => p.latitude).reduce(math.min),
-              points.map((p) => p.longitude).reduce(math.min),
-            ),
-            northeast: LatLng(
-              points.map((p) => p.latitude).reduce(math.max),
-              points.map((p) => p.longitude).reduce(math.max),
-            ),
-          ),
-          32,
-        ),
-      );
-    } on Object {
-      /* 页面切换或平台地图尚未就绪时仍保留轮廓数据。 */
-    }
-  }
-
-  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       ref.invalidate(ranchInternetProvider);
     }
   }
 
+  @override
+  void didUpdateWidget(covariant RanchMapCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != widget.scope) {
+      _map = null;
+      _error = null;
+      unawaited(_refresh());
+    } else if (oldWidget.selectedZoneId != widget.selectedZoneId) {
+      if (!_restoringCamera) unawaited(_fitSelection());
+    } else if (_boundaries(oldWidget.zones).isEmpty &&
+        _boundaries(widget.zones).isNotEmpty &&
+        !ref.read(ranchMapViewProvider(widget.scope)).fittedZones) {
+      unawaited(_fitSelection());
+    }
+  }
+
+  Future<void> _fitSelection() {
+    if (_map != null && _boundaries(widget.zones).isNotEmpty) {
+      ref.read(ranchMapViewProvider(widget.scope)).fittedZones = true;
+    }
+    return _fitMap(
+      _map,
+      widget.selectedZoneId == null
+          ? _boundaries(widget.zones).values.expand((p) => p)
+          : _boundaries(widget.zones)[widget.selectedZoneId] ?? [],
+    );
+  }
+
   Future<void> _refresh() async {
+    if (_refreshing) return;
+    _refreshing = true;
     final scope = widget.scope;
-    if (_refreshingScope == scope) return;
-    _refreshingScope = scope;
     try {
       await ref.read(ranchZoneRepositoryProvider).refresh(scope);
       if (mounted && widget.scope == scope) setState(() => _error = null);
-    } on Object {
+    } catch (_) {
       if (mounted && widget.scope == scope) {
         setState(() => _error = 'mapRefreshFailed');
       }
     } finally {
-      if (_refreshingScope == scope) _refreshingScope = null;
+      _refreshing = false;
+    }
+  }
+
+  Future<void> _expand() async {
+    final scope = widget.scope;
+    final selected = await Navigator.of(context, rootNavigator: true)
+        .push<String>(
+          MaterialPageRoute(
+            builder: (_) => RanchMapWorkspacePage(
+              scope: widget.scope,
+              selectedZoneId: widget.selectedZoneId,
+            ),
+          ),
+        );
+    if (!mounted || widget.scope != scope) return;
+    _restoringCamera = true;
+    if (selected != null) widget.onSelected?.call(selected);
+    final camera = ref.read(ranchMapViewProvider(scope)).camera;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _restoringCamera = false;
+    });
+    setState(() {});
+    if (camera != null && _map != null) {
+      try {
+        await _map!.moveCamera(CameraUpdate.newCameraPosition(camera));
+      } on Object {
+        /* 全屏返回期间原生地图可能已释放。 */
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final strings = RanchStrings.of(context);
+    final strings = RanchStrings.of(context), scope = widget.scope;
     ref.listen(ranchInternetProvider, (before, after) {
       if (after.valueOrNull == true && before?.valueOrNull != true) {
         unawaited(_refresh());
       }
     });
-    final internet = ref.watch(ranchInternetProvider);
-    final configured =
-        ref.watch(ranchMapsConfiguredProvider).valueOrNull == true;
-    final native = internet.valueOrNull == true && configured;
+    final internet = ref.watch(ranchInternetProvider),
+        configured = ref.watch(ranchMapsConfiguredProvider).valueOrNull == true;
+    final native = internet.valueOrNull == true && configured,
+        view = ref.read(ranchMapViewProvider(scope));
     final boundaries = _boundaries(widget.zones);
-    return MoxtonCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          MoxtonAdaptiveHeader(
-            title: Text(
-              strings.text('mapTitle'),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            status: MoxtonStatusBadge(
-              label: strings.text(native ? 'mapSatellite' : 'mapOffline'),
-              color: native
-                  ? MoxtonColors.accentBright
-                  : MoxtonColors.textSecondary,
-              icon: native
-                  ? Icons.satellite_alt_outlined
-                  : Icons.cloud_off_outlined,
-            ),
-          ),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: SizedBox(
-              height: 220,
-              width: double.infinity,
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(MoxtonRadius.card),
+      child: SizedBox(
+        height: widget.height,
+        width: double.infinity,
+        child: Stack(
+          children: [
+            Positioned.fill(
               child: native
                   ? GoogleMap(
-                      key: ValueKey(
-                        '${widget.scope.userId}/${widget.scope.ranchId}',
+                      key: ValueKey(scope),
+                      initialCameraPosition: _ranchCamera(
+                        ref,
+                        scope,
+                        boundaries.values.expand((p) => p),
                       ),
-                      initialCameraPosition: CameraPosition(
-                        target: _center(boundaries.values.expand((p) => p)),
-                        zoom: boundaries.isEmpty ? 3.5 : 14,
-                      ),
-                      mapType: MapType.satellite,
+                      mapType: view.type,
+                      gestureRecognizers: {
+                        Factory<OneSequenceGestureRecognizer>(
+                          () => EagerGestureRecognizer(),
+                        ),
+                      },
+                      myLocationButtonEnabled: false,
+                      mapToolbarEnabled: false,
+                      zoomControlsEnabled: false,
+                      compassEnabled: false,
                       onMapCreated: (controller) {
                         _map = controller;
-                        unawaited(_fit());
+                        if (!view.fittedZones) unawaited(_fitSelection());
                       },
+                      onCameraMove: (camera) => view.camera = camera,
                       polygons: _polygons(
                         boundaries,
                         widget.selectedZoneId,
                         onSelected: widget.onSelected,
                       ),
-                      myLocationButtonEnabled: false,
-                      zoomControlsEnabled: false,
-                      mapToolbarEnabled: false,
                     )
                   : RanchOfflineOutline(
                       boundaries: boundaries,
                       selectedZoneId: widget.selectedZoneId,
                     ),
             ),
-          ),
-          const SizedBox(height: 10),
-          if (internet.isLoading) Text(strings.text('mapChecking')),
-          if (!configured)
-            Text(
-              strings.text('mapMissingKey'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          if (_error != null)
-            Text(
-              strings.text(_error!),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          Wrap(
-            spacing: 8,
-            children: [
-              TextButton.icon(
-                onPressed: () {
-                  ref.invalidate(ranchInternetProvider);
-                  unawaited(_refresh());
-                },
-                icon: const Icon(Icons.refresh),
-                label: Text(strings.text('mapRetry')),
-              ),
-              TextButton.icon(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) =>
-                        RanchZoneManagementPage(scope: widget.scope),
+            Positioned(
+              top: 12,
+              left: 12,
+              right: 70,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Material(
+                  color: MoxtonColors.surface.withValues(alpha: .94),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    child: Text(
+                      strings.text(native ? 'mapSatellite' : 'mapOffline'),
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
                   ),
                 ),
-                icon: const Icon(Icons.layers_outlined),
-                label: Text(strings.text('zoneManage')),
               ),
-            ],
-          ),
-        ],
+            ),
+            Positioned(
+              top: 12,
+              right: 12,
+              child: _MapAction(
+                icon: Icons.layers_outlined,
+                label: strings.text('mapLayers'),
+                onPressed: native
+                    ? () async {
+                        final type = await _chooseMapType(context, view.type);
+                        if (mounted && type != null) {
+                          setState(() => view.type = type);
+                        }
+                      }
+                    : null,
+              ),
+            ),
+            Positioned(
+              bottom: 12,
+              right: 12,
+              child: _MapAction(
+                icon: Icons.fullscreen,
+                label: strings.text('mapExpand'),
+                onPressed: _expand,
+              ),
+            ),
+            Positioned(
+              bottom: 70,
+              right: 12,
+              child: _MapAction(
+                icon: Icons.center_focus_strong,
+                label: strings.text('mapFitAll'),
+                onPressed: native ? _fitSelection : null,
+              ),
+            ),
+            if (!native && !internet.isLoading)
+              Positioned(
+                bottom: 12,
+                left: 12,
+                right: 76,
+                child: Material(
+                  color: MoxtonColors.surface.withValues(alpha: .96),
+                  borderRadius: BorderRadius.circular(12),
+                  child: TextButton.icon(
+                    onPressed: () {
+                      ref.invalidate(ranchInternetProvider);
+                      unawaited(_refresh());
+                    },
+                    icon: const Icon(Icons.refresh),
+                    label: Text(
+                      strings.text(configured ? 'mapRetry' : 'mapMissingKey'),
+                      maxLines: 2,
+                    ),
+                  ),
+                ),
+              ),
+            if (_error != null && native)
+              Positioned(
+                top: 70,
+                left: 12,
+                right: 76,
+                child: Material(
+                  color: MoxtonColors.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  child: TextButton(
+                    onPressed: _refresh,
+                    child: Text(strings.text(_error!)),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -411,388 +480,6 @@ class RanchZoneManagementPage extends ConsumerWidget {
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class RanchZoneEditorPage extends ConsumerStatefulWidget {
-  const RanchZoneEditorPage({required this.scope, this.zone, super.key});
-  final RanchScope scope;
-  final LocalZone? zone;
-  @override
-  ConsumerState<RanchZoneEditorPage> createState() => _ZoneEditorState();
-}
-
-class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
-  final _name = TextEditingController();
-  List<ZoneVertex> _vertices = [];
-  int? _version;
-  bool _loading = true,
-      _busy = false,
-      _dirty = false,
-      _boundaryEdited = false,
-      _allowPop = false,
-      _restored = false,
-      _restoreFailed = false;
-  String? _error;
-  Future<void> _writes = Future.value();
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
-  }
-
-  Future<void> _load() async {
-    if (mounted) {
-      setState(() {
-        _loading = true;
-        _restoreFailed = false;
-        _error = null;
-      });
-    }
-    try {
-      final draft = await ref
-          .read(ranchZoneRepositoryProvider)
-          .readDraft(widget.scope, widget.zone?.zoneId);
-      if (!mounted) return;
-      setState(() {
-        _name.text = draft?.name ?? widget.zone?.name ?? '';
-        _vertices = [
-          ...?draft?.vertices ??
-              ZoneGeometry.read(widget.zone?.boundaryGeoJson),
-        ];
-        _version = draft?.version ?? widget.zone?.version;
-        _boundaryEdited = draft?.boundaryEdited ?? false;
-        _dirty = draft != null;
-        _restored = draft != null;
-        _loading = false;
-      });
-    } on Object {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _error = 'zoneDraftReadFailed';
-          _restoreFailed = true;
-        });
-      }
-    }
-  }
-
-  ZoneDraft get _draft => ZoneDraft(
-    name: _name.text,
-    vertices: [..._vertices],
-    version: _version,
-    boundaryEdited: _boundaryEdited,
-  );
-  Future<void> _persist() {
-    if (_restoreFailed) {
-      throw StateError('Draft must be restored before editing');
-    }
-    final repository = ref.read(ranchZoneRepositoryProvider), draft = _draft;
-    _writes = _writes
-        .catchError((Object _) {})
-        .then(
-          (_) =>
-              repository.writeDraft(widget.scope, widget.zone?.zoneId, draft),
-        );
-    return _writes;
-  }
-
-  void _changed({bool boundary = false}) {
-    setState(() {
-      _dirty = true;
-      _boundaryEdited |= boundary;
-      _error = null;
-    });
-    unawaited(
-      _persist().catchError((Object _) {
-        if (mounted) setState(() => _error = 'zoneDraftReadFailed');
-      }),
-    );
-  }
-
-  Future<void> _leave() async {
-    if (_busy) return;
-    final strings = RanchStrings.of(context);
-    final leave = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(strings.text('zoneDraftLeaveTitle')),
-        content: Text(strings.text('zoneDraftLeaveBody')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(strings.text('zoneContinue')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(strings.text('zoneKeepDraft')),
-          ),
-        ],
-      ),
-    );
-    if (leave != true || !mounted) return;
-    try {
-      await _persist();
-      if (!mounted) return;
-      setState(() => _allowPop = true);
-      await WidgetsBinding.instance.endOfFrame;
-      if (mounted) Navigator.pop(context);
-    } on Object {
-      if (mounted) setState(() => _error = 'zoneDraftReadFailed');
-    }
-  }
-
-  Future<void> _save() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await _writes;
-      await ref
-          .read(ranchZoneRepositoryProvider)
-          .save(widget.scope, widget.zone?.zoneId, _draft);
-      if (!mounted) return;
-      setState(() {
-        _dirty = false;
-        _allowPop = true;
-      });
-      await WidgetsBinding.instance.endOfFrame;
-      if (mounted) Navigator.pop(context);
-    } on FormatException {
-      if (mounted) setState(() => _error = 'zoneGeometryInvalid');
-    } catch (error) {
-      if (mounted) {
-        setState(
-          () => _error =
-              error is RanchFailure && error.kind == FailureKind.conflict
-              ? 'zoneConflict'
-              : error is RanchFailure && error.kind == FailureKind.network
-              ? 'zoneOnlineRequired'
-              : error is RanchFailure && error.code == 'ZONE_NAME_INVALID'
-              ? 'zoneNameRequired'
-              : null,
-        );
-      }
-      if (mounted && _error == null) {
-        setState(() => _error = identityFailure(context, error));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _discardDraft() async {
-    final strings = RanchStrings.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(strings.text('zoneDiscardDraft')),
-        content: Text(strings.text('zoneDiscardDraftNotice')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(strings.text('zoneContinue')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(strings.text('confirm')),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      await _writes;
-      await ref
-          .read(ranchZoneRepositoryProvider)
-          .clearDraft(widget.scope, widget.zone?.zoneId);
-      if (!mounted) return;
-      setState(() {
-        _dirty = false;
-        _allowPop = true;
-      });
-      await WidgetsBinding.instance.endOfFrame;
-      if (mounted) Navigator.pop(context);
-    } on Object {
-      if (mounted) setState(() => _error = 'zoneDraftReadFailed');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = RanchStrings.of(context),
-        manager = _manager(ref, widget.scope);
-    final online = ref.watch(ranchInternetProvider).valueOrNull == true;
-    final configured =
-        ref.watch(ranchMapsConfiguredProvider).valueOrNull == true;
-    final enabled = manager && online && !_busy && !_loading && !_restoreFailed;
-    final canDraw = enabled && configured;
-    return PopScope(
-      canPop: _allowPop || (!_dirty && !_busy),
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) unawaited(_leave());
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(
-            strings.text(widget.zone == null ? 'zoneNew' : 'zoneEdit'),
-          ),
-        ),
-        body: _loading
-            ? Center(child: Text(strings.text('zoneDraftLoading')))
-            : ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  if (_restoreFailed) ...[
-                    Text(strings.text('zoneDraftReadFailed')),
-                    OutlinedButton(
-                      onPressed: _load,
-                      child: Text(strings.text('retry')),
-                    ),
-                  ],
-                  if (_restored) Text(strings.text('zoneDraftRestored')),
-                  TextField(
-                    controller: _name,
-                    enabled: enabled,
-                    maxLength: 100,
-                    decoration: InputDecoration(
-                      labelText: strings.text('zoneName'),
-                    ),
-                    onChanged: (_) => _changed(),
-                  ),
-                  const SizedBox(height: 12),
-                  if (!online) Text(strings.text('zoneOnlineRequired')),
-                  if (!manager) Text(strings.text('mapReadonly')),
-                  if (!configured) Text(strings.text('zoneNoNativeEdit')),
-                  const SizedBox(height: 12),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: SizedBox(
-                      height: 340,
-                      child: online && configured
-                          ? GoogleMap(
-                              initialCameraPosition: CameraPosition(
-                                target: _center(_vertices),
-                                zoom: _vertices.isEmpty ? 4 : 15,
-                              ),
-                              mapType: MapType.satellite,
-                              myLocationButtonEnabled: false,
-                              mapToolbarEnabled: false,
-                              onTap: canDraw
-                                  ? (p) {
-                                      if (_vertices.length < 999) {
-                                        _vertices.add(
-                                          ZoneVertex(p.longitude, p.latitude),
-                                        );
-                                        _changed(boundary: true);
-                                      }
-                                    }
-                                  : null,
-                              polygons: _vertices.length >= 3
-                                  ? _polygons({'draft': _vertices}, 'draft')
-                                  : {},
-                              markers: {
-                                for (var i = 0; i < _vertices.length; i++)
-                                  Marker(
-                                    markerId: MarkerId('$i'),
-                                    position: LatLng(
-                                      _vertices[i].latitude,
-                                      _vertices[i].longitude,
-                                    ),
-                                    draggable: canDraw,
-                                    infoWindow: InfoWindow(title: '${i + 1}'),
-                                    onDragEnd: canDraw
-                                        ? (p) {
-                                            _vertices[i] = ZoneVertex(
-                                              p.longitude,
-                                              p.latitude,
-                                            );
-                                            _changed(boundary: true);
-                                          }
-                                        : null,
-                                  ),
-                              },
-                            )
-                          : RanchOfflineOutline(
-                              boundaries: _vertices.length >= 3
-                                  ? {'draft': _vertices}
-                                  : {},
-                              selectedZoneId: 'draft',
-                            ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(strings.text('zoneTapHint')),
-                  Text(
-                    strings.text('zoneVertices', {'count': _vertices.length}),
-                  ),
-                  Wrap(
-                    spacing: 12,
-                    children: [
-                      TextButton.icon(
-                        onPressed: canDraw && _vertices.isNotEmpty
-                            ? () {
-                                _vertices.removeLast();
-                                _changed(boundary: true);
-                              }
-                            : null,
-                        icon: const Icon(Icons.undo),
-                        label: Text(strings.text('zoneUndo')),
-                      ),
-                      TextButton.icon(
-                        onPressed: canDraw && _vertices.isNotEmpty
-                            ? () {
-                                _vertices.clear();
-                                _changed(boundary: true);
-                              }
-                            : null,
-                        icon: const Icon(Icons.clear),
-                        label: Text(strings.text('zoneClear')),
-                      ),
-                    ],
-                  ),
-                  if (_error != null)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          strings.text(_error!),
-                          style: const TextStyle(color: MoxtonColors.warning),
-                        ),
-                      ),
-                    ),
-                  FilledButton(
-                    onPressed: enabled ? _save : null,
-                    child: _busy
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Text(strings.text('save')),
-                  ),
-                  if (_restored || _error == 'zoneConflict')
-                    TextButton(
-                      onPressed: _busy ? null : _discardDraft,
-                      child: Text(strings.text('zoneDiscardDraft')),
-                    ),
-                  const SizedBox(height: 12),
-                  Text(strings.text('zoneNameOnlyHint')),
-                ],
-              ),
       ),
     );
   }

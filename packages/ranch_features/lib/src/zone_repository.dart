@@ -249,6 +249,22 @@ class RanchZoneRepository {
     await _cache(scope, jsonDecode(response.body) as Map<String, dynamic>);
     await clearDraft(scope, zoneId);
   }
+
+  Future<void> deleteZone(RanchScope scope, String zoneId) async {
+    if (!canManage(scope)) throw const RanchFailure(FailureKind.forbidden);
+    if (!await probe()) {
+      throw const RanchFailure(FailureKind.network, code: 'ZONE_OFFLINE');
+    }
+    if (!canManage(scope)) throw const RanchFailure(FailureKind.forbidden);
+    await client.request(
+      'DELETE',
+      '/ranches/${scope.ranchId}/zones/$zoneId',
+      scope: scope,
+    );
+    // 同步服务端列表时按既有规则保留仍被本机历史批次引用的缓存。
+    await refresh(scope);
+    await clearDraft(scope, zoneId);
+  }
 }
 
 final ranchZoneRepositoryProvider = Provider<RanchZoneRepository>(

@@ -163,6 +163,8 @@ final routerProvider = Provider<GoRouter>((ref) {
                   builder: (context, ref, child) => RanchHomePage(
                     key: ValueKey(ref.watch(appRanchScopeProvider)),
                     scope: ref.watch(appRanchScopeProvider),
+                    onDeviceTap: (device) =>
+                        _openAnalyzer(context, ref, device),
                     onSelectRanch: () => Navigator.push(
                       context,
                       MaterialPageRoute<void>(
@@ -219,6 +221,59 @@ final routerProvider = Provider<GoRouter>((ref) {
     ],
   );
 });
+
+Future<void> _openAnalyzer(
+  BuildContext context,
+  WidgetRef ref,
+  LocalDevice device,
+) async {
+  final scope = ref.read(appRanchScopeProvider),
+      strings = RanchStrings.of(context);
+  if (ref.read(activeRanchRoleProvider)?.canImport != true) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(strings.text('homeDeviceViewOnly'))));
+    return;
+  }
+  var session = ref.read(woolActiveSessionProvider);
+  if (session == null ||
+      session.isCancelled ||
+      session.scope != scope ||
+      session.identity.deviceSn != device.deviceSn) {
+    final service = ref.read(woolConnectionServiceProvider);
+    final previous = await service.readLastDeviceTarget(scope.userId);
+    if (!context.mounted || ref.read(activeRanchScopeProvider) != scope) return;
+    if (previous == null || previous.deviceSn != device.deviceSn) {
+      final connected = await context.push<DeviceSession>('/scan');
+      if (connected != null && context.mounted) await context.push('/device');
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(strings.text('homeDeviceConnecting'))),
+    );
+    try {
+      session = await service.resume(
+        scope: scope,
+        origin: previous.origin,
+        deviceSn: previous.deviceSn,
+      );
+    } on RanchFailure {
+      if (context.mounted) {
+        final connected = await context.push<DeviceSession>('/scan');
+        if (connected != null && context.mounted) await context.push('/device');
+      }
+      return;
+    }
+  }
+  if (!context.mounted ||
+      ref.read(activeRanchScopeProvider) != scope ||
+      ref.read(activeRanchRoleProvider)?.canImport != true) {
+    await session.close();
+    return;
+  }
+  ref.read(woolActiveSessionProvider.notifier).state = session;
+  await context.push('/device');
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();

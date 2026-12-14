@@ -5,3 +5,4 @@ export 'src/device_management.dart';
 export 'src/ranch_maps.dart';
 export 'src/zone_geometry.dart';
 export 'src/zone_repository.dart';
+export 'src/map_interaction.dart';

@@ -41,13 +41,14 @@ void main() {
       final client = CloudHttpClient(
         Uri.parse('https://cloud.invalid'),
         transport: MockClient((request) async {
-          if (redirect)
+          if (redirect) {
             return http.Response(
               '',
               302,
               headers: {'location': 'https://other.invalid'},
               isRedirect: true,
             );
+          }
           throw http.ClientException('network unavailable');
         }),
       );
@@ -282,5 +283,28 @@ void main() {
     addTearDown(client.close);
     expect(await probeRanchInternet(client), true);
     expect(calls, 1);
+  });
+  test('分区删除409保留缓存和草稿，成功后刷新并清除草稿', () async {
+    var conflict = true, deleted = false;
+    final repo = repository((request) async {
+      if (request.method == 'DELETE') {
+        if (conflict) return http.Response('{"code":"ZONE_IN_USE"}', 409);
+        deleted = true;
+        return http.Response('', 204);
+      }
+      return http.Response(jsonEncode(deleted ? [] : [zone()]), 200);
+    });
+    await repo.refresh(scope);
+    await repo.writeDraft(scope, 'zone-a', draft);
+    await expectLater(
+      repo.deleteZone(scope, 'zone-a'),
+      throwsA(isA<RanchFailure>()),
+    );
+    expect(await db.select(db.localZones).get(), hasLength(1));
+    expect(await repo.readDraft(scope, 'zone-a'), isNotNull);
+    conflict = false;
+    await repo.deleteZone(scope, 'zone-a');
+    expect(await db.select(db.localZones).get(), isEmpty);
+    expect(await repo.readDraft(scope, 'zone-a'), isNull);
   });
 }
