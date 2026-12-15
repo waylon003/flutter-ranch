@@ -290,6 +290,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(backgroundColor: MoxtonColors.error),
             child: Text(RanchStrings.of(context).text('uiStopSync534973')),
           ),
         ],
@@ -312,10 +313,9 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
     child: Scaffold(
       appBar: AppBar(title: Text(widget.session.identity.deviceSn)),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        padding: MoxtonSpacing.pageInsets(context),
         children: [
           MoxtonCard(
-            padding: const EdgeInsets.all(16),
             child: MoxtonAdaptiveHeader(
               title: Row(
                 children: [
@@ -330,7 +330,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
                       size: MoxtonIconSize.prominent,
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: MoxtonSpacing.tight),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -341,7 +341,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
                           ).text('uiAnalyzerWorkspacef938fb'),
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: MoxtonSpacing.inline),
                         Text(
                           widget.session.identity.deviceSn,
                           style: Theme.of(context).textTheme.bodyMedium,
@@ -368,7 +368,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
           ),
           if (widget.session.state == DeviceConnectionState.interrupted ||
               _openingSettings) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: MoxtonSpacing.tight),
             OutlinedButton.icon(
               onPressed: _openingSettings ? null : _openSettings,
               icon: const Icon(Icons.settings_outlined),
@@ -380,17 +380,17 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
             ),
             if (_openingSettings) const LinearProgressIndicator(),
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: MoxtonSpacing.section),
           MoxtonSectionTitle(
             title: RanchStrings.of(context).text('uiSyncActions9c4033'),
             subtitle: RanchStrings.of(
               context,
             ).text('uiStructuredRecordsSaveLocallyBeforeDeviceACKd020bf'),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: MoxtonSpacing.tight),
           MoxtonCard(
-            padding: EdgeInsets.zero,
-            child: SwitchListTile.adaptive(
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
               value: _includeDelivered,
               onChanged: (value) => setState(() => _includeDelivered = value),
               activeThumbColor: MoxtonColors.accentBright,
@@ -406,7 +406,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
               ),
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: MoxtonSpacing.tight),
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
@@ -421,7 +421,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
               ),
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: MoxtonSpacing.tight),
           TextButton.icon(
             onPressed:
                 !ref.watch(woolCanImportProvider(widget.session.scope)) ||
@@ -433,7 +433,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
               RanchStrings.of(context).text('uiRetryFailedDeviceACKs1322cb'),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: MoxtonSpacing.section),
           MoxtonSectionTitle(
             title: RanchStrings.of(
               context,
@@ -443,12 +443,13 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
             ).text('uiDeviceACKAndCloudBackupAreTrackedfaaba2'),
           ),
           if (ref.watch(woolCanImportProvider(widget.session.scope))) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: MoxtonSpacing.tight),
             OutlinedButton.icon(
               onPressed: _cloudBusy ? null : () => _cloudSync(),
               icon: const Icon(Icons.cloud_sync_outlined),
               label: Text(RanchStrings.of(context).text('cloudSyncNow')),
             ),
+            const SizedBox(height: MoxtonSpacing.tight),
             OutlinedButton.icon(
               onPressed: _cloudBusy ? null : () => _cloudSync(photos: true),
               icon: const Icon(Icons.cloud_upload_outlined),
@@ -456,7 +457,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
             ),
             if (_cloudBusy) const LinearProgressIndicator(),
           ],
-          const SizedBox(height: 10),
+          const SizedBox(height: MoxtonSpacing.tight),
           MoxtonCard(
             child: RanchStateView(
               state: _state,
@@ -492,14 +493,11 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
                   ? RanchStrings.of(context).text('uiRetry376108')
                   : null,
               onAction: () => _sync(confirm: true),
-              content: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  RanchStrings.of(context).text('uiImportedDuplicatesd256ea', {
-                    'p0': '$_imported',
-                    'p1': '$_duplicates',
-                  }),
-                ),
+              content: Text(
+                RanchStrings.of(context).text('uiImportedDuplicatesd256ea', {
+                  'p0': '$_imported',
+                  'p1': '$_duplicates',
+                }),
               ),
             ),
           ),

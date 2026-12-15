@@ -60,19 +60,19 @@ class _RanchLegalPageState extends ConsumerState<RanchLegalPage> {
           '${_documents!['version']}',
           style: Theme.of(context).textTheme.bodySmall,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: MoxtonSpacing.regular),
         Text(
           identityText(context, 'terms'),
           style: Theme.of(context).textTheme.titleLarge,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: MoxtonSpacing.tight),
         SelectableText(_documents!['terms_markdown'] as String),
-        const SizedBox(height: 28),
+        const SizedBox(height: MoxtonSpacing.section),
         Text(
           identityText(context, 'privacy'),
           style: Theme.of(context).textTheme.titleLarge,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: MoxtonSpacing.tight),
         SelectableText(_documents!['privacy_markdown'] as String),
       ],
       if (_error != null)
@@ -225,13 +225,13 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
             icon: const Icon(Icons.close),
           ),
         ),
-      const SizedBox(height: 16),
+      const SizedBox(height: MoxtonSpacing.regular),
       OutlinedButton.icon(
         onPressed: _busy || _files.length >= 5 ? null : _pick,
         icon: const Icon(Icons.attach_file),
         label: Text(identityText(context, 'addAttachment')),
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: MoxtonSpacing.regular),
       FilledButton(
         onPressed: _busy ? null : _submit,
         child: Text(identityText(context, 'submitFeedback')),
@@ -316,10 +316,10 @@ class _RanchVersionPageState extends ConsumerState<RanchVersionPage> {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 if (_version!['force_update'] == true) ...[
-                  const SizedBox(height: 16),
+                  const SizedBox(height: MoxtonSpacing.regular),
                   Text(identityText(context, 'forceUpdate')),
                 ],
-                const SizedBox(height: 20),
+                const SizedBox(height: MoxtonSpacing.section),
                 FilledButton(
                   onPressed: _open,
                   child: Text(identityText(context, 'openUpdate')),

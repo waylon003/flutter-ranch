@@ -307,4 +307,146 @@ void main() {
     expect(await db.select(db.localZones).get(), isEmpty);
     expect(await repo.readDraft(scope, 'zone-a'), isNull);
   });
+
+  test('分区改名与按名创建均不覆盖或清除未提交的地图草稿', () async {
+    const existingDraft = ZoneDraft(
+      name: 'Unsaved boundary edit',
+      vertices: [
+        ZoneVertex(150, -30),
+        ZoneVertex(150.5, -30),
+        ZoneVertex(150.5, -30.5),
+      ],
+      version: 2,
+      boundaryEdited: true,
+    );
+    const newDraft = ZoneDraft(
+      name: 'New unsaved drawing',
+      vertices: [
+        ZoneVertex(151, -31),
+        ZoneVertex(151.5, -31),
+        ZoneVertex(151.5, -31.5),
+      ],
+      version: null,
+      boundaryEdited: true,
+    );
+    final requests = <Map<String, Object?>>[];
+    final repo = repository((request) async {
+      final body = jsonDecode(request.body) as Map<String, Object?>;
+      requests.add({
+        'method': request.method,
+        'path': request.url.path,
+        'body': body,
+      });
+      if (request.method == 'POST') {
+        return http.Response(
+          jsonEncode({
+            'id': 'zone-new',
+            'ranch_id': scope.ranchId,
+            'name': body['name'],
+            'version': 1,
+            'boundary_geojson': null,
+            'updated_at': '2026-12-15T00:00:00Z',
+          }),
+          201,
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'id': 'zone-a',
+          'ranch_id': scope.ranchId,
+          'name': body['name'],
+          'version': 3,
+          'boundary_geojson': null,
+          'updated_at': '2026-12-15T00:00:00Z',
+        }),
+        200,
+      );
+    });
+    await repo.writeDraft(scope, 'zone-a', existingDraft);
+    await repo.writeDraft(scope, null, newDraft);
+
+    await repo.createZoneByName(scope, '  East paddock  ');
+    expect(requests.last['method'], 'POST');
+    expect(requests.last['body'], {
+      'name': 'East paddock',
+      'boundary_geojson': null,
+    });
+    expect((await repo.readDraft(scope, null))?.name, 'New unsaved drawing');
+
+    await repo.renameZone(
+      scope,
+      LocalZone(
+        accountId: scope.userId,
+        ranchId: scope.ranchId,
+        zoneId: 'zone-a',
+        name: 'North',
+        boundaryGeoJson: null,
+        version: 2,
+        updatedAt: DateTime.utc(2026),
+      ),
+      'North Renamed',
+    );
+    expect(requests.last['method'], 'PATCH');
+    final patchBody = requests.last['body'] as Map<String, Object?>;
+    expect(patchBody, {'name': 'North Renamed', 'version': 2});
+    expect(patchBody.containsKey('boundary_geojson'), false);
+    final preserved = await repo.readDraft(scope, 'zone-a');
+    expect(preserved?.name, 'Unsaved boundary edit');
+    expect(preserved?.vertices, existingDraft.vertices);
+    expect(preserved?.boundaryEdited, true);
+  });
+
+  test('zoneReferences 按账号与牧场隔离统计设备、批次与羊群关联', () async {
+    final repo = repository(
+      (_) async => http.Response(jsonEncode([zone()]), 200),
+    );
+    await repo.refresh(scope);
+    await db
+        .into(db.localDevices)
+        .insert(
+          LocalDevicesCompanion.insert(
+            accountId: scope.userId,
+            ranchId: scope.ranchId,
+            deviceSn: 'WA-1',
+            productType: 'wool_analyzer',
+            name: 'WA-1',
+            zoneId: const Value('zone-a'),
+            status: 'active',
+            updatedAt: DateTime.now(),
+          ),
+        );
+    await db
+        .into(db.localBatches)
+        .insert(
+          LocalBatchesCompanion.insert(
+            accountId: scope.userId,
+            ranchId: scope.ranchId,
+            deviceSn: 'WA-1',
+            sourceBatchId: 1,
+            batchName: 'batch-1',
+            zoneId: const Value('zone-a'),
+          ),
+        );
+    await db
+        .into(db.localFlocks)
+        .insert(
+          LocalFlocksCompanion.insert(
+            accountId: scope.userId,
+            ranchId: scope.ranchId,
+            flockId: 'flock-1',
+            number: 'F-01',
+            name: 'Merino',
+            zoneId: const Value('zone-a'),
+            status: 'active',
+            version: 1,
+          ),
+        );
+    final refs = await repo.zoneReferences(scope, 'zone-a');
+    expect(refs, (devices: 1, batches: 1, flocks: 1));
+    final other = await repo.zoneReferences(
+      const RanchScope(userId: 'other', ranchId: 'ranch-a'),
+      'zone-a',
+    );
+    expect(other, (devices: 0, batches: 0, flocks: 0));
+  });
 }

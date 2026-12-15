@@ -37,7 +37,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Local development account'), findsOneWidget);
       } else {
-        expect(find.text('Sign in to continue'), findsOneWidget);
+        expect(find.text('Sign in to Moxton'), findsOneWidget);
         expect(find.byType(NavigationBar), findsNothing);
       }
       await tester.pumpWidget(const SizedBox.shrink());

@@ -70,6 +70,7 @@ class RanchMapCard extends ConsumerStatefulWidget {
     required this.zones,
     this.selectedZoneId,
     this.onSelected,
+    this.onCollapse,
     this.height = 240,
     super.key,
   });
@@ -77,43 +78,21 @@ class RanchMapCard extends ConsumerStatefulWidget {
   final List<LocalZone> zones;
   final String? selectedZoneId;
   final ValueChanged<String>? onSelected;
+  final VoidCallback? onCollapse;
   final double height;
   @override
   ConsumerState<RanchMapCard> createState() => _RanchMapCardState();
 }
 
-class _RanchMapCardState extends ConsumerState<RanchMapCard>
-    with WidgetsBindingObserver {
+class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   GoogleMapController? _map;
-  String? _error;
-  bool _refreshing = false;
   bool _restoringCamera = false;
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      ref.invalidate(ranchInternetProvider);
-    }
-  }
 
   @override
   void didUpdateWidget(covariant RanchMapCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scope != widget.scope) {
       _map = null;
-      _error = null;
-      unawaited(_refresh());
     } else if (oldWidget.selectedZoneId != widget.selectedZoneId) {
       if (!_restoringCamera) unawaited(_fitSelection());
     } else if (_boundaries(oldWidget.zones).isEmpty &&
@@ -133,22 +112,6 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard>
           ? _boundaries(widget.zones).values.expand((p) => p)
           : _boundaries(widget.zones)[widget.selectedZoneId] ?? [],
     );
-  }
-
-  Future<void> _refresh() async {
-    if (_refreshing) return;
-    _refreshing = true;
-    final scope = widget.scope;
-    try {
-      await ref.read(ranchZoneRepositoryProvider).refresh(scope);
-      if (mounted && widget.scope == scope) setState(() => _error = null);
-    } catch (_) {
-      if (mounted && widget.scope == scope) {
-        setState(() => _error = 'mapRefreshFailed');
-      }
-    } finally {
-      _refreshing = false;
-    }
   }
 
   Future<void> _expand() async {
@@ -182,11 +145,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard>
   @override
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context), scope = widget.scope;
-    ref.listen(ranchInternetProvider, (before, after) {
-      if (after.valueOrNull == true && before?.valueOrNull != true) {
-        unawaited(_refresh());
-      }
-    });
+    final refresh = ref.watch(ranchHomeZoneRefreshProvider(scope));
     final internet = ref.watch(ranchInternetProvider),
         configured = ref.watch(ranchMapsConfiguredProvider).valueOrNull == true;
     final native = internet.valueOrNull == true && configured,
@@ -229,36 +188,66 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard>
                         onSelected: widget.onSelected,
                       ),
                     )
-                  : RanchOfflineOutline(
-                      boundaries: boundaries,
-                      selectedZoneId: widget.selectedZoneId,
+                  : ColoredBox(
+                      color: MoxtonColors.surface,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          MoxtonSpacing.tight,
+                          kMinInteractiveDimension,
+                          MoxtonSpacing.mapActionOffset,
+                          kMinInteractiveDimension + MoxtonSpacing.tight,
+                        ),
+                        child: RanchOfflineOutline(
+                          boundaries: boundaries,
+                          selectedZoneId: widget.selectedZoneId,
+                        ),
+                      ),
                     ),
             ),
             Positioned(
-              top: 12,
-              left: 12,
-              right: 70,
+              top: MoxtonSpacing.tight,
+              left: MoxtonSpacing.tight,
+              right: MoxtonSpacing.mapActionOffset,
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Material(
-                  color: MoxtonColors.surface.withValues(alpha: .94),
-                  borderRadius: BorderRadius.circular(10),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 7,
-                    ),
-                    child: Text(
-                      strings.text(native ? 'mapSatellite' : 'mapOffline'),
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
+                child: MoxtonMapControl(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Padding(
+                          padding: EdgeInsetsDirectional.only(
+                            start: MoxtonSpacing.tight,
+                            end: widget.onCollapse == null
+                                ? MoxtonSpacing.tight
+                                : MoxtonSpacing.inline,
+                            top: MoxtonSpacing.iconGap,
+                            bottom: MoxtonSpacing.iconGap,
+                          ),
+                          child: Text(
+                            strings.text(
+                              native ? 'mapSatellite' : 'mapOffline',
+                            ),
+                            style: Theme.of(context).textTheme.labelSmall,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      if (widget.onCollapse != null)
+                        IconButton(
+                          tooltip: strings.text('homeCollapseMap'),
+                          onPressed: widget.onCollapse,
+                          icon: const Icon(Icons.expand_less),
+                        ),
+                    ],
                   ),
                 ),
               ),
             ),
             Positioned(
-              top: 12,
-              right: 12,
+              top: MoxtonSpacing.tight,
+              right: MoxtonSpacing.tight,
               child: _MapAction(
                 icon: Icons.layers_outlined,
                 label: strings.text('mapLayers'),
@@ -273,8 +262,8 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard>
               ),
             ),
             Positioned(
-              bottom: 12,
-              right: 12,
+              bottom: MoxtonSpacing.tight,
+              right: MoxtonSpacing.tight,
               child: _MapAction(
                 icon: Icons.fullscreen,
                 label: strings.text('mapExpand'),
@@ -282,8 +271,8 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard>
               ),
             ),
             Positioned(
-              bottom: 70,
-              right: 12,
+              bottom: MoxtonSpacing.mapActionOffset,
+              right: MoxtonSpacing.tight,
               child: _MapAction(
                 icon: Icons.center_focus_strong,
                 label: strings.text('mapFitAll'),
@@ -292,17 +281,12 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard>
             ),
             if (!native && !internet.isLoading)
               Positioned(
-                bottom: 12,
-                left: 12,
-                right: 76,
-                child: Material(
-                  color: MoxtonColors.surface.withValues(alpha: .96),
-                  borderRadius: BorderRadius.circular(12),
+                bottom: MoxtonSpacing.tight,
+                left: MoxtonSpacing.tight,
+                right: MoxtonSpacing.mapActionOffset,
+                child: MoxtonMapControl(
                   child: TextButton.icon(
-                    onPressed: () {
-                      ref.invalidate(ranchInternetProvider);
-                      unawaited(_refresh());
-                    },
+                    onPressed: () => ref.invalidate(ranchInternetProvider),
                     icon: const Icon(Icons.refresh),
                     label: Text(
                       strings.text(configured ? 'mapRetry' : 'mapMissingKey'),
@@ -311,17 +295,16 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard>
                   ),
                 ),
               ),
-            if (_error != null && native)
+            if (refresh.hasError && native)
               Positioned(
-                top: 70,
-                left: 12,
-                right: 76,
-                child: Material(
-                  color: MoxtonColors.surface,
-                  borderRadius: BorderRadius.circular(10),
+                top: MoxtonSpacing.mapActionOffset,
+                left: MoxtonSpacing.tight,
+                right: MoxtonSpacing.mapActionOffset,
+                child: MoxtonMapControl(
                   child: TextButton(
-                    onPressed: _refresh,
-                    child: Text(strings.text(_error!)),
+                    onPressed: () =>
+                        ref.invalidate(ranchHomeZoneRefreshProvider(scope)),
+                    child: Text(strings.text('mapRefreshFailed')),
                   ),
                 ),
               ),
@@ -343,23 +326,20 @@ class RanchOfflineOutline extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     label: RanchStrings.of(context).text('mapOffline'),
-    child: ColoredBox(
-      color: MoxtonColors.canvas,
-      child: boundaries.isEmpty
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  RanchStrings.of(context).text('mapEmpty'),
-                  textAlign: TextAlign.center,
-                ),
+    child: boundaries.isEmpty
+        ? Center(
+            child: Padding(
+              padding: MoxtonSpacing.cardPadding,
+              child: Text(
+                RanchStrings.of(context).text('mapEmpty'),
+                textAlign: TextAlign.center,
               ),
-            )
-          : CustomPaint(
-              painter: _BoundaryPainter(boundaries, selectedZoneId),
-              size: Size.infinite,
             ),
-    ),
+          )
+        : CustomPaint(
+            painter: _BoundaryPainter(boundaries, selectedZoneId),
+            size: Size.infinite,
+          ),
   );
 }
 
@@ -427,65 +407,580 @@ class _BoundaryPainter extends CustomPainter {
       oldDelegate.selectedZoneId != selectedZoneId;
 }
 
-class RanchZoneManagementPage extends ConsumerWidget {
-  const RanchZoneManagementPage({required this.scope, super.key});
+enum _ZoneAction { rename, boundary, delete }
+
+class RanchZoneManagementPage extends ConsumerStatefulWidget {
+  const RanchZoneManagementPage({
+    required this.scope,
+    this.selectedZoneId,
+    super.key,
+  });
   final RanchScope scope;
+  final String? selectedZoneId;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final strings = RanchStrings.of(context), manager = _manager(ref, scope);
-    final zones = ref.watch(ranchCachedZonesProvider(scope));
-    Future<void> open(LocalZone? zone) async {
-      await Navigator.push(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) => RanchZoneEditorPage(scope: scope, zone: zone),
-        ),
-      );
-      try {
-        await ref.read(ranchZoneRepositoryProvider).refresh(scope);
-      } on Object {
-        /* 保留缓存 */
+  ConsumerState<RanchZoneManagementPage> createState() =>
+      _ZoneManagementState();
+}
+
+class _ZoneManagementState extends ConsumerState<RanchZoneManagementPage> {
+  var _busy = false;
+
+  String _zoneError(BuildContext context, Object error) {
+    final strings = RanchStrings.of(context);
+    if (error is RanchFailure) {
+      if (error.code == 'ZONE_OFFLINE') {
+        return strings.text('zoneOnlineRequired');
+      }
+      if (error.code == 'ZONE_NAME_INVALID') {
+        return strings.text('zoneNameRequired');
+      }
+      if (error.kind == FailureKind.conflict &&
+          error.code == 'VERSION_CONFLICT') {
+        return strings.text('zoneConflict');
       }
     }
+    return identityFailure(context, error);
+  }
+
+  Future<void> _reorder(List<LocalZone> zones, int from, int to) async {
+    if (_busy) return;
+    final moved = [...zones];
+    final item = moved.removeAt(from);
+    moved.insert(to > from ? to - 1 : to, item);
+    try {
+      await ref
+          .read(ranchZoneOrderProvider(widget.scope).notifier)
+          .saveOrder(moved.map((z) => z.zoneId).toList(growable: false));
+    } on Object {
+      if (mounted) {
+        identityMessage(
+          context,
+          RanchStrings.of(context).text('homeLayoutError'),
+        );
+      }
+    }
+  }
+
+  Future<void> _showNameSheet(LocalZone? zone, List<LocalZone> existing) async {
+    if (_busy || !_manager(ref, widget.scope)) return;
+    await showMoxtonSheet<bool>(
+      context,
+      (_) => _ZoneNameSheet(
+        zone: zone,
+        existing: existing,
+        onSave: (normalized) async {
+          final repo = ref.read(ranchZoneRepositoryProvider);
+          if (zone == null) {
+            await repo.createZoneByName(widget.scope, normalized);
+          } else {
+            await repo.renameZone(widget.scope, zone, normalized);
+          }
+        },
+        formatError: _zoneError,
+      ),
+    );
+  }
+
+  Future<void> _editBoundary(LocalZone zone) async {
+    if (_busy || !_manager(ref, widget.scope)) return;
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => RanchZoneEditorPage(scope: widget.scope, zone: zone),
+      ),
+    );
+    if (!mounted) return;
+    try {
+      await ref.read(ranchZoneRepositoryProvider).refresh(widget.scope);
+    } on Object {
+      /* 保留本机缓存 */
+    }
+  }
+
+  Future<void> _confirmDelete(LocalZone zone) async {
+    if (_busy || !_manager(ref, widget.scope)) return;
+    final strings = RanchStrings.of(context);
+    final repo = ref.read(ranchZoneRepositoryProvider);
+    final refs = await repo.zoneReferences(widget.scope, zone.zoneId);
+    if (!mounted) return;
+    if (refs.devices > 0 || refs.batches > 0 || refs.flocks > 0) {
+      final onlyDevices = refs.batches == 0 && refs.flocks == 0;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(strings.text('zoneDeleteBlockedTitle')),
+          content: Text(
+            onlyDevices
+                ? strings.text('zoneDeleteBlockedDevices', {
+                    'name': zone.name,
+                    'devices': refs.devices,
+                  })
+                : strings.text('zoneDeleteBlockedBody', {
+                    'name': zone.name,
+                    'devices': refs.devices,
+                    'batches': refs.batches,
+                    'flocks': refs.flocks,
+                  }),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(strings.text('zoneGotIt')),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(strings.text('zoneDeleteTitle', {'name': zone.name})),
+        content: Text(strings.text('mapDeleteZoneNotice')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(strings.text('cancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: MoxtonColors.error,
+              foregroundColor: MoxtonColors.canvas,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(strings.text('zoneDeleteConfirm')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await repo.deleteZone(widget.scope, zone.zoneId);
+    } on Object catch (failure) {
+      if (mounted) identityMessage(context, _zoneError(context, failure));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _handleAction(
+    LocalZone zone,
+    List<LocalZone> zones,
+    _ZoneAction action,
+  ) async {
+    switch (action) {
+      case _ZoneAction.rename:
+        await _showNameSheet(zone, zones);
+      case _ZoneAction.boundary:
+        await _editBoundary(zone);
+      case _ZoneAction.delete:
+        await _confirmDelete(zone);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = RanchStrings.of(context);
+    final manager = _manager(ref, widget.scope);
+    final zonesAsync = ref.watch(ranchCachedZonesProvider(widget.scope));
+    final order = ref.watch(ranchZoneOrderProvider(widget.scope));
+    final ordered = orderLocalZones(
+      zonesAsync.valueOrNull ?? const <LocalZone>[],
+      order,
+    );
+    final devices =
+        ref.watch(ranchCachedDevicesProvider(widget.scope)).valueOrNull ??
+        const <LocalDevice>[];
+    final deviceCounts = <String, int>{};
+    for (final device in devices) {
+      final zoneId = device.zoneId;
+      if (zoneId != null) {
+        deviceCounts[zoneId] = (deviceCounts[zoneId] ?? 0) + 1;
+      }
+    }
+    final ranchName =
+        ref
+            .watch(ranchMembershipsProvider)
+            .where((r) => r.id == widget.scope.ranchId)
+            .firstOrNull
+            ?.name ??
+        widget.scope.ranchId;
 
     return Scaffold(
       appBar: AppBar(title: Text(strings.text('zoneManage'))),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!manager) Text(strings.text('mapReadonly')),
-          if (manager) ...[
-            FilledButton.icon(
-              onPressed: () => open(null),
-              icon: const Icon(Icons.add),
-              label: Text(strings.text('zoneNew')),
+          if (_busy) const LinearProgressIndicator(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              MoxtonSpacing.page,
+              MoxtonSpacing.tight,
+              MoxtonSpacing.page,
+              MoxtonSpacing.tight,
             ),
-            const SizedBox(height: 8),
-            Text(strings.text('zoneNameOnlyHint')),
-          ],
-          const SizedBox(height: 16),
-          if (zones.isLoading) const Center(child: CircularProgressIndicator()),
-          if (zones.valueOrNull?.isEmpty == true)
-            Text(strings.text('zoneEmpty')),
-          for (final zone in zones.valueOrNull ?? <LocalZone>[])
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: MoxtonCard(
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(zone.name),
-                  subtitle: Text(
-                    zone.boundaryGeoJson == null
-                        ? strings.text('zoneNoBoundary')
-                        : 'v${zone.version}',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        strings.text('zoneCountSummary', {
+                          'ranch': ranchName,
+                          'count': ordered.length,
+                        }),
+                        style: Theme.of(context).textTheme.bodySmall,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (ordered.length > 1) ...[
+                      const SizedBox(width: MoxtonSpacing.tight),
+                      Text(
+                        strings.text('zoneDragHint'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ],
+                ),
+                if (!manager) ...[
+                  const SizedBox(height: MoxtonSpacing.tight),
+                  Text(
+                    strings.text('mapReadonly'),
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
-                  trailing: manager ? const Icon(Icons.edit_outlined) : null,
-                  onTap: manager ? () => open(zone) : null,
+                ],
+              ],
+            ),
+          ),
+          Expanded(
+            child: zonesAsync.isLoading && ordered.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : ordered.isEmpty
+                ? Center(
+                    child: SingleChildScrollView(
+                      padding: MoxtonSpacing.pageSides,
+                      child: RanchEmptyState(
+                        title: strings.text('zoneEmpty'),
+                        description: manager
+                            ? strings.text('zoneNameOnlyHint')
+                            : null,
+                        icon: Icons.map_outlined,
+                      ),
+                    ),
+                  )
+                : ReorderableListView.builder(
+                    padding: const EdgeInsets.fromLTRB(
+                      MoxtonSpacing.page,
+                      0,
+                      MoxtonSpacing.page,
+                      MoxtonSpacing.regular,
+                    ),
+                    buildDefaultDragHandles: false,
+                    proxyDecorator: (child, index, animation) => Material(
+                      color: Colors.transparent,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                            MoxtonRadius.card,
+                          ),
+                          border: Border.all(color: MoxtonColors.accentBright),
+                        ),
+                        child: child,
+                      ),
+                    ),
+                    itemCount: ordered.length,
+                    onReorder: (from, to) => _reorder(ordered, from, to),
+                    itemBuilder: (context, index) {
+                      final zone = ordered[index];
+                      final count = deviceCounts[zone.zoneId] ?? 0;
+                      final boundaryLabel = strings.text(
+                        zone.boundaryGeoJson == null
+                            ? 'zoneNoBoundary'
+                            : 'zoneHasBoundary',
+                      );
+                      final current = zone.zoneId == widget.selectedZoneId;
+                      return Padding(
+                        key: ValueKey(zone.zoneId),
+                        padding: const EdgeInsets.only(
+                          bottom: MoxtonSpacing.tight,
+                        ),
+                        child: MoxtonCard(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: MoxtonSpacing.inline,
+                            vertical: MoxtonSpacing.tight,
+                          ),
+                          borderColor: current
+                              ? MoxtonColors.accent
+                              : MoxtonColors.border,
+                          child: Row(
+                            children: [
+                              ReorderableDragStartListener(
+                                index: index,
+                                child: Semantics(
+                                  label: strings.text('zoneDragHandle', {
+                                    'name': zone.name,
+                                  }),
+                                  child: const SizedBox.square(
+                                    dimension: kMinInteractiveDimension,
+                                    child: Icon(
+                                      Icons.drag_indicator,
+                                      color: MoxtonColors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: MoxtonSpacing.inline),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            zone.name,
+                                            style: Theme.of(
+                                              context,
+                                            ).textTheme.titleMedium,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        if (current) ...[
+                                          const SizedBox(
+                                            width: MoxtonSpacing.iconGap,
+                                          ),
+                                          Text(
+                                            strings.text('zoneCurrent'),
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelSmall
+                                                ?.copyWith(
+                                                  color:
+                                                      MoxtonColors.accentBright,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(
+                                      height: MoxtonSpacing.inline,
+                                    ),
+                                    Text(
+                                      strings.text('zoneRowSummary', {
+                                        'devices': count,
+                                        'boundary': boundaryLabel,
+                                      }),
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (manager)
+                                PopupMenuButton<_ZoneAction>(
+                                  tooltip: strings.text('zoneOptions', {
+                                    'name': zone.name,
+                                  }),
+                                  enabled: !_busy,
+                                  useRootNavigator: true,
+                                  position: PopupMenuPosition.under,
+                                  icon: const Icon(
+                                    Icons.more_horiz,
+                                    color: MoxtonColors.textSecondary,
+                                  ),
+                                  onSelected: (action) =>
+                                      _handleAction(zone, ordered, action),
+                                  itemBuilder: (context) => [
+                                    PopupMenuItem(
+                                      value: _ZoneAction.rename,
+                                      child: MoxtonMenuItem(
+                                        Icons.edit_outlined,
+                                        strings.text('zoneRename'),
+                                      ),
+                                    ),
+                                    PopupMenuItem(
+                                      value: _ZoneAction.boundary,
+                                      child: MoxtonMenuItem(
+                                        Icons.draw_outlined,
+                                        strings.text('zoneEditBoundary'),
+                                      ),
+                                    ),
+                                    const PopupMenuDivider(),
+                                    PopupMenuItem(
+                                      value: _ZoneAction.delete,
+                                      child: MoxtonMenuItem(
+                                        Icons.delete_outline,
+                                        strings.text('mapDeleteZone'),
+                                        destructive: true,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          if (manager)
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  MoxtonSpacing.page,
+                  MoxtonSpacing.tight,
+                  MoxtonSpacing.page,
+                  MoxtonSpacing.regular,
+                ),
+                child: FilledButton.icon(
+                  onPressed: _busy ? null : () => _showNameSheet(null, ordered),
+                  icon: const Icon(Icons.add),
+                  label: Text(strings.text('zoneNew')),
                 ),
               ),
             ),
         ],
       ),
+    );
+  }
+}
+
+class _ZoneNameSheet extends StatefulWidget {
+  const _ZoneNameSheet({
+    required this.zone,
+    required this.existing,
+    required this.onSave,
+    required this.formatError,
+  });
+
+  final LocalZone? zone;
+  final List<LocalZone> existing;
+  final Future<void> Function(String name) onSave;
+  final String Function(BuildContext context, Object error) formatError;
+
+  @override
+  State<_ZoneNameSheet> createState() => _ZoneNameSheetState();
+}
+
+class _ZoneNameSheetState extends State<_ZoneNameSheet> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.zone?.name ?? '',
+  );
+  String? _error;
+  var _submitting = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final strings = RanchStrings.of(context);
+    final normalized = _controller.text.trim();
+    final duplicate = widget.existing.any(
+      (item) =>
+          item.zoneId != widget.zone?.zoneId &&
+          item.name.trim().toLowerCase() == normalized.toLowerCase(),
+    );
+    if (normalized.isEmpty || normalized.length > 100) {
+      setState(() => _error = strings.text('zoneNameRequired'));
+      return;
+    }
+    if (duplicate) {
+      setState(() => _error = strings.text('zoneNameDuplicate'));
+      return;
+    }
+    if (widget.zone != null && normalized == widget.zone!.name) {
+      Navigator.pop(context, false);
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      await widget.onSave(normalized);
+      if (mounted) Navigator.pop(context, true);
+    } on Object catch (failure) {
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+          _error = widget.formatError(context, failure);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = RanchStrings.of(context);
+    final isNew = widget.zone == null;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MoxtonSheetTitle(strings.text(isNew ? 'zoneNew' : 'zoneRenameTitle')),
+        const SizedBox(height: MoxtonSpacing.regular),
+        TextField(
+          controller: _controller,
+          enabled: !_submitting,
+          autofocus: true,
+          maxLength: 100,
+          textInputAction: TextInputAction.done,
+          decoration: InputDecoration(
+            labelText: strings.text('zoneName'),
+            errorText: _error,
+            errorMaxLines: 3,
+          ),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          onSubmitted: (_) => _submit(),
+        ),
+        const SizedBox(height: MoxtonSpacing.tight),
+        Text(
+          strings.text(isNew ? 'zoneNameOnlyHint' : 'zoneRenameHint'),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: MoxtonSpacing.regular),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _submitting
+                    ? null
+                    : () => Navigator.pop(context, false),
+                child: Text(strings.text('cancel')),
+              ),
+            ),
+            const SizedBox(width: MoxtonSpacing.tight),
+            Expanded(
+              child: FilledButton(
+                onPressed: _submitting ? null : _submit,
+                child: _submitting
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(strings.text(isNew ? 'zoneCreateAction' : 'save')),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

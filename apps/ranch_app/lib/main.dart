@@ -10,6 +10,7 @@ import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_features/ranch_features.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
+import 'home_products.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'cloud_runtime.dart';
 
@@ -163,27 +164,37 @@ final routerProvider = Provider<GoRouter>((ref) {
                   builder: (context, ref, child) => RanchHomePage(
                     key: ValueKey(ref.watch(appRanchScopeProvider)),
                     scope: ref.watch(appRanchScopeProvider),
-                    onDeviceTap: (device) =>
-                        _openAnalyzer(context, ref, device),
-                    onSelectRanch: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => const RanchSelectionPage(),
-                      ),
+                    products: homeProducts(
+                      ref.watch(appRanchScopeProvider),
+                      (device) => _openAnalyzer(context, ref, device),
                     ),
-                    onScan: () async {
-                      final session = await context.push<DeviceSession>(
-                        '/scan',
-                      );
-                      ref.invalidate(
-                        ranchLocalSummaryProvider(
-                          ref.read(appRanchScopeProvider),
-                        ),
-                      );
-                      if (session != null && context.mounted) {
-                        await context.push('/device');
+                    onSelectRanch: () => showRanchSwitcherSheet(context),
+                    onAdd: () async {
+                      final scope = ref.read(appRanchScopeProvider);
+                      final type =
+                          await Navigator.of(
+                            context,
+                            rootNavigator: true,
+                          ).push<DeviceProductType>(
+                            MaterialPageRoute(
+                              builder: (_) => const AddDevicePage(),
+                            ),
+                          );
+                      if (!context.mounted ||
+                          scope != ref.read(activeRanchScopeProvider) ||
+                          ref.read(activeRanchRoleProvider)?.canImport !=
+                              true) {
+                        return;
+                      }
+                      if (type == DeviceProductType.aiCamera) {
+                        await openCounter(context, ref, scope);
+                      }
+                      if (type == DeviceProductType.woolAnalyzer &&
+                          context.mounted) {
+                        await _scanWool(context, ref);
                       }
                     },
+                    onScan: () => _scanWool(context, ref),
                   ),
                 ),
               ),
@@ -221,6 +232,14 @@ final routerProvider = Provider<GoRouter>((ref) {
     ],
   );
 });
+
+Future<void> _scanWool(BuildContext context, WidgetRef ref) async {
+  final scope = ref.read(appRanchScopeProvider);
+  final session = await context.push<DeviceSession>('/scan');
+  if (!context.mounted || scope != ref.read(activeRanchScopeProvider)) return;
+  ref.invalidate(ranchLocalSummaryProvider(scope));
+  if (session != null && context.mounted) await context.push('/device');
+}
 
 Future<void> _openAnalyzer(
   BuildContext context,

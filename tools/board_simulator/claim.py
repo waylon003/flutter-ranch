@@ -22,7 +22,7 @@ def public_keys(key, device_sn=DEVICE_SN):
     return {device_sn: base64.b64encode(raw).decode("ascii")}
 
 
-def create_claim(key, user_id, ranch_id, device_sn=DEVICE_SN, *, now=None, ttl=300):
+def create_claim(key, user_id, ranch_id, device_sn=DEVICE_SN, *, now=None, ttl=300, product_type="wool_analyzer"):
     for value in (user_id, ranch_id):
         if str(uuid.UUID(value)) != value.lower():
             raise ValueError("user_id 和 ranch_id 必须为 UUID")
@@ -34,6 +34,10 @@ def create_claim(key, user_id, ranch_id, device_sn=DEVICE_SN, *, now=None, ttl=3
         "user_id": user_id, "nonce": secrets.token_urlsafe(32),
         "issued_at": issued, "expires_at": issued + ttl,
     }
+    if product_type == "ai_camera":
+        payload["product_type"] = product_type
+    elif product_type != "wool_analyzer":
+        raise ValueError("未知产品类型")
     encoded = base64.urlsafe_b64encode(
         json.dumps(payload, separators=(",", ":")).encode("utf-8")
     ).rstrip(b"=")
@@ -59,6 +63,7 @@ def main():
     parser.add_argument("--key-file", type=Path, required=True, help="本机私钥路径，不得入库")
     parser.add_argument("--output", type=Path, required=True, help="私有输出目录，不得入库")
     parser.add_argument("--device-sn", default=DEVICE_SN)
+    parser.add_argument("--product-type", choices=("wool_analyzer", "ai_camera"), default="wool_analyzer")
     parser.add_argument("--user-id")
     parser.add_argument("--ranch-id")
     args = parser.parse_args()
@@ -71,7 +76,8 @@ def main():
     )
     if args.user_id:
         (args.output / "claim-proof.txt").write_text(
-            create_claim(key, args.user_id, args.ranch_id, args.device_sn), encoding="utf-8"
+            create_claim(key, args.user_id, args.ranch_id, args.device_sn,
+                         product_type=args.product_type), encoding="utf-8"
         )
         print("已生成绑定当前账号和牧场的 claim-proof.txt；5 分钟内使用，每次提交使用新证明。")
     print("已生成 device-claim-public-keys.json；将文件内容赋给 DEVICE_CLAIM_PUBLIC_KEYS。")

@@ -115,11 +115,11 @@ void main() {
           return http.Response(jsonEncode(body), 200);
         }),
       );
+      await tester.tap(find.text('Use code'));
+      await tester.pumpAndSettle();
       expect(
         tester
-            .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Sign in / Register'),
-            )
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign in'))
             .onPressed,
         isNull,
       );
@@ -137,10 +137,10 @@ void main() {
       expect(find.text('Resend in 30s'), findsOneWidget);
       await tester.enterText(find.byType(TextFormField).at(1), '123456');
       await reveal(tester, find.byType(CheckboxListTile));
-      await tester.tap(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(Checkbox));
       await tester.pumpAndSettle();
-      await reveal(tester, find.text('Sign in / Register'));
-      await tester.tap(find.text('Sign in / Register'));
+      await reveal(tester, find.text('Sign in'));
+      await tester.tap(find.text('Sign in'));
       await tester.pumpAndSettle();
       expect(container.read(ranchAuthSessionProvider)?.userId, 'account');
       expect(container.read(activeRanchIdProvider), isNull);
@@ -172,19 +172,16 @@ void main() {
           );
         }),
       );
-      await reveal(tester, find.text('Use password'));
-      await tester.tap(find.text('Use password'));
-      await tester.pumpAndSettle();
       await tester.enterText(
         find.byType(TextFormField).at(0),
         'person@example.com',
       );
       await tester.enterText(find.byType(TextFormField).at(1), 'my-secret');
       await reveal(tester, find.byType(CheckboxListTile));
-      await tester.tap(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(Checkbox));
       await tester.pumpAndSettle();
-      await reveal(tester, find.text('Sign in / Register'));
-      await tester.tap(find.text('Sign in / Register'));
+      await reveal(tester, find.text('Sign in'));
+      await tester.tap(find.text('Sign in'));
       await tester.pumpAndSettle();
       expect(find.text('person@example.com'), findsOneWidget);
       expect(find.text('my-secret'), findsOneWidget);
@@ -310,7 +307,7 @@ void main() {
             image.dispose();
           });
         }
-        await reveal(tester, find.text('Sign in / Register'));
+        await reveal(tester, find.text('Sign in'));
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       });

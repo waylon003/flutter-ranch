@@ -6,62 +6,41 @@ class _MapAction extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   @override
-  Widget build(BuildContext context) => Material(
-    color: MoxtonColors.surface.withValues(alpha: .96),
-    borderRadius: BorderRadius.circular(14),
-    elevation: 3,
-    child: IconButton(
-      tooltip: label,
-      onPressed: onPressed,
-      style: IconButton.styleFrom(
-        minimumSize: const Size(48, 48),
-        foregroundColor: MoxtonColors.textPrimary,
-      ),
-      icon: Icon(icon),
-    ),
+  Widget build(BuildContext context) => MoxtonMapControl(
+    child: IconButton(tooltip: label, onPressed: onPressed, icon: Icon(icon)),
   );
 }
 
-Future<MapType?> _chooseMapType(
-  BuildContext context,
-  MapType current,
-) => showModalBottomSheet<MapType>(
-  context: context,
-  showDragHandle: true,
-  builder: (context) => SafeArea(
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-      child: Column(
+Future<MapType?> _chooseMapType(BuildContext context, MapType current) =>
+    showMoxtonSheet<MapType>(
+      context,
+      (sheetContext) => Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            RanchStrings.of(context).text('mapLayers'),
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 12),
+          MoxtonSheetTitle(RanchStrings.of(sheetContext).text('mapLayers')),
+          const SizedBox(height: MoxtonSpacing.tight),
           for (final type in [MapType.satellite, MapType.normal])
             ListTile(
+              contentPadding: EdgeInsets.zero,
               leading: Icon(
                 type == MapType.satellite
                     ? Icons.satellite_alt_outlined
                     : Icons.map_outlined,
               ),
               title: Text(
-                RanchStrings.of(context).text(
+                RanchStrings.of(sheetContext).text(
                   type == MapType.satellite ? 'mapSatellite' : 'mapStandard',
                 ),
               ),
               trailing: current == type
                   ? const Icon(Icons.check, color: MoxtonColors.accentBright)
                   : null,
-              onTap: () => Navigator.pop(context, type),
+              onTap: () => Navigator.pop(sheetContext, type),
             ),
         ],
       ),
-    ),
-  ),
-);
+    );
 
 Future<void> _fitMap(
   GoogleMapController? map,
@@ -204,7 +183,12 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
   @override
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context), scope = widget.scope;
-    final zones = ref.watch(ranchCachedZonesProvider(scope)).valueOrNull ?? [];
+    final rawZones =
+        ref.watch(ranchCachedZonesProvider(scope)).valueOrNull ?? [];
+    final zones = orderLocalZones(
+      rawZones,
+      ref.watch(ranchZoneOrderProvider(scope)),
+    );
     final devices =
         ref.watch(ranchCachedDevicesProvider(scope)).valueOrNull ?? [];
     final selected = zones.where((z) => z.zoneId == _selected).firstOrNull;
@@ -223,59 +207,52 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
       child: Scaffold(
         body: Stack(
           children: [
-            Positioned.fill(
-              child: native
-                  ? GoogleMap(
-                      initialCameraPosition: _ranchCamera(
-                        ref,
-                        scope,
-                        boundaries.values.expand((p) => p),
-                      ),
-                      mapType: view.type,
-                      gestureRecognizers: {
-                        Factory<OneSequenceGestureRecognizer>(
-                          () => EagerGestureRecognizer(),
-                        ),
-                      },
-                      myLocationButtonEnabled: false,
-                      mapToolbarEnabled: false,
-                      zoomControlsEnabled: false,
-                      compassEnabled: false,
-                      padding: EdgeInsets.only(
-                        top: MediaQuery.paddingOf(context).top + 116,
-                        bottom: selected == null ? 110 : 200,
-                      ),
-                      onMapCreated: (controller) {
-                        _map = controller;
-                        if (view.camera == null) {
-                          unawaited(
-                            _fitMap(
-                              controller,
-                              boundaries.values.expand((p) => p),
-                            ),
-                          );
-                        }
-                      },
-                      onCameraMove: (camera) => view.camera = camera,
-                      polygons: _polygons(
-                        boundaries,
-                        _selected,
-                        onSelected: (id) {
-                          final zone = zones
-                              .where((z) => z.zoneId == id)
-                              .firstOrNull;
-                          if (zone != null) unawaited(_select(zone));
-                        },
-                      ),
-                    )
-                  : RanchOfflineOutline(
-                      boundaries: boundaries,
-                      selectedZoneId: _selected,
+            if (native)
+              Positioned.fill(
+                child: GoogleMap(
+                  initialCameraPosition: _ranchCamera(
+                    ref,
+                    scope,
+                    boundaries.values.expand((p) => p),
+                  ),
+                  mapType: view.type,
+                  gestureRecognizers: {
+                    Factory<OneSequenceGestureRecognizer>(
+                      () => EagerGestureRecognizer(),
                     ),
-            ),
+                  },
+                  myLocationButtonEnabled: false,
+                  mapToolbarEnabled: false,
+                  zoomControlsEnabled: false,
+                  compassEnabled: false,
+                  padding: EdgeInsets.only(
+                    top: MediaQuery.paddingOf(context).top + 116,
+                    bottom: selected == null ? 110 : 200,
+                  ),
+                  onMapCreated: (controller) {
+                    _map = controller;
+                    if (view.camera == null) {
+                      unawaited(
+                        _fitMap(controller, boundaries.values.expand((p) => p)),
+                      );
+                    }
+                  },
+                  onCameraMove: (camera) => view.camera = camera,
+                  polygons: _polygons(
+                    boundaries,
+                    _selected,
+                    onSelected: (id) {
+                      final zone = zones
+                          .where((z) => z.zoneId == id)
+                          .firstOrNull;
+                      if (zone != null) unawaited(_select(zone));
+                    },
+                  ),
+                ),
+              ),
             SafeArea(
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: MoxtonSpacing.mapPadding,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -287,24 +264,11 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                           onPressed: () =>
                               Navigator.pop(context, _selected ?? ''),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: MoxtonSpacing.tight),
                         Expanded(
-                          child: Material(
-                            color: MoxtonColors.surface.withValues(alpha: .95),
-                            borderRadius: BorderRadius.circular(14),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 13,
-                              ),
-                              child: Text(
-                                strings.text('mapTitle'),
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                            ),
-                          ),
+                          child: MoxtonMapTitle(strings.text('mapTitle')),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: MoxtonSpacing.tight),
                         _MapAction(
                           icon: Icons.layers_outlined,
                           label: strings.text('mapLayers'),
@@ -322,49 +286,59 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: MoxtonSpacing.tight),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
+                        spacing: MoxtonSpacing.iconGap,
                         children: [
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              label: Text(strings.text('uiAllZonesc6f34d')),
-                              selected: _selected == null,
-                              onSelected: (_) {
-                                setState(() => _selected = null);
-                                unawaited(
-                                  _fitMap(
-                                    _map,
-                                    boundaries.values.expand((p) => p),
-                                  ),
-                                );
-                              },
-                            ),
+                          MoxtonZoneTab(
+                            label: strings.text('uiAllZonesc6f34d'),
+                            selected: _selected == null,
+                            onTap: () {
+                              setState(() => _selected = null);
+                              unawaited(
+                                _fitMap(
+                                  _map,
+                                  boundaries.values.expand((p) => p),
+                                ),
+                              );
+                            },
                           ),
                           for (final zone in zones)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: ChoiceChip(
-                                label: Text(zone.name),
-                                selected: _selected == zone.zoneId,
-                                onSelected: (_) => _select(zone),
-                              ),
+                            MoxtonZoneTab(
+                              label: zone.name,
+                              selected: _selected == zone.zoneId,
+                              onTap: () => _select(zone),
                             ),
                         ],
                       ),
                     ),
                     if (!native)
                       Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: MoxtonCard(
-                          padding: const EdgeInsets.all(12),
-                          child: Text(strings.text('mapOffline')),
+                        padding: const EdgeInsets.only(
+                          top: MoxtonSpacing.tight,
+                        ),
+                        child: MoxtonMapControl(
+                          child: Padding(
+                            padding: MoxtonSpacing.controlPadding,
+                            child: Text(
+                              strings.text('mapOffline'),
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
                         ),
                       ),
                     if (_refreshing) const LinearProgressIndicator(),
-                    const Spacer(),
+                    if (native)
+                      const Spacer()
+                    else
+                      Expanded(
+                        child: RanchOfflineOutline(
+                          boundaries: boundaries,
+                          selectedZoneId: _selected,
+                        ),
+                      ),
                     Align(
                       alignment: Alignment.centerRight,
                       child: _MapAction(
@@ -378,7 +352,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                             : null,
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: MoxtonSpacing.tight),
                     if (selected != null)
                       MoxtonCard(
                         child: Column(
@@ -415,7 +389,9 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                             ),
                             if (manager)
                               Padding(
-                                padding: const EdgeInsets.only(top: 12),
+                                padding: const EdgeInsets.only(
+                                  top: MoxtonSpacing.tight,
+                                ),
                                 child: Row(
                                   children: [
                                     Expanded(
@@ -428,12 +404,15 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                                         label: Text(strings.text('zoneEdit')),
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
+                                    const SizedBox(
+                                      width: MoxtonSpacing.iconGap,
+                                    ),
                                     IconButton(
                                       tooltip: strings.text('mapDeleteZone'),
                                       onPressed: online
                                           ? () => _deleteZone(selected)
                                           : null,
+                                      color: MoxtonColors.error,
                                       icon: const Icon(Icons.delete_outline),
                                     ),
                                   ],
@@ -444,15 +423,18 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                       )
                     else if (manager)
                       Wrap(
-                        spacing: 12,
-                        runSpacing: 8,
+                        spacing: MoxtonSpacing.tight,
+                        runSpacing: MoxtonSpacing.tight,
                         children: [
                           FilledButton.icon(
                             onPressed: native ? () => _edit(null) : null,
                             icon: const Icon(Icons.draw_outlined),
                             label: Text(strings.text('mapDrawZone')),
                           ),
-                          FilledButton.tonalIcon(
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: MoxtonColors.overlay,
+                            ),
                             onPressed: online
                                 ? () => _edit(null, draw: false)
                                 : null,

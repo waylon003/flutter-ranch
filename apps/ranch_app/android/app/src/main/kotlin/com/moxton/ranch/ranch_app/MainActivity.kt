@@ -13,6 +13,9 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "moxton.counter/video", CameraVideoFactory(flutterEngine.dartExecutor.binaryMessenger)
+        )
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moxton.ranch/network_settings")
             .setMethodCallHandler { call, result ->

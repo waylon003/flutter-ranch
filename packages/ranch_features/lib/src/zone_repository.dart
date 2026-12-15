@@ -53,6 +53,15 @@ final ranchInternetProvider = StreamProvider.autoDispose<bool>((ref) {
   return controller.stream;
 });
 
+/// 分区栏和地图共用一次刷新。收起地图后，首页仍能在恢复联网时更新分区。
+final ranchHomeZoneRefreshProvider = FutureProvider.autoDispose
+    .family<void, RanchScope>((ref, scope) async {
+      final online = ref.watch(
+        ranchInternetProvider.select((state) => state.asData?.value == true),
+      );
+      if (online) await ref.watch(ranchZoneRepositoryProvider).refresh(scope);
+    });
+
 final ranchMapsConfiguredProvider = FutureProvider<bool>((ref) async {
   if (kIsWeb ||
       (defaultTargetPlatform != TargetPlatform.android &&
@@ -250,6 +259,86 @@ class RanchZoneRepository {
     await clearDraft(scope, zoneId);
   }
 
+  Future<void> createZoneByName(RanchScope scope, String name) async {
+    if (!canManage(scope)) throw const RanchFailure(FailureKind.forbidden);
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || trimmed.length > 100) {
+      throw const RanchFailure(
+        FailureKind.validation,
+        code: 'ZONE_NAME_INVALID',
+      );
+    }
+    if (!await probe()) {
+      throw const RanchFailure(FailureKind.network, code: 'ZONE_OFFLINE');
+    }
+    if (!canManage(scope)) throw const RanchFailure(FailureKind.forbidden);
+    final response = await client.request(
+      'POST',
+      '/ranches/${scope.ranchId}/zones',
+      scope: scope,
+      body: {'name': trimmed, 'boundary_geojson': null},
+    );
+    await _cache(scope, jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
+  /// 仅更新云端分区名称，不覆盖或清除本机尚未提交的地图边界草稿。
+  Future<void> renameZone(RanchScope scope, LocalZone zone, String name) async {
+    if (!canManage(scope)) throw const RanchFailure(FailureKind.forbidden);
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || trimmed.length > 100) {
+      throw const RanchFailure(
+        FailureKind.validation,
+        code: 'ZONE_NAME_INVALID',
+      );
+    }
+    if (!await probe()) {
+      throw const RanchFailure(FailureKind.network, code: 'ZONE_OFFLINE');
+    }
+    if (!canManage(scope)) throw const RanchFailure(FailureKind.forbidden);
+    final response = await client.request(
+      'PATCH',
+      '/ranches/${scope.ranchId}/zones/${zone.zoneId}',
+      scope: scope,
+      body: {'name': trimmed, 'version': zone.version},
+    );
+    await _cache(scope, jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
+  Future<({int devices, int batches, int flocks})> zoneReferences(
+    RanchScope scope,
+    String zoneId,
+  ) async {
+    final devices =
+        await (database.select(database.localDevices)..where(
+              (r) =>
+                  r.accountId.equals(scope.userId) &
+                  r.ranchId.equals(scope.ranchId) &
+                  r.zoneId.equals(zoneId),
+            ))
+            .get();
+    final batches =
+        await (database.select(database.localBatches)..where(
+              (r) =>
+                  r.accountId.equals(scope.userId) &
+                  r.ranchId.equals(scope.ranchId) &
+                  r.zoneId.equals(zoneId),
+            ))
+            .get();
+    final flocks =
+        await (database.select(database.localFlocks)..where(
+              (r) =>
+                  r.accountId.equals(scope.userId) &
+                  r.ranchId.equals(scope.ranchId) &
+                  r.zoneId.equals(zoneId),
+            ))
+            .get();
+    return (
+      devices: devices.length,
+      batches: batches.length,
+      flocks: flocks.length,
+    );
+  }
+
   Future<void> deleteZone(RanchScope scope, String zoneId) async {
     if (!canManage(scope)) throw const RanchFailure(FailureKind.forbidden);
     if (!await probe()) {
@@ -266,6 +355,63 @@ class RanchZoneRepository {
     await clearDraft(scope, zoneId);
   }
 }
+
+/// 按本机个人排序偏好排列分区，未记录的新分区保持服务端顺序排在末尾。
+List<LocalZone> orderLocalZones(List<LocalZone> zones, List<String> order) {
+  if (order.isEmpty) return zones;
+  final remaining = {for (final zone in zones) zone.zoneId: zone};
+  return [for (final id in order) ?remaining.remove(id), ...remaining.values];
+}
+
+/// 分区个人排序偏好，按账号和牧场独立存储，不影响其他成员。
+class RanchZoneOrderController extends StateNotifier<List<String>> {
+  RanchZoneOrderController(this._store, this.scope) : super(const []) {
+    unawaited(_restore());
+  }
+
+  final RanchSecureTokenStore _store;
+  final RanchScope scope;
+  Future<void> _writes = Future<void>.value();
+  var _dirty = false;
+
+  String get _key => 'home.zones.v1.${scope.ranchId}';
+
+  Future<void> _restore() async {
+    try {
+      final value = await _store.readCachedJson(scope.userId, _key);
+      if (mounted && !_dirty && value is List) {
+        state = value.whereType<String>().toSet().toList(growable: false);
+      }
+    } on Object {
+      // 无安全存储或首次进入时沿用默认顺序。
+    }
+  }
+
+  Future<void> saveOrder(List<String> order) async {
+    _dirty = true;
+    final previous = state;
+    final next = order.toSet().toList(growable: false);
+    state = next;
+    final write = _writes
+        .catchError((Object _) {})
+        .then((_) => _store.cacheJson(scope.userId, _key, next));
+    _writes = write;
+    try {
+      await write;
+    } on Object {
+      if (mounted && identical(_writes, write)) state = previous;
+      rethrow;
+    }
+  }
+}
+
+final ranchZoneOrderProvider = StateNotifierProvider.autoDispose
+    .family<RanchZoneOrderController, List<String>, RanchScope>(
+      (ref, scope) => RanchZoneOrderController(
+        ref.watch(ranchSecureTokenStoreProvider),
+        scope,
+      ),
+    );
 
 final ranchZoneRepositoryProvider = Provider<RanchZoneRepository>(
   (ref) => RanchZoneRepository(

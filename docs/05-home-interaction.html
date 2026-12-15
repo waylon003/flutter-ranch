@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moxton 牧场 · 首页交互提案</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f3ee;color:#22211f;font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif}button{font:inherit;border:0;color:inherit;background:none;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:9px;padding:0;min-height:48px}button:focus-visible{outline:2px solid #f39a50;outline-offset:-2px}button:active{opacity:.78}svg{display:block;flex:none}h1,h2,p{margin:0}h1{font-size:30px;line-height:1.22;letter-spacing:-.7px}h2{font-size:20px}main{display:flex;justify-content:center;align-items:center;gap:clamp(30px,6vw,98px);min-height:100svh;padding:28px}aside{max-width:345px;flex:1}.over{font-size:12px;letter-spacing:1.7px;font-weight:650;color:#8f4d1a;margin-bottom:20px}.intro{color:#615f58;margin:17px 0 28px}aside button{width:100%;text-align:left;justify-content:flex-start;gap:14px;min-height:82px;border-top:1px solid #d4d1c8}aside button:hover strong{color:#9d4b17}aside button>span:first-child{font-size:13px;color:#894314}aside small{display:block;color:#68645d;font-size:13px;margin-top:3px}aside button>svg{margin-left:auto}aside footer{margin-top:28px;font-size:12px;color:#6e6b64}
+#phone{--amber:#f39a50;--sub:#b1ada8;--border:#343434;--bg:#101010;position:relative;background:var(--bg);color:#f5f2ee;border-radius:32px;box-shadow:0 24px 70px #37271021,0 0 0 6px #262626;width:min(394px,100%);height:clamp(679px,89svh,835px);overflow:hidden;isolation:isolate;font-variant-numeric:tabular-nums}
+#screen,.page{height:100%;display:flex;flex-direction:column}.page{padding:0 20px;min-height:0;flex:1}.top,.row,.tabs,.summary,.pair{display:flex;align-items:center;gap:10px}.top{min-height:72px;gap:0;flex-shrink:0}.top h2{flex:1}.spacer{flex:1}.icon{min-width:48px;min-height:48px}.brand{color:var(--amber)}.name{font-weight:600;font-size:20px;text-align:left}.top .icon:last-child{margin-right:-10px}.top .icon:first-child{margin-left:-11px}
+.map{position:relative;flex:none;height:clamp(172px,27svh,240px);border-radius:20px;overflow:hidden;transition:height .2s ease;background:#1b1b1b}.map.fold{height:48px;border:1px solid var(--border);border-radius:14px}.art{width:100%;height:100%;object-fit:cover}.map .topleft,.map .right{position:absolute;display:flex}.topleft{top:10px;left:10px}.map .right{top:10px;bottom:10px;right:10px;flex-direction:column;justify-content:space-between}.map button{background:#191918eb;border-radius:14px;padding:0 12px;min-height:48px;font-size:14px}.map .icon{padding:0}.map.fold .row{height:100%;gap:0}.map.fold button{background:transparent}.map.fold button:first-of-type{flex:1;justify-content:flex-start}.zones{display:flex;gap:6px;margin:12px 0 0;align-items:center}.zone-list{display:flex;gap:7px;overflow:auto;scrollbar-width:none;flex:1}.zone-list button{white-space:nowrap;font-size:14px}.zone-list span{border:1px solid var(--border);border-radius:999px;padding:7px 12px;background:#242424;color:var(--sub)}.zone-list [aria-pressed=true] span{background:#33261d;color:var(--amber);border-color:#b46125}.summary{margin:8px 0 14px;font-size:13px;color:var(--sub);justify-content:space-between;flex:none}.list{flex:1;overflow-y:auto;scrollbar-width:none;min-height:0;padding-bottom:16px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-content:start}.panel{padding:16px;background:#1b1b1b;border:1px solid var(--border);border-radius:20px;text-align:left}.tile{position:relative;min-width:0;padding:0;display:flex;flex-direction:column}.tile .opts{position:absolute;right:1px;top:1px;color:var(--sub)}.tile .open{flex:1;padding:15px 16px 14px;text-align:left;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:0}.tile .row{color:var(--sub);font-size:12px;margin-bottom:14px;gap:7px}.tile .row svg{color:var(--amber)}.tile strong{font-size:17px;font-weight:600}.tile small,.muted{color:var(--sub);font-size:13px}.tile .state{font-size:13px;margin-top:11px;color:var(--sub)}.state.ok{color:#83c9a5}.tile.wide{grid-column:1/-1}.stats{margin-top:13px;border-top:1px solid var(--border);padding-top:12px;display:flex;gap:22px;flex-wrap:wrap}.stats b{display:block;font-size:20px}.stats small{font-weight:400}.tabs{flex-shrink:0;background:#1b1b1b;gap:0;justify-content:space-around;padding:8px 0 10px}.tabs button{flex:1;flex-direction:column;gap:4px;font-size:13px;color:var(--sub);min-height:58px}.tabs .active{color:var(--amber)}
+#layer:not(:empty){position:absolute;inset:0;z-index:5;background:#0006}.popup,.sheet{position:absolute;background:#252525;box-shadow:0 10px 30px #0004;border:1px solid #424242;padding:6px;border-radius:16px;min-width:174px;max-width:calc(100% - 32px)}.popup button,.sheet button{justify-content:flex-start;gap:13px;width:100%;padding:0 14px;min-height:53px;text-align:left}.popup button+button,.sheet button+button{border-top:1px solid #393939}.sheet{max-width:100%;width:100%;bottom:0;border-radius:24px 24px 0 0;padding:15px 20px 22px;max-height:90%;overflow:auto}.sheet:before{content:'';display:block;width:34px;height:4px;background:#908d88;border-radius:5px;margin:0 auto 18px}.sheet h2{margin:4px 12px 12px}.sheet input{background:#161616;color:white;width:100%;border:1px solid #555;border-radius:12px;font:inherit;padding:15px;margin:12px 0}
+.action,.link{width:100%;padding:10px 14px;margin-top:16px;border-radius:14px}.action{background:var(--amber);color:#1b1008;font-weight:600}.link{border:1px solid #464646}.item{display:flex;width:100%;gap:12px;margin:12px 0;align-items:center;justify-content:flex-start}.item strong{display:block;font-size:16px}.item .muted{display:block;margin-top:3px}.item svg:last-child{margin-left:auto}.scan{margin:38px auto 24px;width:82%;aspect-ratio:1;position:relative;display:grid;place-items:center;background:#1d1d1d;border-radius:23px}.scan:after{content:'';position:absolute;inset:0;border:3px solid var(--amber);border-radius:23px;mask:conic-gradient(from 90deg at 38px 38px,transparent 0 25%,black 0) 0 0/50% 50%;mask:linear-gradient(90deg,black 12%,transparent 12% 88%,black 88%),linear-gradient(black 12%,transparent 12% 88%,black 88%);mask-composite:intersect}.center{text-align:center}.big{font-size:31px;letter-spacing:-.5px}.stack{display:grid;gap:12px}.stack small{color:var(--sub)}.map.full{height:auto;flex:1;margin-bottom:20px}.full .topleft{top:16px;left:16px}.full .right{right:16px;top:16px;bottom:16px}.note{font-size:12px;color:var(--sub);margin-top:16px;text-align:center}
+@media(max-width:760px){main{flex-direction:column;padding:12px;gap:30px}aside{order:2;max-width:394px}#phone{height:calc(100svh - 24px);min-height:535px;max-height:840px;border-radius:24px;box-shadow:none}.over{margin-bottom:8px}.intro{margin:10px 0 16px}}@media(max-width:376px){.page{padding:0 14px}.tile .open{padding-left:12px;padding-right:12px}.tile .row{padding-right:28px;gap:4px}.name{font-size:17px}.zone-list span{padding:6px 9px}.grid{gap:8px}.tile strong{font-size:15px}.summary{font-size:12px}}@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.zone-list{min-width:0}
+.zone-list span{max-width:min(200px,52vw);overflow:hidden;text-overflow:ellipsis}
+.zoneManage{position:relative;color:#dad6d1}
+.zoneManage:before{content:"";height:22px;width:1px;background:var(--border);position:absolute;left:0}
+.zoneTop{display:flex;color:var(--sub);font-size:14px;align-items:center;justify-content:space-between;padding:0 0 16px}
+.zoneRows{background:#1b1b1b;border:1px solid var(--border);border-radius:20px}
+.zoneRow{display:flex;position:relative;align-items:center;min-height:86px;padding:12px 4px;gap:4px}
+.zoneRow+.zoneRow:before{content:"";position:absolute;inset:0 16px auto 56px;height:1px;background:var(--border)}
+.zoneRow .grip{min-width:48px;cursor:grab;touch-action:none;user-select:none;color:var(--sub)}
+.zoneRow.moving{cursor:grabbing;background:#33261d;outline:1px solid var(--amber);outline-offset:-1px;border-radius:18px;z-index:3;box-shadow:0 3px 15px #0006}
+.zoneRow.moving .grip{cursor:grabbing;color:var(--amber)}
+.zoneRow.moving:before{display:none}
+.zoneInfo{flex:1;min-width:0;overflow-wrap:anywhere}
+.zoneTitle{display:flex;align-items:center;gap:8px;margin-bottom:5px}
+.zoneTitle small{flex:none;font-size:12px}
+.zoneTitle strong{font-size:17px;font-weight:600;min-width:0}
+.zoneFooter{margin-bottom:20px}
+.zoneFooter .action{margin-top:12px}
+.zoneMore{color:var(--sub)}
+.sheet .pair button,.sheet .removeZone>button{padding:12px 8px;justify-content:center}
+.sheet .pair button.action{border-top:0}
+.sheet .pair button.link{border:1px solid #535353}
+.sheet :is(form,.removeZone){padding:0 0 6px;overflow-wrap:anywhere}
+.sheet :is(form,.removeZone) h2{margin:0 0 16px}
+.sheet label,.removeZone p{color:#c3bfba}
+.sheet .danger{background:#ff8278;color:#231211}
+.popup .warn,.error{color:#ff8278}
+.error:not(:empty){margin:0 0 12px}
+.sheet input[aria-invalid="true"]{border-color:#ff8278}
+.sheet input:focus{outline:1px solid var(--amber)}
+.sr{width:1px;height:1px;position:absolute;overflow:hidden;clip-path:inset(50%)}
+.tile .row{overflow-wrap:anywhere;padding-right:28px}
+.sheet button,.list p{overflow-wrap:anywhere}
+</style>
+<main>
+<aside>
+<div class="over">MOXTON RANCH　/　交互提案</div>
+<h1>一个首页，两种工作方式</h1>
+<p class="intro">右上角「＋」用于添加设备或扫一扫。分区栏右侧的列表图标直接打开管理分区。</p>
+<div id="shortcuts"></div>
+<footer>首页流程示意 · 示例设备与地图<br>不使用相机，不保存业务数据。按 Esc 可逐层返回。</footer>
+</aside>
+<section id="phone" aria-label="牧场首页交互示意"><div id="screen"></div><div id="layer"></div></section>
+</main>
+<script>
+const paths={
+manage:'M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12',
+grip:'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1',
+trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+plus:'M12 4v16M4 12h16', down:'m6 9 6 6 6-6',up:'m6 15 6-6 6 6',next:'m9 6 6 6-6 6',back:'M20 12H4m7-7-7 7 7 7',
+cloud:'M7 18a5 5 0 0 1-.7-9.95A6 6 0 0 1 18 10a4 4 0 1 1 0 8H7Z',
+home:'m3 10 9-7 9 7v10H3Zm6 10v-7h6v7',
+bars:'M4 4v16h16M9 15v-4m5 4V6m5 9v-6',user:'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',
+map:'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2Zm6-2v16m6-14v16',layers:'m2 8 10-5 10 5-10 5Zm0 4 10 5 10-5M2 16l10 5 10-5',
+full:'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6',scan:'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M6 12h12',more:'M5 12h.1m6.8 0h.1m6.8 0h.1',
+wool:'M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8m-2-4a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+count:'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0',
+print:'M6 8V3h12v5m-12 9H2V8h20v9h-4M6 14h12v7H6Zm11-3h1',
+check:'m4 12 5 5L20 6',draw:'m14 6 4 4M4 16l13-13 4 4L8 20l-5 1z',list:'M4 6h16M4 12h16M4 18h16',
+};
+const icon=(n,size=22)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${n==='more'||n==='grip'?3.5:1.8}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[n]}"/></svg>`;
+const screenEl=document.getElementById('screen'),layer=document.getElementById('layer'),phone=document.getElementById('phone');
+const btn=(key,label,inner,cls='icon')=>`<button class="${cls}" data-do="${key}" aria-label="${label}">${inner}</button>`;
+const row=(k,i,title,sub='')=>btn(k,title,`<span class="brand">${icon(i,24)}</span><span><strong>${title}</strong><span class="muted">${sub}</span></span>${icon('next',18)}`,'panel item');
+const button=(k,n,primary=true)=>btn(k,n,n,primary?'action':'link');
+const tabs=[['牧场','home'],['报告','bars'],['我的','user']];
+const devices=[['wool','测毛仪 01','WA-028',1,'已连接'],['count','数羊仪','SC-006',1,'未连接'],['print','耳标打印机','TP-102',2,'未连接'],['wool','测毛仪 02','WA-024',2,'未连接'],['wool','测毛仪 03','WA-031',1,'未连接'],['count','数羊仪 02','SC-012',2,'未连接']];
+const zoneNames=new Map([[0,'全部分区'],[1,'北牧区'],[2,'南牧区'],[3,'育幼区']]);
+let zoneOrder=[1,2,3],nextId=4,zoneScroll=0;
+function escapeText(value){
+ const span=document.createElement('span');
+ span.textContent=value;
+ return span.innerHTML.replaceAll('"','&quot;').replaceAll("'","&#39;");
+}
+const zoneLabel=id=>escapeText(zoneNames.get(id));
+const deviceCount=id=>devices.filter(d=>d[3]===id).length;
+function boundary(id,shape,x,y){
+ if(!zoneNames.has(id))return '';
+ const name=Array.from(zoneNames.get(id));
+ const short=name.length>5?name.slice(0,4).join('')+'…':name.join('');
+ return `<path d="${shape}" stroke="#ffac64" stroke-linejoin="round" stroke-width="2.4" fill="#ff8e38" fill-opacity="${zone===id ? .42 : .12}"/>
+ <text x="${x}" y="${y}" fill="white" text-anchor="middle" font-size="12" style="paint-order:stroke;stroke:#352f24;stroke-width:3">${escapeText(short)}</text>`;
+}
+function manageZones(){
+ const items=zoneOrder.map(id=>{
+  const name=zoneLabel(id);
+  return `<div class="zoneRow" data-id="${id}">
+    <button class="grip" aria-label="拖动排序，${name}" title="拖动排序，或用上下方向键调整">${icon('grip',22)}</button>
+    <div class="zoneInfo"><div class="zoneTitle"><strong>${name}</strong>${zone===id?'<small class="brand">当前</small>':''}</div>
+    <div class="muted">${deviceCount(id)} 台设备 · ${id<=2?'已绘制边界':'未绘制边界'}</div></div>
+    ${btn('options-'+id,'管理'+name,icon('more'),'icon zoneMore')}
+  </div>`;
+ }).join('');
+ return title('管理分区')+`<div class="zoneTop"><span>莫克斯顿牧场 · ${zoneOrder.length} 个分区</span><span>拖动排序</span></div>
+ <div class="list" id="managedList">${items?'<div class="zoneRows">'+items+'</div>':'<p class="center muted">暂无分区，可以先创建名称，稍后再绘制边界。</p>'}</div>
+ <div class="zoneFooter"><div id="moved" aria-live="polite" class="sr"></div>${btn('nameZone','新增分区',icon('plus',20)+'新增分区','action')}</div>`;
+}
+function zoneEditor(anchor,id){
+ const edit=id!==null;
+ overlay(anchor,`<form id="zoneForm">
+ <h2>${edit?'修改分区名称':'新增分区'}</h2>
+ <label for="zoneName">分区名称</label>
+ <input id="zoneName" placeholder="例如，东牧区" maxlength="100" autocomplete="off" aria-describedby="nameError">
+ <div id="nameError" class="error" role="alert"></div>
+ <div class="muted">${edit?'改名后，关联的设备和边界保持不变。':'创建后即可分配设备，稍后可在地图上补画边界。'}</div>
+ <div class="pair"><button type="button" class="link" data-do="close">取消</button><button class="action" type="submit">${edit?'保存':'创建分区'}</button></div>
+ </form>`,true);
+ const input=layer.querySelector('input');
+ input.value=edit?zoneNames.get(id):'';
+ input.focus({preventScroll:true});
+ if(edit)input.select();
+ input.oninput=()=>{layer.querySelector('#nameError').textContent='';input.removeAttribute('aria-invalid')};
+ layer.querySelector('form').onsubmit=e=>{
+  e.preventDefault();
+  const name=input.value.trim();
+  const duplicate=[...zoneNames].some(([key,value])=>key!==id && value.toLowerCase()===name.toLowerCase());
+  if(!name||duplicate){
+   layer.querySelector('#nameError').textContent=name?'分区名称已存在，请换一个名称。':'请填写分区名称。';
+   input.setAttribute('aria-invalid','true');
+   input.focus({preventScroll:true});
+   return;
+  }
+  if(!edit){id=nextId++;zoneOrder.push(id)}
+  zoneNames.set(id,name);
+  close();render();
+  document.querySelector('#managedList [data-id="'+id+'"]').scrollIntoView({block:'nearest'});
+ };
+}
+function confirmDeletion(anchor,id){
+ const name=zoneLabel(id),count=deviceCount(id);
+ if(count){
+  overlay(anchor,`<div class="removeZone"><h2>暂时无法删除</h2><p>「${name}」还有 ${count} 台设备。请先在设备菜单中将它们移到其他分区。</p>${button('close','知道了',false)}</div>`,true);
+  return;
+ }
+ overlay(anchor,`<div class="removeZone"><h2>删除「${name}」？</h2><p>删除后无法恢复该分区${id<=2?'及其地图边界':''}，历史检测记录会保留。</p>
+ <div class="pair">${button('close','取消',false)}${btn('delete-'+id,'确认删除','确认删除','danger action')}</div></div>`,true);
+}
+function bindZoneSorting(){
+ const list=document.getElementById('managedList');
+ if(!list)return;
+ const rows=list.querySelector('.zoneRows');
+ if(!rows)return;
+ let drag,frame;
+ function end(save){
+  if(!drag)return;
+  cancelAnimationFrame(frame);
+  const {item,pointer,initial}=drag;
+  drag=null;
+  item.classList.remove('moving');
+  item.style.transform='';
+  if(list.hasPointerCapture(pointer))list.releasePointerCapture(pointer);
+  if(save){
+   zoneOrder=Array.from(rows.children,r=>Number(r.dataset.id));
+   announceMove(Number(item.dataset.id));
+  }else{
+   rows.replaceChildren(...initial);
+  }
+ }
+ function announceMove(id){
+  document.getElementById('moved').textContent=zoneNames.get(id)+'已移到第 '+(zoneOrder.indexOf(id)+1)+' 位';
+ }
+ function position(){
+  const {item,y,offset}=drag;
+  const mid=y-offset+item.offsetHeight/2;
+  let after=item.nextElementSibling;
+  while(after && mid>after.getBoundingClientRect().top+after.offsetHeight/2){
+   after.after(item);
+   after=item.nextElementSibling;
+  }
+  let before=item.previousElementSibling;
+  while(before && mid<before.getBoundingClientRect().top+before.offsetHeight/2){
+   before.before(item);
+   before=item.previousElementSibling;
+  }
+  item.style.transform='';
+  item.style.transform='translateY('+(y-offset-item.getBoundingClientRect().top)+'px)';
+ }
+ function tick(){
+  if(!drag)return;
+  if(!list.isConnected){end(false);return}
+  const bounds=list.getBoundingClientRect();
+  if(drag.y<bounds.top+32)list.scrollTop-=7;
+  if(drag.y>bounds.bottom-32)list.scrollTop+=7;
+  position();
+  frame=requestAnimationFrame(tick);
+ }
+ list.onpointerdown=e=>{
+  const handle=e.target.closest('.grip');
+  if(!handle||e.button!==0||!e.isPrimary||drag)return;
+  const item=handle.closest('.zoneRow');
+  drag={item,handle,initial:[...rows.children],pointer:e.pointerId,y:e.clientY,offset:e.clientY-item.getBoundingClientRect().top};
+  list.setPointerCapture(e.pointerId);
+  item.classList.add('moving');
+  tick();
+ };
+ list.onpointermove=e=>{if(drag&&e.pointerId===drag.pointer)drag.y=e.clientY};
+ list.onpointerup=e=>{
+  if(!drag||drag.pointer!==e.pointerId)return;
+  drag.y=e.clientY;
+  position();
+  end(true);
+ };
+ list.onpointercancel=list.onlostpointercapture=()=>end(false);
+ list.onkeydown=e=>{
+  if(drag&&e.key==='Escape'){e.stopPropagation();end(false);return}
+  const handle=e.target.closest('.grip');
+  if(!handle||!['ArrowUp','ArrowDown'].includes(e.key))return;
+  e.preventDefault();
+  const item=handle.closest('.zoneRow');
+  if(e.key==='ArrowUp')item.previousElementSibling?.before(item);
+  else item.nextElementSibling?.after(item);
+  zoneOrder=Array.from(rows.children,r=>Number(r.dataset.id));
+  handle.focus();announceMove(Number(item.dataset.id));
+ };
+}
+let folded=false,zone=0,root='home',stack=[],scroll=0,standard=false,wide=new Set(),prior;
+const art=()=>`<svg class="art" viewBox="0 0 360 240" preserveAspectRatio="xMidYMid slice" role="img" aria-label="示例牧场分区示意图">
+<defs><pattern id="grain" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(28)"><path d="M0 1h7" stroke="#d4c28a" stroke-opacity=".11"/></pattern></defs>
+<rect width="360" height="240" fill="${standard?'#36463e':'#504e37'}"/>
+<path d="M0 0h195l-63 121L0 70Z" fill="#736441"/><path d="M0 78l130 49-52 113H0Z" fill="#564834"/><path d="M93 240l51-110 144 72-17 38Z" fill="#8d6f47"/><path d="M213 0l147 42v81l-182-56Z" fill="#626442"/><path d="M0 0h360v240H0Z" fill="url(#grain)"/>
+<path d="M-5 73l355 147M202 -6 88 248" stroke="#c2ab80" stroke-width="3" fill="none"/>
+<path d="M-5 188Q41 166 62 208T151 193T228 169T286 109T371 102" fill="none" stroke="#243b34" stroke-width="18"/><path d="M-5 188Q41 166 62 208T151 193T228 169T286 109T371 102" fill="none" stroke="#6f9180" stroke-width="4"/>
+${boundary(1,'M77 42l54 5 32 15-27 54-79-33Z',111,79)}
+${boundary(2,'M178 85l64 18 24 31-23 40-89-41Z',210,130)}</svg>`;
+function mapContent(full=false){
+ if(folded&&!full)return '<div class="row">'+btn('fold','展开地图',icon('map',20)+'展开地图'+icon('down',16),'')+btn('full','全屏地图',icon('full'))+'</div>';
+ return art()+'<div class="topleft">'+(full?btn('back','返回',icon('back')+'返回'):btn('fold','收起地图',icon('up',17)+'收起地图',''))+'</div><div class="right">'+btn('layers','图层',icon('layers'))+(full?'':btn('full','全屏地图',icon('full')) )+'</div>';
+}
+function zoneBar(){
+ return '<div class="zones"><div class="zone-list">'+[0,...zoneOrder].map(i=>`<button data-do="zone-${i}" aria-pressed="${zone===i}"><span>${zoneLabel(i)}</span></button>`).join('')+'</div>'+btn('zones','管理分区',icon('manage',23),'icon zoneManage')+'</div>';
+}
+function tile(d,i){
+ const [kind,name,sn,area,state]=d;
+ const detail=kind==='wool'&&i===0?'<div class="stats"><span><small>平均细度</small><b>19.8 <small>μm</small></b></span><span><small>CV</small><b>16.16 <small>%</small></b></span><span><small>待上云</small><b>3</b></span></div>':'<div class="stats"><small>暂无设备数据</small></div>';
+ return `<article class="tile panel ${wide.has(i)?'wide':''}">${btn('device-'+i,name,`<span class="row">${icon(kind,22)}${zoneLabel(area)}</span><strong>${name}</strong><small>${sn}</small><span class="state ${i===0?'ok':''}">${state}</span>${wide.has(i)?detail:''}`,'open')}${btn('size-'+i,'调整'+name,icon('more'),'icon opts')}</article>`;
+}
+function home(){
+ const selected=devices.map((d,i)=>zone===0||d[3]===zone?tile(d,i):'').filter(Boolean);
+ return `<div class="top">${btn('ranches','切换牧场','莫克斯顿牧场'+icon('down',18),'name')}<span class="spacer"></span>${btn('cloud','同步队列',icon('cloud',24))}${btn('plus','设备操作',icon('plus',27),'icon brand')}</div>
+ <div class="map ${folded?'fold':''}">${mapContent()}</div>${zoneBar()}
+ <div class="summary"><span>24 条检测 · 3 条待上云</span><span>${selected.length} 台设备</span></div>
+ <div class="list grid" id="devices">${selected.join('')||'<p>暂无设备</p>'}</div>`;
+}
+const stats='<div class="panel stack"><small>平均细度</small><b class="big">19.8 <small>μm</small></b><p>CV 16.16 %　·　240 点</p></div>';
+function title(t,deep=true){return '<div class="top">'+(deep?btn('back','返回',icon('back')):'')+'<h2>'+t+'</h2></div>'}
+function page(name,body){return title(name)+'<div class="list">'+body+'</div>'}
+function content(k){
+ switch(k){
+ case 'home':return home();
+ case 'bars':return title('牧场检测报告',false)+'<div class="list">'+row('filter','list','筛选','全部批次 · 全部设备')+stats+row('detail','bars','AU-004218','测毛仪 01 · 19.8 μm')+'</div>';
+ case 'user':return title('我的',false)+'<div class="list">'+row('account','user','个人资料与账号')+row('ranches','home','切换牧场','莫克斯顿牧场')+row('cloud','cloud','本机同步摘要','3 条待上云')+'</div>';
+ case 'invite':return page('创建牧场与处理邀请','<div class="panel stack">暂无待处理邀请<small>创建牧场需填写名称和所在地。</small></div>');
+ case 'account':return page('个人资料与账号','<div class="panel stack">牧场成员<small>账号与资料示意</small></div>');
+ case 'detail':return page('单次检测', '<h2>AU-004218</h2><p class="muted">测毛仪 01 · WA-028</p><br>'+stats);
+ case 'add':return page('添加设备','<p class="muted">莫克斯顿牧场 · 选择设备类型</p>'+row('guide','wool','测毛仪','连接并同步检测记录')+row('printer','print','耳标打印机','暂未开放连接')+row('counter','count','数羊仪','暂未开放连接'));
+ case 'guide':return page('连接测毛仪','<div class="panel stack"><strong>准备同步码</strong><p>打开测毛仪的数据同步页，让设备显示本次二维码。</p><small>使用同一 Wi-Fi 可直接扫码。扫描热点码后，按提示加入设备热点。</small></div>'+button('scan','扫描同步码'));
+ case 'scan':return page('扫一扫','<div class="scan brand">'+icon('scan',66)+'</div><h2 class="center">对准设备上的二维码</h2><p class="note">扫码示意 · 不调用相机</p>'+button('recognized','模拟识别测毛仪')+button('unknown','模拟无法识别',false));
+ case 'recognized':return page('已识别测毛仪','<div class="panel stack"><small>莫克斯顿牧场</small><h2>WA-029</h2><p>连接并导入检测记录。云端归属需由有权限的成员另行确认。</p></div>'+button('doneDemo','模拟连接并导入')+button('back','重新扫描',false));
+ case 'doneDemo':return page('测毛仪工作台','<div class="panel stack"><small>模拟结果 · WA-029</small><h2>已保存到本机</h2><p>云端归属待确认</p></div>'+button('toHome','返回牧场'));
+ case 'printer':case 'counter':return page(k==='printer'?'耳标打印机':'数羊仪','<div class="panel">暂未开放连接</div>');
+ case 'cloud':return page('云同步与冲突','<div class="panel stack"><strong>测毛仪 01</strong><small>夏季检测 · 3 条待上云</small></div>');
+ case 'full':return title('全屏地图')+'<div class="map full">'+art()+'<div class="right">'+btn('layers','图层',icon('layers'))+'</div></div>';
+ case 'zones':return manageZones();
+ default: {
+  const d=devices[Number(k.split('-')[1])];
+  return page(d[1],'<p class="muted">'+zoneLabel(d[3])+' · '+d[2]+'</p><br>'+(k==='device-0'?stats+button('detail','查看检测详情'):'<div class="panel">暂无设备数据</div>'));
+ }
+ }
+}
+function render(){
+ const k=stack.at(-1)||root;
+ screenEl.innerHTML='<div class="page">'+content(k)+'</div>'+(stack.length?'':'<nav class="tabs">'+tabs.map(([t,n])=>btn('tab-'+n,t,icon(n,25)+t,k===n?'active':'')).join('')+'</nav>');
+ const grid=document.getElementById('devices');
+ if(grid){
+  grid.scrollTop=scroll;
+  const strip=screenEl.querySelector('.zone-list');
+  const active=strip.querySelector('[aria-pressed=true]');
+  const delta=active.getBoundingClientRect().left-strip.getBoundingClientRect().left;
+  if(delta+active.offsetWidth>strip.clientWidth)strip.scrollLeft=delta-strip.clientWidth+active.offsetWidth;
+ }
+ if(k==='zones'){
+  bindZoneSorting();
+  document.getElementById('managedList').scrollTop=zoneScroll;
+ }
+}
+function close(){layer.replaceChildren();screenEl.inert=false;prior?.focus({preventScroll:true});prior=null}
+function overlay(trigger,html,isSheet=false){
+ prior=trigger;
+ layer.innerHTML='<section role="dialog" aria-label="'+(trigger.getAttribute('aria-label')||'选择')+'" aria-modal="true" class="'+(isSheet?'sheet':'popup')+'">'+html+'</section>';
+ const p=layer.firstChild;
+ if(!isSheet){
+  const r=trigger.getBoundingClientRect(),b=phone.getBoundingClientRect();
+  p.style.right=Math.max(16,Math.min(b.right-r.right,b.width-p.offsetWidth-16))+'px';
+  p.style.top=Math.max(8,(r.bottom-b.top+p.offsetHeight+8<=b.height?r.bottom-b.top:r.top-b.top-p.offsetHeight))+'px';
+ }
+ screenEl.inert=true;
+ p.querySelector('button')?.focus({preventScroll:true});
+}
+const option=(key,ic,label)=>btn(key,label,icon(ic,20)+label,'');
+function run(key,el){
+ const grid=document.getElementById('devices');if(grid)scroll=grid.scrollTop;
+ const anchor=prior||el;
+ const list=document.getElementById('managedList');
+ if(list)zoneScroll=list.scrollTop;
+ close();
+ if(key==='close')return;
+ if(key==='back'){if(stack.length)stack.pop();else root='home'}
+ else if(key==='toHome'){stack=[];root='home'}
+ else if(key==='plus')return overlay(el,option('add','plus','添加设备')+option('scan','scan','扫一扫'));
+ else if(key.startsWith('options-')){
+  const id=Number(key.slice(8));
+  return overlay(el,option('rename-'+id,'draw','修改名称')+btn('remove-'+id,'删除分区',icon('trash',20)+'删除分区','warn'));
+ }
+ else if(key.startsWith('rename-'))return zoneEditor(anchor,Number(key.slice(7)));
+ else if(key.startsWith('remove-'))return confirmDeletion(anchor,Number(key.slice(7)));
+ else if(key.startsWith('delete-')){
+  const id=Number(key.slice(7));
+  if(deviceCount(id))return confirmDeletion(anchor,id);
+  zoneNames.delete(id);
+  zoneOrder=zoneOrder.filter(item=>item!==id);
+  if(zone===id){zone=0;scroll=0}
+ }
+ else if(key==='fold'){
+  folded=!folded;
+  const box=phone.querySelector('.map');
+  box.classList.toggle('fold',folded);box.innerHTML=mapContent();
+  box.querySelector('button').focus({preventScroll:true});return;
+ }
+ else if(key==='ranches')return overlay(el,'<h2>切换牧场</h2>'+option('close','check','莫克斯顿牧场')+option('invite','plus','创建牧场与处理邀请'),true);
+ else if(key==='invite')stack.push('invite');
+ else if(key==='layers')return overlay(el,option('sat',standard?'layers':'check','卫星地图')+option('std',standard?'check':'map','标准地图'));
+ else if(key==='sat'||key==='std')standard=key==='std';
+ else if(key==='filter')return overlay(el,'<h2>报告筛选</h2><div class="panel stack">全部批次 · 全部耳标<br>全部设备 · 全部羊群</div>'+option('close','check','完成'),true);
+ else if(key==='nameZone')return zoneEditor(anchor,null);
+ else if(key==='unknown')return overlay(el,'<h2>未识别设备码</h2><p>请确认设备类型，刷新二维码后重试。</p>'+option('close','scan','重新扫描'),true);
+ else if(key.startsWith('zone-')){zone=Number(key.slice(5));scroll=0}
+ else if(key.startsWith('tab-')){root=key.slice(4);stack=[]}
+ else if(key.startsWith('size-')){const i=Number(key.slice(5));return overlay(el, option('resize-'+i,wide.has(i)?'list':'full',wide.has(i)?'改为小卡片':'改为大卡片')+option('move-'+i,'map','移动分区'))}
+ else if(key.startsWith('resize-')){const i=Number(key.slice(7));wide.has(i)?wide.delete(i):wide.add(i)}
+ else if(key.startsWith('move-')){const i=Number(key.slice(5));return overlay(anchor,'<h2>移动分区</h2>'+zoneOrder.map(id=>option('put-'+i+'-'+id,devices[i][3]===id?'check':'map',zoneLabel(id))).join(''),true)}
+ else if(key.startsWith('put-')){const [,i,j]=key.split('-');devices[+i][3]=+j}
+ else stack.push(key);
+ render();
+}
+phone.onclick=e=>{
+ if(e.target===layer){close();return}
+ const el=e.target.closest('[data-do]');if(!el)return;
+ run(el.dataset.do,el);
+};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(layer.firstChild)close();else if(stack.length)run('back')}});
+const shortcuts=document.getElementById('shortcuts');
+shortcuts.innerHTML=[['plus','右上角 ＋','添加设备 · 扫一扫'],['zones','管理分区','拖动排序 · 新增分区 · 修改名称 · 删除'],['fold','切换地图高度','保留分区筛选，给设备列表留出空间']].map(([k,t,s],i)=>btn(k,t,'<span>0'+(i+1)+'</span><span><strong>'+t+'</strong><small>'+s+'</small></span>'+icon('next',16),'')).join('');
+shortcuts.onclick=e=>{const b=e.target.closest('button');if(!b)return;close();if(stack.length||root!=='home'){stack=[];root='home';render()}screenEl.querySelector('[data-do="'+b.dataset.do+'"]').click()};
+render();
+</script>
+</html>

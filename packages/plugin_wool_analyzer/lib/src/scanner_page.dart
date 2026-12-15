@@ -188,7 +188,7 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
             onDetect: _scan,
             errorBuilder: (context, error) => Center(
               child: Padding(
-                padding: const EdgeInsets.all(24),
+                padding: MoxtonSpacing.pageSides,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -201,7 +201,7 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
                       ),
                       textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: MoxtonSpacing.tight),
                     OutlinedButton(
                       onPressed: () async {
                         try {
@@ -228,55 +228,61 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
           ),
           Align(
             alignment: Alignment.bottomCenter,
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
-              color: Colors.black.withValues(alpha: .72),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _busy
-                        ? RanchStrings.of(
-                            context,
-                          ).text('uiQRReadValidatingAndSyncing34f269')
-                        : RanchStrings.of(
-                            context,
-                          ).text('uiScanTheDeviceCodeToSyncThrough3251eb'),
-                    style: const TextStyle(color: Colors.white, fontSize: 16),
-                    textAlign: TextAlign.center,
-                  ),
-                  if (_failure != null) ...[
-                    const SizedBox(height: 10),
+            child: Material(
+              color: MoxtonColors.overlay,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: MoxtonSpacing.page,
+                  vertical: MoxtonSpacing.regular,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     Text(
-                      switch (_failure!.code) {
-                        'INVALID_DEVICE_CODE' => RanchStrings.of(
-                          context,
-                        ).text('uiInvalidQRCodeScanAWoolAnalyzerd0939e'),
-                        'PHOTO_GONE' => RanchStrings.of(
-                          context,
-                        ).text('uiTheDeviceRemovedThisImageTheTestce6dae'),
-                        _ => RanchStrings.of(context).text(
-                          'uiDeviceConnectionInterruptedSavedRecordsAreSafe233624',
-                        ),
-                      },
-                      style: const TextStyle(color: Colors.white),
+                      _busy
+                          ? RanchStrings.of(
+                              context,
+                            ).text('uiQRReadValidatingAndSyncing34f269')
+                          : RanchStrings.of(
+                              context,
+                            ).text('uiScanTheDeviceCodeToSyncThrough3251eb'),
+                      style: Theme.of(context).textTheme.bodyLarge,
                       textAlign: TextAlign.center,
                     ),
-                  ],
-                  if (_pendingSession != null && _failure != null)
-                    FilledButton.icon(
-                      onPressed: () =>
-                          Navigator.of(context).pop(_pendingSession),
-                      icon: const Icon(Icons.sync),
-                      label: Text(
-                        RanchStrings.of(
-                          context,
-                        ).text('uiContinuePreviousDeviceSync7bf36c'),
+                    if (_failure != null) ...[
+                      const SizedBox(height: MoxtonSpacing.tight),
+                      Text(
+                        switch (_failure!.code) {
+                          'INVALID_DEVICE_CODE' => RanchStrings.of(
+                            context,
+                          ).text('uiInvalidQRCodeScanAWoolAnalyzerd0939e'),
+                          'PHOTO_GONE' => RanchStrings.of(
+                            context,
+                          ).text('uiTheDeviceRemovedThisImageTheTestce6dae'),
+                          _ => RanchStrings.of(context).text(
+                            'uiDeviceConnectionInterruptedSavedRecordsAreSafe233624',
+                          ),
+                        },
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: MoxtonColors.error,
+                        ),
+                        textAlign: TextAlign.center,
                       ),
-                    ),
-                  if (_busy) const LinearProgressIndicator(),
-                ],
+                    ],
+                    if (_pendingSession != null && _failure != null)
+                      FilledButton.icon(
+                        onPressed: () =>
+                            Navigator.of(context).pop(_pendingSession),
+                        icon: const Icon(Icons.sync),
+                        label: Text(
+                          RanchStrings.of(
+                            context,
+                          ).text('uiContinuePreviousDeviceSync7bf36c'),
+                        ),
+                      ),
+                    if (_busy) const LinearProgressIndicator(),
+                  ],
+                ),
               ),
             ),
           ),

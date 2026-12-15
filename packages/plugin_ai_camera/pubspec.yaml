@@ -1,0 +1,21 @@
+name: plugin_ai_camera
+description: 牧场数羊仪局域网控制与视频归档
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.11.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  http: ^1.2.2
+  drift: ^2.32.0
+  crypto: ^3.0.3
+  path_provider: ^2.1.5
+  ranch_core: ^0.1.0
+  ranch_data: ^0.1.0
+  ranch_ui: ^0.1.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

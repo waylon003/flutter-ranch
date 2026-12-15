@@ -14,10 +14,13 @@ class RanchDeviceManagementPage extends ConsumerStatefulWidget {
   const RanchDeviceManagementPage({
     required this.scope,
     required this.sn,
+    this.moveZone = false,
+    this.camera = false,
     super.key,
   });
   final RanchScope scope;
   final String sn;
+  final bool moveZone, camera;
   @override
   ConsumerState<RanchDeviceManagementPage> createState() =>
       _DeviceManagementState();
@@ -85,24 +88,41 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
         isAuthorized: (_) => allowed && ref.read(ranchCloudAuthorizedProvider),
       );
       if (_id == null) {
-        await engine.submitClaim(
-          widget.scope,
-          sn: widget.sn,
-          name: _name.text.trim(),
-          proof: _proof.text.trim(),
-          zoneId: _zone,
-        );
+        if (widget.camera) {
+          await client.request(
+            'POST',
+            '/ranches/${widget.scope.ranchId}/devices',
+            scope: widget.scope,
+            body: {
+              'device_sn': widget.sn,
+              'name': _name.text.trim(),
+              'product_type': 'ai_camera',
+              'zone_id': _zone,
+              'claim_proof': _proof.text.trim(),
+            },
+          );
+        } else {
+          await engine.submitClaim(
+            widget.scope,
+            sn: widget.sn,
+            name: _name.text.trim(),
+            proof: _proof.text.trim(),
+            zoneId: _zone,
+          );
+        }
         _proof.clear();
       } else {
         await client.request(
           'PATCH',
           '/ranches/${widget.scope.ranchId}/devices/$_id',
           scope: widget.scope,
-          body: {
-            'name': _name.text.trim(),
-            'zone_id': _zone,
-            'status': _active ? 'active' : 'inactive',
-          },
+          body: widget.moveZone
+              ? {'zone_id': _zone}
+              : {
+                  'name': _name.text.trim(),
+                  'zone_id': _zone,
+                  'status': _active ? 'active' : 'inactive',
+                },
         );
       }
       await engine.refreshDevices(widget.scope);
@@ -119,19 +139,31 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context);
     return IdentityScaffold(
-      title: strings.text('deviceManage'),
+      title: strings.text(
+        widget.moveZone
+            ? 'homeMoveZone'
+            : widget.camera
+            ? 'cameraManage'
+            : 'deviceManage',
+      ),
       busy: _busy,
       error: _error,
       children: [
         Text(widget.sn, style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _name,
-          enabled: allowed && !_busy,
-          maxLength: 100,
-          decoration: InputDecoration(labelText: strings.text('deviceName')),
-        ),
+        const SizedBox(height: MoxtonSpacing.regular),
+        if (widget.moveZone && _id != null)
+          Text(_name.text)
+        else
+          TextField(
+            controller: _name,
+            enabled: allowed && !_busy,
+            maxLength: 100,
+            decoration: InputDecoration(labelText: strings.text('deviceName')),
+          ),
+        const SizedBox(height: MoxtonSpacing.tight),
         DropdownButtonFormField<String>(
+          key: ValueKey(_id),
+          isExpanded: true,
           initialValue: _zone,
           decoration: InputDecoration(labelText: strings.text('deviceZone')),
           items: [
@@ -144,7 +176,7 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
               : null,
         ),
         if (_id == null) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: MoxtonSpacing.regular),
           Text(strings.text('claimExplanation')),
           TextField(
             controller: _proof,
@@ -154,7 +186,7 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
             autocorrect: false,
             decoration: InputDecoration(labelText: strings.text('claimProof')),
           ),
-        ] else
+        ] else if (!widget.moveZone)
           SwitchListTile(
             title: Text(strings.text('deviceActive')),
             value: _active,
@@ -162,12 +194,12 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
                 ? (v) => setState(() => _active = v)
                 : null,
           ),
-        const SizedBox(height: 24),
+        const SizedBox(height: MoxtonSpacing.section),
         FilledButton(
           onPressed: allowed && !_busy ? _save : null,
           child: Text(strings.text(_id == null ? 'deviceClaim' : 'save')),
         ),
-        Text(strings.text('claimOfflineQueue')),
+        if (!widget.camera) Text(strings.text('claimOfflineQueue')),
       ],
     );
   }
@@ -192,17 +224,39 @@ class RanchCloudQueuePage extends ConsumerWidget {
         builder: (context, snapshot) => FutureBuilder(
           future: db.cloudTasks(scope),
           builder: (context, tasks) => ListView(
-            padding: const EdgeInsets.all(20),
+            padding: MoxtonSpacing.pageInsets(context),
             children: [
               _QueueRetryButton(scope: scope),
-              for (final task in tasks.data ?? <CloudQueueData>[])
+              for (final (index, task)
+                  in (tasks.data ?? <CloudQueueData>[]).indexed) ...[
+                if (index > 0) const SizedBox(height: MoxtonSpacing.tight),
                 MoxtonCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(task.recordId),
-                      Text(strings.text('cloudState_${task.status}')),
-                      if (task.errorCode != null) Text(task.errorCode!),
+                      MoxtonStatusBadge(
+                        label: strings.text('cloudState_${task.status}'),
+                        color: switch (task.status) {
+                          'synced' => MoxtonColors.success,
+                          'conflict' || 'blocked' => MoxtonColors.warning,
+                          _ => MoxtonColors.textSecondary,
+                        },
+                      ),
+                      const SizedBox(height: MoxtonSpacing.tight),
+                      Text(
+                        task.recordId,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: MoxtonColors.textPrimary,
+                        ),
+                      ),
+                      if (task.errorCode != null) ...[
+                        const SizedBox(height: MoxtonSpacing.tight),
+                        Text(
+                          task.errorCode!,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: MoxtonColors.error),
+                        ),
+                      ],
                       if (task.status == 'conflict')
                         FutureBuilder(
                           future: db.readCloudCache(
@@ -224,8 +278,12 @@ class RanchCloudQueuePage extends ConsumerWidget {
                     ],
                   ),
                 ),
+              ],
               if ((tasks.data ?? []).isEmpty)
-                Text(strings.text('cloudQueueEmpty')),
+                RanchEmptyState(
+                  title: strings.text('cloudQueueEmpty'),
+                  icon: Icons.cloud_done_outlined,
+                ),
             ],
           ),
         ),
@@ -274,10 +332,13 @@ class _QueueRetryState extends ConsumerState<_QueueRetryButton> {
     ref.watch(ranchMembershipsProvider);
     ref.watch(ranchCloudPausedRanchesProvider);
     return allowed
-        ? OutlinedButton.icon(
-            onPressed: _busy ? null : _retry,
-            icon: const Icon(Icons.refresh),
-            label: Text(RanchStrings.of(context).text('cloudRetry')),
+        ? Padding(
+            padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+            child: OutlinedButton.icon(
+              onPressed: _busy ? null : _retry,
+              icon: const Icon(Icons.refresh),
+              label: Text(RanchStrings.of(context).text('cloudRetry')),
+            ),
           )
         : const SizedBox.shrink();
   }

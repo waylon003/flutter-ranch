@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"moxton-ranch/backend/internal/auth_system"
 	"moxton-ranch/backend/internal/contract"
+	"moxton-ranch/backend/internal/device_camera"
 	"moxton-ranch/backend/internal/device_wool"
 	"moxton-ranch/backend/internal/livestock"
 	p "moxton-ranch/backend/internal/platform"
@@ -56,5 +57,6 @@ func registerPhase1(router *gin.Engine, opts Options) {
 	}
 	uploads := &p.UploadService{App: app}
 	(&device_wool.Service{App: app, Claims: claims, Uploads: uploads}).Register(g)
+	device_camera.Register(g, app)
 	auth.RegisterFeedback(g, uploads)
 }

@@ -18,13 +18,14 @@ type DeviceClaimVerifier interface {
 
 // ClaimPayload 是本后端的绑定信封。量产固件适配仍须对照真实 provisioning 材料。
 type ClaimPayload struct {
-	Version   int    `json:"version"`
-	DeviceSN  string `json:"device_sn"`
-	RanchID   string `json:"ranch_id"`
-	UserID    string `json:"user_id"`
-	Nonce     string `json:"nonce"`
-	IssuedAt  int64  `json:"issued_at"`
-	ExpiresAt int64  `json:"expires_at"`
+	Version     int    `json:"version"`
+	ProductType string `json:"product_type,omitempty"`
+	DeviceSN    string `json:"device_sn"`
+	RanchID     string `json:"ranch_id"`
+	UserID      string `json:"user_id"`
+	Nonce       string `json:"nonce"`
+	IssuedAt    int64  `json:"issued_at"`
+	ExpiresAt   int64  `json:"expires_at"`
 }
 type Ed25519ClaimVerifier struct {
 	PublicKeys map[string]ed25519.PublicKey
@@ -32,7 +33,10 @@ type Ed25519ClaimVerifier struct {
 	Now        func() time.Time
 }
 
-func (v *Ed25519ClaimVerifier) Verify(_ context.Context, want ClaimContext, proof string) error {
+func (v *Ed25519ClaimVerifier) Verify(ctx context.Context, want ClaimContext, proof string) error {
+	return v.VerifyProduct(ctx, want, proof, "wool_analyzer")
+}
+func (v *Ed25519ClaimVerifier) VerifyProduct(ctx context.Context, want ClaimContext, proof, product string) error {
 	reject := p.Conflict("DEVICE_CLAIM_CONFLICT")
 	parts := strings.Split(proof, ".")
 	if len(parts) != 2 {
@@ -54,6 +58,12 @@ func (v *Ed25519ClaimVerifier) Verify(_ context.Context, want ClaimContext, proo
 	d := json.NewDecoder(strings.NewReader(string(raw)))
 	d.DisallowUnknownFields()
 	if d.Decode(&payload) != nil {
+		return reject
+	}
+	if payload.ProductType == "" {
+		payload.ProductType = "wool_analyzer"
+	}
+	if payload.ProductType != product {
 		return reject
 	}
 	now := v.Now().Unix()

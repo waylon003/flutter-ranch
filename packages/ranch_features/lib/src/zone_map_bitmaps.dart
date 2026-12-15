@@ -43,14 +43,7 @@ class ZoneMapBitmaps {
     required TextScaler textScaler,
   }) => _cached('label-$label-$ratio-${textScaler.scale(13)}', () async {
     final text = TextPainter(
-      text: TextSpan(
-        text: label,
-        style: const TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: MoxtonColors.textPrimary,
-        ),
-      ),
+      text: TextSpan(text: label, style: MoxtonType.tooltip),
       textDirection: TextDirection.ltr,
       textScaler: textScaler,
     )..layout();
@@ -59,12 +52,9 @@ class ZoneMapBitmaps {
     final canvas = Canvas(recorder)..scale(ratio);
     final shape = RRect.fromRectAndRadius(
       Offset.zero & size,
-      const Radius.circular(7),
+      const Radius.circular(MoxtonRadius.label),
     );
-    canvas.drawRRect(
-      shape,
-      Paint()..color = MoxtonColors.surface.withValues(alpha: .96),
-    );
+    canvas.drawRRect(shape, Paint()..color = MoxtonColors.overlay);
     canvas.drawRRect(
       shape.deflate(.75),
       Paint()

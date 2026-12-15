@@ -18,6 +18,7 @@ servers:
       host:
         default: api.moxton.invalid
 tags:
+  - name: 数羊仪
   - name: 运行状态
   - name: 身份与系统
   - name: 牧场与分区
@@ -848,7 +849,7 @@ paths:
       summary: 获取统一注册中心的牧场设备
       responses:
         '200':
-          description: v1 只允许创建 wool_analyzer，保留其他 product_type 的读取与扩展
+          description: 测毛仪与数羊仪共用设备列表，打印机保留只读类型
           content:
             application/json:
               schema:
@@ -862,6 +863,7 @@ paths:
       description: |
         claim_proof 优先复用板端 secure_provision.cpp 的 Ed25519 设备绑定机制：服务端验证签名、可信公钥、一次性 nonce 与防重放状态。
         核对实际 provisioning 材料及云端验证方式前，不假定本字段可直接接受现有设备签名。
+        数羊仪的签名载荷必须包含 product_type=ai_camera。旧版无类型签名仅允许测毛仪。
         不能使用可见 SN 或局域网 QR token 替代设备所有权凭据。
         同设备同牧场重复注册返回原设备；归属冲突返回通用 409。离线可先本机导入，云同步等待此步骤成功。
       requestBody:
@@ -874,7 +876,7 @@ paths:
               required: [device_sn, product_type, name, claim_proof]
               properties:
                 device_sn: {$ref: '#/components/schemas/DeviceSN'}
-                product_type: {type: string, const: wool_analyzer}
+                product_type: {type: string, enum: [wool_analyzer, ai_camera]}
                 name: {type: string, minLength: 1, maxLength: 100}
                 zone_id: {type: [string, 'null'], format: uuid}
                 claim_proof: {type: string, minLength: 16, maxLength: 2048, writeOnly: true}
@@ -919,6 +921,100 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Device'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/devices/{deviceId}/camera-sessions:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      tags: [数羊仪]
+      operationId: listCameraSessions
+      summary: 获取数羊仪历史，按开始时间倒序
+      parameters:
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100}}
+        - {in: query, name: cursor, schema: {type: string}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CameraPage'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [数羊仪]
+      operationId: ingestCameraSession
+      summary: 保存已结束场次，重复提交返回原结果
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CameraSessionInput'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CameraSession'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/devices/{deviceId}/camera-sessions/{sessionId}/video-uploads:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: sessionId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    post:
+      tags: [数羊仪]
+      operationId: signCameraVideo
+      summary: 申请 MP4 上传地址
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CameraVideoInput'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SignedUpload'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/devices/{deviceId}/camera-sessions/{sessionId}/video-uploads/{uploadId}/complete:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: sessionId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: uploadId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    post:
+      tags: [数羊仪]
+      operationId: completeCameraVideo
+      summary: 核验并确认视频备份
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CameraComplete'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CameraVideo'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/devices/{deviceId}/camera-sessions/{sessionId}/videos/{videoId}/download:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: sessionId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: videoId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      tags: [数羊仪]
+      operationId: downloadCameraVideo
+      summary: 获取已核验视频的临时下载地址
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CameraDownload'}
         default: {$ref: '#/components/responses/Error'}
   /ranches/{ranchId}/wool-batches:
     parameters:
@@ -1778,6 +1874,65 @@ components:
         name: {type: string}
         zone_id: {type: [string, 'null'], format: uuid}
         status: {type: string, enum: [active, inactive]}
+    CameraSessionInput:
+      type: object
+      additionalProperties: false
+      required: [session_id, started_at_ms, ended_at_ms, total]
+      properties:
+        session_id: {type: integer, minimum: 1, maximum: 9223372036854775807}
+        started_at_ms: {type: integer, minimum: 0, maximum: 253402300799999}
+        ended_at_ms: {type: integer, minimum: 0, maximum: 253402300799999}
+        total: {type: [integer, 'null'], minimum: 0, maximum: 2147483647}
+    CameraVideoInput:
+      type: object
+      additionalProperties: false
+      required: [source_video_id, byte_size, sha256, duration_ms, count_total]
+      properties:
+        source_video_id: {type: integer, minimum: 1, maximum: 9223372036854775807}
+        byte_size: {type: integer, minimum: 1, maximum: 2147483648}
+        sha256: {$ref: '#/components/schemas/Sha256'}
+        duration_ms: {type: integer, minimum: 0, maximum: 253402300799999}
+        count_total: {type: integer, minimum: 0, maximum: 2147483647}
+    CameraVideo:
+      type: object
+      required: [id, source_video_id, byte_size, sha256, duration_ms, count_total]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        source_video_id: {type: integer}
+        byte_size: {type: integer}
+        sha256: {$ref: '#/components/schemas/Sha256'}
+        duration_ms: {type: integer}
+        count_total: {type: integer}
+    CameraSession:
+      type: object
+      required: [id, session_id, started_at_ms, ended_at_ms, total, videos]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        session_id: {type: integer}
+        started_at_ms: {type: integer}
+        ended_at_ms: {type: integer}
+        total: {type: [integer, 'null']}
+        videos: {type: array, items: {$ref: '#/components/schemas/CameraVideo'}}
+    CameraPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/CameraSession'}}
+        next_cursor: {$ref: '#/components/schemas/NullableCursor'}
+    CameraComplete:
+      type: object
+      additionalProperties: false
+      required: [completion_token]
+      properties:
+        completion_token: {type: string, minLength: 32, maxLength: 8192}
+    CameraDownload:
+      type: object
+      required: [download_url, expires_at, byte_size, sha256]
+      properties:
+        download_url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
+        byte_size: {type: integer}
+        sha256: {$ref: '#/components/schemas/Sha256'}
     BatchInput:
       type: object
       additionalProperties: false

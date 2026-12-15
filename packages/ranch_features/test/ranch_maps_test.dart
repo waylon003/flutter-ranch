@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -65,8 +66,11 @@ class FailedOnceDraftRepository extends RanchZoneRepository {
 class CachedZonesRepository extends RanchZoneRepository {
   CachedZonesRepository(RanchDatabase db, CloudHttpClient client)
     : super(database: db, client: client, canManage: (_) => true);
+  final refreshes = <RanchScope>[];
   @override
-  Future<void> refresh(RanchScope scope) async {}
+  Future<void> refresh(RanchScope scope) async {
+    refreshes.add(scope);
+  }
 }
 
 void main() {
@@ -85,6 +89,7 @@ void main() {
     Widget page, {
     RanchRole role = RanchRole.owner,
     bool online = false,
+    Stream<bool>? connectivity,
     bool configured = false,
     double scale = 1,
     Size size = const Size(390, 844),
@@ -112,7 +117,9 @@ void main() {
           ranchZoneRepositoryProvider.overrideWithValue(
             repositoryFactory(db, client),
           ),
-        ranchInternetProvider.overrideWith((ref) => Stream.value(online)),
+        ranchInternetProvider.overrideWith(
+          (ref) => connectivity ?? Stream.value(online),
+        ),
         ranchMapsConfiguredProvider.overrideWith((ref) async => configured),
         ranchAuthSessionProvider.overrideWith(
           (ref) => RanchAuthSession(
@@ -165,6 +172,38 @@ void main() {
     await tester.pumpAndSettle();
     return container;
   }
+
+  testWidgets('地图收起期间恢复联网仍刷新分区，展开和重复在线通知不重复请求', (tester) async {
+    final network = StreamController<bool>()..add(false);
+    addTearDown(network.close);
+    late CachedZonesRepository repo;
+    await mount(
+      tester,
+      RanchHomePage(scope: scope, onScan: () {}),
+      connectivity: network.stream,
+      repositoryFactory: (db, client) =>
+          repo = CachedZonesRepository(db, client),
+    );
+    await tester.tap(find.byTooltip('Collapse map'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchMapCard), findsNothing);
+    expect(repo.refreshes, isEmpty);
+    network.add(true);
+    await tester.pumpAndSettle();
+    expect(repo.refreshes, [scope]);
+
+    await tester.tap(find.textContaining('Show map'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchMapCard), findsOneWidget);
+    network.add(true);
+    await tester.pumpAndSettle();
+    expect(repo.refreshes, [scope]);
+    network.add(false);
+    await tester.pumpAndSettle();
+    network.add(true);
+    await tester.pumpAndSettle();
+    expect(repo.refreshes, [scope, scope]);
+  });
 
   testWidgets('缺Key且在线时不构造GoogleMap，显示缓存轮廓和解释', (tester) async {
     await mount(

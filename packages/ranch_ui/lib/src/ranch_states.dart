@@ -13,37 +13,41 @@ class RanchEmptyState extends StatelessWidget {
     this.actionLabel,
     this.onAction,
     this.level = RanchEmptyLevel.section,
+    this.icon = Icons.grass_outlined,
   });
   final String title;
   final String? description;
   final String? actionLabel;
   final VoidCallback? onAction;
   final RanchEmptyLevel level;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) => Center(
     child: Padding(
-      padding: EdgeInsets.all(level == RanchEmptyLevel.page ? 32 : 16),
+      padding: const EdgeInsets.symmetric(vertical: MoxtonSpacing.regular),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            Icons.grass_outlined,
-            size: level == RanchEmptyLevel.page ? 40 : 28,
+            icon,
+            size: level == RanchEmptyLevel.page
+                ? MoxtonIconSize.empty
+                : MoxtonIconSize.navigation,
             color: MoxtonColors.accentBright,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: MoxtonSpacing.tight),
           Text(
             title,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.titleMedium,
           ),
           if (description != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: MoxtonSpacing.tight),
             Text(description!, textAlign: TextAlign.center),
           ],
           if (actionLabel != null && onAction != null) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: MoxtonSpacing.tight),
             OutlinedButton(onPressed: onAction, child: Text(actionLabel!)),
           ],
         ],
@@ -97,24 +101,25 @@ class RanchStateView extends StatelessWidget {
               ? MoxtonColors.info
               : MoxtonColors.error,
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: MoxtonSpacing.iconGap),
         Flexible(child: Text(title, textAlign: TextAlign.center)),
         if (actionLabel != null && onAction != null) ...[
-          const SizedBox(width: 8),
+          const SizedBox(width: MoxtonSpacing.iconGap),
           TextButton(onPressed: onAction, child: Text(actionLabel!)),
         ],
       ],
     );
     if (content == null) {
-      return Center(
-        child: Padding(padding: const EdgeInsets.all(16), child: message),
-      );
+      return Center(child: message);
     }
     return LayoutBuilder(
       builder: (context, constraints) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(padding: const EdgeInsets.all(8), child: message),
+          Padding(
+            padding: const EdgeInsets.all(MoxtonSpacing.tight),
+            child: message,
+          ),
           if (constraints.hasBoundedHeight)
             Expanded(child: content!)
           else

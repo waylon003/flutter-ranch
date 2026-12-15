@@ -1,6 +1,7 @@
 package device_wool
 
 import (
+	"context"
 	"errors"
 
 	"github.com/gin-gonic/gin"
@@ -31,7 +32,7 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.GET("/ranches/:ranchId/wool-records/:recordId/photos/:photoIndex/download", a.Handle("", 200, p.Import, s.Uploads.DownloadWool))
 }
 
-const deviceJSON = `to_jsonb(d)-'created_at'`
+const deviceJSON = `to_jsonb(d)-'created_at'-'camera_sessions'`
 
 func (s *Service) devices(r *p.Request) (any, error) {
 	return p.Many(r.Context(), r.DB, "SELECT "+deviceJSON+" FROM devices d WHERE ranch_id=$1 ORDER BY id", r.RanchID)
@@ -43,13 +44,26 @@ func (s *Service) claim(r *p.Request) (any, error) {
 	if s.Claims == nil {
 		return nil, p.Conflict("DEVICE_CLAIM_CONFLICT")
 	}
-	if err := s.Claims.Verify(r.Context(), ClaimContext{p.S(r.Body, "device_sn"), r.RanchID, r.Identity.UserID}, p.S(r.Body, "claim_proof")); err != nil {
+	product := p.S(r.Body, "product_type")
+	want := ClaimContext{p.S(r.Body, "device_sn"), r.RanchID, r.Identity.UserID}
+	proof := p.S(r.Body, "claim_proof")
+	var err error
+	if product == "wool_analyzer" {
+		err = s.Claims.Verify(r.Context(), want, proof)
+	} else if verifier, ok := s.Claims.(interface {
+		VerifyProduct(context.Context, ClaimContext, string, string) error
+	}); ok && product == "ai_camera" {
+		err = verifier.VerifyProduct(r.Context(), want, proof, product)
+	} else {
+		return nil, p.Conflict("DEVICE_CLAIM_CONFLICT")
+	}
+	if err != nil {
 		return nil, err
 	}
-	var existing, ranch string
-	err := r.DB.QueryRow(r.Context(), "SELECT id,ranch_id FROM devices WHERE device_sn=$1", p.S(r.Body, "device_sn")).Scan(&existing, &ranch)
+	var existing, ranch, kind string
+	err = r.DB.QueryRow(r.Context(), "SELECT id,ranch_id,product_type FROM devices WHERE device_sn=$1", want.DeviceSN).Scan(&existing, &ranch, &kind)
 	if err == nil {
-		if ranch != r.RanchID {
+		if ranch != r.RanchID || kind != product {
 			return nil, p.Conflict("DEVICE_CLAIM_CONFLICT")
 		}
 		p.Status(r, 200)
@@ -58,7 +72,7 @@ func (s *Service) claim(r *p.Request) (any, error) {
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
-	out, err := p.One(r.Context(), r.DB, "INSERT INTO devices AS d(ranch_id,device_sn,product_type,name,zone_id) VALUES ($1,$2,'wool_analyzer',$3,$4) ON CONFLICT(device_sn) DO NOTHING RETURNING "+deviceJSON, r.RanchID, r.Body["device_sn"], r.Body["name"], r.Body["zone_id"])
+	out, err := p.One(r.Context(), r.DB, "INSERT INTO devices AS d(ranch_id,device_sn,product_type,name,zone_id) VALUES ($1,$2,$5,$3,$4) ON CONFLICT(device_sn) DO NOTHING RETURNING "+deviceJSON, r.RanchID, r.Body["device_sn"], r.Body["name"], r.Body["zone_id"], product)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, p.Conflict("DEVICE_CLAIM_CONFLICT")
 	}
@@ -92,6 +106,13 @@ func (s *Service) resolveBatch(r *p.Request) (any, error) {
 		if err := p.Ref(r, table, b[k]); err != nil {
 			return nil, err
 		}
+	}
+	var wool bool
+	if err := r.DB.QueryRow(r.Context(), "SELECT product_type='wool_analyzer' FROM devices WHERE ranch_id=$1 AND id=$2", r.RanchID, b["device_id"]).Scan(&wool); err != nil {
+		return nil, err
+	}
+	if !wool {
+		return nil, p.Validation()
 	}
 	var id string
 	err := r.DB.QueryRow(r.Context(), "SELECT id FROM wool_batches WHERE ranch_id=$1 AND device_id=$2 AND source_batch_id=$3", r.RanchID, b["device_id"], p.I(b, "source_batch_id")).Scan(&id)

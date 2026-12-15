@@ -37,13 +37,10 @@ void main() {
       var strings = RanchStrings.of(
         tester.element(find.byType(RanchSignInPage)),
       );
-      await tester.ensureVisible(find.text(strings.text('usePassword')));
-      await tester.tap(find.text(strings.text('usePassword')));
-      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).at(0), email);
       await tester.enterText(find.byType(TextFormField).at(1), password);
       await tester.ensureVisible(find.byType(CheckboxListTile));
-      await tester.tap(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(Checkbox));
       await tester.pump();
       final signIn = find.widgetWithText(FilledButton, strings.text('signIn'));
       await until(() => tester.widget<FilledButton>(signIn).onPressed != null);

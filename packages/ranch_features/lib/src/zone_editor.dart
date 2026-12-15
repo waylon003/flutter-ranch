@@ -488,7 +488,12 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                     child: Column(
                       children: [
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                          padding: const EdgeInsets.fromLTRB(
+                            MoxtonSpacing.map,
+                            MoxtonSpacing.map,
+                            MoxtonSpacing.map,
+                            0,
+                          ),
                           child: Row(
                             children: [
                               _MapAction(
@@ -504,34 +509,19 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                         }
                                       },
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: MoxtonSpacing.tight),
                               Expanded(
-                                child: Material(
-                                  color: MoxtonColors.surface.withValues(
-                                    alpha: .96,
-                                  ),
-                                  borderRadius: BorderRadius.circular(14),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 13,
-                                    ),
-                                    child: Text(
-                                      strings.text(
-                                        _drawingMode
-                                            ? 'mapDrawZone'
-                                            : widget.zone == null
-                                            ? 'zoneNew'
-                                            : 'zoneEdit',
-                                      ),
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.titleMedium,
-                                    ),
+                                child: MoxtonMapTitle(
+                                  strings.text(
+                                    _drawingMode
+                                        ? 'mapDrawZone'
+                                        : widget.zone == null
+                                        ? 'zoneNew'
+                                        : 'zoneEdit',
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: MoxtonSpacing.tight),
                               _MapAction(
                                 icon: Icons.layers_outlined,
                                 label: strings.text('mapLayers'),
@@ -552,16 +542,20 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                         ),
                         if (_drawingMode)
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                            padding: const EdgeInsets.fromLTRB(
+                              MoxtonSpacing.map,
+                              MoxtonSpacing.tight,
+                              MoxtonSpacing.map,
+                              0,
+                            ),
                             child: MoxtonCard(
-                              padding: const EdgeInsets.all(12),
                               child: Row(
                                 children: [
                                   const Icon(
                                     Icons.touch_app_outlined,
                                     color: MoxtonColors.accentBright,
                                   ),
-                                  const SizedBox(width: 10),
+                                  const SizedBox(width: MoxtonSpacing.tight),
                                   Expanded(
                                     child: Text(
                                       strings.text('mapDrawHint'),
@@ -576,7 +570,12 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                           ),
                         const Spacer(),
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                          padding: const EdgeInsets.fromLTRB(
+                            MoxtonSpacing.map,
+                            0,
+                            MoxtonSpacing.map,
+                            MoxtonSpacing.tight,
+                          ),
                           child: Align(
                             alignment: Alignment.centerRight,
                             child: _MapAction(
@@ -596,17 +595,14 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                 (scale > 1.4 ? 0.55 : 0.45),
                           ),
                           child: Material(
-                            color: MoxtonColors.surface,
+                            color: MoxtonColors.surfaceRaised,
                             borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(24),
+                              top: Radius.circular(MoxtonRadius.large),
                             ),
-                            elevation: 8,
                             child: SingleChildScrollView(
-                              padding: const EdgeInsets.fromLTRB(
-                                20,
-                                16,
-                                20,
-                                16,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: MoxtonSpacing.page,
+                                vertical: MoxtonSpacing.regular,
                               ),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
@@ -647,7 +643,9 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                     ),
                                   if (_restored)
                                     Padding(
-                                      padding: const EdgeInsets.only(top: 6),
+                                      padding: const EdgeInsets.only(
+                                        top: MoxtonSpacing.tight,
+                                      ),
                                       child: Text(
                                         strings.text('zoneDraftRestored'),
                                         style: Theme.of(
@@ -675,7 +673,9 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                   ],
                                   if (_error != null)
                                     Padding(
-                                      padding: const EdgeInsets.only(top: 8),
+                                      padding: const EdgeInsets.only(
+                                        top: MoxtonSpacing.tight,
+                                      ),
                                       child: Semantics(
                                         liveRegion: true,
                                         child: Text(
@@ -701,7 +701,7 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                           ),
                                         ),
                                       ),
-                                    const SizedBox(height: 12),
+                                    const SizedBox(height: MoxtonSpacing.tight),
                                     Row(
                                       children: [
                                         IconButton(
@@ -737,7 +737,9 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                             Icons.delete_sweep_outlined,
                                           ),
                                         ),
-                                        const SizedBox(width: 12),
+                                        const SizedBox(
+                                          width: MoxtonSpacing.tight,
+                                        ),
                                         Expanded(
                                           child: FilledButton(
                                             onPressed:
@@ -752,7 +754,7 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                       ],
                                     ),
                                   ] else ...[
-                                    const SizedBox(height: 12),
+                                    const SizedBox(height: MoxtonSpacing.tight),
                                     TextField(
                                       controller: _name,
                                       enabled: enabled,
@@ -764,7 +766,7 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                       ),
                                       onChanged: (_) => _changed(),
                                     ),
-                                    const SizedBox(height: 12),
+                                    const SizedBox(height: MoxtonSpacing.tight),
                                     Row(
                                       children: [
                                         if (configured) ...[
@@ -783,7 +785,9 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                               ),
                                             ),
                                           ),
-                                          const SizedBox(width: 12),
+                                          const SizedBox(
+                                            width: MoxtonSpacing.tight,
+                                          ),
                                         ],
                                         Expanded(
                                           child: FilledButton(
