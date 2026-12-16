@@ -9,9 +9,11 @@ HomeProduct readOnlyProduct({
   required IconData icon,
   required List<String> metrics,
   required Widget content,
+  bool supportsManagement = false,
 }) => HomeProduct(
   labelKey: labelKey,
   icon: icon,
+  supportsManagement: supportsManagement,
   buildCard: (device, zone, large, options) => Builder(
     builder: (context) {
       final strings = RanchStrings.of(context);
@@ -116,6 +118,22 @@ class _Overview extends StatelessWidget {
     );
   }
 }
+
+Future<void> openPrinterOverview(
+  BuildContext context,
+  LocalDevice device,
+  String zone,
+) => Navigator.of(context, rootNavigator: true).push(
+  MaterialPageRoute<void>(
+    builder: (context) => _Overview(
+      device: device,
+      labelKey: 'earTagPrinter',
+      zone: zone,
+      metrics: const ['printerDone', 'printerQueued', 'printerSupply'],
+      content: const PrinterJobs(),
+    ),
+  ),
+);
 
 class PrinterJobs extends StatelessWidget {
   const PrinterJobs({super.key});

@@ -16,6 +16,7 @@ class MainActivity : FlutterActivity() {
         flutterEngine.platformViewsController.registry.registerViewFactory(
             "moxton.counter/video", CameraVideoFactory(flutterEngine.dartExecutor.binaryMessenger)
         )
+        registerCameraCovers(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moxton.ranch/network_settings")
             .setMethodCallHandler { call, result ->

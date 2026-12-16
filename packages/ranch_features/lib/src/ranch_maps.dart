@@ -245,22 +245,21 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                 ),
               ),
             ),
-            Positioned(
-              top: MoxtonSpacing.tight,
-              right: MoxtonSpacing.tight,
-              child: _MapAction(
-                icon: Icons.layers_outlined,
-                label: strings.text('mapLayers'),
-                onPressed: native
-                    ? () async {
-                        final type = await _chooseMapType(context, view.type);
-                        if (mounted && type != null) {
-                          setState(() => view.type = type);
-                        }
-                      }
-                    : null,
+            if (native)
+              Positioned(
+                top: MoxtonSpacing.tight,
+                right: MoxtonSpacing.tight,
+                child: _MapAction(
+                  icon: Icons.layers_outlined,
+                  label: strings.text('mapLayers'),
+                  onPressed: () async {
+                    final type = await _chooseMapType(context, view.type);
+                    if (mounted && type != null) {
+                      setState(() => view.type = type);
+                    }
+                  },
+                ),
               ),
-            ),
             Positioned(
               bottom: MoxtonSpacing.tight,
               right: MoxtonSpacing.tight,
@@ -270,15 +269,16 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                 onPressed: _expand,
               ),
             ),
-            Positioned(
-              bottom: MoxtonSpacing.mapActionOffset,
-              right: MoxtonSpacing.tight,
-              child: _MapAction(
-                icon: Icons.center_focus_strong,
-                label: strings.text('mapFitAll'),
-                onPressed: native ? _fitSelection : null,
+            if (native)
+              Positioned(
+                bottom: MoxtonSpacing.mapActionOffset,
+                right: MoxtonSpacing.tight,
+                child: _MapAction(
+                  icon: Icons.center_focus_strong,
+                  label: strings.text('mapFitAll'),
+                  onPressed: _fitSelection,
+                ),
               ),
-            ),
             if (!native && !internet.isLoading)
               Positioned(
                 bottom: MoxtonSpacing.tight,

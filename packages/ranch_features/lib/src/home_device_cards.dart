@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
+import 'package:ranch_device_api/ranch_device_api.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
+import 'device_binding.dart';
 import 'device_management.dart';
 import 'identity_pages.dart';
 import 'ranch_pages.dart';
@@ -282,6 +284,7 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
                 scope: widget.scope,
                 sn: sn,
                 camera: device.productType == 'ai_camera',
+                productType: _productTypeOf(device.productType),
               ),
             ),
           );
@@ -295,16 +298,12 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
       return;
     }
     final db = ref.read(ranchDatabaseProvider);
-    final cached = await db.readCloudCache(widget.scope, 'cloud:devices');
-    final raw = (cached is List ? cached : const [])
-        .whereType<Map<String, dynamic>>()
-        .where(
-          (item) =>
-              item['device_sn'] == device.deviceSn &&
-              (item['product_type'] == null ||
-                  item['product_type'] == device.productType),
-        )
-        .firstOrNull;
+    final raw = await findCachedDeviceRecord(
+      database: db,
+      scope: widget.scope,
+      sn: device.deviceSn,
+      productType: device.productType,
+    );
     final cloudId = raw?['id'];
     if (!mounted) return;
     if (cloudId is! String) {
@@ -352,6 +351,7 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
               sn: device.deviceSn,
               moveZone: true,
               camera: device.productType == 'ai_camera',
+              productType: _productTypeOf(device.productType),
             ),
           ),
         );
@@ -381,20 +381,30 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
               error = null;
             });
             try {
-              final client = ref.read(cloudHttpClientProvider);
-              // 仅提交 zone_id，避免覆盖云端同时修改过的设备名称或启停状态。
-              await client.request(
-                'PATCH',
-                '/ranches/${widget.scope.ranchId}/devices/$cloudId',
-                scope: widget.scope,
-                body: {'zone_id': targetZoneId},
-              );
-              await CloudWoolSyncEngine(
-                database: db,
-                client: client,
-                isAuthorized: (_) =>
-                    widget.canManage && ref.read(ranchCloudAuthorizedProvider),
-              ).refreshDevices(widget.scope);
+              if (isMockDeviceId(cloudId)) {
+                await updateMockDeviceLocally(
+                  database: db,
+                  scope: widget.scope,
+                  sn: device.deviceSn,
+                  zoneId: targetZoneId,
+                );
+              } else {
+                final client = ref.read(cloudHttpClientProvider);
+                // 仅提交 zone_id，避免覆盖云端同时修改过的设备名称或启停状态。
+                await client.request(
+                  'PATCH',
+                  '/ranches/${widget.scope.ranchId}/devices/$cloudId',
+                  scope: widget.scope,
+                  body: {'zone_id': targetZoneId},
+                );
+                await CloudWoolSyncEngine(
+                  database: db,
+                  client: client,
+                  isAuthorized: (_) =>
+                      widget.canManage &&
+                      ref.read(ranchCloudAuthorizedProvider),
+                ).refreshDevices(widget.scope);
+              }
               if (sheetContext.mounted) Navigator.pop(sheetContext, true);
             } on Object catch (failure) {
               if (sheetContext.mounted) {
@@ -544,6 +554,13 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
     );
   }
 }
+
+DeviceProductType? _productTypeOf(String wire) => switch (wire) {
+  'wool_analyzer' => DeviceProductType.woolAnalyzer,
+  'ai_camera' => DeviceProductType.aiCamera,
+  'rfid_printer' => DeviceProductType.rfidPrinter,
+  _ => null,
+};
 
 class _SortDevices extends StatefulWidget {
   const _SortDevices({required this.devices, required this.products});

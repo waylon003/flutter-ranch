@@ -204,9 +204,76 @@ void main() {
       find.widgetWithText(OutlinedButton, 'View device images'),
       findsOneWidget,
     );
+    await tester.tap(find.byTooltip('Export or share report'));
+    await tester.pumpAndSettle();
+    expect(find.text('Share PDF'), findsWidgets);
+    expect(find.text('Share long image'), findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  testWidgets(
+    'reports filter pills support ear tag search and advanced sheet',
+    (tester) async {
+      await database.persistBoardImport(
+        BoardImport.fromJson(
+          scope: scope,
+          deviceSn: 'WA-007',
+          item: fixtures.item(recordId, 'AU-9001')..['batch_name'] = 'Spring',
+        ),
+      );
+      await database.persistBoardImport(
+        BoardImport.fromJson(
+          scope: scope,
+          deviceSn: 'WA-008',
+          item: fixtures.item('11111111-1111-4111-8111-111111111111', 'AU-9002')
+            ..['batch_name'] = 'Autumn',
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [woolDatabaseProvider.overrideWithValue(database)],
+          child: MaterialApp(
+            theme: moxtonTheme(),
+            localizationsDelegates: ranchLocalizationsDelegates,
+            supportedLocales: ranchSupportedLocales,
+            home: const WoolReportsPage(scope: scope),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 不再常驻显示技术性 SwitchListTile。
+      expect(find.byType(SwitchListTile), findsNothing);
+
+      // 耳标筛选抽屉支持关键词搜索并过滤。
+      await tester.tap(find.text('All ear tags'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '9002');
+      await tester.pump();
+      expect(find.text('AU-9002'), findsWidgets);
+      await tester.tap(find.text('AU-9002').last);
+      await tester.pumpAndSettle();
+      expect(find.text('AU-9001'), findsNothing);
+      expect(find.text('Reset'), findsOneWidget);
+
+      // 一键重置恢复全部记录。
+      await tester.tap(find.text('Reset'));
+      await tester.pumpAndSettle();
+      expect(find.text('All ear tags'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('AU-9001'),
+        200,
+        scrollable: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        ),
+      );
+      expect(find.text('AU-9001'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 
   testWidgets('storage failures leave the workbench retryable', (tester) async {
     await tester.pumpWidget(
@@ -240,4 +307,62 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  testWidgets(
+    'offline WoolDevicePage shows device history and scan connect CTA',
+    (tester) async {
+      await database.persistBoardImport(
+        BoardImport.fromJson(
+          scope: scope,
+          deviceSn: 'WA-007',
+          item: fixtures.item(recordId, 'AU-7701')..['batch_name'] = 'Spring',
+        ),
+      );
+      var scanTapped = false;
+      final device = LocalDevice(
+        accountId: scope.userId,
+        ranchId: scope.ranchId,
+        deviceSn: 'WA-007',
+        productType: 'wool_analyzer',
+        name: 'Analyzer 07',
+        status: 'active',
+        updatedAt: DateTime.utc(2026, 12, 15),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            woolCanImportProvider(scope).overrideWithValue(true),
+            woolDatabaseProvider.overrideWithValue(database),
+          ],
+          child: MaterialApp(
+            theme: moxtonTheme(),
+            localizationsDelegates: ranchLocalizationsDelegates,
+            supportedLocales: ranchSupportedLocales,
+            home: WoolDevicePage(
+              scope: scope,
+              device: device,
+              onConnectScan: (_) async {
+                scanTapped = true;
+                return null;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Analyzer 07'), findsWidgets);
+      expect(find.text('Scan to connect & sync'), findsOneWidget);
+      expect(find.text('AU-7701'), findsOneWidget);
+      // 低频选项已收口到右上角菜单，主屏无 SwitchListTile。
+      expect(find.byType(SwitchListTile), findsNothing);
+
+      await tester.tap(find.text('Scan to connect & sync'));
+      await tester.pumpAndSettle();
+      expect(scanTapped, isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 }

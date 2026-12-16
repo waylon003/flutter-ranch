@@ -10,6 +10,8 @@ import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_features/ranch_features.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
+import 'device_overview.dart';
+import 'device_scanner.dart';
 import 'home_products.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'cloud_runtime.dart';
@@ -169,32 +171,25 @@ final routerProvider = Provider<GoRouter>((ref) {
                       (device) => _openAnalyzer(context, ref, device),
                     ),
                     onSelectRanch: () => showRanchSwitcherSheet(context),
-                    onAdd: () async {
+                    onAddInZone: (zoneId) async {
                       final scope = ref.read(appRanchScopeProvider);
-                      final type =
-                          await Navigator.of(
-                            context,
-                            rootNavigator: true,
-                          ).push<DeviceProductType>(
-                            MaterialPageRoute(
-                              builder: (_) => const AddDevicePage(),
-                            ),
-                          );
-                      if (!context.mounted ||
-                          scope != ref.read(activeRanchScopeProvider) ||
-                          ref.read(activeRanchRoleProvider)?.canImport !=
-                              true) {
-                        return;
-                      }
-                      if (type == DeviceProductType.aiCamera) {
-                        await openCounter(context, ref, scope);
-                      }
-                      if (type == DeviceProductType.woolAnalyzer &&
-                          context.mounted) {
-                        await _scanWool(context, ref);
+                      await Navigator.of(
+                        context,
+                        rootNavigator: true,
+                      ).push<Map<String, dynamic>>(
+                        MaterialPageRoute(
+                          builder: (_) => AddDevicePage(
+                            scope: scope,
+                            initialZoneId: zoneId,
+                          ),
+                        ),
+                      );
+                      if (context.mounted &&
+                          scope == ref.read(activeRanchScopeProvider)) {
+                        ref.invalidate(ranchLocalSummaryProvider(scope));
                       }
                     },
-                    onScan: () => _scanWool(context, ref),
+                    onScan: () => _quickScan(context, ref),
                   ),
                 ),
               ),
@@ -233,12 +228,103 @@ final routerProvider = Provider<GoRouter>((ref) {
   );
 });
 
-Future<void> _scanWool(BuildContext context, WidgetRef ref) async {
+Future<void> _quickScan(BuildContext context, WidgetRef ref) async {
   final scope = ref.read(appRanchScopeProvider);
-  final session = await context.push<DeviceSession>('/scan');
-  if (!context.mounted || scope != ref.read(activeRanchScopeProvider)) return;
-  ref.invalidate(ranchLocalSummaryProvider(scope));
-  if (session != null && context.mounted) await context.push('/device');
+  final result = await Navigator.of(context, rootNavigator: true)
+      .push<QuickScanResult>(
+        MaterialPageRoute(builder: (_) => const QuickScanPage()),
+      );
+  if (!context.mounted ||
+      result == null ||
+      scope != ref.read(activeRanchScopeProvider)) {
+    return;
+  }
+  switch (result) {
+    case QuickScanManualEntry():
+      await Navigator.of(
+        context,
+        rootNavigator: true,
+      ).push<Map<String, dynamic>>(
+        MaterialPageRoute(builder: (_) => AddDevicePage(scope: scope)),
+      );
+      if (context.mounted && scope == ref.read(activeRanchScopeProvider)) {
+        ref.invalidate(ranchLocalSummaryProvider(scope));
+      }
+    case QuickScanWoolSync(:final rawCode):
+      if (ref.read(activeRanchRoleProvider)?.canImport != true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(RanchStrings.of(context).text('permissionDenied')),
+          ),
+        );
+        return;
+      }
+      final session = await Navigator.of(context, rootNavigator: true)
+          .push<DeviceSession>(
+            MaterialPageRoute(
+              builder: (_) => WoolScannerPage(
+                scope: scope,
+                database: ref.read(appRanchDatabaseProvider),
+                initialRawCode: rawCode,
+              ),
+            ),
+          );
+      if (!context.mounted || scope != ref.read(activeRanchScopeProvider)) {
+        return;
+      }
+      ref.invalidate(ranchLocalSummaryProvider(scope));
+      if (session != null && context.mounted) await context.push('/device');
+    case QuickScanProduct(:final parsed):
+      final db = ref.read(appRanchDatabaseProvider);
+      final existing = await findLocalDeviceBySn(
+        database: db,
+        scope: scope,
+        sn: parsed.sn,
+      );
+      if (!context.mounted || scope != ref.read(activeRanchScopeProvider)) {
+        return;
+      }
+      if (existing != null) {
+        final strings = RanchStrings.of(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(strings.text('scanDeviceFound'))),
+        );
+        if (existing.productType == DeviceProductType.aiCamera.wireValue) {
+          await openCounter(context, ref, scope, existing);
+        } else if (existing.productType ==
+            DeviceProductType.woolAnalyzer.wireValue) {
+          await _openAnalyzer(context, ref, existing);
+        } else if (existing.productType ==
+            DeviceProductType.rfidPrinter.wireValue) {
+          final zoneName =
+              await findLocalZoneName(
+                database: db,
+                scope: scope,
+                zoneId: existing.zoneId,
+              ) ??
+              strings.text('noZone');
+          if (context.mounted) {
+            await openPrinterOverview(context, existing, zoneName);
+          }
+        }
+        return;
+      }
+      await Navigator.of(
+        context,
+        rootNavigator: true,
+      ).push<Map<String, dynamic>>(
+        MaterialPageRoute(
+          builder: (_) => AddDevicePage(
+            scope: scope,
+            initialSn: parsed.sn,
+            initialProductType: parsed.productType,
+          ),
+        ),
+      );
+      if (context.mounted && scope == ref.read(activeRanchScopeProvider)) {
+        ref.invalidate(ranchLocalSummaryProvider(scope));
+      }
+  }
 }
 
 Future<void> _openAnalyzer(
@@ -246,52 +332,72 @@ Future<void> _openAnalyzer(
   WidgetRef ref,
   LocalDevice device,
 ) async {
-  final scope = ref.read(appRanchScopeProvider),
-      strings = RanchStrings.of(context);
-  if (ref.read(activeRanchRoleProvider)?.canImport != true) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(strings.text('homeDeviceViewOnly'))));
-    return;
+  final scope = ref.read(appRanchScopeProvider);
+  final active = ref.read(woolActiveSessionProvider);
+  final matching =
+      active != null &&
+          !active.isCancelled &&
+          active.scope == scope &&
+          active.identity.deviceSn == device.deviceSn
+      ? active
+      : null;
+  await Navigator.of(context, rootNavigator: true).push<void>(
+    MaterialPageRoute(
+      builder: (_) => WoolDevicePage(
+        scope: scope,
+        device: device,
+        session: matching,
+        onConnectScan: (pageContext) =>
+            _connectOrScanAnalyzer(pageContext, ref, scope, device),
+      ),
+    ),
+  );
+  if (context.mounted && scope == ref.read(activeRanchScopeProvider)) {
+    ref.invalidate(ranchLocalSummaryProvider(scope));
   }
-  var session = ref.read(woolActiveSessionProvider);
-  if (session == null ||
-      session.isCancelled ||
-      session.scope != scope ||
-      session.identity.deviceSn != device.deviceSn) {
-    final service = ref.read(woolConnectionServiceProvider);
-    final previous = await service.readLastDeviceTarget(scope.userId);
-    if (!context.mounted || ref.read(activeRanchScopeProvider) != scope) return;
-    if (previous == null || previous.deviceSn != device.deviceSn) {
-      final connected = await context.push<DeviceSession>('/scan');
-      if (connected != null && context.mounted) await context.push('/device');
-      return;
-    }
+}
+
+Future<DeviceSession?> _connectOrScanAnalyzer(
+  BuildContext context,
+  WidgetRef ref,
+  RanchScope scope,
+  LocalDevice device,
+) async {
+  if (ref.read(activeRanchRoleProvider)?.canImport != true) return null;
+  final strings = RanchStrings.of(context);
+  final service = ref.read(woolConnectionServiceProvider);
+  final previous = await service.readLastDeviceTarget(scope.userId);
+  if (!context.mounted || ref.read(activeRanchScopeProvider) != scope) {
+    return null;
+  }
+  if (previous != null && previous.deviceSn == device.deviceSn) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(strings.text('homeDeviceConnecting'))),
     );
     try {
-      session = await service.resume(
+      final resumed = await service.resume(
         scope: scope,
         origin: previous.origin,
         deviceSn: previous.deviceSn,
       );
-    } on RanchFailure {
-      if (context.mounted) {
-        final connected = await context.push<DeviceSession>('/scan');
-        if (connected != null && context.mounted) await context.push('/device');
+      if (context.mounted && ref.read(activeRanchScopeProvider) == scope) {
+        return resumed;
       }
-      return;
+      await resumed.close();
+      return null;
+    } on RanchFailure {
+      // 恢复连接失败时回退到扫码连接。
     }
   }
-  if (!context.mounted ||
-      ref.read(activeRanchScopeProvider) != scope ||
-      ref.read(activeRanchRoleProvider)?.canImport != true) {
-    await session.close();
-    return;
-  }
-  ref.read(woolActiveSessionProvider.notifier).state = session;
-  await context.push('/device');
+  if (!context.mounted) return null;
+  return Navigator.of(context, rootNavigator: true).push<DeviceSession>(
+    MaterialPageRoute(
+      builder: (_) => WoolScannerPage(
+        scope: scope,
+        database: ref.read(appRanchDatabaseProvider),
+      ),
+    ),
+  );
 }
 
 void main() {

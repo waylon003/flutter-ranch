@@ -393,6 +393,98 @@ class MoxtonFilter extends StatelessWidget {
   );
 }
 
+/// 移动端单行筛选胶囊，点击后由页面拉起底部选择器或日期选择器，保持 48dp 最小触控热区。
+class MoxtonFilterPill extends StatelessWidget {
+  const MoxtonFilterPill({
+    required this.label,
+    required this.onTap,
+    this.active = false,
+    this.leadingIcon,
+    this.trailingIcon = Icons.expand_more,
+    super.key,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+  final IconData? leadingIcon;
+  final IconData? trailingIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = active
+        ? MoxtonColors.accentBright
+        : MoxtonColors.textPrimary;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(MoxtonRadius.pill),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: kMinInteractiveDimension,
+          ),
+          child: Center(
+            widthFactor: 1,
+            child: Ink(
+              decoration: BoxDecoration(
+                color: active
+                    ? MoxtonColors.surfaceSelected
+                    : MoxtonColors.surfaceRaised,
+                borderRadius: BorderRadius.circular(MoxtonRadius.pill),
+                border: Border.all(
+                  color: active ? MoxtonColors.accent : MoxtonColors.border,
+                ),
+              ),
+              padding: const EdgeInsets.symmetric(
+                horizontal: MoxtonSpacing.tight,
+                vertical: MoxtonSpacing.iconGap,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (leadingIcon != null) ...[
+                    Icon(
+                      leadingIcon,
+                      size: MoxtonIconSize.small,
+                      color: active
+                          ? MoxtonColors.accentBright
+                          : MoxtonColors.textSecondary,
+                    ),
+                    const SizedBox(width: MoxtonSpacing.inline),
+                  ],
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 168),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: foreground,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  if (trailingIcon != null) ...[
+                    const SizedBox(width: MoxtonSpacing.inline),
+                    Icon(
+                      trailingIcon,
+                      size: MoxtonIconSize.small,
+                      color: active
+                          ? MoxtonColors.accentBright
+                          : MoxtonColors.textSecondary,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 锚定悬浮菜单项的内容行。
 class MoxtonMenuItem extends StatelessWidget {
   const MoxtonMenuItem(
@@ -539,15 +631,7 @@ class MoxtonDeviceCard extends StatelessWidget {
                   size: MoxtonIconSize.prominent,
                   color: MoxtonColors.accentBright,
                 ),
-                const SizedBox(width: MoxtonSpacing.iconGap),
-                Expanded(
-                  child: Text(
-                    zone,
-                    style: text.labelSmall,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
+                const Spacer(),
                 IconButton(
                   tooltip: RanchStrings.of(
                     context,
@@ -564,7 +648,7 @@ class MoxtonDeviceCard extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(
               MoxtonSpacing.card,
-              MoxtonSpacing.inline,
+              0,
               MoxtonSpacing.card,
               MoxtonSpacing.card,
             ),
@@ -577,14 +661,35 @@ class MoxtonDeviceCard extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (serial != name)
+                if (serial != name) ...[
+                  const SizedBox(height: MoxtonSpacing.inline),
                   Text(
                     serial,
                     style: text.bodySmall,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                const SizedBox(height: MoxtonSpacing.tight),
+                ],
+                const SizedBox(height: MoxtonSpacing.iconGap),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.place_outlined,
+                      size: 14,
+                      color: MoxtonColors.textMuted,
+                    ),
+                    const SizedBox(width: MoxtonSpacing.inline),
+                    Expanded(
+                      child: Text(
+                        zone,
+                        style: text.labelSmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: MoxtonSpacing.iconGap),
                 status,
                 if (details != null) ...[
                   const SizedBox(height: MoxtonSpacing.tight),

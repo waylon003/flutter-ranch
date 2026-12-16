@@ -5,9 +5,9 @@ import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_device_api/ranch_device_api.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
-import 'connection_code.dart';
-import 'cloud_providers.dart';
 import 'cloud_photo_actions.dart';
+import 'cloud_providers.dart';
+import 'connection_code.dart';
 import 'providers.dart';
 import 'report_widgets.dart';
 import 'sync_service.dart';
@@ -68,37 +68,65 @@ class WoolAnalyzerPlugin implements RanchDevicePlugin {
       WoolAnalyzerConnectionService().disconnect(session);
 }
 
-class WoolDevicePage extends ConsumerStatefulWidget {
-  const WoolDevicePage({required this.session, super.key});
+enum _WoolMenuAction { toggleReimport, retryAcks, disconnect }
 
-  final DeviceSession session;
+/// 测毛仪统一设备页：离线时可直接查阅本机检测历史，按需扫码连接同步；
+/// 已连接时突出单一主同步入口，将低频排查选项收口至右上角菜单。
+class WoolDevicePage extends ConsumerStatefulWidget {
+  const WoolDevicePage({
+    this.session,
+    this.scope,
+    this.device,
+    this.onConnectScan,
+    super.key,
+  }) : assert(
+         session != null || (scope != null && device != null),
+         'Provide either an active session or scope + device.',
+       );
+
+  final DeviceSession? session;
+  final RanchScope? scope;
+  final LocalDevice? device;
+  final Future<DeviceSession?> Function(BuildContext context)? onConnectScan;
 
   @override
   ConsumerState<WoolDevicePage> createState() => _WoolDevicePageState();
 }
 
 class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
+  DeviceSession? _session;
   var _state = RanchViewState.ready;
   var _imported = 0;
   var _duplicates = 0;
+  var _hasSynced = false;
   bool _includeDelivered = false;
   bool _openingSettings = false;
+  bool _connecting = false;
   bool _cloudBusy = false;
   RanchFailure? _failure;
+
+  RanchScope get _scope => _session?.scope ?? widget.scope!;
+  String get _deviceSn =>
+      _session?.identity.deviceSn ?? widget.device!.deviceSn;
+  String get _deviceName => widget.device?.name ?? _deviceSn;
 
   @override
   void initState() {
     super.initState();
+    _session = widget.session;
     WidgetsBinding.instance.addObserver(_lifecycle);
-    Future.microtask(() {
-      if (!mounted) return;
-      ref.read(woolActiveSessionProvider.notifier).state = widget.session;
-      ref.read(woolLastDeviceProvider.notifier).state = WoolLastDevice(
-        origin: widget.session.transport.origin,
-        deviceSn: widget.session.identity.deviceSn,
-        mode: DeviceConnectionMode.manual,
-      );
-    });
+    final active = _session;
+    if (active != null) {
+      Future.microtask(() {
+        if (!mounted) return;
+        ref.read(woolActiveSessionProvider.notifier).state = active;
+        ref.read(woolLastDeviceProvider.notifier).state = WoolLastDevice(
+          origin: active.transport.origin,
+          deviceSn: active.identity.deviceSn,
+          mode: DeviceConnectionMode.manual,
+        );
+      });
+    }
   }
 
   late final WidgetsBindingObserver _lifecycle = _WoolLifecycle(() {
@@ -111,11 +139,58 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
     super.dispose();
   }
 
+  Future<void> _connect() async {
+    final connect = widget.onConnectScan;
+    if (connect == null || _connecting) return;
+    setState(() {
+      _connecting = true;
+      _failure = null;
+    });
+    try {
+      final next = await connect(context);
+      if (!mounted || next == null) return;
+      ref.read(woolActiveSessionProvider.notifier).state = next;
+      ref.read(woolLastDeviceProvider.notifier).state = WoolLastDevice(
+        origin: next.transport.origin,
+        deviceSn: next.identity.deviceSn,
+        mode: DeviceConnectionMode.manual,
+      );
+      setState(() {
+        _session = next;
+        _state = RanchViewState.ready;
+        _failure = null;
+      });
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
+  }
+
+  Future<void> _disconnect() async {
+    final session = _session;
+    if (session == null) return;
+    await WoolAnalyzerConnectionService().disconnect(session);
+    if (!mounted) return;
+    if (ref.read(woolActiveSessionProvider) == session) {
+      ref.read(woolActiveSessionProvider.notifier).state = null;
+    }
+    if (widget.device == null) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() {
+        _session = null;
+        _state = RanchViewState.ready;
+        _failure = null;
+      });
+    }
+  }
+
   Future<void> _sync({bool confirm = false}) async {
-    if (!ref.read(woolCanImportProvider(widget.session.scope))) return;
+    final session = _session;
+    if (session == null) return;
+    if (!ref.read(woolCanImportProvider(session.scope))) return;
     final writeEpoch = ref
         .read(woolDatabaseProvider)
-        .accountWriteEpoch(widget.session.scope.userId);
+        .accountWriteEpoch(session.scope.userId);
     if (confirm && _includeDelivered) {
       final approved = await showDialog<bool>(
         context: context,
@@ -150,22 +225,22 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
       final result = await ref
           .read(woolSyncServiceProvider)
           .synchronize(
-            widget.session,
+            session,
             includeDelivered: _includeDelivered,
             expectedWriteEpoch: writeEpoch,
           );
       if (!mounted) return;
-      ref.read(woolActiveSessionProvider.notifier).state = widget.session;
+      ref.read(woolActiveSessionProvider.notifier).state = session;
       final current = ref.read(woolLastDeviceProvider);
-      if (current == null ||
-          current.deviceSn != widget.session.identity.deviceSn) {
+      if (current == null || current.deviceSn != session.identity.deviceSn) {
         ref.read(woolLastDeviceProvider.notifier).state = WoolLastDevice(
-          origin: widget.session.transport.origin,
-          deviceSn: widget.session.identity.deviceSn,
+          origin: session.transport.origin,
+          deviceSn: session.identity.deviceSn,
           mode: DeviceConnectionMode.manual,
         );
       }
       setState(() {
+        _hasSynced = true;
         _imported += result.imported;
         _duplicates += result.duplicates;
         _state = result.imported == 0 && result.duplicates == 0
@@ -175,6 +250,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
     } on RanchFailure catch (failure) {
       if (!mounted) return;
       setState(() {
+        _hasSynced = true;
         _state = failure.kind == FailureKind.network
             ? RanchViewState.offline
             : RanchViewState.error;
@@ -183,6 +259,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
+        _hasSynced = true;
         _state = RanchViewState.error;
         _failure = const RanchFailure(FailureKind.unknown);
       });
@@ -190,18 +267,18 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
   }
 
   Future<void> _cloudSync({bool photos = false}) async {
-    if (_cloudBusy || !ref.read(woolCanImportProvider(widget.session.scope))) {
+    if (_cloudBusy || !ref.read(woolCanImportProvider(_scope))) {
       return;
     }
     setState(() => _cloudBusy = true);
     try {
-      await ref.read(woolCloudSyncProvider).run(widget.session.scope);
+      await ref.read(woolCloudSyncProvider).run(_scope);
       var completed = true;
       if (photos) {
         completed = await ref
             .read(woolCloudPhotoProvider)
             .uploadCached(
-              widget.session.scope,
+              _scope,
               confirmCellular: (bytes) => confirmWoolPhotoData(context, bytes),
             );
       }
@@ -224,6 +301,8 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
   }
 
   Future<void> _openSettings() async {
+    final session = _session;
+    if (session == null) return;
     setState(() => _openingSettings = true);
     final opened = await openDeviceWifiSettings();
     if (!mounted) return;
@@ -240,7 +319,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
                 content: Text(
                   RanchStrings.of(context).text(
                     'uiConfirmConnectionToTheDeviceHotspot194c13',
-                    {'p0': widget.session.identity.deviceSn},
+                    {'p0': session.identity.deviceSn},
                   ),
                 ),
                 actions: [
@@ -263,12 +342,11 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
   }
 
   Future<void> _retryFailedAcks() async {
+    final session = _session;
+    if (session == null) return;
     await ref
         .read(woolDatabaseProvider)
-        .retryFailedAcks(
-          widget.session.scope,
-          widget.session.identity.deviceSn,
-        );
+        .retryFailedAcks(session.scope, session.identity.deviceSn);
     if (mounted) await _sync();
   }
 
@@ -290,221 +368,430 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(backgroundColor: MoxtonColors.error),
+            style: FilledButton.styleFrom(
+              backgroundColor: MoxtonColors.error,
+              foregroundColor: MoxtonColors.canvas,
+            ),
             child: Text(RanchStrings.of(context).text('uiStopSync534973')),
           ),
         ],
       ),
     );
     if (abort == true && mounted) {
-      await widget.session.close();
+      await _session?.close();
       if (mounted) Navigator.of(context).pop();
     }
   }
 
+  String _formatTime(Object? raw) {
+    if (raw is! String || raw.trim().isEmpty) return '';
+    final parsed = DateTime.tryParse(raw.trim())?.toLocal();
+    if (parsed == null) return raw.trim();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${parsed.year}-${two(parsed.month)}-${two(parsed.day)} '
+        '${two(parsed.hour)}:${two(parsed.minute)}';
+  }
+
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: _state != RanchViewState.loading,
-    onPopInvokedWithResult: (didPop, result) {
-      if (!didPop && _state == RanchViewState.loading) {
-        _confirmAbort();
-      }
-    },
-    child: Scaffold(
-      appBar: AppBar(title: Text(widget.session.identity.deviceSn)),
-      body: ListView(
-        padding: MoxtonSpacing.pageInsets(context),
-        children: [
-          MoxtonCard(
-            child: MoxtonAdaptiveHeader(
-              title: Row(
-                children: [
-                  SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: Icon(
-                      Icons.sensors_outlined,
-                      color: widget.session.state == DeviceConnectionState.ready
-                          ? MoxtonColors.accentBright
-                          : MoxtonColors.textSecondary,
-                      size: MoxtonIconSize.prominent,
+  Widget build(BuildContext context) {
+    final strings = RanchStrings.of(context);
+    final canImport = ref.watch(woolCanImportProvider(_scope));
+    final database = ref.watch(woolDatabaseProvider);
+    final session = _session;
+    final isConnected = session != null && !session.isCancelled;
+    final isReady = isConnected && session.state == DeviceConnectionState.ready;
+    final isInterrupted =
+        isConnected && session.state == DeviceConnectionState.interrupted;
+    final badgeLabel = isReady
+        ? strings.text('homeConnected')
+        : isInterrupted
+        ? strings.text('uiConnectionInterrupted07f817')
+        : strings.text('homeDisconnected');
+    final badgeColor = isReady
+        ? MoxtonColors.success
+        : isInterrupted
+        ? MoxtonColors.warning
+        : MoxtonColors.textSecondary;
+    final badgeIcon = isReady
+        ? Icons.link
+        : isInterrupted
+        ? Icons.link_off
+        : Icons.sensors_off_outlined;
+
+    return PopScope(
+      canPop: _state != RanchViewState.loading,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _state == RanchViewState.loading) {
+          _confirmAbort();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(_deviceName),
+          actions: [
+            if (isConnected && canImport)
+              PopupMenuButton<_WoolMenuAction>(
+                tooltip: strings.text('woolAdvancedOptions'),
+                enabled: _state != RanchViewState.loading,
+                useRootNavigator: true,
+                position: PopupMenuPosition.under,
+                onSelected: (action) {
+                  switch (action) {
+                    case _WoolMenuAction.toggleReimport:
+                      setState(() => _includeDelivered = !_includeDelivered);
+                    case _WoolMenuAction.retryAcks:
+                      _retryFailedAcks();
+                    case _WoolMenuAction.disconnect:
+                      _disconnect();
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: _WoolMenuAction.toggleReimport,
+                    child: MoxtonMenuItem(
+                      Icons.history_outlined,
+                      strings.text('uiReImportDeliveredRecordsee67b9'),
+                      selected: _includeDelivered,
                     ),
                   ),
-                  const SizedBox(width: MoxtonSpacing.tight),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          RanchStrings.of(
-                            context,
-                          ).text('uiAnalyzerWorkspacef938fb'),
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: MoxtonSpacing.inline),
-                        Text(
-                          widget.session.identity.deviceSn,
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ],
+                  PopupMenuItem(
+                    value: _WoolMenuAction.retryAcks,
+                    child: MoxtonMenuItem(
+                      Icons.refresh,
+                      strings.text('uiRetryFailedDeviceACKs1322cb'),
+                    ),
+                  ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: _WoolMenuAction.disconnect,
+                    child: MoxtonMenuItem(
+                      Icons.link_off,
+                      strings.text('woolDisconnectAction'),
                     ),
                   ),
                 ],
               ),
-              status: MoxtonStatusBadge(
-                label: widget.session.state == DeviceConnectionState.ready
-                    ? RanchStrings.of(context).text('uiDeviceReady754a92')
-                    : RanchStrings.of(
-                        context,
-                      ).text('uiConnectionInterrupted07f817'),
-                color: widget.session.state == DeviceConnectionState.ready
-                    ? MoxtonColors.success
-                    : MoxtonColors.warning,
-                icon: widget.session.state == DeviceConnectionState.ready
-                    ? Icons.link
-                    : Icons.link_off,
-              ),
-            ),
-          ),
-          if (widget.session.state == DeviceConnectionState.interrupted ||
-              _openingSettings) ...[
-            const SizedBox(height: MoxtonSpacing.tight),
-            OutlinedButton.icon(
-              onPressed: _openingSettings ? null : _openSettings,
-              icon: const Icon(Icons.settings_outlined),
-              label: Text(
-                RanchStrings.of(
-                  context,
-                ).text('uiOpenSystemSettingsToJoinTheDeviced57e3f'),
-              ),
-            ),
-            if (_openingSettings) const LinearProgressIndicator(),
           ],
-          const SizedBox(height: MoxtonSpacing.section),
-          MoxtonSectionTitle(
-            title: RanchStrings.of(context).text('uiSyncActions9c4033'),
-            subtitle: RanchStrings.of(
-              context,
-            ).text('uiStructuredRecordsSaveLocallyBeforeDeviceACKd020bf'),
-          ),
-          const SizedBox(height: MoxtonSpacing.tight),
-          MoxtonCard(
-            child: SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _includeDelivered,
-              onChanged: (value) => setState(() => _includeDelivered = value),
-              activeThumbColor: MoxtonColors.accentBright,
-              title: Text(
-                RanchStrings.of(
-                  context,
-                ).text('uiReImportDeliveredRecordsee67b9'),
-              ),
-              subtitle: Text(
-                RanchStrings.of(
-                  context,
-                ).text('uiReadAcknowledgedRecordsAgainWhileTheyArebef131'),
+        ),
+        body: ListView(
+          padding: MoxtonSpacing.pageInsets(context),
+          children: [
+            MoxtonCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  MoxtonAdaptiveHeader(
+                    title: Row(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: isReady
+                                ? MoxtonColors.surfaceSelected
+                                : MoxtonColors.surfaceRaised,
+                            borderRadius: BorderRadius.circular(
+                              MoxtonRadius.control,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.sensors_outlined,
+                            color: isReady
+                                ? MoxtonColors.accentBright
+                                : MoxtonColors.textSecondary,
+                            size: MoxtonIconSize.prominent,
+                          ),
+                        ),
+                        const SizedBox(width: MoxtonSpacing.tight),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _deviceName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: MoxtonSpacing.inline),
+                              Text(
+                                _deviceSn == _deviceName
+                                    ? strings.text('woolAnalyzer')
+                                    : _deviceSn,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    status: MoxtonStatusBadge(
+                      label: badgeLabel,
+                      color: badgeColor,
+                      icon: badgeIcon,
+                    ),
+                  ),
+                  const SizedBox(height: MoxtonSpacing.regular),
+                  if (!isConnected) ...[
+                    Text(
+                      canImport
+                          ? strings.text('woolConnectHint')
+                          : strings.text('homeDeviceViewOnly'),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    if (canImport && widget.onConnectScan != null) ...[
+                      const SizedBox(height: MoxtonSpacing.regular),
+                      FilledButton.icon(
+                        onPressed: _connecting ? null : _connect,
+                        icon: _connecting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.qr_code_scanner),
+                        label: Text(strings.text('woolConnectScanAction')),
+                      ),
+                    ],
+                  ] else ...[
+                    if (_includeDelivered) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: MoxtonSpacing.tight,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.history_outlined,
+                              size: MoxtonIconSize.small,
+                              color: MoxtonColors.warning,
+                            ),
+                            const SizedBox(width: MoxtonSpacing.iconGap),
+                            Expanded(
+                              child: Text(
+                                strings.text('woolReimportActive'),
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: MoxtonColors.warning),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    FilledButton.icon(
+                      onPressed: !canImport || _state == RanchViewState.loading
+                          ? null
+                          : () => _sync(confirm: true),
+                      icon: const Icon(Icons.sync),
+                      label: Text(strings.text('uiSyncTestRecords3fe1aa')),
+                    ),
+                    if (isInterrupted || _openingSettings) ...[
+                      const SizedBox(height: MoxtonSpacing.tight),
+                      OutlinedButton.icon(
+                        onPressed: _openingSettings ? null : _openSettings,
+                        icon: const Icon(Icons.settings_outlined),
+                        label: Text(
+                          strings.text(
+                            'uiOpenSystemSettingsToJoinTheDeviced57e3f',
+                          ),
+                        ),
+                      ),
+                      if (_openingSettings) ...[
+                        const SizedBox(height: MoxtonSpacing.iconGap),
+                        const LinearProgressIndicator(),
+                      ],
+                    ],
+                  ],
+                  if (_hasSynced ||
+                      _state == RanchViewState.loading ||
+                      _failure != null) ...[
+                    const SizedBox(height: MoxtonSpacing.regular),
+                    const Divider(),
+                    const SizedBox(height: MoxtonSpacing.tight),
+                    RanchStateView(
+                      state: _state,
+                      title: switch (_state) {
+                        RanchViewState.empty => strings.text(
+                          'uiNoNewTestRecordsOnTheDevice90cfca',
+                        ),
+                        RanchViewState.offline => strings.text(
+                          'uiDeviceConnectionLostImportedRecordsAreSafea02e25',
+                        ),
+                        RanchViewState.error =>
+                          _failure?.code ??
+                              strings.text('uiSyncFailedYouCanRetryadce68'),
+                        RanchViewState.loading => strings.text(
+                          'uiImportingAndSavingRecordsd8c879',
+                        ),
+                        RanchViewState.ready => strings.text(
+                          'uiLatestSync526715',
+                        ),
+                      },
+                      description:
+                          _state == RanchViewState.error ||
+                              _state == RanchViewState.offline
+                          ? strings.text(
+                              'uiSavedTestsAreKeptReconnectToContinueb9a93a',
+                            )
+                          : null,
+                      actionLabel:
+                          (_state == RanchViewState.error ||
+                                  _state == RanchViewState.offline) &&
+                              isConnected
+                          ? strings.text('uiRetry376108')
+                          : null,
+                      onAction: isConnected ? () => _sync(confirm: true) : null,
+                      content: Text(
+                        strings.text('uiImportedDuplicatesd256ea', {
+                          'p0': '$_imported',
+                          'p1': '$_duplicates',
+                        }),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-          ),
-          const SizedBox(height: MoxtonSpacing.tight),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed:
-                  !ref.watch(woolCanImportProvider(widget.session.scope)) ||
-                      _state == RanchViewState.loading
-                  ? null
-                  : () => _sync(confirm: true),
-              icon: const Icon(Icons.sync),
-              label: Text(
-                RanchStrings.of(context).text('uiSyncTestRecords3fe1aa'),
+            if (canImport) ...[
+              const SizedBox(height: MoxtonSpacing.regular),
+              MoxtonCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    MoxtonSectionTitle(
+                      title: strings.text('woolCloudBackupTitle'),
+                      subtitle: strings.text(
+                        'uiDeviceACKAndCloudBackupAreTrackedfaaba2',
+                      ),
+                    ),
+                    const SizedBox(height: MoxtonSpacing.tight),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final stack =
+                            constraints.maxWidth < 340 ||
+                            MediaQuery.textScalerOf(context).scale(16) > 19;
+                        final syncButton = OutlinedButton.icon(
+                          onPressed: _cloudBusy ? null : () => _cloudSync(),
+                          icon: const Icon(Icons.cloud_sync_outlined),
+                          label: Text(strings.text('cloudSyncNow')),
+                        );
+                        final photoButton = OutlinedButton.icon(
+                          onPressed: _cloudBusy
+                              ? null
+                              : () => _cloudSync(photos: true),
+                          icon: const Icon(Icons.cloud_upload_outlined),
+                          label: Text(strings.text('backupPhotos')),
+                        );
+                        if (stack) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              syncButton,
+                              const SizedBox(height: MoxtonSpacing.tight),
+                              photoButton,
+                            ],
+                          );
+                        }
+                        return Row(
+                          children: [
+                            Expanded(child: syncButton),
+                            const SizedBox(width: MoxtonSpacing.tight),
+                            Expanded(child: photoButton),
+                          ],
+                        );
+                      },
+                    ),
+                    if (_cloudBusy) ...[
+                      const SizedBox(height: MoxtonSpacing.iconGap),
+                      const LinearProgressIndicator(),
+                    ],
+                  ],
+                ),
               ),
-            ),
-          ),
-          const SizedBox(height: MoxtonSpacing.tight),
-          TextButton.icon(
-            onPressed:
-                !ref.watch(woolCanImportProvider(widget.session.scope)) ||
-                    _state == RanchViewState.loading
-                ? null
-                : _retryFailedAcks,
-            icon: const Icon(Icons.refresh),
-            label: Text(
-              RanchStrings.of(context).text('uiRetryFailedDeviceACKs1322cb'),
-            ),
-          ),
-          const SizedBox(height: MoxtonSpacing.section),
-          MoxtonSectionTitle(
-            title: RanchStrings.of(
-              context,
-            ).text('uiOnDeviceSyncProgress6027b7'),
-            subtitle: RanchStrings.of(
-              context,
-            ).text('uiDeviceACKAndCloudBackupAreTrackedfaaba2'),
-          ),
-          if (ref.watch(woolCanImportProvider(widget.session.scope))) ...[
+            ],
+            const SizedBox(height: MoxtonSpacing.section),
+            MoxtonSectionTitle(title: strings.text('woolDeviceHistoryTitle')),
             const SizedBox(height: MoxtonSpacing.tight),
-            OutlinedButton.icon(
-              onPressed: _cloudBusy ? null : () => _cloudSync(),
-              icon: const Icon(Icons.cloud_sync_outlined),
-              label: Text(RanchStrings.of(context).text('cloudSyncNow')),
-            ),
-            const SizedBox(height: MoxtonSpacing.tight),
-            OutlinedButton.icon(
-              onPressed: _cloudBusy ? null : () => _cloudSync(photos: true),
-              icon: const Icon(Icons.cloud_upload_outlined),
-              label: Text(RanchStrings.of(context).text('backupPhotos')),
-            ),
-            if (_cloudBusy) const LinearProgressIndicator(),
-          ],
-          const SizedBox(height: MoxtonSpacing.tight),
-          MoxtonCard(
-            child: RanchStateView(
-              state: _state,
-              title: switch (_state) {
-                RanchViewState.empty => RanchStrings.of(
-                  context,
-                ).text('uiNoNewTestRecordsOnTheDevice90cfca'),
-                RanchViewState.offline => RanchStrings.of(
-                  context,
-                ).text('uiDeviceConnectionLostImportedRecordsAreSafea02e25'),
-                RanchViewState.error =>
-                  _failure?.code ??
-                      RanchStrings.of(
-                        context,
-                      ).text('uiSyncFailedYouCanRetryadce68'),
-                RanchViewState.loading => RanchStrings.of(
-                  context,
-                ).text('uiImportingAndSavingRecordsd8c879'),
-                RanchViewState.ready => RanchStrings.of(
-                  context,
-                ).text('uiLatestSync526715'),
+            StreamBuilder<List<LocalWoolRecord>>(
+              stream: database.watchRecords(_scope),
+              builder: (context, snapshot) {
+                final records =
+                    (snapshot.data ?? const <LocalWoolRecord>[])
+                        .where((r) => r.deviceSn == _deviceSn)
+                        .toList()
+                      ..sort(
+                        (a, b) => '${b.record['time']}'.compareTo(
+                          '${a.record['time']}',
+                        ),
+                      );
+                if (records.isEmpty) {
+                  return MoxtonCard(
+                    child: RanchEmptyState(
+                      title: strings.text('woolDeviceHistoryEmpty'),
+                      icon: Icons.science_outlined,
+                    ),
+                  );
+                }
+                return MoxtonCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      for (final (index, record) in records.indexed) ...[
+                        if (index > 0)
+                          const Divider(
+                            indent: MoxtonSpacing.card,
+                            endIndent: MoxtonSpacing.card,
+                          ),
+                        ListTile(
+                          title: Text(
+                            record.animalId,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          subtitle: Text(
+                            '${_formatTime(record.record['time'])}  ·  ${record.batchName}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              MoxtonMeasurement(
+                                '${(record.record['stats'] as Map)['mean']}',
+                                unit: strings.text('metricMicrons'),
+                              ),
+                              const SizedBox(width: MoxtonSpacing.inline),
+                              const Icon(
+                                Icons.chevron_right,
+                                color: MoxtonColors.textMuted,
+                              ),
+                            ],
+                          ),
+                          onTap: () =>
+                              Navigator.of(context, rootNavigator: true).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => WoolRecordPage(
+                                    recordId: record.recordId,
+                                    scope: _scope,
+                                  ),
+                                ),
+                              ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
               },
-              description:
-                  _state == RanchViewState.error ||
-                      _state == RanchViewState.offline
-                  ? RanchStrings.of(
-                      context,
-                    ).text('uiSavedTestsAreKeptReconnectToContinueb9a93a')
-                  : null,
-              actionLabel:
-                  _state == RanchViewState.error ||
-                      _state == RanchViewState.offline
-                  ? RanchStrings.of(context).text('uiRetry376108')
-                  : null,
-              onAction: () => _sync(confirm: true),
-              content: Text(
-                RanchStrings.of(context).text('uiImportedDuplicatesd256ea', {
-                  'p0': '$_imported',
-                  'p1': '$_duplicates',
-                }),
-              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _WoolLifecycle extends WidgetsBindingObserver {

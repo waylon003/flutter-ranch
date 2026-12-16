@@ -350,7 +350,7 @@ void main() {
     expect(find.byType(NavigationBar), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Profile and account'));
+    await tester.tap(find.text('Current account'));
     await tester.pumpAndSettle();
     expect(find.byType(RanchAccountPage), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);

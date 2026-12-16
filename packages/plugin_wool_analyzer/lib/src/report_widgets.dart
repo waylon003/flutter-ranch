@@ -116,33 +116,97 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
     }
   }
 
+  bool get _hasAnyFilter =>
+      _batch != null ||
+      _animal != null ||
+      _device != null ||
+      _flock != null ||
+      _dates != null ||
+      _measuredTime;
+
+  int get _advancedFilterCount =>
+      (_device != null ? 1 : 0) +
+      (_flock != null ? 1 : 0) +
+      (_measuredTime ? 1 : 0);
+
+  void _clearAllFilters() => setState(() {
+    _batch = null;
+    _animal = null;
+    _device = null;
+    _flock = null;
+    _dates = null;
+    _measuredTime = false;
+  });
+
+  Future<void> _pickOption({
+    required String title,
+    required String allLabel,
+    required List<String> options,
+    required String? current,
+    required ValueChanged<String?> onSelected,
+    Map<String, String> labels = const {},
+    bool searchable = false,
+  }) async {
+    final chosen = await showMoxtonSheet<String>(
+      context,
+      (sheetContext) => _FilterOptionSheet(
+        title: title,
+        allLabel: allLabel,
+        options: options,
+        current: current,
+        labels: labels,
+        searchable: searchable,
+      ),
+    );
+    if (!mounted || chosen == null) return;
+    onSelected(chosen == _clearFilterSentinel ? null : chosen);
+  }
+
+  Future<void> _openMoreFilters({
+    required List<String> devices,
+    required List<String> flocks,
+  }) async {
+    final result = await showMoxtonSheet<_AdvancedFiltersResult>(
+      context,
+      (_) => _AdvancedFiltersSheet(
+        devices: devices,
+        flocks: flocks,
+        flockNames: _flockNames,
+        initialDevice: _device,
+        initialFlock: _flock,
+        initialMeasuredTime: _measuredTime,
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      _device = result.device;
+      _flock = result.flock;
+      _measuredTime = result.measuredTime;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final strings = RanchStrings.of(context);
     final database = ref.watch(woolDatabaseProvider);
     final repo = ref.watch(woolCloudReportsProvider);
     final records =
         repo?.watch(widget.scope) ?? database.watchRecords(widget.scope);
     return Scaffold(
       appBar: AppBar(
-        title: Text(RanchStrings.of(context).text('uiRanchReports8af319')),
+        title: Text(strings.text('uiRanchReports8af319')),
         actions: [
           if (ref.watch(woolCanImportProvider(widget.scope)))
             IconButton(
               onPressed: _backingUp ? null : _backupPhotos,
-              tooltip: RanchStrings.of(context).text('backupPhotos'),
+              tooltip: strings.text('backupPhotos'),
               icon: _backingUp
                   ? const SizedBox(
                       width: 20,
                       height: 20,
-                      child: CircularProgressIndicator(),
+                      child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.cloud_upload_outlined),
-            ),
-          if (repo != null)
-            IconButton(
-              onPressed: _refreshing ? null : _refresh,
-              tooltip: RanchStrings.of(context).text('refreshCloudReports'),
-              icon: const Icon(Icons.cloud_sync_outlined),
             ),
         ],
       ),
@@ -153,15 +217,13 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
           if (snapshot.hasError) {
             return RanchStateView(
               state: RanchViewState.error,
-              title: RanchStrings.of(
-                context,
-              ).text('uiLocalReportsCouldNotBeLoaded7b5785'),
+              title: strings.text('uiLocalReportsCouldNotBeLoaded7b5785'),
             );
           }
           if (!snapshot.hasData) {
             return RanchStateView(
               state: RanchViewState.loading,
-              title: RanchStrings.of(context).text('uiLoadingReportsae7c93'),
+              title: strings.text('uiLoadingReportsae7c93'),
             );
           }
           final all = snapshot.data!;
@@ -171,6 +233,10 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
             ..sort();
           final devices = all.map((record) => record.deviceSn).toSet().toList()
             ..sort();
+          final flocks = {
+            ..._flockNames.keys,
+            ...all.map((r) => r.flockId).whereType<String>(),
+          }.toList();
           final filtered = all
               .where(
                 (record) =>
@@ -191,118 +257,125 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                 : right.compareTo(left);
           });
           final width = MediaQuery.sizeOf(context).width;
-          return ListView(
-            padding: MoxtonSpacing.pageInsets(context),
+          final moreCount = _advancedFilterCount;
+          final list = ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: MoxtonSpacing.pageInsets(
+              context,
+              top: MoxtonSpacing.inline,
+            ),
             children: [
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final columns = constraints.maxWidth >= 680 ? 4 : 2;
-                  final itemWidth =
-                      (constraints.maxWidth -
-                          (columns - 1) * MoxtonSpacing.tight) /
-                      columns;
-                  return Wrap(
-                    spacing: MoxtonSpacing.tight,
-                    runSpacing: MoxtonSpacing.tight,
-                    children: [
-                      for (final filter in [
-                        _filter(
-                          RanchStrings.of(context).text('uiAllBatches3f37df'),
-                          _batch,
-                          batches,
-                          (value) => setState(() => _batch = value),
-                        ),
-                        _filter(
-                          RanchStrings.of(context).text('uiAllEarTags56fea5'),
-                          _animal,
-                          animals,
-                          (value) => setState(() => _animal = value),
-                        ),
-                        _filter(
-                          RanchStrings.of(context).text('uiAllDevices25b606'),
-                          _device,
-                          devices,
-                          (value) => setState(() => _device = value),
-                        ),
-                        _filter(
-                          RanchStrings.of(context).text('allFlocks'),
-                          _flock,
-                          {
-                            ..._flockNames.keys,
-                            ...all.map((r) => r.flockId).whereType<String>(),
-                          }.toList(),
-                          (value) => setState(() => _flock = value),
-                          labels: _flockNames,
-                        ),
-                      ])
-                        SizedBox(width: itemWidth, child: filter),
-                    ],
-                  );
-                },
-              ),
-              if (_refreshing) const LinearProgressIndicator(),
-              if (_cloudError != null)
-                Text(RanchStrings.of(context).text('cloudReportsCached')),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  RanchStrings.of(context).text(
-                    _measuredTime ? 'timeBasisMeasured' : 'timeBasisReceived',
-                  ),
-                ),
-                value: _measuredTime,
-                subtitle: Text(
-                  RanchStrings.of(context).text('timeBasisExplanation'),
-                ),
-                onChanged: (value) => setState(() => _measuredTime = value),
-              ),
-              Wrap(
-                spacing: MoxtonSpacing.tight,
+              Row(
                 children: [
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final selected = await showDateRangePicker(
-                        context: context,
-                        firstDate: DateTime(1970),
-                        lastDate: DateTime(2100),
-                        initialDateRange: _dates,
-                      );
-                      if (mounted && selected != null) {
-                        setState(() => _dates = selected);
-                      }
-                    },
-                    icon: const Icon(Icons.date_range),
-                    label: Text(
-                      _dates == null
-                          ? RanchStrings.of(context).text('filterDates')
-                          : '${_dates!.start.toIso8601String().split('T').first} – ${_dates!.end.toIso8601String().split('T').first}',
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        spacing: MoxtonSpacing.iconGap,
+                        children: [
+                          MoxtonFilterPill(
+                            label: _batch ?? strings.text('uiAllBatches3f37df'),
+                            active: _batch != null,
+                            onTap: () => _pickOption(
+                              title: strings.text('uiAllBatches3f37df'),
+                              allLabel: strings.text('uiAllBatches3f37df'),
+                              options: batches,
+                              current: _batch,
+                              onSelected: (v) => setState(() => _batch = v),
+                            ),
+                          ),
+                          MoxtonFilterPill(
+                            label:
+                                _animal ?? strings.text('uiAllEarTags56fea5'),
+                            active: _animal != null,
+                            onTap: () => _pickOption(
+                              title: strings.text('uiAllEarTags56fea5'),
+                              allLabel: strings.text('uiAllEarTags56fea5'),
+                              options: animals,
+                              current: _animal,
+                              onSelected: (v) => setState(() => _animal = v),
+                              searchable: true,
+                            ),
+                          ),
+                          MoxtonFilterPill(
+                            label: _dates == null
+                                ? strings.text('filterDates')
+                                : '${_shortDate(_dates!.start)}–${_shortDate(_dates!.end)}',
+                            active: _dates != null,
+                            leadingIcon: Icons.date_range_outlined,
+                            onTap: () async {
+                              final selected = await showDateRangePicker(
+                                context: context,
+                                firstDate: DateTime(1970),
+                                lastDate: DateTime(2100),
+                                initialDateRange: _dates,
+                              );
+                              if (mounted && selected != null) {
+                                setState(() => _dates = selected);
+                              }
+                            },
+                          ),
+                          MoxtonFilterPill(
+                            label: moreCount > 0
+                                ? '${strings.text('reportFilterMore')} · $moreCount'
+                                : strings.text('reportFilterMore'),
+                            active: moreCount > 0,
+                            leadingIcon: Icons.tune,
+                            trailingIcon: null,
+                            onTap: () => _openMoreFilters(
+                              devices: devices,
+                              flocks: flocks,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  if (_dates != null)
-                    TextButton(
-                      onPressed: () => setState(() => _dates = null),
-                      child: Text(RanchStrings.of(context).text('clearDates')),
+                  if (_hasAnyFilter) ...[
+                    const SizedBox(width: MoxtonSpacing.inline),
+                    const SizedBox(
+                      height: 22,
+                      child: VerticalDivider(width: 1),
                     ),
+                    TextButton(
+                      onPressed: _clearAllFilters,
+                      child: Text(strings.text('reportFilterReset')),
+                    ),
+                  ],
                 ],
               ),
-              const SizedBox(height: MoxtonSpacing.regular),
+              if (_refreshing) ...[
+                const SizedBox(height: MoxtonSpacing.iconGap),
+                const LinearProgressIndicator(),
+              ],
+              if (_cloudError != null) ...[
+                const SizedBox(height: MoxtonSpacing.iconGap),
+                Text(
+                  strings.text('cloudReportsCached'),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: MoxtonColors.warning),
+                ),
+              ],
+              const SizedBox(height: MoxtonSpacing.tight),
               if (filtered.isEmpty)
-                RanchEmptyState(
-                  title: all.isEmpty
-                      ? RanchStrings.of(
-                          context,
-                        ).text('uiNoLocalTestRecordsYet4ba0a9')
-                      : RanchStrings.of(
-                          context,
-                        ).text('uiNoTestsMatchTheseFilters3d450a'),
-                  description: all.isEmpty
-                      ? RanchStrings.of(
-                          context,
-                        ).text('uiScanAWoolAnalyzerAndSyncItsd1cb46')
-                      : RanchStrings.of(
-                          context,
-                        ).text('uiClearOrAdjustTheBatchEarTag53185d'),
-                  level: RanchEmptyLevel.page,
+                Padding(
+                  padding: const EdgeInsets.only(top: MoxtonSpacing.section),
+                  child: RanchEmptyState(
+                    title: all.isEmpty
+                        ? strings.text('uiNoLocalTestRecordsYet4ba0a9')
+                        : strings.text('uiNoTestsMatchTheseFilters3d450a'),
+                    description: all.isEmpty
+                        ? strings.text('reportEmptyHintClean')
+                        : strings.text('uiClearOrAdjustTheBatchEarTag53185d'),
+                    level: RanchEmptyLevel.page,
+                    actionLabel: all.isEmpty || !_hasAnyFilter
+                        ? null
+                        : strings.text('reportFilterReset'),
+                    onAction: all.isEmpty || !_hasAnyFilter
+                        ? null
+                        : _clearAllFilters,
+                  ),
                 )
               else ...[
                 _summary(context, filtered),
@@ -327,6 +400,9 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
               ],
             ],
           );
+          return repo == null
+              ? list
+              : RefreshIndicator(onRefresh: _refresh, child: list);
         },
       ),
     );
@@ -357,19 +433,262 @@ Map<String, List<LocalWoolRecord>> _groupByBatch(
   return result;
 }
 
-Widget _filter(
-  String label,
-  String? selected,
-  List<String> values,
-  ValueChanged<String?> onChanged, {
-  Map<String, String> labels = const {},
-}) => MoxtonFilter(
-  label: label,
-  value: selected,
-  items: values,
-  onChanged: onChanged,
-  labels: labels,
-);
+const _clearFilterSentinel = '__moxton_filter_clear__';
+
+String _twoDigits(int n) => n.toString().padLeft(2, '0');
+
+String _shortDate(DateTime date) =>
+    '${_twoDigits(date.month)}/${_twoDigits(date.day)}';
+
+String _formatReadableTime(Object? raw, {DateTime? fallback}) {
+  DateTime? parsed;
+  if (raw is DateTime) {
+    parsed = raw.toLocal();
+  } else if (raw is String && raw.trim().isNotEmpty) {
+    final text = raw.trim();
+    parsed = DateTime.tryParse(text)?.toLocal();
+    if (parsed == null) return text;
+  }
+  parsed ??= fallback?.toLocal();
+  if (parsed == null) return '';
+  return '${parsed.year}-${_twoDigits(parsed.month)}-${_twoDigits(parsed.day)} '
+      '${_twoDigits(parsed.hour)}:${_twoDigits(parsed.minute)}';
+}
+
+class _FilterOptionSheet extends StatefulWidget {
+  const _FilterOptionSheet({
+    required this.title,
+    required this.allLabel,
+    required this.options,
+    required this.current,
+    required this.labels,
+    required this.searchable,
+  });
+
+  final String title;
+  final String allLabel;
+  final List<String> options;
+  final String? current;
+  final Map<String, String> labels;
+  final bool searchable;
+
+  @override
+  State<_FilterOptionSheet> createState() => _FilterOptionSheetState();
+}
+
+class _FilterOptionSheetState extends State<_FilterOptionSheet> {
+  final _query = TextEditingController();
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final needle = _query.text.trim().toLowerCase();
+    final visible = widget.options
+        .where((item) {
+          if (needle.isEmpty) return true;
+          final label = (widget.labels[item] ?? item).toLowerCase();
+          return label.contains(needle) || item.toLowerCase().contains(needle);
+        })
+        .toList(growable: false);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MoxtonSheetTitle(widget.title),
+        if (widget.searchable) ...[
+          const SizedBox(height: MoxtonSpacing.tight),
+          TextField(
+            controller: _query,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              hintText: RanchStrings.of(
+                context,
+              ).text('reportFilterSearchEarTag'),
+              prefixIcon: const Icon(Icons.search),
+            ),
+          ),
+        ],
+        const SizedBox(height: MoxtonSpacing.tight),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(widget.allLabel),
+          trailing: widget.current == null
+              ? const Icon(Icons.check, color: MoxtonColors.accentBright)
+              : null,
+          onTap: () => Navigator.pop(context, _clearFilterSentinel),
+        ),
+        for (final item in visible)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(widget.labels[item] ?? item),
+            trailing: widget.current == item
+                ? const Icon(Icons.check, color: MoxtonColors.accentBright)
+                : null,
+            onTap: () => Navigator.pop(context, item),
+          ),
+      ],
+    );
+  }
+}
+
+class _AdvancedFiltersResult {
+  const _AdvancedFiltersResult({
+    required this.device,
+    required this.flock,
+    required this.measuredTime,
+  });
+
+  final String? device;
+  final String? flock;
+  final bool measuredTime;
+}
+
+class _AdvancedFiltersSheet extends StatefulWidget {
+  const _AdvancedFiltersSheet({
+    required this.devices,
+    required this.flocks,
+    required this.flockNames,
+    required this.initialDevice,
+    required this.initialFlock,
+    required this.initialMeasuredTime,
+  });
+
+  final List<String> devices;
+  final List<String> flocks;
+  final Map<String, String> flockNames;
+  final String? initialDevice;
+  final String? initialFlock;
+  final bool initialMeasuredTime;
+
+  @override
+  State<_AdvancedFiltersSheet> createState() => _AdvancedFiltersSheetState();
+}
+
+class _AdvancedFiltersSheetState extends State<_AdvancedFiltersSheet> {
+  late String? _device = widget.initialDevice;
+  late String? _flock = widget.initialFlock;
+  late bool _measuredTime = widget.initialMeasuredTime;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = RanchStrings.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MoxtonSheetTitle(strings.text('reportFilterMore')),
+        const SizedBox(height: MoxtonSpacing.regular),
+        Text(
+          strings.text('reportFilterFlock'),
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: MoxtonSpacing.iconGap),
+        Wrap(
+          spacing: MoxtonSpacing.iconGap,
+          runSpacing: MoxtonSpacing.iconGap,
+          children: [
+            MoxtonZoneTab(
+              label: strings.text('allFlocks'),
+              selected: _flock == null,
+              onTap: () => setState(() => _flock = null),
+            ),
+            for (final flock in widget.flocks)
+              MoxtonZoneTab(
+                label: widget.flockNames[flock] ?? flock,
+                selected: _flock == flock,
+                onTap: () => setState(() => _flock = flock),
+              ),
+          ],
+        ),
+        const SizedBox(height: MoxtonSpacing.regular),
+        Text(
+          strings.text('uiDevicesfd8052'),
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: MoxtonSpacing.iconGap),
+        Wrap(
+          spacing: MoxtonSpacing.iconGap,
+          runSpacing: MoxtonSpacing.iconGap,
+          children: [
+            MoxtonZoneTab(
+              label: strings.text('uiAllDevices25b606'),
+              selected: _device == null,
+              onTap: () => setState(() => _device = null),
+            ),
+            for (final device in widget.devices)
+              MoxtonZoneTab(
+                label: device,
+                selected: _device == device,
+                onTap: () => setState(() => _device = device),
+              ),
+          ],
+        ),
+        const SizedBox(height: MoxtonSpacing.regular),
+        Text(
+          strings.text('reportFilterTimeBasis'),
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: MoxtonSpacing.iconGap),
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(
+                value: false,
+                label: Text(strings.text('reportTimeBasisCloud')),
+              ),
+              ButtonSegment(
+                value: true,
+                label: Text(strings.text('reportTimeBasisMeasured')),
+              ),
+            ],
+            selected: {_measuredTime},
+            onSelectionChanged: (values) =>
+                setState(() => _measuredTime = values.first),
+          ),
+        ),
+        const SizedBox(height: MoxtonSpacing.section),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () => Navigator.pop(
+                  context,
+                  const _AdvancedFiltersResult(
+                    device: null,
+                    flock: null,
+                    measuredTime: false,
+                  ),
+                ),
+                child: Text(strings.text('reportFilterReset')),
+              ),
+            ),
+            const SizedBox(width: MoxtonSpacing.tight),
+            Expanded(
+              child: FilledButton(
+                onPressed: () => Navigator.pop(
+                  context,
+                  _AdvancedFiltersResult(
+                    device: _device,
+                    flock: _flock,
+                    measuredTime: _measuredTime,
+                  ),
+                ),
+                child: Text(strings.text('reportFilterApply')),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
 
 Widget _summary(BuildContext context, List<LocalWoolRecord> records) {
   return MoxtonCard(
@@ -609,39 +928,45 @@ Widget _recordRow(
   RanchScope scope,
   LocalWoolRecord record, {
   bool measuredTime = false,
-}) => ListTile(
-  contentPadding: EdgeInsets.zero,
-  title: Wrap(
-    alignment: WrapAlignment.spaceBetween,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    spacing: MoxtonSpacing.tight,
-    runSpacing: MoxtonSpacing.tight,
-    children: [
-      Text(record.animalId, style: Theme.of(context).textTheme.titleMedium),
-      Wrap(
-        spacing: MoxtonSpacing.tight,
-        children: [
-          MoxtonMeasurement(
-            '${record.record['stats']['mean']}',
-            unit: RanchStrings.of(context).text('metricMicrons'),
-          ),
-          MoxtonMeasurement(
-            '${record.record['stats']['cv']}',
-            unit: RanchStrings.of(context).text('metricPercent'),
-          ),
-        ],
-      ),
-    ],
-  ),
-  subtitle: Text(
-    '${measuredTime ? record.record['measured_at'] : record.receivedAt?.toLocal().toIso8601String() ?? RanchStrings.of(context).text('notInCloud')}  ·  ${record.deviceSn}',
-  ),
-  onTap: () => Navigator.of(context, rootNavigator: true).push(
-    MaterialPageRoute<void>(
-      builder: (_) => WoolRecordPage(recordId: record.recordId, scope: scope),
+}) {
+  final formatted = _formatReadableTime(
+    measuredTime ? record.record['measured_at'] : record.receivedAt,
+  );
+  final stamp = formatted.isEmpty
+      ? RanchStrings.of(context).text('notInCloud')
+      : formatted;
+  return ListTile(
+    contentPadding: EdgeInsets.zero,
+    title: Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: MoxtonSpacing.tight,
+      runSpacing: MoxtonSpacing.tight,
+      children: [
+        Text(record.animalId, style: Theme.of(context).textTheme.titleMedium),
+        Wrap(
+          spacing: MoxtonSpacing.tight,
+          children: [
+            MoxtonMeasurement(
+              '${record.record['stats']['mean']}',
+              unit: RanchStrings.of(context).text('metricMicrons'),
+            ),
+            MoxtonMeasurement(
+              '${record.record['stats']['cv']}',
+              unit: RanchStrings.of(context).text('metricPercent'),
+            ),
+          ],
+        ),
+      ],
     ),
-  ),
-);
+    subtitle: Text('$stamp  ·  ${record.deviceSn}'),
+    onTap: () => Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WoolRecordPage(recordId: record.recordId, scope: scope),
+      ),
+    ),
+  );
+}
 
 Widget _heroMetric(
   BuildContext context,
@@ -881,10 +1206,104 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
     }
   }
 
+  Future<void> _showExportSheet(LocalWoolRecord record) async {
+    final strings = RanchStrings.of(context);
+    final reportLocale = Localizations.localeOf(context).languageCode == 'zh'
+        ? 'zh-CN'
+        : 'en-AU';
+    final format = await showMoxtonSheet<String>(
+      context,
+      (sheetContext) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MoxtonSheetTitle(
+            strings.text('reportShareAction'),
+            subtitle: '${record.animalId} · ${record.batchName}',
+          ),
+          const SizedBox(height: MoxtonSpacing.tight),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.picture_as_pdf_outlined),
+            title: Text(strings.text('uiSharePDF60b9be')),
+            onTap: () => Navigator.pop(sheetContext, 'pdf'),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.image_outlined),
+            title: Text(strings.text('uiShareLongImageaaeeb7')),
+            onTap: () => Navigator.pop(sheetContext, 'image'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || format == null) return;
+    final db = ref.read(woolDatabaseProvider);
+    final title = '${record.animalId} · ${record.batchName}';
+    if (format == 'pdf') {
+      await _export(
+        locale: reportLocale,
+        database: db,
+        scope: widget.scope,
+        contextRecords: [record],
+        batchName: title,
+      );
+    } else {
+      await _exportLongImage(
+        locale: reportLocale,
+        database: db,
+        scope: widget.scope,
+        records: [record],
+        title: title,
+      );
+    }
+  }
+
+  void _openPhotoViewer(String path) {
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.92),
+      builder: (dialogContext) => Stack(
+        children: [
+          Center(
+            child: InteractiveViewer(
+              minScale: 1,
+              maxScale: 4,
+              child: Image.file(File(path), fit: BoxFit.contain),
+            ),
+          ),
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.all(MoxtonSpacing.tight),
+                child: IconButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  icon: const Icon(
+                    Icons.close,
+                    color: MoxtonColors.textPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: Text(RanchStrings.of(context).text('uiTestDetails7c43bb')),
+      actions: [
+        if (_record != null)
+          IconButton(
+            tooltip: RanchStrings.of(context).text('reportShareAction'),
+            onPressed: () => _showExportSheet(_record!),
+            icon: const Icon(Icons.share_outlined),
+          ),
+      ],
     ),
     body: _loading
         ? const Center(child: CircularProgressIndicator())
@@ -952,7 +1371,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
               ),
               const SizedBox(height: MoxtonSpacing.inline),
               Text(
-                '${record.record['time']}',
+                _formatReadableTime(record.record['time']),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -1012,165 +1431,241 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
           ),
         ),
         const SizedBox(height: MoxtonSpacing.section),
-        StreamBuilder<List<LocalWoolRecord>>(
-          stream: comparable,
-          builder: (context, snapshot) =>
-              snapshot.hasData && snapshot.data!.isNotEmpty
-              ? Text(
-                  RanchStrings.of(context).text('uiRetestComparison5f7e58', {
-                    'p0': Localizations.localeOf(context).languageCode == 'zh'
-                        ? (snapshot.data!
-                              .map((value) => value.animalId)
-                              .join('、'))
-                        : (snapshot.data!
-                              .map((value) => value.animalId)
-                              .join(', ')),
-                  }),
-                )
-              : Text(
-                  RanchStrings.of(context).text('uiRetestGroupNoS8c793d', {
-                    'p0': '${record.record['retest_group'] ?? '—'}',
-                    'p1': '${record.record['retest_number']}',
-                    'p2': '${record.record['elapsed_seconds'] ?? '—'}',
-                  }),
-                ),
-        ),
-        for (final photo in _photos)
-          ListTile(
-            leading: photo.downloadState == 'cached' && photo.localPath != null
-                ? Image.file(
-                    File(photo.localPath!),
-                    width: 64,
-                    height: 64,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stack) =>
-                        const Icon(Icons.broken_image_outlined),
-                  )
-                : const Icon(Icons.photo_outlined),
-            title: Text(
-              RanchStrings.of(context).text(
-                photo.downloadState == 'cached'
-                    ? 'photoCached'
-                    : photo.downloadState == 'unavailable'
-                    ? 'photoGone'
-                    : 'devicePhotoKind',
-                {'variant': photo.variant},
+        MoxtonCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              MoxtonSectionTitle(
+                title: RanchStrings.of(context).text('reportPhotosSection'),
               ),
-            ),
-            subtitle: Text(
-              photo.localPath ??
-                  (photo.downloadState == 'unavailable'
-                      ? 'PHOTO_GONE'
+              const SizedBox(height: MoxtonSpacing.tight),
+              for (final photo in _photos)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  onTap:
+                      photo.downloadState == 'cached' && photo.localPath != null
+                      ? () => _openPhotoViewer(photo.localPath!)
+                      : null,
+                  leading:
+                      photo.downloadState == 'cached' && photo.localPath != null
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            MoxtonRadius.label,
+                          ),
+                          child: Image.file(
+                            File(photo.localPath!),
+                            width: 56,
+                            height: 56,
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, error, stack) =>
+                                const Icon(Icons.broken_image_outlined),
+                          ),
+                        )
+                      : const Icon(Icons.photo_outlined),
+                  title: Text(
+                    RanchStrings.of(context).text(
+                      photo.downloadState == 'cached'
+                          ? 'photoCached'
+                          : photo.downloadState == 'unavailable'
+                          ? 'photoGone'
+                          : 'devicePhotoKind',
+                      {'variant': photo.variant},
+                    ),
+                  ),
+                  subtitle: Text(
+                    photo.downloadState == 'cached'
+                        ? RanchStrings.of(context).text('reportPhotoReady')
+                        : photo.downloadState == 'unavailable'
+                        ? RanchStrings.of(
+                            context,
+                          ).text('uiTheDeviceRemovedThisImageTheTestce6dae')
+                        : RanchStrings.of(
+                            context,
+                          ).text('uiImageNotDownloadedRecordAndACKAref8c391'),
+                  ),
+                  trailing: photo.downloadState == 'cached'
+                      ? const Icon(
+                          Icons.chevron_right,
+                          color: MoxtonColors.textMuted,
+                        )
+                      : IconButton(
+                          onPressed:
+                              !ref.watch(woolCanImportProvider(widget.scope)) ||
+                                  _downloading ||
+                                  photo.downloadState == 'unavailable'
+                              ? null
+                              : () => _connectAndDownload(photo),
+                          tooltip: RanchStrings.of(
+                            context,
+                          ).text('uiDownloadImage196f30'),
+                          icon: const Icon(Icons.download),
+                        ),
+                ),
+              if (_photos.isEmpty) ...[
+                Text(
+                  RanchStrings.of(context).text('uiImagesNotDownloaded6a31d1'),
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: MoxtonSpacing.tight),
+                OutlinedButton.icon(
+                  onPressed:
+                      !ref.watch(woolCanImportProvider(widget.scope)) ||
+                          _downloading
+                      ? null
+                      : _connectAndDownload,
+                  icon: const Icon(Icons.photo_outlined),
+                  label: Text(
+                    RanchStrings.of(context).text('uiViewDeviceImagesf169ef'),
+                  ),
+                ),
+              ],
+              if (_downloading) ...[
+                const SizedBox(height: MoxtonSpacing.tight),
+                const LinearProgressIndicator(),
+              ],
+              if (_failure != null) ...[
+                const SizedBox(height: MoxtonSpacing.tight),
+                Text(
+                  _failure!.code == 'PHOTO_GONE'
+                      ? RanchStrings.of(
+                          context,
+                        ).text('uiImageRemovedFromDevice410PHOTOGONEffe461')
+                      : _failure!.code ??
+                            RanchStrings.of(
+                              context,
+                            ).text('uiImageDownloadFaileda1bfb8'),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: MoxtonColors.error),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: MoxtonSpacing.regular),
+        MoxtonCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              StreamBuilder<List<LocalWoolRecord>>(
+                stream: comparable,
+                builder: (context, snapshot) => Text(
+                  snapshot.hasData && snapshot.data!.isNotEmpty
+                      ? RanchStrings.of(
+                          context,
+                        ).text('uiRetestComparison5f7e58', {
+                          'p0':
+                              Localizations.localeOf(context).languageCode ==
+                                  'zh'
+                              ? (snapshot.data!
+                                    .map((value) => value.animalId)
+                                    .join('、'))
+                              : (snapshot.data!
+                                    .map((value) => value.animalId)
+                                    .join(', ')),
+                        })
                       : RanchStrings.of(
                           context,
-                        ).text('uiImageNotDownloadedRecordAndACKAref8c391')),
-            ),
-            trailing: photo.downloadState == 'cached'
-                ? null
-                : IconButton(
-                    onPressed:
-                        !ref.watch(woolCanImportProvider(widget.scope)) ||
-                            _downloading ||
-                            photo.downloadState == 'unavailable'
-                        ? null
-                        : () => _connectAndDownload(photo),
-                    tooltip: RanchStrings.of(
-                      context,
-                    ).text('uiDownloadImage196f30'),
-                    icon: const Icon(Icons.download),
-                  ),
+                        ).text('uiRetestGroupNoS8c793d', {
+                          'p0': '${record.record['retest_group'] ?? '—'}',
+                          'p1': '${record.record['retest_number']}',
+                          'p2': '${record.record['elapsed_seconds'] ?? '—'}',
+                        }),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              FutureBuilder<List<LocalWoolRecord>>(
+                future: ref
+                    .read(woolDatabaseProvider)
+                    .listRecords(widget.scope, animalId: record.animalId),
+                builder: (context, snapshot) {
+                  final history = (snapshot.data ?? const <LocalWoolRecord>[])
+                      .where((p) => p.recordId != record.recordId)
+                      .toList(growable: false);
+                  if (history.isEmpty) return const SizedBox.shrink();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: MoxtonSpacing.tight),
+                      const Divider(),
+                      const SizedBox(height: MoxtonSpacing.tight),
+                      Text(
+                        RanchStrings.of(context).text('uiEarTagHistory7353a9'),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      for (final previous in history)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            _formatReadableTime(previous.record['time']),
+                          ),
+                          subtitle: Text(previous.batchName),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              MoxtonMeasurement(
+                                '${previous.record['stats']['mean']}',
+                                unit: RanchStrings.of(
+                                  context,
+                                ).text('metricMicrons'),
+                              ),
+                              const SizedBox(width: MoxtonSpacing.inline),
+                              const Icon(
+                                Icons.chevron_right,
+                                color: MoxtonColors.textMuted,
+                              ),
+                            ],
+                          ),
+                          onTap: () =>
+                              Navigator.of(context, rootNavigator: true).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => WoolRecordPage(
+                                    recordId: previous.recordId,
+                                    scope: widget.scope,
+                                  ),
+                                ),
+                              ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
           ),
-        if (_photos.isEmpty) ...[
-          const SizedBox(height: MoxtonSpacing.regular),
-          Text(RanchStrings.of(context).text('uiImagesNotDownloaded6a31d1')),
-          const SizedBox(height: MoxtonSpacing.tight),
-          OutlinedButton.icon(
-            onPressed:
-                !ref.watch(woolCanImportProvider(widget.scope)) || _downloading
-                ? null
-                : _connectAndDownload,
-            icon: const Icon(Icons.photo_outlined),
-            label: Text(
-              RanchStrings.of(context).text('uiViewDeviceImagesf169ef'),
-            ),
-          ),
-        ],
-        if (_downloading) const LinearProgressIndicator(),
-        if (_failure != null)
-          Text(
-            _failure!.code == 'PHOTO_GONE'
-                ? RanchStrings.of(
-                    context,
-                  ).text('uiImageRemovedFromDevice410PHOTOGONEffe461')
-                : _failure!.code ??
-                      RanchStrings.of(
-                        context,
-                      ).text('uiImageDownloadFaileda1bfb8'),
-          ),
+        ),
         const SizedBox(height: MoxtonSpacing.regular),
-        Wrap(
-          spacing: MoxtonSpacing.tight,
-          runSpacing: MoxtonSpacing.tight,
+        Row(
           children: [
-            OutlinedButton.icon(
-              onPressed: () => _export(
-                locale: reportLocale,
-                database: ref.read(woolDatabaseProvider),
-                scope: widget.scope,
-                contextRecords: [record],
-                batchName: '${record.animalId} · ${record.batchName}',
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _export(
+                  locale: reportLocale,
+                  database: ref.read(woolDatabaseProvider),
+                  scope: widget.scope,
+                  contextRecords: [record],
+                  batchName: '${record.animalId} · ${record.batchName}',
+                ),
+                icon: const Icon(Icons.picture_as_pdf_outlined),
+                label: Text(RanchStrings.of(context).text('uiSharePDF60b9be')),
               ),
-              icon: const Icon(Icons.picture_as_pdf_outlined),
-              label: Text(RanchStrings.of(context).text('uiSharePDF60b9be')),
             ),
-            OutlinedButton.icon(
-              onPressed: () => _exportLongImage(
-                locale: reportLocale,
-                database: ref.read(woolDatabaseProvider),
-                scope: widget.scope,
-                records: [record],
-                title: '${record.animalId} · ${record.batchName}',
-              ),
-              icon: const Icon(Icons.image_outlined),
-              label: Text(
-                RanchStrings.of(context).text('uiShareLongImageaaeeb7'),
+            const SizedBox(width: MoxtonSpacing.tight),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _exportLongImage(
+                  locale: reportLocale,
+                  database: ref.read(woolDatabaseProvider),
+                  scope: widget.scope,
+                  records: [record],
+                  title: '${record.animalId} · ${record.batchName}',
+                ),
+                icon: const Icon(Icons.image_outlined),
+                label: Text(
+                  RanchStrings.of(context).text('uiShareLongImageaaeeb7'),
+                ),
               ),
             ),
           ],
-        ),
-        const SizedBox(height: MoxtonSpacing.section),
-        FutureBuilder<List<LocalWoolRecord>>(
-          future: ref
-              .read(woolDatabaseProvider)
-              .listRecords(widget.scope, animalId: record.animalId),
-          builder: (context, snapshot) => snapshot.hasData
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Divider(),
-                    const SizedBox(height: MoxtonSpacing.regular),
-                    Text(
-                      RanchStrings.of(context).text('uiEarTagHistory7353a9'),
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    for (final previous in snapshot.data!)
-                      if (previous.recordId != record.recordId)
-                        Wrap(
-                          spacing: MoxtonSpacing.tight,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text('${previous.record['time']}'),
-                            MoxtonMeasurement(
-                              '${previous.record['stats']['mean']}',
-                              unit: RanchStrings.of(
-                                context,
-                              ).text('metricMicrons'),
-                            ),
-                          ],
-                        ),
-                  ],
-                )
-              : const SizedBox.shrink(),
         ),
       ],
     );

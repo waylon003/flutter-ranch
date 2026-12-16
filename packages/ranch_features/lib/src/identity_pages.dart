@@ -174,25 +174,29 @@ class IdentityScaffold extends StatelessWidget {
       toolbarHeight: MediaQuery.textScalerOf(context).scale(56).clamp(56, 112),
       title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
     ),
-    body: Center(
+    body: Align(
+      alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 600),
-        child: ListView(
+        child: SingleChildScrollView(
           padding: MoxtonSpacing.pageInsets(context),
-          children: [
-            if (busy) const LinearProgressIndicator(),
-            if (error != null) ...[
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  error!,
-                  style: const TextStyle(color: MoxtonColors.error),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (busy) const LinearProgressIndicator(),
+              if (error != null) ...[
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    error!,
+                    style: const TextStyle(color: MoxtonColors.error),
+                  ),
                 ),
-              ),
-              const SizedBox(height: MoxtonSpacing.regular),
+                const SizedBox(height: MoxtonSpacing.regular),
+              ],
+              ...children,
             ],
-            ...children,
-          ],
+          ),
         ),
       ),
     ),
@@ -770,8 +774,10 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
             padding: const EdgeInsets.only(bottom: MoxtonSpacing.regular),
             child: Text(identityText(context, 'sessionPaused')),
           ),
-        Text(identityText(context, 'switchRanchNotice')),
-        const SizedBox(height: MoxtonSpacing.regular),
+        if (ranches.isNotEmpty) ...[
+          Text(identityText(context, 'switchRanchNotice')),
+          const SizedBox(height: MoxtonSpacing.regular),
+        ],
         if (ranches.isEmpty)
           MoxtonCard(
             child: Column(
@@ -786,14 +792,34 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
               ],
             ),
           ),
-        for (final ranch in ranches)
-          ListTile(
-            title: Text(ranch.name),
-            subtitle: Text(identityText(context, ranch.role.name)),
-            trailing: ref.watch(activeRanchIdProvider) == ranch.id
-                ? const Icon(Icons.check)
-                : const Icon(Icons.chevron_right),
-            onTap: _busy ? null : () => _select(ranch),
+        if (ranches.isNotEmpty)
+          MoxtonCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (final (index, ranch) in ranches.indexed) ...[
+                  if (index > 0)
+                    const Divider(
+                      indent: MoxtonSpacing.card,
+                      endIndent: MoxtonSpacing.card,
+                    ),
+                  ListTile(
+                    title: Text(ranch.name),
+                    subtitle: Text(identityText(context, ranch.role.name)),
+                    trailing: ref.watch(activeRanchIdProvider) == ranch.id
+                        ? const Icon(
+                            Icons.check_circle,
+                            color: MoxtonColors.accentBright,
+                          )
+                        : const Icon(
+                            Icons.chevron_right,
+                            color: MoxtonColors.textMuted,
+                          ),
+                    onTap: _busy ? null : () => _select(ranch),
+                  ),
+                ],
+              ],
+            ),
           ),
         const SizedBox(height: MoxtonSpacing.regular),
         FilledButton.icon(
@@ -811,41 +837,57 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
         ),
         const SizedBox(height: MoxtonSpacing.section),
         MoxtonSectionTitle(title: identityText(context, 'invitation')),
+        const SizedBox(height: MoxtonSpacing.tight),
         if (!_busy && _invitations.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              vertical: MoxtonSpacing.regular,
-            ),
-            child: Text(identityText(context, 'noInvitations')),
-          ),
-        for (final invite in _invitations)
-          ListTile(
-            title: Text(invite['ranch_name'] as String),
-            subtitle: Text(
-              '${identityText(context, invite['role'] as String)} · ${identityText(context, 'expiresAt', {'time': invite['expires_at'] as String})}',
-            ),
-            trailing: TextButton(
-              onPressed: _busy
-                  ? null
-                  : () async {
-                      setState(() => _busy = true);
-                      try {
-                        await ref
-                            .read(ranchIdentityControllerProvider)
-                            .acceptInvitation(invite['id'] as String);
-                        await _refresh();
-                      } catch (error) {
-                        if (mounted) {
-                          setState(() {
-                            _busy = false;
-                            _error = identityFailure(context, error);
-                          });
-                        }
-                      }
-                    },
-              child: Text(identityText(context, 'acceptInvitation')),
+          MoxtonCard(
+            child: Text(
+              identityText(context, 'noInvitations'),
+              style: Theme.of(context).textTheme.bodyMedium,
             ),
           ),
+        if (_invitations.isNotEmpty)
+          MoxtonCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (final (index, invite) in _invitations.indexed) ...[
+                  if (index > 0)
+                    const Divider(
+                      indent: MoxtonSpacing.card,
+                      endIndent: MoxtonSpacing.card,
+                    ),
+                  ListTile(
+                    title: Text(invite['ranch_name'] as String),
+                    subtitle: Text(
+                      '${identityText(context, invite['role'] as String)} · ${identityText(context, 'expiresAt', {'time': invite['expires_at'] as String})}',
+                    ),
+                    trailing: TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              setState(() => _busy = true);
+                              try {
+                                await ref
+                                    .read(ranchIdentityControllerProvider)
+                                    .acceptInvitation(invite['id'] as String);
+                                await _refresh();
+                              } catch (error) {
+                                if (mounted) {
+                                  setState(() {
+                                    _busy = false;
+                                    _error = identityFailure(context, error);
+                                  });
+                                }
+                              }
+                            },
+                      child: Text(identityText(context, 'acceptInvitation')),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        const SizedBox(height: MoxtonSpacing.regular),
         OutlinedButton(
           onPressed: _busy ? null : _refresh,
           child: Text(identityText(context, 'refresh')),
@@ -874,6 +916,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
   String? _selectedLocality, _error;
   List<Map<String, dynamic>> _results = [];
   bool _busy = false;
+  Timer? _searchDebounce;
   @override
   void initState() {
     super.initState();
@@ -890,10 +933,34 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _name.dispose();
     _locality.dispose();
     _address.dispose();
     super.dispose();
+  }
+
+  void _onLocalityChanged(String value) {
+    _selectedLocality = null;
+    _searchDebounce?.cancel();
+    final query = value.trim();
+    if (query.length < 2) {
+      if (_results.isNotEmpty) setState(() => _results = []);
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 400), () async {
+      if (!mounted || _busy) return;
+      try {
+        final results = await ref
+            .read(ranchIdentityControllerProvider)
+            .localities(_state, query);
+        if (mounted && _locality.text.trim() == query) {
+          setState(() => _results = results);
+        }
+      } catch (_) {
+        // 自动联想静默失败，用户仍可点击搜索按钮重试。
+      }
+    });
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -930,12 +997,13 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                 maxLength: 120,
                 decoration: InputDecoration(
                   labelText: identityText(context, 'ranchName'),
+                  counterText: '',
                 ),
                 validator: (value) => value == null || value.trim().isEmpty
                     ? identityText(context, 'failureValidation')
                     : null,
               ),
-              const SizedBox(height: MoxtonSpacing.tight),
+              const SizedBox(height: MoxtonSpacing.regular),
               DropdownButtonFormField<String>(
                 initialValue: _state,
                 decoration: InputDecoration(
@@ -955,14 +1023,15 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                         _locality.clear();
                       }),
               ),
-              const SizedBox(height: MoxtonSpacing.tight),
+              const SizedBox(height: MoxtonSpacing.regular),
               TextFormField(
                 controller: _locality,
                 maxLength: 120,
                 decoration: InputDecoration(
                   labelText: identityText(context, 'locality'),
+                  counterText: '',
                 ),
-                onChanged: (_) => _selectedLocality = null,
+                onChanged: _onLocalityChanged,
                 validator: (_) => _selectedLocality == null
                     ? identityText(context, 'selectLocality')
                     : null,
@@ -1004,12 +1073,13 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                     ? null
                     : (value) => setState(() => _timeZone = value!),
               ),
-              const SizedBox(height: MoxtonSpacing.tight),
+              const SizedBox(height: MoxtonSpacing.regular),
               TextFormField(
                 controller: _address,
                 maxLength: 300,
                 decoration: InputDecoration(
                   labelText: identityText(context, 'address'),
+                  counterText: '',
                 ),
               ),
               const SizedBox(height: MoxtonSpacing.section),
@@ -1046,13 +1116,9 @@ class RanchAccountPage extends ConsumerStatefulWidget {
 }
 
 class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
-  final _name = TextEditingController(),
-      _identifier = TextEditingController(),
-      _code = TextEditingController();
-  String? _error, _challengeId;
+  final _name = TextEditingController();
+  String? _error;
   bool _busy = false;
-  int _retrySeconds = 0;
-  Timer? _timer;
   @override
   void initState() {
     super.initState();
@@ -1061,10 +1127,7 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
 
   @override
   void dispose() {
-    _timer?.cancel();
     _name.dispose();
-    _identifier.dispose();
-    _code.dispose();
     super.dispose();
   }
 
@@ -1085,6 +1148,16 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openChangeIdentifier({required bool phone}) async {
+    final saved = await showMoxtonSheet<bool>(
+      context,
+      (_) => _ChangeIdentifierSheet(phone: phone),
+    );
+    if (saved == true && mounted) {
+      identityMessage(context, identityText(context, 'profileSaved'));
     }
   }
 
@@ -1118,7 +1191,13 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
             onPressed: () => Navigator.pop(context, false),
             child: Text(identityText(context, 'cancel')),
           ),
-          TextButton(
+          FilledButton(
+            style: delete
+                ? FilledButton.styleFrom(
+                    backgroundColor: MoxtonColors.error,
+                    foregroundColor: MoxtonColors.canvas,
+                  )
+                : null,
             onPressed: () => Navigator.pop(context, true),
             child: Text(identityText(context, 'confirm')),
           ),
@@ -1132,33 +1211,55 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(ranchUserProvider);
+    final email = (user?['email'] as String?)?.trim() ?? '';
+    final phone = (user?['phone_e164'] as String?)?.trim() ?? '';
     return IdentityScaffold(
       title: identityText(context, 'account'),
       busy: _busy,
       error: _error,
       children: [
         if (!ref.watch(ranchCloudAuthorizedProvider)) ...[
-          Text(identityText(context, 'sessionPaused')),
-          TextButton(
-            onPressed: () => identityReauthenticate(context),
-            child: Text(identityText(context, 'reauth')),
+          MoxtonCard(
+            backgroundColor: MoxtonColors.surfaceRaised,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  identityText(context, 'sessionPaused'),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(color: MoxtonColors.warning),
+                ),
+                const SizedBox(height: MoxtonSpacing.iconGap),
+                TextButton(
+                  onPressed: () => identityReauthenticate(context),
+                  child: Text(identityText(context, 'reauth')),
+                ),
+              ],
+            ),
           ),
+          const SizedBox(height: MoxtonSpacing.regular),
         ],
         MoxtonCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                '${user?['email'] ?? identityText(context, 'unbound')}\n${user?['phone_e164'] ?? identityText(context, 'unbound')}',
+                identityText(context, 'accountProfileSection'),
+                style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: MoxtonSpacing.tight),
               TextField(
                 controller: _name,
+                enabled: !_busy,
                 maxLength: 80,
                 decoration: InputDecoration(
                   labelText: identityText(context, 'displayName'),
+                  prefixIcon: const Icon(Icons.badge_outlined),
+                  counterText: '',
                 ),
               ),
+              const SizedBox(height: MoxtonSpacing.regular),
               FilledButton(
                 onPressed: _busy
                     ? null
@@ -1184,79 +1285,68 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
             ],
           ),
         ),
-        const SizedBox(height: MoxtonSpacing.section),
+        const SizedBox(height: MoxtonSpacing.regular),
         MoxtonCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                identityText(context, 'changeIdentifier'),
+                identityText(context, 'accountContactSection'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
-              const SizedBox(height: MoxtonSpacing.tight),
-              TextField(
-                controller: _identifier,
-                keyboardType: TextInputType.emailAddress,
-                onChanged: (_) => _challengeId = null,
-                decoration: InputDecoration(
-                  labelText: identityText(context, 'newIdentifier'),
+              const SizedBox(height: MoxtonSpacing.iconGap),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.email_outlined),
+                title: Text(identityText(context, 'accountEmail')),
+                subtitle: Text(
+                  email.isNotEmpty ? email : identityText(context, 'unbound'),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: email.isNotEmpty
+                        ? MoxtonColors.textPrimary
+                        : MoxtonColors.textMuted,
+                  ),
                 ),
-              ),
-              TextButton(
-                onPressed: _busy || _retrySeconds > 0
-                    ? null
-                    : () => _run(() async {
-                        final challenge = await ref
-                            .read(ranchIdentityControllerProvider)
-                            .identifierChallenge(_identifier.text);
-                        _challengeId = challenge['challenge_id'] as String;
-                        _retrySeconds = challenge['retry_after'] as int;
-                        _timer?.cancel();
-                        _timer = Timer.periodic(const Duration(seconds: 1), (
-                          timer,
-                        ) {
-                          if (!mounted || _retrySeconds <= 1) {
-                            timer.cancel();
-                            if (mounted) setState(() => _retrySeconds = 0);
-                          } else {
-                            setState(() => _retrySeconds--);
-                          }
-                        });
-                      }),
-                child: Text(
-                  identityText(
-                    context,
-                    _retrySeconds > 0 ? 'retryCode' : 'getCode',
-                    {'seconds': _retrySeconds},
+                trailing: TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _openChangeIdentifier(phone: false),
+                  child: Text(
+                    identityText(
+                      context,
+                      email.isNotEmpty
+                          ? 'accountChangeAction'
+                          : 'accountBindAction',
+                    ),
                   ),
                 ),
               ),
-              TextField(
-                controller: _code,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: identityText(context, 'code'),
+              const Divider(),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.phone_outlined),
+                title: Text(identityText(context, 'accountPhone')),
+                subtitle: Text(
+                  phone.isNotEmpty ? phone : identityText(context, 'unbound'),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: phone.isNotEmpty
+                        ? MoxtonColors.textPrimary
+                        : MoxtonColors.textMuted,
+                  ),
                 ),
-              ),
-              FilledButton(
-                onPressed: _busy
-                    ? null
-                    : () => _run(() async {
-                        if (_challengeId == null ||
-                            !RegExp(r'^[0-9]{6}$').hasMatch(_code.text)) {
-                          throw const RanchFailure(FailureKind.validation);
-                        }
-                        await ref
-                            .read(ranchIdentityControllerProvider)
-                            .changeIdentifier(_challengeId!, _code.text);
-                        if (context.mounted) {
-                          identityMessage(
-                            context,
-                            identityText(context, 'profileSaved'),
-                          );
-                        }
-                      }),
-                child: Text(identityText(context, 'save')),
+                trailing: TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _openChangeIdentifier(phone: true),
+                  child: Text(
+                    identityText(
+                      context,
+                      phone.isNotEmpty
+                          ? 'accountChangeAction'
+                          : 'accountBindAction',
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
@@ -1279,12 +1369,184 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
   }
 }
 
+class _ChangeIdentifierSheet extends ConsumerStatefulWidget {
+  const _ChangeIdentifierSheet({required this.phone});
+  final bool phone;
+
+  @override
+  ConsumerState<_ChangeIdentifierSheet> createState() =>
+      _ChangeIdentifierSheetState();
+}
+
+class _ChangeIdentifierSheetState
+    extends ConsumerState<_ChangeIdentifierSheet> {
+  final _identifier = TextEditingController();
+  final _code = TextEditingController();
+  String? _challengeId;
+  String? _error;
+  bool _busy = false;
+  int _retrySeconds = 0;
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _identifier.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendCode() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final challenge = await ref
+          .read(ranchIdentityControllerProvider)
+          .identifierChallenge(_identifier.text);
+      if (!mounted) return;
+      _challengeId = challenge['challenge_id'] as String;
+      _retrySeconds = challenge['retry_after'] as int;
+      _timer?.cancel();
+      _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!mounted || _retrySeconds <= 1) {
+          timer.cancel();
+          if (mounted) setState(() => _retrySeconds = 0);
+        } else {
+          setState(() => _retrySeconds--);
+        }
+      });
+    } catch (error) {
+      if (mounted &&
+          error is RanchFailure &&
+          error.code == 'RECENT_LOGIN_REQUIRED') {
+        await identityReauthenticate(context);
+      } else if (mounted) {
+        setState(() => _error = identityFailure(context, error));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _save() async {
+    if (_challengeId == null || !RegExp(r'^[0-9]{6}$').hasMatch(_code.text)) {
+      setState(() => _error = identityText(context, 'failureValidation'));
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(ranchIdentityControllerProvider)
+          .changeIdentifier(_challengeId!, _code.text);
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted &&
+          error is RanchFailure &&
+          error.code == 'RECENT_LOGIN_REQUIRED') {
+        await identityReauthenticate(context);
+      } else if (mounted) {
+        setState(() => _error = identityFailure(context, error));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final codeWidth = MediaQuery.textScalerOf(context).scale(116);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MoxtonSheetTitle(identityText(context, 'changeIdentifier')),
+        if (_busy) ...[
+          const SizedBox(height: MoxtonSpacing.tight),
+          const LinearProgressIndicator(),
+        ],
+        const SizedBox(height: MoxtonSpacing.regular),
+        TextField(
+          controller: _identifier,
+          enabled: !_busy,
+          keyboardType: widget.phone
+              ? TextInputType.phone
+              : TextInputType.emailAddress,
+          onChanged: (_) => _challengeId = null,
+          decoration: InputDecoration(
+            labelText: identityText(context, 'newIdentifier'),
+            prefixIcon: Icon(
+              widget.phone ? Icons.phone_outlined : Icons.email_outlined,
+            ),
+          ),
+        ),
+        const SizedBox(height: MoxtonSpacing.tight),
+        TextField(
+          controller: _code,
+          enabled: !_busy,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            labelText: identityText(context, 'code'),
+            prefixIcon: const Icon(Icons.pin_outlined),
+            suffixIcon: SizedBox(
+              width: codeWidth,
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: MoxtonSpacing.iconGap,
+                  ),
+                ),
+                onPressed: _busy || _retrySeconds > 0 ? null : _sendCode,
+                child: Text(
+                  identityText(
+                    context,
+                    _retrySeconds > 0 ? 'retryCode' : 'getCode',
+                    {'seconds': _retrySeconds},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: MoxtonSpacing.tight),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _error!,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: MoxtonColors.error),
+            ),
+          ),
+        ],
+        const SizedBox(height: MoxtonSpacing.section),
+        FilledButton(
+          onPressed: _busy ? null : _save,
+          child: Text(identityText(context, 'save')),
+        ),
+      ],
+    );
+  }
+}
+
 class RanchManagementPage extends ConsumerWidget {
   const RanchManagementPage({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final membership = ref.watch(activeRanchMembershipProvider);
     final scope = ref.watch(activeRanchScopeProvider);
+    final canEdit = membership?.role.canEditRanch ?? false;
+    final canMembers =
+        (membership?.role.canManageMembers ?? false) && scope != null;
+    const menuDivider = Divider(
+      indent: MoxtonSpacing.card + MoxtonIconSize.regular + MoxtonSpacing.tight,
+      endIndent: MoxtonSpacing.card,
+    );
     return IdentityScaffold(
       title: identityText(context, 'ranchManagement'),
       children: [
@@ -1293,51 +1555,94 @@ class RanchManagementPage extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  membership.name,
-                  style: Theme.of(context).textTheme.titleLarge,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        membership.name,
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                    const SizedBox(width: MoxtonSpacing.tight),
+                    MoxtonStatusBadge(
+                      label: identityText(context, membership.role.name),
+                      color: MoxtonColors.accentBright,
+                    ),
+                  ],
                 ),
-                Text(identityText(context, membership.role.name)),
+                const SizedBox(height: MoxtonSpacing.iconGap),
                 Text(
                   '${membership.ranch['locality']} · ${membership.ranch['time_zone']}',
+                  style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ],
             ),
           ),
         const SizedBox(height: MoxtonSpacing.regular),
-        ListTile(
-          title: Text(identityText(context, 'selectRanch')),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute<void>(builder: (_) => const RanchSelectionPage()),
+        MoxtonCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.swap_horiz_outlined),
+                title: Text(identityText(context, 'selectRanch')),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  color: MoxtonColors.textMuted,
+                ),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RanchSelectionPage(),
+                  ),
+                ),
+              ),
+              if (canEdit) ...[
+                menuDivider,
+                ListTile(
+                  leading: const Icon(Icons.edit_location_alt_outlined),
+                  title: Text(identityText(context, 'editRanch')),
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    color: MoxtonColors.textMuted,
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => RanchEditPage(membership: membership),
+                    ),
+                  ),
+                ),
+              ],
+              if (canMembers) ...[
+                menuDivider,
+                ListTile(
+                  leading: const Icon(Icons.group_outlined),
+                  title: Text(identityText(context, 'members')),
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    color: MoxtonColors.textMuted,
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => RanchMembersPage(scope: scope),
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
-        if (membership?.role.canEditRanch ?? false)
-          ListTile(
-            title: Text(identityText(context, 'editRanch')),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => RanchEditPage(membership: membership),
-              ),
-            ),
-          ),
-        if ((membership?.role.canManageMembers ?? false) && scope != null)
-          ListTile(
-            title: Text(identityText(context, 'members')),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => RanchMembersPage(scope: scope),
-              ),
-            ),
-          ),
         if (membership?.role == RanchRole.owner && scope != null) ...[
           const SizedBox(height: MoxtonSpacing.section),
           OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: MoxtonColors.error,
+              side: BorderSide(
+                color: MoxtonColors.error.withValues(alpha: 0.45),
+              ),
+            ),
             onPressed: () async {
               final confirmed = await showDialog<bool>(
                 context: context,
@@ -1349,7 +1654,11 @@ class RanchManagementPage extends ConsumerWidget {
                       onPressed: () => Navigator.pop(context, false),
                       child: Text(identityText(context, 'cancel')),
                     ),
-                    TextButton(
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: MoxtonColors.error,
+                        foregroundColor: MoxtonColors.canvas,
+                      ),
                       onPressed: () => Navigator.pop(context, true),
                       child: Text(identityText(context, 'confirm')),
                     ),
@@ -1426,8 +1735,33 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
         .members(widget.scope);
     if (mounted) setState(() => _members = rows);
   });
+  String _memberDisplayName(
+    BuildContext context,
+    Map<String, dynamic> member,
+    Map<String, dynamic>? profile,
+  ) {
+    for (final key in const [
+      'display_name',
+      'email',
+      'phone_e164',
+      'phone',
+      'identifier',
+    ]) {
+      final value = (member[key] as String?)?.trim();
+      if (value != null && value.isNotEmpty) return value;
+    }
+    if (profile != null && member['user_id'] == profile['id']) {
+      for (final key in const ['display_name', 'email', 'phone_e164']) {
+        final value = (profile[key] as String?)?.trim();
+        if (value != null && value.isNotEmpty) return value;
+      }
+    }
+    return identityText(context, 'currentAccount');
+  }
+
   @override
   Widget build(BuildContext context) {
+    final profile = ref.watch(ranchUserProvider);
     final ownRole = ref.watch(activeRanchRoleProvider);
     if (!(ownRole?.canManageMembers ?? false)) {
       return IdentityScaffold(
@@ -1442,29 +1776,51 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
       error: _error,
       children: [
         if (_members.isEmpty && !_busy)
-          Text(identityText(context, 'noMembers')),
+          MoxtonCard(
+            child: RanchEmptyState(
+              title: identityText(context, 'noMembers'),
+              icon: Icons.group_outlined,
+            ),
+          ),
         for (final (index, member) in _members.indexed) ...[
-          if (index > 0) const SizedBox(height: MoxtonSpacing.regular),
+          if (index > 0) const SizedBox(height: MoxtonSpacing.tight),
           MoxtonCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  member['display_name'] as String,
-                  style: Theme.of(context).textTheme.titleMedium,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _memberDisplayName(context, member, profile),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    const SizedBox(width: MoxtonSpacing.tight),
+                    MoxtonStatusBadge(
+                      label: identityText(context, member['role'] as String),
+                      color: MoxtonColors.accentBright,
+                    ),
+                  ],
                 ),
+                const SizedBox(height: MoxtonSpacing.inline),
                 Text(
-                  '${identityText(context, member['role'] as String)} · ${identityText(context, member['status'] as String)}',
+                  identityText(context, member['status'] as String),
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
                 if (ownRole.canManageRole(
                   RanchRole.parse(member['role'] as String),
-                ))
+                )) ...[
+                  const SizedBox(height: MoxtonSpacing.tight),
                   Wrap(
                     spacing: MoxtonSpacing.tight,
+                    runSpacing: MoxtonSpacing.iconGap,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       PopupMenuButton<RanchRole>(
                         enabled: !_busy,
                         tooltip: identityText(context, 'role'),
+                        position: PopupMenuPosition.under,
                         onSelected: (role) => _run(() async {
                           await ref
                               .read(ranchIdentityControllerProvider)
@@ -1475,23 +1831,106 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
                           for (final role in allowed)
                             PopupMenuItem(
                               value: role,
-                              child: Text(identityText(context, role.name)),
+                              child: MoxtonMenuItem(
+                                Icons.manage_accounts_outlined,
+                                identityText(context, role.name),
+                                selected: member['role'] == role.name,
+                              ),
                             ),
                         ],
-                        child: Padding(
-                          padding: MoxtonSpacing.controlPadding,
-                          child: Text(identityText(context, 'role')),
+                        child: Container(
+                          constraints: const BoxConstraints(
+                            minHeight: kMinInteractiveDimension,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: MoxtonSpacing.tight,
+                          ),
+                          decoration: BoxDecoration(
+                            color: MoxtonColors.surfaceRaised,
+                            borderRadius: BorderRadius.circular(
+                              MoxtonRadius.control,
+                            ),
+                            border: Border.all(color: MoxtonColors.border),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.manage_accounts_outlined,
+                                size: MoxtonIconSize.small,
+                              ),
+                              const SizedBox(width: MoxtonSpacing.iconGap),
+                              Text(
+                                identityText(context, 'role'),
+                                style: Theme.of(context).textTheme.labelLarge,
+                              ),
+                              const SizedBox(width: MoxtonSpacing.inline),
+                              const Icon(
+                                Icons.expand_more,
+                                size: MoxtonIconSize.small,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                       TextButton(
                         onPressed: _busy
                             ? null
-                            : () => _run(() async {
-                                await ref
-                                    .read(ranchIdentityControllerProvider)
-                                    .changeMember(widget.scope, member);
-                                await _refresh();
-                              }),
+                            : () async {
+                                final name = _memberDisplayName(
+                                  context,
+                                  member,
+                                  profile,
+                                );
+                                final confirmed = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dialogContext) => AlertDialog(
+                                    title: Text(
+                                      identityText(
+                                        dialogContext,
+                                        'removeMember',
+                                      ),
+                                    ),
+                                    content: Text(
+                                      identityText(
+                                        dialogContext,
+                                        'removeMemberConfirm',
+                                        {'name': name},
+                                      ),
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(dialogContext, false),
+                                        child: Text(
+                                          identityText(dialogContext, 'cancel'),
+                                        ),
+                                      ),
+                                      FilledButton(
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor: MoxtonColors.error,
+                                          foregroundColor: MoxtonColors.canvas,
+                                        ),
+                                        onPressed: () =>
+                                            Navigator.pop(dialogContext, true),
+                                        child: Text(
+                                          identityText(
+                                            dialogContext,
+                                            'removeMember',
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirmed != true || !mounted) return;
+                                await _run(() async {
+                                  await ref
+                                      .read(ranchIdentityControllerProvider)
+                                      .changeMember(widget.scope, member);
+                                  await _refresh();
+                                });
+                              },
                         style: TextButton.styleFrom(
                           foregroundColor: MoxtonColors.error,
                         ),
@@ -1499,43 +1938,66 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
                       ),
                     ],
                   ),
+                ],
               ],
             ),
           ),
         ],
         const SizedBox(height: MoxtonSpacing.section),
-        TextField(
-          controller: _identifier,
-          decoration: InputDecoration(
-            labelText: identityText(context, 'identifier'),
+        MoxtonCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                identityText(context, 'inviteMember'),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: MoxtonSpacing.tight),
+              TextField(
+                controller: _identifier,
+                decoration: InputDecoration(
+                  labelText: identityText(context, 'identifier'),
+                  prefixIcon: const Icon(Icons.person_add_alt_outlined),
+                ),
+              ),
+              const SizedBox(height: MoxtonSpacing.tight),
+              DropdownButtonFormField<RanchRole>(
+                initialValue: _role,
+                decoration: InputDecoration(
+                  labelText: identityText(context, 'role'),
+                ),
+                items: [
+                  for (final role in allowed)
+                    DropdownMenuItem(
+                      value: role,
+                      child: Text(identityText(context, role.name)),
+                    ),
+                ],
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() => _role = value!),
+              ),
+              const SizedBox(height: MoxtonSpacing.regular),
+              FilledButton(
+                onPressed: _busy
+                    ? null
+                    : () => _run(() async {
+                        await ref
+                            .read(ranchIdentityControllerProvider)
+                            .inviteMember(
+                              widget.scope,
+                              _identifier.text,
+                              _role,
+                            );
+                        _identifier.clear();
+                        await _refresh();
+                      }),
+                child: Text(identityText(context, 'inviteMember')),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: MoxtonSpacing.tight),
-        DropdownButtonFormField<RanchRole>(
-          initialValue: _role,
-          decoration: InputDecoration(labelText: identityText(context, 'role')),
-          items: [
-            for (final role in allowed)
-              DropdownMenuItem(
-                value: role,
-                child: Text(identityText(context, role.name)),
-              ),
-          ],
-          onChanged: _busy ? null : (value) => setState(() => _role = value!),
-        ),
         const SizedBox(height: MoxtonSpacing.regular),
-        FilledButton(
-          onPressed: _busy
-              ? null
-              : () => _run(() async {
-                  await ref
-                      .read(ranchIdentityControllerProvider)
-                      .inviteMember(widget.scope, _identifier.text, _role);
-                  _identifier.clear();
-                  await _refresh();
-                }),
-          child: Text(identityText(context, 'inviteMember')),
-        ),
         OutlinedButton(
           onPressed: _busy ? null : _refresh,
           child: Text(identityText(context, 'refresh')),

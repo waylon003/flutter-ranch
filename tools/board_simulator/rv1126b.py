@@ -1,5 +1,6 @@
 """RV1126B master 05fe4c6 的局域网业务子集。所有操作仅作用于内存样例。"""
 import argparse
+import ipaddress
 import json
 import shutil
 import subprocess
@@ -17,12 +18,30 @@ def now():
     return time.time_ns() // 1_000_000
 
 
+def clip_cover(clip):
+    """所有模拟录像复用同一段样片，服务启动时只取一次封面。"""
+    if not clip or not shutil.which("ffmpeg"):
+        return None
+    try:
+        result = subprocess.run([
+            "ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(clip),
+            "-frames:v", "1", "-vf", "scale=480:-2", "-f", "image2pipe",
+            "-vcodec", "mjpeg", "pipe:1"],
+            capture_output=True, check=True, timeout=8)
+        return result.stdout or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 class Simulator(ThreadingHTTPServer):
-    def __init__(self, address, product, clip=None, rtp_target=None):
+    def __init__(self, address, product, clip=None, rtp_target=None, *, client_ip=None, live_count=False):
         super().__init__(address, Routes)
         self.product = product
         self.clip = clip
+        self.cover = clip_cover(clip)
         self.rtp_target = rtp_target
+        self.client_ip = client_ip
+        self.live_count = live_count
         self.player = None
         self.lock = threading.RLock()
         self.started = None
@@ -32,23 +51,33 @@ class Simulator(ThreadingHTTPServer):
         self.records = _sample_records()
         self.finish(now() - 8000)
 
+    def verify_request(self, request, client_address):
+        return self.client_ip is None or client_address[0] == self.client_ip
+
+    def count_at(self, start, stamp):
+        # 验收时用 8 秒模拟一轮过羊。默认仍返回固定样例，便于协议回归。
+        return min(27, max(0, stamp - start) * 27 // 8000) if self.live_count else 27
+
     def finish(self, start):
         stamp = now()
         data_only = self.product == "collector"
+        total = 0 if data_only else self.count_at(start, stamp)
+        reverse = total * 4 // 27
         self.history.insert(0, dict(
             session_id=start, started_at_ms=0 if data_only else start,
             ended_at_ms=0 if data_only else stamp, duration_ms=0 if data_only else stamp-start,
-            total=0 if data_only else 27, left_to_right=0 if data_only else 23,
-            right_to_left=0 if data_only else 4, result_state="DONE",
+            total=total, left_to_right=total-reverse, right_to_left=reverse, result_state="DONE",
             video_count=int(bool(self.clip)), video_kept_count=int(bool(self.clip))))
         self.started = None
 
     def status(self):
         if self.product == "collector":
             return dict(recording=self.started is not None, streaming=self.player is not None)
-        return dict(device_sn=self.sn, sku_id="rv1126b-sheep", temperature=39,
-                    battery_percent=84, counter_running=self.started is not None,
-                    counter_session_id=self.started or 0, counter_total=27)
+        with self.lock:
+            count = self.history[0]["total"] if self.started is None else self.count_at(self.started, now())
+            return dict(device_sn=self.sn, sku_id="rv1126b-sheep", temperature=39,
+                        battery_percent=84, counter_running=self.started is not None,
+                        counter_session_id=self.started or 0, counter_total=count)
 
     def stop_preview(self):
         if self.player is not None:
@@ -144,7 +173,11 @@ class Routes(BaseHTTPRequestHandler):
                         file_deleted=not s["video_kept_count"], file_name=f"{sid}.mp4",
                         duration_ms=s["duration_ms"], count_total=s["total"],
                         file_size_bytes=sim.clip.stat().st_size, download_url=f"/api/files/download/{sid}")]
+                    if videos and sim.cover and s["video_kept_count"]:
+                        videos[0]["thumbnail_url"] = f"/api/files/thumbnail/{sid}"
                     return self.send(dict(ok=True, session=s, videos=videos))
+                if path == f"/api/files/thumbnail/{sid}" and sim.cover and s["video_kept_count"]:
+                    return self.send(sim.cover, kind="image/jpeg")
                 if path == f"/api/files/download/{sid}" and s["video_kept_count"]:
                     self.send_response(200)
                     self.send_header("Content-Type", "video/mp4")
@@ -241,11 +274,15 @@ if __name__ == "__main__":
     parser.add_argument("product", choices=("sheep", "collector", "wool"))
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--client-ip", type=ipaddress.IPv4Address, help="仅接受指定手机的 IPv4 地址")
+    parser.add_argument("--live-count", action="store_true", help="录像时模拟计数从零逐步增长到 27")
     parser.add_argument("--clip", type=Path, help="本机 H.264 MP4 样片，预览还需要 ffmpeg")
     parser.add_argument("--avd-rtp-port", type=int, help="AVD 的 UDP 转发宿主端口")
     args = parser.parse_args()
     if args.clip and not args.clip.is_file():
         parser.error("样片不存在")
     target = ("127.0.0.1", args.avd_rtp_port) if args.avd_rtp_port else None
-    with Simulator((args.bind, args.port), args.product, args.clip, target) as server:
+    with Simulator((args.bind, args.port), args.product, args.clip, target,
+                   client_ip=str(args.client_ip) if args.client_ip else None,
+                   live_count=args.live_count) as server:
         server.serve_forever()

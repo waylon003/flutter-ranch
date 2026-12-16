@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
@@ -10,8 +11,8 @@ typedef CameraJson = Map<String, dynamic>;
 
 /// 测试固件仅在设备 Wi-Fi 内提供 HTTP。此客户端不接触云令牌和设备同步令牌。
 class CameraBoard {
-  CameraBoard(String host, {http.Client? client})
-    : origin = Uri(scheme: 'http', host: host, port: 8080),
+  CameraBoard(String host, {http.Client? client, int port = 8080})
+    : origin = Uri(scheme: 'http', host: host, port: port),
       _client =
           client ??
           IOClient(
@@ -20,7 +21,9 @@ class CameraBoard {
               ..findProxy = (_) => 'DIRECT',
           ) {
     final a = InternetAddress.tryParse(host);
-    if (a == null ||
+    if (port < 1 ||
+        port > 65535 ||
+        a == null ||
         a.type != InternetAddressType.IPv4 ||
         a.address != host ||
         !RegExp(
@@ -34,6 +37,7 @@ class CameraBoard {
   final http.Client _client;
   String? _sn;
   bool collector = false;
+  ({int total, int used})? storage;
   void close() => _client.close();
 
   Future<http.StreamedResponse> _request(
@@ -190,6 +194,14 @@ class CameraBoard {
     final root =
         jsonDecode(await _text('/api/files?limit=50&offset=$offset'))
             as CameraJson;
+    final disk = root['storage'];
+    storage = null;
+    if (disk case {
+      'total_bytes': int total,
+      'free_bytes': int free,
+    } when total > 0 && free >= 0 && free <= total) {
+      storage = (total: total, used: total - free);
+    }
     return (root['sessions'] as List)
         .whereType<CameraJson>()
         .where((s) => positiveId(s['session_id']))
@@ -222,6 +234,41 @@ class CameraBoard {
     if (jsonDecode(message)['ok'] != true) {
       throw const RanchFailure(FailureKind.server);
     }
+  }
+
+  /// 只向已核对身份的同一台板端请求小图，不跟随外链，也不为取封面下载录像。
+  Future<Uint8List?> cover(CameraJson video) async {
+    for (final key in ['thumbnail_url', 'cover_url', 'preview_url']) {
+      final raw = video[key];
+      if (raw is! String || raw.trim().isEmpty) continue;
+      final url = origin.resolve(raw);
+      if (url.scheme != origin.scheme ||
+          url.host != origin.host ||
+          url.port != origin.port ||
+          url.userInfo.isNotEmpty ||
+          url.path.startsWith('//') ||
+          url.path.startsWith('/api/files/download/')) {
+        continue;
+      }
+      await _verify();
+      final response = await _request(url.toString());
+      const limit = 1024 * 1024;
+      final type = response.headers['content-type']?.split(';').first;
+      if ((response.contentLength ?? 0) > limit ||
+          !const ['image/jpeg', 'image/png', 'image/webp'].contains(type)) {
+        await response.stream.listen(null).cancel();
+        return null;
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 5),
+      )) {
+        if (bytes.length + chunk.length > limit) return null;
+        bytes.add(chunk);
+      }
+      return bytes.takeBytes();
+    }
+    return null;
   }
 
   Future<http.StreamedResponse> download(int id) async {

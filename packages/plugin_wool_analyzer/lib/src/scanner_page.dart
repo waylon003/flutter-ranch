@@ -15,36 +15,54 @@ class WoolScannerPage extends StatefulWidget {
   const WoolScannerPage({
     required this.scope,
     required this.database,
+    this.initialRawCode,
     super.key,
   });
 
   final RanchScope scope;
   final RanchDatabase database;
+  final String? initialRawCode;
 
   @override
   State<WoolScannerPage> createState() => _WoolScannerPageState();
 }
 
 class _WoolScannerPageState extends State<WoolScannerPage> {
-  final _controller = MobileScannerController(
+  late final _controller = MobileScannerController(
     formats: const [BarcodeFormat.qrCode],
     detectionSpeed: DetectionSpeed.noDuplicates,
+    autoStart: widget.initialRawCode == null,
   );
   bool _busy = false;
   RanchFailure? _failure;
   DeviceSession? _pendingSession;
 
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialRawCode;
+    if (initial != null && initial.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _processRawCode(initial);
+      });
+    }
+  }
+
   Future<void> _scan(BarcodeCapture capture) async {
     if (_busy) return;
-    final container = ProviderScope.containerOf(context, listen: false);
-    if (!container.read(woolCanImportProvider(widget.scope))) return;
-    final writeEpoch = widget.database.accountWriteEpoch(widget.scope.userId);
     final values = capture.barcodes
         .map((barcode) => barcode.rawValue)
         .whereType<String>()
         .toList(growable: false);
     if (values.isEmpty) return;
-    final raw = values.first;
+    await _processRawCode(values.first);
+  }
+
+  Future<void> _processRawCode(String raw) async {
+    if (_busy) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    if (!container.read(woolCanImportProvider(widget.scope))) return;
+    final writeEpoch = widget.database.accountWriteEpoch(widget.scope.userId);
     final target = parseWoolConnectionCode(raw);
     if (target == null) {
       if (mounted) {

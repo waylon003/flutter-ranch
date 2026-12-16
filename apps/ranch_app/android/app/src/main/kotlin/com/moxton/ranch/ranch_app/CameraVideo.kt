@@ -42,6 +42,13 @@ private class CameraVideo(context: Context, id: Int, messenger: BinaryMessenger,
             when (call.method) {
                 "pause" -> player.pause()
                 "play" -> player.play()
+                "position" -> {
+                    result.success(listOf(player.time.coerceAtLeast(0L), player.length.coerceAtLeast(0L)))
+                    return@setMethodCallHandler
+                }
+                "seek" -> if (args["path"] != null && player.isSeekable) {
+                    player.time = (call.arguments as Number).toLong().coerceIn(0L, player.length.coerceAtLeast(0L))
+                }
                 "start" -> {
                     try {
                         val sdp = args["sdp"] as? String

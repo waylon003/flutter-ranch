@@ -148,7 +148,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(title), findsOneWidget);
       if (sn == 'C1') {
-        await tester.tap(find.text('Device history'));
+        await tester.tap(find.text('Device'));
         await tester.pumpAndSettle();
         expect(
           find.textContaining('unavailable while disconnected'),

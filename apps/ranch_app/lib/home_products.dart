@@ -8,6 +8,7 @@ import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_features/ranch_features.dart';
 
 import 'device_overview.dart';
+import 'device_scanner.dart';
 
 /// 设备卡片按类型选择独立工作台。
 Map<String, HomeProduct> homeProducts(
@@ -17,6 +18,7 @@ Map<String, HomeProduct> homeProducts(
   DeviceProductType.rfidPrinter.wireValue: readOnlyProduct(
     labelKey: 'earTagPrinter',
     icon: Icons.print_outlined,
+    supportsManagement: true,
     metrics: const ['printerDone', 'printerQueued', 'printerSupply'],
     content: const PrinterJobs(),
   ),
@@ -76,64 +78,33 @@ Future<void> openCounter(
 }
 
 class AddDevicePage extends StatelessWidget {
-  const AddDevicePage({super.key});
+  const AddDevicePage({
+    required this.scope,
+    this.initialSn,
+    this.initialProductType,
+    this.initialZoneId,
+    super.key,
+  });
+
+  final RanchScope scope;
+  final String? initialSn;
+  final DeviceProductType? initialProductType;
+  final String? initialZoneId;
+
   @override
-  Widget build(BuildContext context) {
-    final strings = RanchStrings.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(strings.text('addDevice'))),
-      body: ListView(
-        padding: MoxtonSpacing.pageInsets(context),
-        children: [
-          for (final (type, icon, name, hint) in const [
-            (
-              DeviceProductType.aiCamera,
-              Icons.filter_center_focus_outlined,
-              'sheepCounter',
-              'cameraSetup',
+  Widget build(BuildContext context) => RanchAddDevicePage(
+    scope: scope,
+    initialSn: initialSn,
+    initialProductType: initialProductType,
+    initialZoneId: initialZoneId,
+    onScanProductCode: (scanContext) async {
+      final result = await Navigator.of(scanContext, rootNavigator: true)
+          .push<QuickScanResult>(
+            MaterialPageRoute(
+              builder: (_) => const QuickScanPage(snOnly: true),
             ),
-            (
-              DeviceProductType.woolAnalyzer,
-              Icons.sensors_outlined,
-              'woolAnalyzer',
-              'woolSetup',
-            ),
-            (
-              DeviceProductType.rfidPrinter,
-              Icons.print_outlined,
-              'earTagPrinter',
-              'printerSetup',
-            ),
-          ]) ...[
-            MoxtonCard(
-              onTap: type == DeviceProductType.rfidPrinter
-                  ? null
-                  : () => Navigator.pop(context, type),
-              child: Row(
-                children: [
-                  Icon(
-                    icon,
-                    size: MoxtonIconSize.prominent,
-                    color: type == DeviceProductType.rfidPrinter
-                        ? MoxtonColors.textMuted
-                        : MoxtonColors.accentBright,
-                  ),
-                  const SizedBox(width: MoxtonSpacing.regular),
-                  Expanded(
-                    child: MoxtonSectionTitle(
-                      title: strings.text(name),
-                      subtitle: strings.text(hint),
-                    ),
-                  ),
-                  if (type != DeviceProductType.rfidPrinter)
-                    const Icon(Icons.chevron_right),
-                ],
-              ),
-            ),
-            const SizedBox(height: MoxtonSpacing.regular),
-          ],
-        ],
-      ),
-    );
-  }
+          );
+      return result is QuickScanProduct ? result.parsed : null;
+    },
+  );
 }

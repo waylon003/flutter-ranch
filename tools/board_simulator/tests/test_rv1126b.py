@@ -2,6 +2,7 @@ import json
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -10,6 +11,18 @@ from tools.board_simulator.rv1126b import Simulator
 
 
 class FirmwareRoutes(unittest.TestCase):
+    def test_phone_preview_count_freezes_on_stop(self):
+        with Simulator(("127.0.0.1", 0), "sheep", client_ip="192.168.1.5", live_count=True) as sim:
+            self.assertTrue(sim.verify_request(None, ("192.168.1.5", 2000)))
+            self.assertFalse(sim.verify_request(None, ("192.168.1.6", 2000)))
+            sim.started = 1000
+            with patch("tools.board_simulator.rv1126b.now", return_value=5000):
+                self.assertEqual(sim.status()["counter_total"], 13)
+                sim.finish(sim.started)
+            self.assertEqual(sim.status()["counter_total"], 13)
+            self.assertEqual(sim.history[0]["total"], 13)
+            self.assertEqual(sim.count_at(1000, 12000), 27)
+
     def start(self, product):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -47,6 +60,20 @@ class FirmwareRoutes(unittest.TestCase):
         self.start("collector")
         self.assertEqual(self.call("info")["sku_id"], "rv1126b-datacollector")
         self.assertEqual(self.call("files")["sessions"][0]["started_at_ms"], 0)
+
+    def test_cover_is_available_before_download_and_removed_with_video(self):
+        with patch("tools.board_simulator.rv1126b.clip_cover", return_value=b"cover"):
+            self.start("sheep")
+        sid = self.call("files")["sessions"][0]["session_id"]
+        video = self.call(f"files/session/{sid}")["videos"][0]
+        url = self.base.removesuffix("/api/") + video["thumbnail_url"]
+        with urlopen(url, timeout=4) as response:
+            self.assertEqual(response.getheader("Content-Type"), "image/jpeg")
+            self.assertEqual(response.read(), b"cover")
+        self.call("files/video/delete", f"video_id={sid}".encode())
+        with self.assertRaises(HTTPError) as err:
+            urlopen(url, timeout=4)
+        self.assertEqual(err.exception.code, 404)
 
     def test_wool_legacy_and_web_shapes_do_not_fake_sync_session(self):
         self.start("wool")

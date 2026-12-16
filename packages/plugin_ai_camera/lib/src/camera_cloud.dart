@@ -111,7 +111,71 @@ class CameraArchive {
     return result;
   }
 
-  String _identity(CameraJson s) => "${s['session_id']}-${s['started_at_ms']}";
+  static String sessionIdentity(CameraJson s) =>
+      "${s['session_id']}-${s['started_at_ms']}";
+
+  /// 将云端历史与本机待备份/缓存记录按场次与原始视频号去重合并，供「云端」页签统一展示。
+  static List<CameraJson> mergeCloudAndLocal(
+    List<CameraJson> cloud,
+    List<CameraJson> local,
+  ) {
+    final localById = <String, CameraJson>{
+      for (final item in local) sessionIdentity(item): item,
+    };
+    final seen = <String>{};
+    final merged = <CameraJson>[];
+
+    for (final remote in cloud) {
+      final key = sessionIdentity(remote);
+      seen.add(key);
+      final cached = localById[key];
+      final cachedVideos = <int, CameraJson>{
+        for (final v in (cached?['videos'] as List? ?? []).cast<CameraJson>())
+          if (v['id'] is int) v['id'] as int: v,
+      };
+      final remoteVideos = (remote['videos'] as List? ?? []).cast<CameraJson>();
+      final videos = <CameraJson>[];
+      final syncedIds = <int>{};
+      for (final rv in remoteVideos) {
+        final srcId = rv['source_video_id'];
+        final lv = srcId is int ? cachedVideos[srcId] : null;
+        if (srcId is int) syncedIds.add(srcId);
+        videos.add({
+          ...rv,
+          'backed_up': true,
+          if (rv['file_name'] == null && lv?['file_name'] is String)
+            'file_name': lv!['file_name'],
+          if (rv['started_at_ms'] == null && lv?['started_at_ms'] is int)
+            'started_at_ms': lv!['started_at_ms'],
+        });
+      }
+      for (final entry in cachedVideos.entries) {
+        if (!syncedIds.contains(entry.key)) {
+          videos.add({...entry.value, 'backed_up': false});
+        }
+      }
+      merged.add({...remote, 'cloud_synced': true, 'videos': videos});
+    }
+
+    for (final item in local) {
+      final key = sessionIdentity(item);
+      if (seen.contains(key)) continue;
+      final videos = [
+        for (final v in (item['videos'] as List? ?? []).cast<CameraJson>())
+          {...v, 'backed_up': v['backed_up'] == true},
+      ];
+      merged.add({...item, 'cloud_synced': false, 'videos': videos});
+    }
+
+    merged.sort(
+      (a, b) => ((b['started_at_ms'] as int?) ?? 0).compareTo(
+        (a['started_at_ms'] as int?) ?? 0,
+      ),
+    );
+    return merged;
+  }
+
+  String _identity(CameraJson s) => sessionIdentity(s);
   Future<List<CameraJson>> local() async {
     final data = await db.readCloudCache(scope, '$_prefix.history');
     return data is List ? data.cast<CameraJson>().toList() : [];
@@ -191,6 +255,8 @@ class CameraArchive {
         s,
         video: {
           'id': id,
+          if (v['file_name'] is String) 'file_name': v['file_name'],
+          if (v['started_at_ms'] is int) 'started_at_ms': v['started_at_ms'],
           'duration_ms': v['duration_ms'] ?? 0,
           'count_total': v['count_total'] ?? 0,
           'byte_size': bytes,
@@ -204,12 +270,20 @@ class CameraArchive {
 
   Future<void> upload(CameraJson s) async {
     final base = '$_root/${await deviceId()}/camera-sessions';
+    final saved = (await local())
+        .where((item) => _identity(item) == _identity(s))
+        .firstOrNull;
+    final pendingVideos =
+        ((saved?['videos'] ?? s['videos']) as List? ?? const [])
+            .cast<CameraJson>()
+            .where((v) => v['id'] is int)
+            .toList();
     final session = await _request(base, {
       for (final k in ['session_id', 'started_at_ms', 'ended_at_ms', 'total'])
         k: s[k],
     });
     final url = "$base/${session['id']}/video-uploads";
-    for (final video in (s['videos'] as List).cast<CameraJson>()) {
+    for (final video in pendingVideos) {
       final f = await file(s, video['id']);
       final digest = (await sha256.bind(f.openRead()).first).toString();
       if (digest != video['sha256'] || await f.length() != video['byte_size']) {
@@ -232,6 +306,20 @@ class CameraArchive {
         throw const FormatException('Remote video mismatch');
       }
     }
+    // 只标记这一次完整核验过的副本，不能把并发下载的新分段标成已备份。
+    await db.transaction(() async {
+      db.checkAccountWriteEpoch(scope.userId, epoch);
+      final list = await local();
+      final current = list
+          .where((item) => _identity(item) == _identity(s))
+          .firstOrNull;
+      if (current == null) return;
+      final verified = {for (final v in pendingVideos) v['id']: v['sha256']};
+      for (final v in current['videos']) {
+        if (verified[v['id']] == v['sha256']) v['backed_up'] = true;
+      }
+      await db.putCloudCache(scope, '$_prefix.history', list);
+    });
   }
 
   Future<void> fromCloud(CameraJson s, CameraJson video) async {
@@ -245,7 +333,7 @@ class CameraArchive {
     }
     final id = video['source_video_id'] as int;
     await _objects.download(signed, await file(s, id));
-    await saveSession(s, video: {...video, 'id': id});
+    await saveSession(s, video: {...video, 'id': id, 'backed_up': true});
   }
 }
 
