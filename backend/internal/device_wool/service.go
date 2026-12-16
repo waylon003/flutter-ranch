@@ -2,6 +2,8 @@ package device_wool
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 
 	"github.com/gin-gonic/gin"
@@ -10,21 +12,24 @@ import (
 )
 
 type Service struct {
-	App     *p.App
-	Claims  DeviceClaimVerifier
-	Uploads *p.UploadService
+	App                   *p.App
+	Claims                DeviceClaimVerifier
+	RequireDeviceRegistry bool
+	State                 *p.ExpiringState
+	Uploads               *p.UploadService
 }
 
 func (s *Service) Register(g *gin.RouterGroup) {
 	a := s.App
 	g.GET("/ranches/:ranchId/devices", a.Handle("", 200, p.Read, s.devices))
 	g.POST("/ranches/:ranchId/devices", a.Handle("claimDevice", 201, p.Maintain, s.claim))
+	g.DELETE("/ranches/:ranchId/devices/:deviceId", a.Handle("", 204, p.Maintain, s.deleteDevice))
 	g.PATCH("/ranches/:ranchId/devices/:deviceId", a.Handle("updateDevice", 200, p.Maintain, s.updateDevice))
 	g.GET("/ranches/:ranchId/wool-batches", a.Handle("", 200, p.Read, s.batches))
 	g.POST("/ranches/:ranchId/wool-batches", a.Handle("resolveWoolBatch", 201, p.Import, s.resolveBatch))
 	g.PATCH("/ranches/:ranchId/wool-batches/:batchId", a.Handle("renameWoolBatch", 200, p.Import, s.renameBatch))
 	g.POST("/ranches/:ranchId/wool-records\\:ingest", a.Handle("ingestWoolRecords", 200, p.Import, s.ingest))
-	g.GET("/ranches/:ranchId/wool-records", a.Handle("", 200, p.Read, s.records))
+	g.GET("/ranches/:ranchId/wool-records", a.Handle("", 200, p.Read, Records))
 	g.GET("/ranches/:ranchId/wool-records/:recordId", a.Handle("", 200, p.Read, s.record))
 	g.POST("/ranches/:ranchId/wool-records/:recordId/photo-uploads", a.Handle("signWoolPhotoUpload", 201, p.Import, s.Uploads.SignWool))
 	g.POST("/ranches/:ranchId/wool-records/:recordId/photo-uploads/:uploadId/complete", a.Handle("completeWoolPhotoUpload", 200, p.Import, s.Uploads.CompleteWool))
@@ -32,51 +37,83 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.GET("/ranches/:ranchId/wool-records/:recordId/photos/:photoIndex/download", a.Handle("", 200, p.Import, s.Uploads.DownloadWool))
 }
 
-const deviceJSON = `to_jsonb(d)-'created_at'-'camera_sessions'`
+const deviceJSON = `to_jsonb(d)-'created_at'-'camera_sessions'-'unbound_at'`
 
 func (s *Service) devices(r *p.Request) (any, error) {
-	return p.Many(r.Context(), r.DB, "SELECT "+deviceJSON+" FROM devices d WHERE ranch_id=$1 ORDER BY id", r.RanchID)
+	return p.Many(r.Context(), r.DB, "SELECT "+deviceJSON+" FROM devices d WHERE ranch_id=$1 AND unbound_at IS NULL ORDER BY id", r.RanchID)
 }
 func (s *Service) claim(r *p.Request) (any, error) {
 	if err := p.Ref(r, "zones", r.Body["zone_id"]); err != nil {
 		return nil, err
 	}
-	if s.Claims == nil {
-		return nil, p.Conflict("DEVICE_CLAIM_CONFLICT")
+	sn, product := p.S(r.Body, "device_sn"), p.S(r.Body, "product_type")
+	reject := p.Conflict("DEVICE_CLAIM_CONFLICT")
+	var registered, key, status string
+	err := r.DB.QueryRow(r.Context(), `SELECT product_type,public_key_b64,lifecycle_status FROM device_registry
+	WHERE upper(device_sn)=upper($1) FOR SHARE`, sn).Scan(&registered, &key, &status)
+	missing := errors.Is(err, pgx.ErrNoRows)
+	if err != nil && !missing {
+		return nil, err
 	}
-	product := p.S(r.Body, "product_type")
-	want := ClaimContext{p.S(r.Body, "device_sn"), r.RanchID, r.Identity.UserID}
-	proof := p.S(r.Body, "claim_proof")
-	var err error
-	if product == "wool_analyzer" {
-		err = s.Claims.Verify(r.Context(), want, proof)
-	} else if verifier, ok := s.Claims.(interface {
-		VerifyProduct(context.Context, ClaimContext, string, string) error
-	}); ok && product == "ai_camera" {
-		err = verifier.VerifyProduct(r.Context(), want, proof, product)
-	} else {
-		return nil, p.Conflict("DEVICE_CLAIM_CONFLICT")
+	if !missing && (registered != product || status == "revoked") {
+		return nil, reject
 	}
+	if r.Body["claim_proof"] != nil {
+		claims := s.Claims
+		if !missing {
+			decoded, err := base64.StdEncoding.Strict().DecodeString(key)
+			if err != nil || len(decoded) != ed25519.PublicKeySize {
+				return nil, reject
+			}
+			// 单次请求独立使用台账密钥，不修改并发共享的环境公钥映射。
+			claims = &Ed25519ClaimVerifier{PublicKeys: map[string]ed25519.PublicKey{sn: decoded}, State: s.State, Now: s.App.Now}
+		}
+		want := ClaimContext{sn, r.RanchID, r.Identity.UserID}
+		proof := p.S(r.Body, "claim_proof")
+		if verifier, ok := claims.(interface {
+			VerifyProduct(context.Context, ClaimContext, string, string) error
+		}); ok {
+			err = verifier.VerifyProduct(r.Context(), want, proof, product)
+		} else if claims != nil && product == "wool_analyzer" {
+			err = claims.Verify(r.Context(), want, proof)
+		} else {
+			return nil, reject
+		}
+		if err != nil {
+			return nil, err
+		}
+	} else if missing && s.RequireDeviceRegistry {
+		return nil, reject
+	}
+
+	out, err := p.One(r.Context(), r.DB, `INSERT INTO devices AS d(ranch_id,device_sn,product_type,name,zone_id)
+	VALUES($1,$2,$3,$4,$5) ON CONFLICT (upper(device_sn)) WHERE unbound_at IS NULL DO NOTHING RETURNING `+deviceJSON,
+		r.RanchID, sn, product, r.Body["name"], r.Body["zone_id"])
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return out, err
+	}
+	out, err = p.One(r.Context(), r.DB, "SELECT "+deviceJSON+" FROM devices d WHERE upper(device_sn)=upper($1) AND unbound_at IS NULL AND ranch_id=$2 AND product_type=$3", sn, r.RanchID, product)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, reject
+	}
+	p.Status(r, 200)
+	return out, err
+}
+
+func (s *Service) deleteDevice(r *p.Request) (any, error) {
+	var empty bool
+	id := r.C.Param("deviceId")
+	err := r.DB.QueryRow(r.Context(), `SELECT camera_sessions='{}'::jsonb AND NOT EXISTS
+	    (SELECT 1 FROM wool_batches WHERE ranch_id=$1 AND device_id=$2)
+	    FROM devices WHERE ranch_id=$1 AND id=$2 AND unbound_at IS NULL FOR UPDATE`, r.RanchID, id).Scan(&empty)
 	if err != nil {
 		return nil, err
 	}
-	var existing, ranch, kind string
-	err = r.DB.QueryRow(r.Context(), "SELECT id,ranch_id,product_type FROM devices WHERE device_sn=$1", want.DeviceSN).Scan(&existing, &ranch, &kind)
-	if err == nil {
-		if ranch != r.RanchID || kind != product {
-			return nil, p.Conflict("DEVICE_CLAIM_CONFLICT")
-		}
-		p.Status(r, 200)
-		return p.One(r.Context(), r.DB, "SELECT "+deviceJSON+" FROM devices d WHERE ranch_id=$1 AND id=$2", r.RanchID, existing)
+	if !empty {
+		return nil, p.Conflict("DEVICE_IN_USE")
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
-	}
-	out, err := p.One(r.Context(), r.DB, "INSERT INTO devices AS d(ranch_id,device_sn,product_type,name,zone_id) VALUES ($1,$2,$5,$3,$4) ON CONFLICT(device_sn) DO NOTHING RETURNING "+deviceJSON, r.RanchID, r.Body["device_sn"], r.Body["name"], r.Body["zone_id"], product)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, p.Conflict("DEVICE_CLAIM_CONFLICT")
-	}
-	return out, err
+	_, err = r.DB.Exec(r.Context(), "DELETE FROM devices WHERE ranch_id=$1 AND id=$2 AND unbound_at IS NULL", r.RanchID, id)
+	return nil, err
 }
 func (s *Service) updateDevice(r *p.Request) (any, error) {
 	if err := p.Ref(r, "zones", r.Body["zone_id"]); err != nil {
@@ -89,7 +126,7 @@ func (s *Service) updateDevice(r *p.Request) (any, error) {
 	for k, v := range r.Body {
 		out[k] = v
 	}
-	return p.One(r.Context(), r.DB, "UPDATE devices AS d SET name=$3,zone_id=$4,status=$5 WHERE ranch_id=$1 AND id=$2 RETURNING "+deviceJSON, r.RanchID, r.C.Param("deviceId"), out["name"], out["zone_id"], out["status"])
+	return p.One(r.Context(), r.DB, "UPDATE devices AS d SET name=$3,zone_id=$4,status=$5 WHERE ranch_id=$1 AND id=$2 AND unbound_at IS NULL RETURNING "+deviceJSON, r.RanchID, r.C.Param("deviceId"), out["name"], out["zone_id"], out["status"])
 }
 
 const batchJSON = `(to_jsonb(b)-'created_at') || jsonb_build_object('record_count',(SELECT count(*) FROM wool_records w WHERE w.ranch_id=b.ranch_id AND w.batch_id=b.id),'animal_count',(SELECT count(DISTINCT w.animal_id) FROM wool_records w WHERE w.ranch_id=b.ranch_id AND w.batch_id=b.id))`
@@ -108,7 +145,7 @@ func (s *Service) resolveBatch(r *p.Request) (any, error) {
 		}
 	}
 	var wool bool
-	if err := r.DB.QueryRow(r.Context(), "SELECT product_type='wool_analyzer' FROM devices WHERE ranch_id=$1 AND id=$2", r.RanchID, b["device_id"]).Scan(&wool); err != nil {
+	if err := r.DB.QueryRow(r.Context(), "SELECT product_type='wool_analyzer' FROM devices WHERE ranch_id=$1 AND id=$2 AND unbound_at IS NULL", r.RanchID, b["device_id"]).Scan(&wool); err != nil {
 		return nil, err
 	}
 	if !wool {
@@ -152,7 +189,7 @@ func (s *Service) resolveBatch(r *p.Request) (any, error) {
 	return getBatch(r, id)
 }
 func (s *Service) renameBatch(r *p.Request) (any, error) {
-	tag, err := r.DB.Exec(r.Context(), "UPDATE wool_batches SET name=$3 WHERE ranch_id=$1 AND id=$2", r.RanchID, r.C.Param("batchId"), r.Body["name"])
+	tag, err := r.DB.Exec(r.Context(), "UPDATE wool_batches SET name=$3 WHERE ranch_id=$1 AND id=$2 AND EXISTS (SELECT 1 FROM devices d WHERE d.id=wool_batches.device_id AND d.unbound_at IS NULL)", r.RanchID, r.C.Param("batchId"), r.Body["name"])
 	if err != nil {
 		return nil, err
 	}
@@ -181,9 +218,31 @@ func (s *Service) batches(r *p.Request) (any, error) {
 	if cur.LastID != "" {
 		last = cur.LastID
 	}
-	out, err := p.Many(r.Context(), r.DB, "SELECT "+batchJSON+" FROM wool_batches b WHERE ranch_id=$1 AND ($2::uuid IS NULL OR flock_id=$2) AND ($3::uuid IS NULL OR zone_id=$3) AND created_at<=$4 AND ($5::uuid IS NULL OR id>$5) ORDER BY id LIMIT $6", r.RanchID, queryValue(r, "flock_id"), queryValue(r, "zone_id"), cur.Snapshot, last, limit+1)
+	// 快照同时限制入库记录，翻页期间新增检测不会改变批次的排序键。
+	key, where, order := "", "b.id>$5", "b.id"
+	switch r.C.DefaultQuery("order", "asc") {
+	case "desc":
+		key, where, order = "_activity", "(activity,b.id)<($6,$5)", "activity DESC,b.id DESC"
+	case "asc":
+	default:
+		return nil, p.Validation()
+	}
+	query := `WITH batches AS (
+ SELECT b.*,coalesce(w.latest_received_at,b.created_at) AS activity,w.*
+ FROM wool_batches b CROSS JOIN LATERAL (
+   SELECT count(*) AS record_count,count(DISTINCT animal_id) AS animal_count,
+          avg((board_record #>> '{stats,mean}')::numeric) AS mean_um,max(received_at) AS latest_received_at
+   FROM wool_records WHERE ranch_id=b.ranch_id AND batch_id=b.id AND received_at<=$4
+ ) w WHERE b.ranch_id=$1 AND ($2::uuid IS NULL OR b.flock_id=$2) AND ($3::uuid IS NULL OR b.zone_id=$3) AND b.created_at<=$4
+ ) SELECT (to_jsonb(b)-'created_at'-'activity') || jsonb_build_object('_activity',activity)
+ FROM batches b WHERE ($5::uuid IS NULL OR ` + where + `) AND $6::timestamptz IS NOT NULL ORDER BY ` + order + ` LIMIT $7`
+	out, err := p.Many(r.Context(), r.DB, query, r.RanchID, queryValue(r, "flock_id"), queryValue(r, "zone_id"), cur.Snapshot, last, cur.LastTime, limit+1)
 	if err != nil {
 		return nil, err
 	}
-	return p.PageResponse(r, out, limit, cur, "id", ""), nil
+	page := p.PageResponse(r, out, limit, cur, "id", key)
+	for _, row := range out {
+		delete(row, "_activity")
+	}
+	return page, nil
 }

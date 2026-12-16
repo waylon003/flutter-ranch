@@ -145,7 +145,8 @@ func (s *Service) ingestOne(r *p.Request, item map[string]any) (time.Time, strin
 		if oldDevice != device || oldBatch != p.S(item, "cloud_batch_id") || !equivalentRecord(old, rec) {
 			return zero, "", p.Conflict("RECORD_CONFLICT")
 		}
-		if _, err := tx.Exec(r.Context(), "UPDATE wool_records SET availability=$2::jsonb WHERE record_id=$1", recordID, p.JSON(item["availability"])); err != nil {
+		// 解绑后的离线重试仍能确认 duplicate，但不再修改历史快照。
+		if _, err := tx.Exec(r.Context(), "UPDATE wool_records SET availability=$2::jsonb WHERE record_id=$1 AND EXISTS(SELECT 1 FROM devices d WHERE d.id=wool_records.device_id AND d.unbound_at IS NULL)", recordID, p.JSON(item["availability"])); err != nil {
 			return zero, "", err
 		}
 		if err := tx.Commit(r.Context()); err != nil {
@@ -155,6 +156,13 @@ func (s *Service) ingestOne(r *p.Request, item map[string]any) (time.Time, strin
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return zero, "", err
+	}
+	var bound bool
+	if err := tx.QueryRow(r.Context(), "SELECT unbound_at IS NULL FROM devices WHERE ranch_id=$1 AND id=$2", r.RanchID, device).Scan(&bound); err != nil {
+		return zero, "", err
+	}
+	if !bound {
+		return zero, "", p.Conflict("DEVICE_INACTIVE")
 	}
 	var sheepID string
 	err = tx.QueryRow(r.Context(), `INSERT INTO sheep(ranch_id,animal_id,flock_id,first_seen_at,last_seen_at) VALUES($1,$2,$3,clock_timestamp(),clock_timestamp()) ON CONFLICT(ranch_id,animal_id) DO UPDATE SET last_seen_at=GREATEST(sheep.last_seen_at,EXCLUDED.last_seen_at),version=sheep.version+1 RETURNING id`, r.RanchID, rec["animal_id"], flock).Scan(&sheepID)
@@ -247,7 +255,7 @@ const recordJSON = `jsonb_build_object('record_id',w.record_id,'ranch_id',w.ranc
 func (s *Service) record(r *p.Request) (any, error) {
 	return p.One(r.Context(), r.DB, "SELECT "+recordJSON+" FROM wool_records w WHERE ranch_id=$1 AND record_id=$2", r.RanchID, r.C.Param("recordId"))
 }
-func (s *Service) records(r *p.Request) (any, error) {
+func Records(r *p.Request) (any, error) {
 	for key, table := range map[string]string{"batch_id": "wool_batches", "flock_id": "flocks", "device_id": "devices"} {
 		if err := p.QueryRef(r, key, table); err != nil {
 			return nil, err
@@ -290,7 +298,15 @@ func (s *Service) records(r *p.Request) (any, error) {
 	if basis == "measured_at" {
 		timeExpr = "(w.board_record->>'measured_at')::timestamptz"
 	}
-	sql := "SELECT " + recordJSON + " FROM wool_records w JOIN wool_batches b ON b.ranch_id=w.ranch_id AND b.id=w.batch_id WHERE w.ranch_id=$1 AND ($2::uuid IS NULL OR w.batch_id=$2) AND ($3::uuid IS NULL OR b.flock_id=$3) AND ($4::text IS NULL OR w.animal_id=$4) AND ($5::uuid IS NULL OR w.device_id=$5) AND " + timeExpr + " IS NOT NULL AND ($6::timestamptz IS NULL OR " + timeExpr + ">=$6) AND ($7::timestamptz IS NULL OR " + timeExpr + "<$7) AND w.received_at<=$8 AND ($9::timestamptz IS NULL OR (w.received_at,w.record_id)>($9,$10::uuid)) ORDER BY w.received_at,w.record_id LIMIT $11"
+	comparison, order := ">", "w.received_at,w.record_id"
+	switch r.C.DefaultQuery("order", "asc") {
+	case "desc":
+		comparison, order = "<", "w.received_at DESC,w.record_id DESC"
+	case "asc":
+	default:
+		return nil, p.Validation()
+	}
+	sql := "SELECT " + recordJSON + " || jsonb_build_object('batch_name',b.name) FROM wool_records w JOIN wool_batches b ON b.ranch_id=w.ranch_id AND b.id=w.batch_id WHERE w.ranch_id=$1 AND ($2::uuid IS NULL OR w.batch_id=$2) AND ($3::uuid IS NULL OR b.flock_id=$3) AND ($4::text IS NULL OR w.animal_id=$4) AND ($5::uuid IS NULL OR w.device_id=$5) AND " + timeExpr + " IS NOT NULL AND ($6::timestamptz IS NULL OR " + timeExpr + ">=$6) AND ($7::timestamptz IS NULL OR " + timeExpr + "<$7) AND w.received_at<=$8 AND ($9::timestamptz IS NULL OR (w.received_at,w.record_id)" + comparison + "($9,$10::uuid)) ORDER BY " + order + " LIMIT $11"
 	out, err := p.Many(r.Context(), r.DB, sql, r.RanchID, queryValue(r, "batch_id"), queryValue(r, "flock_id"), animal, queryValue(r, "device_id"), from, to, cur.Snapshot, lastTime, lastID, limit+1)
 	if err != nil {
 		return nil, err

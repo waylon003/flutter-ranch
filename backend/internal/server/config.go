@@ -20,6 +20,16 @@ func OptionsFromEnvironment(db *pgxpool.Pool) (Options, error) {
 	if len(opts.SigningKey) < 32 {
 		return opts, errors.New("API_SIGNING_KEY must contain at least 32 bytes and remain stable across restarts")
 	}
+	var err error
+	if opts.RequireDeviceRegistry, err = envBool("REQUIRE_DEVICE_REGISTRY", false); err != nil {
+		return opts, err
+	}
+	if opts.EnableAdminAPI, err = envBool("ENABLE_ADMIN_API", false); err != nil {
+		return opts, err
+	}
+	if opts.CORSAllowedOrigins, err = p.ParseOrigins(os.Getenv("CORS_ALLOWED_ORIGINS")); err != nil {
+		return opts, err
+	}
 	secure, err := envBool("S3_USE_TLS", true)
 	if err != nil {
 		return opts, err

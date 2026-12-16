@@ -14,12 +14,12 @@ import (
 
 func Register(g *gin.RouterGroup, a *p.App) {
 	root := "/ranches/:ranchId/devices/:deviceId/camera-sessions"
-	g.GET(root, a.Handle("", 200, p.Read, list))
+	g.GET(root, a.Handle("", 200, p.Read, List))
 	g.POST(root, a.Handle("ingestCameraSession", 200, p.Import, ingest))
 	root += "/:sessionId"
 	g.POST(root+"/video-uploads", a.Handle("signCameraVideo", 200, p.Import, sign))
 	g.POST(root+"/video-uploads/:uploadId/complete", a.Handle("completeCameraVideo", 200, p.Import, complete))
-	g.GET(root+"/videos/:videoId/download", a.Handle("", 200, p.Import, download))
+	g.GET(root+"/videos/:videoId/download", a.Handle("", 200, p.Import, Download))
 }
 
 func check(r *p.Request, write bool) error {
@@ -33,7 +33,7 @@ func check(r *p.Request, write bool) error {
 	return nil
 }
 
-func list(r *p.Request) (any, error) {
+func List(r *p.Request) (any, error) {
 	if err := check(r, false); err != nil {
 		return nil, err
 	}
@@ -166,7 +166,7 @@ func complete(r *p.Request) (any, error) {
 	_, err = r.DB.Exec(r.Context(), `UPDATE devices SET camera_sessions=jsonb_set(camera_sessions,ARRAY[$3::text,'videos'],(camera_sessions->$3::text->'videos') || $4::jsonb) WHERE ranch_id=$1 AND id=$2`, t.Ranch, t.Device, t.Session, p.JSON(item))
 	return item, err
 }
-func download(r *p.Request) (any, error) {
+func Download(r *p.Request) (any, error) {
 	s, err := current(r, false)
 	if err != nil {
 		return nil, err

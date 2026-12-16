@@ -70,5 +70,5 @@ func (v *Ed25519ClaimVerifier) VerifyProduct(ctx context.Context, want ClaimCont
 	if payload.Version != 1 || payload.DeviceSN != want.DeviceSN || payload.RanchID != want.RanchID || payload.UserID != want.UserID || len(payload.Nonce) < 32 || len(payload.Nonce) > 128 || payload.IssuedAt > now+30 || payload.IssuedAt < now-300 || payload.ExpiresAt <= now || payload.ExpiresAt <= payload.IssuedAt || payload.ExpiresAt-payload.IssuedAt > 300 {
 		return reject
 	}
-	return v.State.Once("device:"+want.DeviceSN+":"+payload.Nonce, time.Unix(payload.ExpiresAt, 0))
+	return v.State.Once("device:"+strings.ToUpper(want.DeviceSN)+":"+payload.Nonce, time.Unix(payload.ExpiresAt, 0))
 }

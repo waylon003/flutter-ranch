@@ -22,7 +22,7 @@ func TestCloudRoutesExactlyMatchOpenAPI(t *testing.T) {
 	}
 	routes := map[string]bool{}
 	param := regexp.MustCompile(`/:([A-Za-z]+)`)
-	for _, r := range NewRouter().Routes() {
+	for _, r := range NewRouter(Options{EnableAdminAPI: true}).Routes() {
 		path := strings.TrimPrefix(r.Path, "/api/v1")
 		path = strings.ReplaceAll(path, `\:`, ":")
 		path = param.ReplaceAllString(path, `/{$1}`)

@@ -23,7 +23,8 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.GET("/ranches/:ranchId", a.Handle("", 200, p.Read, s.get))
 	g.PUT("/ranches/:ranchId", a.Handle("updateRanch", 200, p.Owner, s.update))
 	g.DELETE("/ranches/:ranchId", a.Handle("", 204, p.Owner, s.remove))
-	g.GET("/ranches/:ranchId/zones", a.Handle("", 200, p.Read, s.zones))
+	g.GET("/ranches/:ranchId/dashboard", a.Handle("", 200, p.Read, Dashboard))
+	g.GET("/ranches/:ranchId/zones", a.Handle("", 200, p.Read, Zones))
 	g.POST("/ranches/:ranchId/zones", a.Handle("createZone", 201, p.Maintain, s.createZone))
 	g.PATCH("/ranches/:ranchId/zones/:zoneId", a.Handle("updateZone", 200, p.Maintain, s.updateZone))
 	g.DELETE("/ranches/:ranchId/zones/:zoneId", a.Handle("", 204, p.Maintain, s.deleteZone))
@@ -92,7 +93,7 @@ func (s *Service) remove(r *p.Request) (any, error) {
 	_, err := r.DB.Exec(r.Context(), "DELETE FROM ranches WHERE id=$1", r.RanchID)
 	return nil, err
 }
-func (s *Service) zones(r *p.Request) (any, error) {
+func Zones(r *p.Request) (any, error) {
 	return p.Many(r.Context(), r.DB, "SELECT to_jsonb(z)-'created_at' FROM zones z WHERE ranch_id=$1 ORDER BY id", r.RanchID)
 }
 func (s *Service) createZone(r *p.Request) (any, error) {

@@ -64,7 +64,7 @@ func (s *Service) Register(router *gin.Engine) {
 	g.DELETE("/me", a.Handle("", 204, nil, s.deleteAccount))
 	g.POST("/me/identifier-challenges", a.Handle("createIdentifierChangeChallenge", 202, nil, s.identifierChallenge))
 	g.PUT("/me/identifiers", a.Handle("changeIdentifier", 200, nil, s.changeIdentifier))
-	g.GET("/ranches/:ranchId/members", a.Handle("", 200, p.Maintain, s.listMembers))
+	g.GET("/ranches/:ranchId/members", a.Handle("", 200, p.Maintain, ListMembers))
 	g.POST("/ranches/:ranchId/members", a.Handle("inviteMember", 201, p.Maintain, s.invite))
 	g.PATCH("/ranches/:ranchId/members/:memberId", a.Handle("changeMemberRole", 200, p.Maintain, s.changeRole))
 	g.DELETE("/ranches/:ranchId/members/:memberId", a.Handle("", 204, p.Maintain, s.removeMember))
@@ -222,7 +222,11 @@ func (s *Service) createChallenge(r *p.Request) (any, error) {
 	return s.issueChallenge(r, kind, value, p.S(r.Body, "purpose"), "", p.S(r.Body, "locale"))
 }
 func (s *Service) login(r *p.Request) (any, error) {
-	if p.S(r.Body, "accepted_legal_version") != LegalVersion {
+	var version string
+	if err := r.DB.QueryRow(r.Context(), "SELECT COALESCE((SELECT version FROM legal_documents WHERE locale='en-AU' AND is_active),$1)", LegalVersion).Scan(&version); err != nil {
+		return nil, err
+	}
+	if p.S(r.Body, "accepted_legal_version") != version {
 		return nil, apierror.New(400, "LEGAL_VERSION_REQUIRED", "请确认当前协议版本。")
 	}
 	if err := s.State.Rate("login:"+r.C.ClientIP(), 60, time.Minute); err != nil {
@@ -481,6 +485,17 @@ func (s *Service) legal(c *gin.Context) {
 	if locale != "zh-CN" && locale != "en-AU" {
 		p.Fail(c, p.Validation())
 		return
+	}
+	if s.App.DB != nil {
+		doc, err := p.One(c.Request.Context(), s.App.DB, `SELECT jsonb_build_object('version',version,'terms_markdown',terms_markdown,'privacy_markdown',privacy_markdown) FROM legal_documents WHERE locale=$1 AND is_active`, locale)
+		if err == nil {
+			c.JSON(http.StatusOK, doc)
+			return
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			p.Fail(c, err)
+			return
+		}
 	}
 	privacy := "Moxton Ranch stores account details, ranch membership and measurement history to provide this service. Photos are stored privately and shared through expiring links. Account closure removes identifying account details while ranch measurement history is retained. Contact your ranch owner to resolve ownership before closing an account."
 	terms := "Use Moxton Ranch only with authorized ranch and device access. You are responsible for the accuracy of imported data and for keeping login credentials secure. Measurements retain the device's original values. Offline delivery to a phone does not mean cloud backup; check synchronization status before clearing local data."

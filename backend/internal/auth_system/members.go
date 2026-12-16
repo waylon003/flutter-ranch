@@ -10,9 +10,13 @@ import (
 	p "moxton-ranch/backend/internal/platform"
 )
 
-const memberJSON = `jsonb_build_object('id',m.id,'user_id',m.user_id,'display_name',u.display_name,'role',m.role,'status',m.status,'invitation_expires_at',m.invitation_expires_at)`
+const memberJSON = `jsonb_build_object('id',m.id,'user_id',m.user_id,'display_name',u.display_name,'role',m.role,'status',m.status,'invitation_expires_at',m.invitation_expires_at,
+'identifier_hint',CASE
+ WHEN u.email IS NOT NULL THEN left(split_part(u.email,'@',1),least(2,greatest(length(split_part(u.email,'@',1))-1,0))) || '***@' || split_part(u.email,'@',2)
+ WHEN length(u.phone_e164)>=9 THEN left(u.phone_e164,3) || '****' || right(u.phone_e164,4)
+ ELSE '****' END)`
 
-func (s *Service) listMembers(r *p.Request) (any, error) {
+func ListMembers(r *p.Request) (any, error) {
 	return p.Many(r.Context(), r.DB, "SELECT "+memberJSON+" FROM ranch_members m JOIN users u ON u.id=m.user_id WHERE m.ranch_id=$1 ORDER BY m.id", r.RanchID)
 }
 func member(r *p.Request, id string) (map[string]any, error) {

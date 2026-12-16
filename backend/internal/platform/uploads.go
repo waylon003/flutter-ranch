@@ -23,7 +23,7 @@ type uploadTicket struct {
 
 func requireRecord(r *Request) error {
 	var id string
-	return r.DB.QueryRow(r.Context(), "SELECT record_id FROM wool_records WHERE ranch_id=$1 AND record_id=$2", r.RanchID, r.C.Param("recordId")).Scan(&id)
+	return r.DB.QueryRow(r.Context(), "SELECT record_id FROM wool_records w JOIN devices d ON d.id=w.device_id WHERE w.ranch_id=$1 AND record_id=$2 AND d.unbound_at IS NULL", r.RanchID, r.C.Param("recordId")).Scan(&id)
 }
 func (s *UploadService) available() error {
 	if s.App.Storage == nil {
@@ -47,6 +47,28 @@ func (s *UploadService) sign(r *Request, kind string) (any, error) {
 	}
 	return gin.H{"upload_id": ticket.UploadID, "upload_url": url, "method": "PUT", "headers": headers, "expires_at": s.App.Now().Add(15 * time.Minute).UTC(), "completion_token": s.App.Sign(ticket)}, nil
 }
+func (s *UploadService) SignAPK(r *Request) (any, error) { return s.sign(r, "releases") }
+
+func (s *UploadService) VerifyAPK(r *Request, upload map[string]any, hash string) (string, error) {
+	t, err := s.ticket(r, S(upload, "completion_token"), "releases")
+	if err != nil {
+		return "", err
+	}
+	if t.UploadID != S(upload, "upload_id") || t.SHA256 != hash || !t.ExpiresAt.After(s.App.Now()) {
+		return "", Conflict("APK_UPLOAD_MISMATCH")
+	}
+	if err := s.available(); err != nil {
+		return "", err
+	}
+	if err := ValidateObject(r.Context(), s.App.Storage, t.StagingKey, t.ObjectKey, t.ContentType, t.ByteSize, hash); err != nil {
+		if e, ok := err.(*apierror.Error); ok && e.Code == "PHOTO_UPLOAD_MISMATCH" {
+			return "", Conflict("APK_UPLOAD_MISMATCH")
+		}
+		return "", err
+	}
+	return t.ObjectKey, nil
+}
+
 func (s *UploadService) SignFeedback(r *Request) (any, error) { return s.sign(r, "feedback") }
 func (s *UploadService) SignWool(r *Request) (any, error) {
 	if err := requireRecord(r); err != nil {
@@ -182,7 +204,18 @@ func (s *UploadService) SubmitFeedback(r *Request) (any, error) {
 		}
 	}
 	id := ID()
-	body := JSON(gin.H{"feedback_id": id, "user_id": r.Identity.UserID, "message": r.Body["message"], "locale": r.Body["locale"], "attachments": attachments, "created_at": s.App.Now().UTC()})
+	var ranch *string
+	category := S(r.Body, "category")
+	if category == "" {
+		category = "other"
+	}
+	err := r.DB.QueryRow(r.Context(), `INSERT INTO feedback_tickets(id,user_id,ranch_id,category,message,locale,attachments)
+ SELECT $1,id,active_ranch_id,$3,$4,$5,$6::jsonb FROM users WHERE id=$2 AND deleted_at IS NULL RETURNING ranch_id`,
+		id, r.Identity.UserID, category, r.Body["message"], r.Body["locale"], JSON(attachments)).Scan(&ranch)
+	if err != nil {
+		return nil, err
+	}
+	body := JSON(gin.H{"feedback_id": id, "user_id": r.Identity.UserID, "ranch_id": ranch, "category": category, "message": r.Body["message"], "locale": r.Body["locale"], "attachments": attachments, "created_at": s.App.Now().UTC()})
 	if err := s.App.Storage.Put(r.Context(), "feedback/"+r.Identity.UserID+"/"+id+".json", bytes.NewReader(body), int64(len(body)), "application/json"); err != nil {
 		return nil, err
 	}

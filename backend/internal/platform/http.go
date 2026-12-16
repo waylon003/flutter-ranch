@@ -57,6 +57,17 @@ var Import = []string{"owner", "admin", "operator"}
 var Owner = []string{"owner"}
 
 func (a *App) Handle(operation string, status int, roles []string, fn Endpoint) gin.HandlerFunc {
+	return a.handle(operation, status, roles, nil, fn)
+}
+
+// HandleAdmin 与牧场接口共用事务和校验。管理员必须提供独立的鉴权逻辑，不能复用 ranch_members。
+func (a *App) HandleAdmin(operation string, status int, authorize func(*Request) error, fn Endpoint) gin.HandlerFunc {
+	if authorize == nil {
+		panic("missing admin authorization")
+	}
+	return a.handle(operation, status, nil, authorize, fn)
+}
+func (a *App) handle(operation string, status int, roles []string, authorize func(*Request) error, fn Endpoint) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		responseStatus := status
 		r := &Request{C: c, App: a, DB: a.DB}
@@ -64,6 +75,17 @@ func (a *App) Handle(operation string, status int, roles []string, fn Endpoint) 
 			r.Identity = id.(Identity)
 		}
 		for i, param := range c.Params {
+			if authorize != nil && (param.Key == "deviceSn" || param.Key == "version") {
+				schema := "BindingSN"
+				if param.Key == "version" {
+					schema = "LegalVersion"
+				}
+				if a.Contract.Validate(schema, param.Value) != nil {
+					Fail(c, Validation())
+					return
+				}
+				continue
+			}
 			if param.Key != "photoIndex" && !ValidUUID(param.Value) {
 				Fail(c, Validation())
 				return
@@ -88,7 +110,12 @@ func (a *App) Handle(operation string, status int, roles []string, fn Endpoint) 
 			defer func() { _ = tx.Rollback(r.Context()) }()
 			r.DB = tx
 		}
-		if r.RanchID != "" {
+		if authorize != nil {
+			if err := authorize(r); err != nil {
+				Fail(c, err)
+				return
+			}
+		} else if r.RanchID != "" {
 			if tx != nil {
 				if err := LockRanch(r.Context(), tx, r.RanchID); err != nil {
 					Fail(c, err)

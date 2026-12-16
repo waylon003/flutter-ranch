@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"moxton-ranch/backend/internal/admin"
 	"moxton-ranch/backend/internal/auth_system"
 	"moxton-ranch/backend/internal/contract"
 	"moxton-ranch/backend/internal/device_camera"
@@ -17,13 +18,16 @@ import (
 )
 
 type Options struct {
-	DB               *pgxpool.Pool
-	SigningKey       []byte
-	Storage          p.ObjectStorage
-	CodeSender       auth_system.CodeSender
-	DevicePublicKeys map[string]ed25519.PublicKey
-	ClaimVerifier    device_wool.DeviceClaimVerifier
-	Now              func() time.Time
+	EnableAdminAPI        bool
+	RequireDeviceRegistry bool
+	CORSAllowedOrigins    []string
+	DB                    *pgxpool.Pool
+	SigningKey            []byte
+	Storage               p.ObjectStorage
+	CodeSender            auth_system.CodeSender
+	DevicePublicKeys      map[string]ed25519.PublicKey
+	ClaimVerifier         device_wool.DeviceClaimVerifier
+	Now                   func() time.Time
 }
 
 func registerPhase1(router *gin.Engine, opts Options) {
@@ -56,7 +60,10 @@ func registerPhase1(router *gin.Engine, opts Options) {
 		claims = &device_wool.Ed25519ClaimVerifier{PublicKeys: opts.DevicePublicKeys, State: state, Now: opts.Now}
 	}
 	uploads := &p.UploadService{App: app}
-	(&device_wool.Service{App: app, Claims: claims, Uploads: uploads}).Register(g)
+	(&device_wool.Service{App: app, Claims: claims, Uploads: uploads, State: state, RequireDeviceRegistry: opts.RequireDeviceRegistry}).Register(g)
 	device_camera.Register(g, app)
 	auth.RegisterFeedback(g, uploads)
+	if opts.EnableAdminAPI {
+		admin.Register(router, app, state, uploads)
+	}
 }

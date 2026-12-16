@@ -14,12 +14,14 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
-// schemas.json 从三份定稿文档中的 OpenAPI 提取；运行时不依赖工作区文档。
+// schemas.json 由 generate.py 从 docs/03-backend-openapi-and-sync.yaml 提取，运行时不依赖工作区文档。
 //
 //go:embed schemas.json
 var source []byte
 
 type Route struct {
+	HasBody                 bool     `json:"has_body"`
+	AdminRoles              []string `json:"admin_roles"`
 	Method, Path, Operation string
 	Responses               map[string]string
 }

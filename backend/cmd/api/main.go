@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"moxton-ranch/backend/internal/admin"
 	"moxton-ranch/backend/internal/database"
 	"moxton-ranch/backend/internal/server"
 )
@@ -31,6 +32,11 @@ func main() {
 	options, err := server.OptionsFromEnvironment(pool)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if options.EnableAdminAPI {
+		if err := admin.Bootstrap(context.Background(), pool, os.Getenv("ADMIN_BOOTSTRAP_EMAIL"), os.Getenv("ADMIN_BOOTSTRAP_PASSWORD")); err != nil {
+			log.Fatal(err)
+		}
 	}
 	router := server.NewRouter(options)
 	if proxies := os.Getenv("TRUSTED_PROXIES"); proxies != "" {

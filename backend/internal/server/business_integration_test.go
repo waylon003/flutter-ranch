@@ -63,6 +63,10 @@ type account struct{ token, refresh, recent, id, email string }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return configuredHarness(t, nil)
+}
+func configuredHarness(t *testing.T, setup func(*Options)) *harness {
+	t.Helper()
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
 		t.Skip("TEST_DATABASE_URL 未设置；业务集成测试需要真实 PostgreSQL")
@@ -115,7 +119,11 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.router = NewRouter(Options{DB: pool, SigningKey: []byte("integration-signing-key-32-characters-minimum"), Storage: storage, CodeSender: h.sender, DevicePublicKeys: map[string]ed25519.PublicKey{"WOOL-001": public, "WOOL-002": public}, Now: func() time.Time { return time.Unix(0, h.clock.Load()) }})
+	opts := Options{DB: pool, SigningKey: []byte("integration-signing-key-32-characters-minimum"), Storage: storage, CodeSender: h.sender, DevicePublicKeys: map[string]ed25519.PublicKey{"WOOL-001": public, "WOOL-002": public}, Now: func() time.Time { return time.Unix(0, h.clock.Load()) }}
+	if setup != nil {
+		setup(&opts)
+	}
+	h.router = NewRouter(opts)
 	return h
 }
 func (h *harness) request(method, path, token string, body any, headers map[string]string) *httptest.ResponseRecorder {
@@ -123,7 +131,10 @@ func (h *harness) request(method, path, token string, body any, headers map[stri
 	if body != nil {
 		input = bytes.NewReader(p.JSON(body))
 	}
-	req := httptest.NewRequest(method, "/api/v1"+path, input)
+	if !strings.HasPrefix(path, "/api/admin/v1/") {
+		path = "/api/v1" + path
+	}
+	req := httptest.NewRequest(method, path, input)
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -154,7 +165,7 @@ func (h *harness) call(method, path, token string, body any, status int) map[str
 	}
 	parsed, _ := url.Parse(path)
 	if err := h.validator.ValidateResponse(method, parsed.Path, status, out); err != nil {
-		h.t.Fatal(err)
+		h.t.Fatalf("%s %s: %v", method, path, err)
 	}
 	if status >= 400 {
 		if err := h.validator.Validate("ApiError", out); err != nil {

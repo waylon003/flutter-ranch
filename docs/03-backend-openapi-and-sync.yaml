@@ -2,11 +2,11 @@ openapi: 3.1.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: Moxton 共用后端 v1 与测毛仪本地同步契约
-  version: 1.0.0
+  version: 1.1.0
   description: |
     定稿日期 2026-12-10。PC 牧小童管理系统与 Flutter App 共用 Go + Gin 模块化单体、PostgreSQL 和对象存储。
-    默认 servers 是云端部署参数；/api/ 开头的路径覆盖为板端 HTTP 8080，不拼接云端 /api/v1。
-    云端以 ranch_id 隔离租户，角色为 owner/admin/operator/viewer。核心业务表为 9 张，新增 flocks。
+    默认云端前缀 /api/v1。/api/admin/v1 路径覆盖为云端根地址，其余 /api/ 路径使用板端 HTTP 8080。
+    云端以 ranch_id 隔离租户，角色为 owner/admin/operator/viewer。保留 9 张核心表，另设 6 张平台运营表。
     本文中的本地协议是基于用户提供的真实字段制定的新增固件契约，不能据此声称旧固件已经支持新增路径。
     结构化记录、31 档 stats.bins、256 档 distribution 在手机 SQLite 事务成功后立即 ACK；图片绝不阻塞 ACK。
     ACK 仅使板端进入 MC_SYNC_DELIVERED，不表示云端备份、不立即清理。图片按需取图和独立备份。
@@ -24,13 +24,14 @@ tags:
   - name: 牧场与分区
   - name: 羊群与羊只
   - name: 设备与测毛
+  - name: 平台运营
   - name: 板端本地
 security:
   - CloudBearer: []
 x-product-boundary:
   phase: Phase 1 / 测毛仪 v1
   clients: [PC牧小童管理系统, FlutterAndroid, FlutteriOS]
-  modules: [auth_system, ranch_zone, livestock, device_wool]
+  modules: [auth_system, ranch_zone, livestock, device_wool, device_camera, admin]
   excluded: [资产管理, 任务管理, 低代码引擎, 剪毛管理, 单设备授权, 商城业务, 旧uni-app接口兼容层]
   deployment: 模块化单体；优先澳洲悉尼区域；对象存储与数据库同区域
 x-rbac:
@@ -68,8 +69,14 @@ x-data-model:
       constraints: ranch_id+number 唯一；zone_id 同牧场；quantity 人工维护且非负；不使用检测数量覆盖存栏
     devices:
       key: id UUID
-      fields: [ranch_id, device_sn, product_type, name, zone_id, status, created_at]
-      constraints: device_sn 全局唯一；有检测历史后不允许跨牧场迁移；解绑只停用，不删除历史
+      fields: [ranch_id, device_sn, product_type, name, zone_id, status, created_at, camera_sessions, unbound_at]
+      constraints: 仅未解绑的 SN 按 upper(device_sn) 唯一，停用仍占用。解绑后只保留历史，App 不返回 unbound_at
+    admin_users: {key: id UUID, constraints: 邮箱唯一，独立会话与角色}
+    admin_audit_logs: {key: id UUID, constraints: 只增不改}
+    device_registry: {key: device_sn, constraints: SN 忽略大小写唯一，台账优先于环境公钥}
+    feedback_tickets: {key: id UUID, constraints: 关联用户提交时的活动牧场，附件仅存验真元数据}
+    app_releases: {key: id UUID, constraints: 最多一个激活版本，外链与私有 APK 二选一}
+    legal_documents: {key: id UUID, constraints: 版本和语言联合唯一，双语同时激活}
     sheep:
       key: id UUID
       fields: [ranch_id, animal_id, flock_id, first_seen_at, last_seen_at, version]
@@ -84,7 +91,7 @@ x-data-model:
       constraints: 原始检测不可修改；board_record 保存完整统计与两种分箱；photos 为独立可补充的 JSONB 元数据
   cross_tenant_foreign_keys: 通过联合约束或同事务显式校验所有引用的 ranch_id，一律禁止跨租户挂接
   transient_state: 验证码/重置凭据必须摘要存储、到期和一次性消费，可用既有 users 安全状态或单体短时存储；不新增业务域表
-  feedback_storage: 反馈 JSON 写对象存储；附件按受控签名上传，非公开读，不引入任务管理域
+  feedback_storage: 反馈写工单并备份 JSON 到对象存储；附件按受控签名上传，非公开读，不引入任务管理域
 x-sync-rules:
   source_identity: 设备 SN + 板端 batch_id 确定来源批次；云端批次 ID 由服务器归一，本机临时 UUID 不替代来源身份
   immutable_payload: |
@@ -151,7 +158,7 @@ paths:
       tags: [身份与系统]
       operationId: getAppVersion
       summary: 查询应用最低支持版本与应用商店升级地址
-      description: 国内网络下的基础包升级兜底；Android 下载地址必须是 HTTPS 且 SHA-256 对应下载文件。
+      description: 优先使用激活版本，无激活版本回退 APP_*。私有 APK 动态签发短时 HTTPS 链接；Android 下载地址必须是 HTTPS 且 SHA-256 对应下载文件。
       security: []
       responses:
         '200':
@@ -349,6 +356,7 @@ paths:
       tags: [身份与系统]
       operationId: getLegalDocuments
       summary: 获取中英文隐私与服务条款
+      description: 返回当前激活版本，登录须接受该版本。无激活版本使用内置双语文稿。
       security: []
       parameters:
         - in: query
@@ -433,6 +441,7 @@ paths:
               additionalProperties: false
               required: [message, locale]
               properties:
+                category: {$ref: '#/components/schemas/FeedbackCategory', default: other}
                 message: {type: string, minLength: 1, maxLength: 4000}
                 locale: {type: string, enum: [zh-CN, en-AU]}
                 attachments:
@@ -447,7 +456,7 @@ paths:
                       completion_token: {type: string, minLength: 32, writeOnly: true}
       responses:
         '201':
-          description: 反馈已存对象存储，附件仅允许当前用户签发且校验通过的对象
+          description: 自动关联 users.active_ranch_id，保存反馈工单及对象存储 JSON 备份，附件仅允许当前用户签发且校验通过的对象
           content:
             application/json:
               schema:
@@ -849,7 +858,7 @@ paths:
       summary: 获取统一注册中心的牧场设备
       responses:
         '200':
-          description: 测毛仪与数羊仪共用设备列表，打印机保留只读类型
+          description: 三类设备的未解绑列表，包含停用设备
           content:
             application/json:
               schema:
@@ -861,11 +870,11 @@ paths:
       operationId: claimDevice
       summary: owner/admin 注册设备归属
       description: |
-        claim_proof 优先复用板端 secure_provision.cpp 的 Ed25519 设备绑定机制：服务端验证签名、可信公钥、一次性 nonce 与防重放状态。
-        核对实际 provisioning 材料及云端验证方式前，不假定本字段可直接接受现有设备签名。
-        数羊仪的签名载荷必须包含 product_type=ai_camera。旧版无类型签名仅允许测毛仪。
-        不能使用可见 SN 或局域网 QR token 替代设备所有权凭据。
-        同设备同牧场重复注册返回原设备；归属冲突返回通用 409。离线可先本机导入，云同步等待此步骤成功。
+        省略 claim_proof 或传 null 按 SN 直绑。REQUIRE_DEVICE_REGISTRY 默认 false，开启后必须已登记。
+        有台账时要求类型一致且未吊销。传凭据仍验证 Ed25519、归属、时效和一次性 nonce，仅台账缺失时回退环境公钥。
+        旧版未声明类型的签名仅适用于测毛仪。局域网 QR token 不能作为签名。
+        未解绑 SN 按 upper(device_sn) 唯一，同牧场同类型重试返回 200，保留原名称、分区和状态。
+        归属、类型、台账或验签冲突返回 409 DEVICE_CLAIM_CONFLICT。
       requestBody:
         required: true
         content:
@@ -873,13 +882,13 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [device_sn, product_type, name, claim_proof]
+              required: [device_sn, product_type, name]
               properties:
-                device_sn: {$ref: '#/components/schemas/DeviceSN'}
-                product_type: {type: string, enum: [wool_analyzer, ai_camera]}
+                device_sn: {$ref: '#/components/schemas/BindingSN'}
+                product_type: {$ref: '#/components/schemas/ProductType'}
                 name: {type: string, minLength: 1, maxLength: 100}
                 zone_id: {type: [string, 'null'], format: uuid}
-                claim_proof: {type: string, minLength: 16, maxLength: 2048, writeOnly: true}
+                claim_proof: {type: [string, 'null'], minLength: 16, maxLength: 2048, writeOnly: true}
       responses:
         '200':
           description: 已存在的同牧场设备
@@ -921,6 +930,33 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Device'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      tags: [设备与测毛]
+      operationId: deleteDevice
+      summary: owner/admin 删除无测毛批次且无数羊场次的误绑设备
+      responses:
+        '204': {description: 已物理删除并释放 SN}
+        '409':
+          description: DEVICE_IN_USE，已有业务历史，请停用或联系售后解绑
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiError'}
+        default: {$ref: '#/components/responses/Error'}
+  /ranches/{ranchId}/dashboard:
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [牧场与分区]
+      operationId: getDashboard
+      summary: 全员查看牧场汇总与最近数羊场次
+      description: 按接收时间滚动统计近 30 天记录及各次 mean 的算术平均值（μm），趋势按 UTC 日分组。仅统计未解绑且启用的设备，历史统计包含解绑前数据。
+      responses:
+        '200':
+          description: 无记录时平均值为 null，最多返回最近十个场次
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Dashboard'}
         default: {$ref: '#/components/responses/Error'}
   /ranches/{ranchId}/devices/{deviceId}/camera-sessions:
     parameters:
@@ -1024,6 +1060,7 @@ paths:
       operationId: listWoolBatches
       summary: 当前牧场跨设备查询批次
       parameters:
+        - {in: query, name: order, description: 默认按批次 ID 升序，desc 按最新入库时间（空批次取创建时间）倒序, schema: {type: string, enum: [asc, desc], default: asc}}
         - {$ref: '#/components/parameters/Cursor'}
         - {$ref: '#/components/parameters/Limit'}
         - in: query
@@ -1034,7 +1071,7 @@ paths:
           schema: {$ref: '#/components/schemas/UUID'}
       responses:
         '200':
-          description: 批次及检测数量/不同耳标数；不伪造总体均值
+          description: 批次及检测数量、不同耳标数、各记录平均细度的算术均值和最新入库时间
           content:
             application/json:
               schema:
@@ -1152,6 +1189,7 @@ paths:
         使用 (received_at, record_id) 稳定游标与查询快照，不使用易跳页 offset。
         time_basis=measured_at 时排除未知测量时区的记录，界面必须提供说明。
       parameters:
+        - {in: query, name: order, description: 按入库时间与记录 ID 同向排序, schema: {type: string, enum: [asc, desc], default: asc}}
         - {$ref: '#/components/parameters/Cursor'}
         - {$ref: '#/components/parameters/Limit'}
         - in: query
@@ -1297,6 +1335,676 @@ paths:
                   expires_at: {type: string, format: date-time}
                   sha256: {$ref: '#/components/schemas/Sha256'}
                   byte_size: {type: integer, minimum: 1}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/auth/sessions:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    post:
+      tags: [平台运营]
+      operationId: adminLogin
+      summary: 内部管理员邮箱密码登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminLogin'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminSession'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/auth/sessions/refresh:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    post:
+      tags: [平台运营]
+      operationId: adminRefresh
+      summary: 一次性轮换管理员刷新凭据
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminRefresh'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminSession'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/auth/sessions/current:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    delete:
+      tags: [平台运营]
+      operationId: adminLogout
+      summary: 撤销当前管理员会话
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      responses:
+        '204':
+          description: 成功
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/me:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    get:
+      tags: [平台运营]
+      operationId: adminMe
+      summary: 当前管理员及允许的操作标识
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminUser'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/admins:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    get:
+      tags: [平台运营]
+      operationId: listAdmins
+      summary: 检索内部账号
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin]
+      parameters:
+        - {in: query, name: page, schema: {type: integer, minimum: 1, default: 1}}
+        - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {in: query, name: q, schema: {type: string, minLength: 1, maxLength: 128}}
+        - {in: query, name: role, schema: {$ref: '#/components/schemas/AdminRole'}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminUserPage'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [平台运营]
+      operationId: createAdmin
+      summary: 创建内部账号
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminCreate'}
+      responses:
+        '201':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminUser'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/admins/{adminId}:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: adminId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    patch:
+      tags: [平台运营]
+      operationId: updateAdmin
+      summary: 更新账号，变更密码或权限时撤销会话，保留至少一个有效超级管理员
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminPatch'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminUser'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/audit-logs:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    get:
+      tags: [平台运营]
+      operationId: listAuditLogs
+      summary: 检索审计日志
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin]
+      parameters:
+        - {in: query, name: from, description: 含起点, schema: {type: string, format: date-time}}
+        - {in: query, name: to, description: 不含终点, schema: {type: string, format: date-time}}
+        - {in: query, name: page, schema: {type: integer, minimum: 1, default: 1}}
+        - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {in: query, name: admin_id, schema: {$ref: '#/components/schemas/UUID'}}
+        - {in: query, name: action, schema: {type: string, minLength: 1, maxLength: 80}}
+        - {in: query, name: target_type, schema: {type: string, minLength: 1, maxLength: 40}}
+        - {in: query, name: target_id, schema: {type: string, minLength: 1, maxLength: 128}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminAuditLogPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/device-registry:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    get:
+      tags: [平台运营]
+      operationId: listRegistry
+      summary: 检索台账与当前绑定牧场
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      parameters:
+        - {in: query, name: bound, description: 仅返回已绑定或未绑定设备, schema: {type: boolean}}
+        - {in: query, name: page, schema: {type: integer, minimum: 1, default: 1}}
+        - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {in: query, name: q, schema: {type: string, minLength: 1, maxLength: 128}}
+        - {in: query, name: lifecycle_status, schema: {$ref: '#/components/schemas/RegistryStatus'}}
+        - {in: query, name: product_type, schema: {$ref: '#/components/schemas/ProductType'}}
+        - {in: query, name: ranch_id, schema: {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RegistryDevicePage'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [平台运营]
+      operationId: importRegistry
+      summary: 导入一台或一批出厂设备及 32 字节 Ed25519 公钥，整批原子提交
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RegistryImport'}
+      responses:
+        '201':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RegistryResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/device-registry/{deviceSn}:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: deviceSn, required: true, schema: {$ref: '#/components/schemas/BindingSN'}}
+    patch:
+      tags: [平台运营]
+      operationId: updateRegistry
+      summary: 吊销、恢复或备注设备
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RegistryPatch'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RegistryDevice'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/devices/{deviceId}/unbind:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    post:
+      tags: [平台运营]
+      operationId: unbindDevice
+      summary: 按原因软解绑并释放 SN，历史保留只读
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UnbindInput'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UnboundDevice'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/users:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    get:
+      tags: [平台运营]
+      operationId: listCustomers
+      summary: 按邮箱、电话或姓名检索用户，按注册时间和 ID 倒序
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      parameters:
+        - {in: query, name: page, schema: {type: integer, minimum: 1, default: 1}}
+        - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {in: query, name: q, schema: {type: string, minLength: 1, maxLength: 128}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomerPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/users/{userId}:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: userId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      tags: [平台运营]
+      operationId: getCustomer
+      summary: 查看用户及有效牧场
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Customer'}
+        default: {$ref: '#/components/responses/Error'}
+    patch:
+      tags: [平台运营]
+      operationId: maintainCustomer
+      summary: 强制用户全部会话下线
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UserMaintenance'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Customer'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/ranches:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    get:
+      tags: [平台运营]
+      operationId: inspectRanches
+      summary: 按名称或地点检索牧场
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      parameters:
+        - {in: query, name: page, schema: {type: integer, minimum: 1, default: 1}}
+        - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {in: query, name: q, schema: {type: string, minLength: 1, maxLength: 128}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RanchPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/ranches/{ranchId}:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: ranchId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      tags: [平台运营]
+      operationId: inspectRanch
+      summary: 只读巡检牧场、成员、分区、设备和指标
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RanchInspection'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/ranches/{ranchId}/wool-records:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: ranchId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      tags: [平台运营]
+      operationId: inspectWool
+      summary: 只读巡检测毛记录
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      parameters:
+        - {in: query, name: order, description: 按入库时间与记录 ID 同向排序, schema: {type: string, enum: [asc, desc], default: asc}}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+        - {in: query, name: device_id, schema: {$ref: '#/components/schemas/UUID'}}
+        - {in: query, name: batch_id, schema: {$ref: '#/components/schemas/UUID'}}
+        - {in: query, name: flock_id, schema: {$ref: '#/components/schemas/UUID'}}
+        - {in: query, name: animal_id, schema: {$ref: '#/components/schemas/AnimalId'}}
+        - {in: query, name: time_basis, schema: {type: string, enum: [received_at, measured_at]}}
+        - {in: query, name: from, schema: {type: string, format: date-time}}
+        - {in: query, name: to, schema: {type: string, format: date-time}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WoolInspectionPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/ranches/{ranchId}/wool-records/{recordId}/photos/{photoIndex}/download:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: ranchId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: recordId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: photoIndex, required: true, schema: {type: integer, minimum: 0}}
+    get:
+      tags: [平台运营]
+      operationId: adminWoolDownload
+      summary: 签发测毛照片短时链接并审计
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      parameters:
+        - {in: query, name: variant, required: true, schema: {type: string, enum: [preview, original]}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CameraDownload'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/ranches/{ranchId}/devices/{deviceId}/camera-sessions:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: ranchId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      tags: [平台运营]
+      operationId: inspectCamera
+      summary: 只读巡检数羊历史
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CameraPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/ranches/{ranchId}/devices/{deviceId}/camera-sessions/{sessionId}/videos/{videoId}/download:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: ranchId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: sessionId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: videoId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      tags: [平台运营]
+      operationId: adminVideoDownload
+      summary: 签发数羊视频短时链接并审计
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CameraDownload'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/feedback:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    get:
+      tags: [平台运营]
+      operationId: listFeedback
+      summary: 检索反馈工单
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      parameters:
+        - {in: query, name: q, description: 搜索工单正文、用户邮箱、电话、姓名或牧场名, schema: {type: string, minLength: 1, maxLength: 128}}
+        - {in: query, name: page, schema: {type: integer, minimum: 1, default: 1}}
+        - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {in: query, name: status, schema: {$ref: '#/components/schemas/FeedbackStatus'}}
+        - {in: query, name: category, schema: {$ref: '#/components/schemas/FeedbackCategory'}}
+        - {in: query, name: user_id, schema: {$ref: '#/components/schemas/UUID'}}
+        - {in: query, name: ranch_id, schema: {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedbackTicketPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/feedback/{feedbackId}:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: feedbackId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      tags: [平台运营]
+      operationId: getFeedback
+      summary: 查看反馈与附件元数据
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedbackTicket'}
+        default: {$ref: '#/components/responses/Error'}
+    patch:
+      tags: [平台运营]
+      operationId: updateFeedback
+      summary: 处理反馈并记录经办人
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedbackPatch'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedbackTicket'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/feedback/{feedbackId}/attachments/{uploadId}/download:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: feedbackId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {in: path, name: uploadId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      tags: [平台运营]
+      operationId: adminAttachmentDownload
+      summary: 签发工单附件短时链接并审计
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CameraDownload'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/app-releases:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    get:
+      tags: [平台运营]
+      operationId: listReleases
+      summary: 查看历史版本与当前版本
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      parameters:
+        - {in: query, name: active_first, description: 生效版本置顶, schema: {type: boolean, default: false}}
+        - {in: query, name: page, schema: {type: integer, minimum: 1, default: 1}}
+        - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppReleasePage'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [平台运营]
+      operationId: createRelease
+      summary: 登记外链或提交 apk_upload 凭据，校验 SHA-256 并转存 verified/releases/
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReleaseInput'}
+      responses:
+        '201':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppRelease'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/app-releases/apk-uploads:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    post:
+      tags: [平台运营]
+      operationId: signApk
+      summary: 签发私有 APK 直传，浏览器自动填写 Content-Length，登记版本时验真
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ApkUpload'}
+      responses:
+        '201':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SignedUpload'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/app-releases/{releaseId}/activate:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: releaseId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    post:
+      tags: [平台运营]
+      operationId: activateRelease
+      summary: 原子激活或回滚，私有下载地址须为 HTTPS
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppRelease'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/legal-documents:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    get:
+      tags: [平台运营]
+      operationId: listLegal
+      summary: 查看各语言文稿和激活状态
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin, factory_operator, support_viewer]
+      parameters:
+        - {in: query, name: by_version, description: 按版本分页并优先返回生效版，total 和 page_size 按版本计，items 包括所选版本全部文稿, schema: {type: boolean, default: false}}
+        - {in: query, name: page, schema: {type: integer, minimum: 1, default: 1}}
+        - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegalDocumentPage'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [平台运营]
+      operationId: createLegal
+      summary: 登记一个版本的一份或两份文稿
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LegalCreate'}
+      responses:
+        '201':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegalResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/legal-documents/{version}/activate:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    parameters:
+      - {in: path, name: version, required: true, schema: {$ref: '#/components/schemas/LegalVersion'}}
+    post:
+      tags: [平台运营]
+      operationId: activateLegal
+      summary: 双语齐全后原子激活或回滚，缺少任一语言返回 409
+      security: [{AdminBearer: []}]
+      x-admin-roles: [super_admin, ops_admin]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegalResult'}
         default: {$ref: '#/components/responses/Error'}
   /:
     servers:
@@ -1552,6 +2260,10 @@ paths:
         default: {$ref: '#/components/responses/Error'}
 components:
   securitySchemes:
+    AdminBearer:
+      type: http
+      scheme: bearer
+      description: 仅限 scope=platform_admin 的管理员访问令牌。与 CloudBearer 互斥。写操作与媒体下载签名在同一事务内记审计。
     CloudBearer:
       type: http
       scheme: bearer
@@ -1724,7 +2436,7 @@ components:
         code:
           type: string
           description: 稳定机器码，客户端按码映射中英文；message 用于补充说明
-          examples: [VALIDATION_FAILED, RECORD_CONFLICT, BATCH_CONTEXT_CONFLICT, VERSION_CONFLICT, DEVICE_CLAIM_CONFLICT, PHOTO_GONE, SYNC_CURSOR_EXPIRED]
+          examples: [VALIDATION_FAILED, RECORD_CONFLICT, BATCH_CONTEXT_CONFLICT, VERSION_CONFLICT, DEVICE_CLAIM_CONFLICT, DEVICE_IN_USE, PHOTO_GONE, SYNC_CURSOR_EXPIRED]
         message: {type: string}
         request_id: {type: string}
         field_errors:
@@ -1773,6 +2485,7 @@ components:
         id: {$ref: '#/components/schemas/UUID'}
         user_id: {$ref: '#/components/schemas/UUID'}
         display_name: {type: string}
+        identifier_hint: {type: string, readOnly: true, description: 管理员可见的脱敏邮箱或手机}
         role: {$ref: '#/components/schemas/Role'}
         status: {type: string, enum: [invited, active]}
         invitation_expires_at: {type: [string, 'null'], format: date-time}
@@ -1951,6 +2664,8 @@ components:
       type: object
       required: [id, ranch_id, device_id, source_batch_id, name, zone_id, flock_id, record_count, animal_count]
       properties:
+        mean_um: {type: [number, 'null'], minimum: 0}
+        latest_received_at: {type: [string, 'null'], format: date-time}
         id: {$ref: '#/components/schemas/UUID'}
         ranch_id: {$ref: '#/components/schemas/UUID'}
         device_id: {$ref: '#/components/schemas/UUID'}
@@ -2196,6 +2911,7 @@ components:
       type: object
       required: [record_id, ranch_id, device_id, batch_id, sheep_id, record, availability, photos, received_at]
       properties:
+        batch_name: {type: [string, 'null']}
         record_id: {$ref: '#/components/schemas/UUID'}
         ranch_id: {$ref: '#/components/schemas/UUID'}
         device_id: {$ref: '#/components/schemas/UUID'}
@@ -2260,3 +2976,440 @@ components:
           available: {const: true}
       then:
         required: [content_type, byte_size, sha256]
+    BindingSN: {type: string, minLength: 1, maxLength: 128, pattern: '^[^\s\u0000-\u001F\u007F-\u009F]+$'}
+    ProductType: {type: string, enum: [wool_analyzer, ai_camera, rfid_printer]}
+    FeedbackCategory: {type: string, enum: [bug, hardware, feature, ux, other]}
+    FeedbackStatus: {type: string, enum: [received, triaging, in_progress, resolved, wont_fix]}
+    RegistryStatus: {type: string, enum: [factory, active, revoked]}
+    AdminRole: {type: string, enum: [super_admin, ops_admin, factory_operator, support_viewer]}
+    AdminStatus: {type: string, enum: [active, disabled]}
+    LegalVersion: {type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9._+-]*$'}
+    ActiveDevices:
+      type: object
+      additionalProperties: false
+      required: [wool_analyzer, ai_camera, rfid_printer]
+      properties:
+        wool_analyzer: {type: integer, minimum: 0}
+        ai_camera: {type: integer, minimum: 0}
+        rfid_printer: {type: integer, minimum: 0}
+    DailyWool:
+      type: object
+      additionalProperties: false
+      required: [date, record_count, mean_um]
+      properties:
+        date: {type: string, format: date}
+        record_count: {type: integer, minimum: 0}
+        mean_um: {type: [number, 'null'], minimum: 0}
+    RecentCameraSession:
+      type: object
+      additionalProperties: false
+      required: [id, device_id, device_name, started_at_ms, ended_at_ms, total]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        device_id: {$ref: '#/components/schemas/UUID'}
+        device_name: {type: string}
+        started_at_ms: {type: integer, minimum: 0}
+        ended_at_ms: {type: integer, minimum: 0}
+        total: {type: [integer, 'null']}
+    Dashboard:
+      type: object
+      additionalProperties: false
+      required: [ranch_id, zone_count, active_devices, flock_count, sheep_count, wool_records_30d, mean_um_30d, wool_trend, recent_camera_sessions]
+      properties:
+        inactive_device_count: {type: integer, minimum: 0}
+        attention_flock_count: {type: integer, minimum: 0}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        zone_count: {type: integer, minimum: 0}
+        active_devices: {$ref: '#/components/schemas/ActiveDevices'}
+        flock_count: {type: integer, minimum: 0}
+        sheep_count: {type: integer, minimum: 0}
+        wool_records_30d: {type: integer, minimum: 0}
+        mean_um_30d: {type: [number, 'null'], minimum: 0}
+        wool_trend: {type: array, items: {$ref: '#/components/schemas/DailyWool'}}
+        camera_archives:
+          description: 当前牧场有历史场次的数羊仪索引，包含售后解绑且已不在最近十场中的设备，供归档页按原设备 ID 回读
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [device_id, device_name]
+            properties:
+              device_id: {$ref: '#/components/schemas/UUID'}
+              device_name: {type: string}
+        recent_camera_sessions: {type: array, items: {$ref: '#/components/schemas/RecentCameraSession'}}
+    AdminLogin:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+        password: {type: string, minLength: 1, maxLength: 128, writeOnly: true}
+    AdminRefresh:
+      type: object
+      additionalProperties: false
+      required: [refresh_token]
+      properties:
+        refresh_token: {type: string, minLength: 32, maxLength: 8192, writeOnly: true}
+    AdminCreate:
+      type: object
+      additionalProperties: false
+      required: [email, display_name, password, role]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+        display_name: {type: string, minLength: 1, maxLength: 80}
+        password: {type: string, minLength: 10, maxLength: 128, writeOnly: true}
+        role: {$ref: '#/components/schemas/AdminRole'}
+    AdminPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        display_name: {type: string, minLength: 1, maxLength: 80}
+        password: {type: string, minLength: 10, maxLength: 128, writeOnly: true}
+        role: {$ref: '#/components/schemas/AdminRole'}
+        status: {$ref: '#/components/schemas/AdminStatus'}
+    AdminUser:
+      type: object
+      additionalProperties: false
+      required: [id, created_at, updated_at, email, display_name, role, status, last_login_at, permissions]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        email: {type: string, format: email, maxLength: 254}
+        display_name: {type: string, minLength: 1, maxLength: 80}
+        role: {$ref: '#/components/schemas/AdminRole'}
+        status: {$ref: '#/components/schemas/AdminStatus'}
+        last_login_at: {type: [string, 'null'], format: date-time}
+        permissions: {type: array, items: {type: string}}
+    AdminSession:
+      type: object
+      additionalProperties: false
+      required: [access_token, refresh_token, expires_in, scope, admin]
+      properties:
+        access_token: {type: string}
+        refresh_token: {type: string}
+        expires_in: {type: integer, minimum: 0}
+        scope: {const: platform_admin}
+        admin: {$ref: '#/components/schemas/AdminUser'}
+    AdminAuditLog:
+      type: object
+      additionalProperties: false
+      required: [id, admin_id, action, target_type, target_id, request_id, ip, payload, created_at]
+      properties:
+        admin_display_name: {type: [string, 'null']}
+        admin_email: {type: [string, 'null']}
+        id: {$ref: '#/components/schemas/UUID'}
+        admin_id: {$ref: '#/components/schemas/UUID'}
+        action: {type: string}
+        target_type: {type: string}
+        target_id: {type: [string, 'null']}
+        request_id: {type: string}
+        ip: {type: string}
+        payload: {type: object}
+        created_at: {type: string, format: date-time}
+    RegistryInput:
+      type: object
+      additionalProperties: false
+      required: [device_sn, product_type, public_key_b64]
+      properties:
+        device_sn: {$ref: '#/components/schemas/BindingSN'}
+        product_type: {$ref: '#/components/schemas/ProductType'}
+        public_key_b64: {type: string, pattern: '^[A-Za-z0-9+/]{43}=$'}
+        hardware_model: {type: [string, 'null'], maxLength: 64}
+        batch_code: {type: [string, 'null'], maxLength: 64}
+        notes: {type: [string, 'null'], maxLength: 500}
+    RegistryBatch:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, minItems: 1, maxItems: 500, items: {$ref: '#/components/schemas/RegistryInput'}}
+    RegistryImport:
+      oneOf:
+        - {$ref: '#/components/schemas/RegistryInput'}
+        - {$ref: '#/components/schemas/RegistryBatch'}
+    RegistryPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        lifecycle_status: {$ref: '#/components/schemas/RegistryStatus'}
+        notes: {type: [string, 'null'], maxLength: 500}
+    RegistryDevice:
+      type: object
+      additionalProperties: false
+      required: [device_sn, product_type, public_key_b64, hardware_model, batch_code, notes, lifecycle_status, created_by, created_at, updated_at, device_id, ranch_id, ranch_name]
+      properties:
+        device_sn: {$ref: '#/components/schemas/BindingSN'}
+        product_type: {$ref: '#/components/schemas/ProductType'}
+        public_key_b64: {type: string, pattern: '^[A-Za-z0-9+/]{43}=$'}
+        hardware_model: {type: [string, 'null'], maxLength: 64}
+        batch_code: {type: [string, 'null'], maxLength: 64}
+        notes: {type: [string, 'null'], maxLength: 500}
+        lifecycle_status: {$ref: '#/components/schemas/RegistryStatus'}
+        created_by: {type: [string, 'null'], format: uuid}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        device_id: {type: [string, 'null'], format: uuid}
+        ranch_id: {type: [string, 'null'], format: uuid}
+        ranch_name: {type: [string, 'null']}
+    RegistryResult:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/RegistryDevice'}}
+    UnbindInput:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 500}
+    UnboundDevice:
+      type: object
+      additionalProperties: false
+      required: [id, ranch_id, device_sn, status, unbound_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        device_sn: {$ref: '#/components/schemas/DeviceSN'}
+        status: {const: inactive}
+        unbound_at: {type: string, format: date-time}
+    UserMaintenance:
+      type: object
+      additionalProperties: false
+      required: [revoke_sessions]
+      properties:
+        revoke_sessions: {const: true}
+    Customer:
+      type: object
+      additionalProperties: false
+      required: [id, email, phone_e164, display_name, locale, active_ranch_id, ranches]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        email: {type: [string, 'null']}
+        phone_e164: {type: [string, 'null']}
+        display_name: {type: string}
+        locale: {type: string}
+        active_ranch_id: {type: [string, 'null'], format: uuid}
+        ranches: {type: array, items: {$ref: '#/components/schemas/RanchMembership'}}
+    InspectedDevice:
+      allOf:
+        - {$ref: '#/components/schemas/Device'}
+        - {type: object, required: [unbound_at], properties: {unbound_at: {type: [string, 'null'], format: date-time}}}
+    RanchInspection:
+      type: object
+      additionalProperties: false
+      required: [ranch, members, zones, devices, dashboard]
+      properties:
+        ranch: {$ref: '#/components/schemas/Ranch'}
+        members: {type: array, items: {$ref: '#/components/schemas/Member'}}
+        zones: {type: array, items: {$ref: '#/components/schemas/Zone'}}
+        devices: {type: array, items: {$ref: '#/components/schemas/InspectedDevice'}}
+        dashboard: {$ref: '#/components/schemas/Dashboard'}
+    TicketAttachment:
+      type: object
+      additionalProperties: false
+      required: [upload_id, content_type, byte_size, sha256]
+      properties:
+        upload_id: {$ref: '#/components/schemas/UUID'}
+        content_type: {type: string}
+        byte_size: {type: integer, minimum: 0}
+        sha256: {$ref: '#/components/schemas/Sha256'}
+    FeedbackPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        status: {$ref: '#/components/schemas/FeedbackStatus'}
+        platform_response: {type: [string, 'null'], maxLength: 4000}
+        resolved_version: {type: [string, 'null'], maxLength: 64}
+    FeedbackTicket:
+      type: object
+      additionalProperties: false
+      required: [id, created_at, updated_at, status, platform_response, resolved_version, category, user_id, ranch_id, locale, message, attachments, handled_by]
+      properties:
+        user_contact: {type: [string, 'null']}
+        user_display_name: {type: [string, 'null']}
+        ranch_name: {type: [string, 'null']}
+        handler_name: {type: [string, 'null']}
+        handler_email: {type: [string, 'null']}
+        id: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        status: {$ref: '#/components/schemas/FeedbackStatus'}
+        platform_response: {type: [string, 'null'], maxLength: 4000}
+        resolved_version: {type: [string, 'null'], maxLength: 64}
+        category: {$ref: '#/components/schemas/FeedbackCategory'}
+        user_id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {type: [string, 'null'], format: uuid}
+        locale: {type: string}
+        message: {type: string}
+        attachments: {type: array, items: {$ref: '#/components/schemas/TicketAttachment'}}
+        handled_by: {type: [string, 'null'], format: uuid}
+    ApkUpload:
+      type: object
+      additionalProperties: false
+      required: [content_type, byte_size, sha256]
+      properties:
+        content_type: {const: application/vnd.android.package-archive}
+        byte_size: {type: integer, minimum: 1, maximum: 536870912}
+        sha256: {$ref: '#/components/schemas/Sha256'}
+    ApkCompletion:
+      type: object
+      additionalProperties: false
+      required: [upload_id, completion_token]
+      properties:
+        upload_id: {$ref: '#/components/schemas/UUID'}
+        completion_token: {type: string, minLength: 32, maxLength: 8192, writeOnly: true}
+    ReleaseInput:
+      type: object
+      additionalProperties: false
+      required: [version, force_update, android_sha256, ios_store_url]
+      properties:
+        version: {type: string, minLength: 1, maxLength: 64}
+        force_update: {type: boolean}
+        android_sha256: {$ref: '#/components/schemas/Sha256'}
+        ios_store_url: {type: string, format: uri, pattern: '^https://'}
+        release_notes_zh: {type: string}
+        release_notes_en: {type: string}
+        android_download_url: {type: string, format: uri, pattern: '^https://'}
+        apk_upload: {$ref: '#/components/schemas/ApkCompletion'}
+      oneOf:
+        - required: [android_download_url]
+        - required: [apk_upload]
+    AppRelease:
+      type: object
+      additionalProperties: false
+      required: [id, is_active, published_by, published_at, created_at, version, force_update, android_sha256, ios_store_url, release_notes_zh, release_notes_en, android_download_url, has_private_apk]
+      properties:
+        published_by_name: {type: [string, 'null']}
+        id: {$ref: '#/components/schemas/UUID'}
+        is_active: {type: boolean}
+        published_by: {type: [string, 'null'], format: uuid}
+        published_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        version: {type: string, minLength: 1, maxLength: 64}
+        force_update: {type: boolean}
+        android_sha256: {$ref: '#/components/schemas/Sha256'}
+        ios_store_url: {type: string, format: uri, pattern: '^https://'}
+        release_notes_zh: {type: string}
+        release_notes_en: {type: string}
+        android_download_url: {type: string}
+        has_private_apk: {type: boolean}
+    LegalInput:
+      type: object
+      additionalProperties: false
+      required: [locale, terms_markdown, privacy_markdown]
+      properties:
+        locale: {type: string, enum: [zh-CN, en-AU]}
+        terms_markdown: {type: string, minLength: 1, maxLength: 1000000}
+        privacy_markdown: {type: string, minLength: 1, maxLength: 1000000}
+    LegalCreate:
+      type: object
+      additionalProperties: false
+      required: [version, documents]
+      properties:
+        version: {$ref: '#/components/schemas/LegalVersion'}
+        documents: {type: array, minItems: 1, maxItems: 2, items: {$ref: '#/components/schemas/LegalInput'}}
+    LegalDocument:
+      type: object
+      additionalProperties: false
+      required: [id, is_active, published_by, published_at, created_at, version, locale, terms_markdown, privacy_markdown]
+      properties:
+        published_by_name: {type: [string, 'null']}
+        id: {$ref: '#/components/schemas/UUID'}
+        is_active: {type: boolean}
+        published_by: {type: [string, 'null'], format: uuid}
+        published_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        version: {$ref: '#/components/schemas/LegalVersion'}
+        locale: {type: string, enum: [zh-CN, en-AU]}
+        terms_markdown: {type: string, minLength: 1, maxLength: 1000000}
+        privacy_markdown: {type: string, minLength: 1, maxLength: 1000000}
+    LegalResult:
+      type: object
+      additionalProperties: false
+      required: [documents]
+      properties:
+        documents: {type: array, items: {$ref: '#/components/schemas/LegalDocument'}}
+    AdminUserPage:
+      type: object
+      additionalProperties: false
+      required: [items, page, page_size, total]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AdminUser'}}
+        page: {type: integer, minimum: 0}
+        page_size: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}
+    AdminAuditLogPage:
+      type: object
+      additionalProperties: false
+      required: [items, page, page_size, total]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AdminAuditLog'}}
+        page: {type: integer, minimum: 0}
+        page_size: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}
+    RegistryDevicePage:
+      type: object
+      additionalProperties: false
+      required: [items, page, page_size, total]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/RegistryDevice'}}
+        page: {type: integer, minimum: 0}
+        page_size: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}
+    CustomerPage:
+      type: object
+      additionalProperties: false
+      required: [items, page, page_size, total]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Customer'}}
+        page: {type: integer, minimum: 0}
+        page_size: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}
+    RanchPage:
+      type: object
+      additionalProperties: false
+      required: [items, page, page_size, total]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Ranch'}}
+        page: {type: integer, minimum: 0}
+        page_size: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}
+    WoolInspectionPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/WoolRecord'}}
+        next_cursor: {$ref: '#/components/schemas/NullableCursor'}
+    FeedbackTicketPage:
+      type: object
+      additionalProperties: false
+      required: [items, page, page_size, total]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/FeedbackTicket'}}
+        page: {type: integer, minimum: 0}
+        page_size: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}
+    AppReleasePage:
+      type: object
+      additionalProperties: false
+      required: [items, page, page_size, total]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AppRelease'}}
+        page: {type: integer, minimum: 0}
+        page_size: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}
+    LegalDocumentPage:
+      type: object
+      additionalProperties: false
+      required: [items, page, page_size, total]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/LegalDocument'}}
+        page: {type: integer, minimum: 0}
+        page_size: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}

@@ -28,13 +28,14 @@ func TestOpenRejectsMissingAndInvalidConfiguration(t *testing.T) {
 	}
 }
 
-func TestMigrationsKeepNineTablesAndEnforceTenantConstraints(t *testing.T) {
+func migrationPool(t *testing.T) (context.Context, *pgxpool.Pool) {
+	t.Helper()
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL must point to a disposable PostgreSQL test database")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 
 	adminPool, err := Open(ctx, databaseURL)
 	if err != nil {
@@ -53,6 +54,7 @@ func TestMigrationsKeepNineTablesAndEnforceTenantConstraints(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = adminPool.Exec(context.Background(), "DROP SCHEMA "+quotedSchema+" CASCADE")
+		_, _ = adminPool.Exec(context.Background(), "DELETE FROM _moxton_internal.schema_migrations WHERE schema_name=$1", schema)
 	})
 
 	config, err := pgxpool.ParseConfig(databaseURL)
@@ -71,6 +73,52 @@ func TestMigrationsKeepNineTablesAndEnforceTenantConstraints(t *testing.T) {
 	if err := testPool.Ping(ctx); err != nil {
 		t.Fatal("ping isolated test schema", err)
 	}
+	return ctx, testPool
+}
+
+func TestUpgradeRetainsBoundDevicesAndRejectsAmbiguousSN(t *testing.T) {
+	ctx, pool := migrationPool(t)
+	apply := func(name string) error {
+		script, err := migrationFiles.ReadFile("migrations/" + name + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = pool.Exec(ctx, string(script), pgx.QueryExecModeSimpleProtocol)
+		return err
+	}
+	for _, name := range []string{"000001_core", "000002_batch_history_guard", "000003_camera_sessions"} {
+		if err := apply(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ranch := createOwnedRanch(t, ctx, pool, "upgrade")
+	_, err := pool.Exec(ctx, `INSERT INTO devices(ranch_id,device_sn,product_type,name,status,camera_sessions) VALUES
+ ($1,'CAM-100','ai_camera','历史','inactive','{"s":{"total":12}}'),
+ ($1,'cam-100','ai_camera','误绑','active','{}')`, ranch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPostgreSQLConstraint(t, apply("000004_platform_admin"), "23505", "ambiguous active SN")
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM devices").Scan(&count); err != nil || count != 2 {
+		t.Fatal("unexpected data loss", err, count)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM devices WHERE device_sn='cam-100'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply("000004_platform_admin"); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if err := pool.QueryRow(ctx, `SELECT unbound_at IS NULL AND status='inactive' AND camera_sessions#>>'{s,total}'='12' FROM devices WHERE device_sn='CAM-100'`).Scan(&ok); err != nil || !ok {
+		t.Fatal("device history changed", err)
+	}
+	_, err = pool.Exec(ctx, `INSERT INTO devices(ranch_id,device_sn,product_type,name) VALUES($1,'cam-100','ai_camera','重复')`, ranch)
+	assertPostgreSQLConstraint(t, err, "23505", "inactive bound device still occupies SN")
+}
+
+func TestMigrationsKeepNineCoreAndSixPlatformTablesAndEnforceTenantConstraints(t *testing.T) {
+	ctx, testPool := migrationPool(t)
 	if err := Migrate(ctx, testPool); err != nil {
 		t.Fatal("apply PostgreSQL migrations", err)
 	}
@@ -96,12 +144,12 @@ func TestMigrationsKeepNineTablesAndEnforceTenantConstraints(t *testing.T) {
 		tableNames = append(tableNames, tableName)
 	}
 	rows.Close()
-	wantTables := []string{"devices", "flocks", "ranch_members", "ranches", "sheep", "users", "wool_batches", "wool_records", "zones"}
+	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "device_registry", "devices", "feedback_tickets", "flocks", "legal_documents", "ranch_members", "ranches", "sheep", "users", "wool_batches", "wool_records", "zones"}
 	if err := rows.Err(); err != nil {
 		t.Fatal("read migrated tables", err)
 	}
 	if fmt.Sprint(tableNames) != fmt.Sprint(wantTables) {
-		t.Fatalf("migration created tables %v, want exactly the nine contract tables %v", tableNames, wantTables)
+		t.Fatalf("migration created tables %v, want exactly the fifteen contract tables %v", tableNames, wantTables)
 	}
 
 	ranchOne := createOwnedRanch(t, ctx, testPool, "one")

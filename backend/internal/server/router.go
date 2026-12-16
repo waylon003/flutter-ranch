@@ -1,8 +1,8 @@
 package server
 
 import (
+	"errors"
 	"net/http"
-	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+	p "moxton-ranch/backend/internal/platform"
 
 	"moxton-ranch/backend/internal/apierror"
 )
@@ -25,9 +27,17 @@ type appVersion struct {
 }
 
 func NewRouter(options ...Options) *gin.Engine {
+	var opts Options
+	if len(options) > 0 {
+		opts = options[0]
+	}
 	router := gin.New()
 	_ = router.SetTrustedProxies(nil)
-	router.Use(apierror.RequestIDMiddleware(), apierror.Middleware(), gin.CustomRecovery(func(c *gin.Context, _ any) {
+	router.Use(apierror.RequestIDMiddleware(), apierror.Middleware(), func(c *gin.Context) {
+		if p.CORS(c.Writer, c.Request, opts.CORSAllowedOrigins, false) {
+			c.AbortWithStatus(204)
+		}
+	}, gin.CustomRecovery(func(c *gin.Context, _ any) {
 		apierror.Abort(c, apierror.New(http.StatusInternalServerError, "INTERNAL_ERROR", "The request could not be completed."))
 	}))
 	router.HandleMethodNotAllowed = true
@@ -35,9 +45,28 @@ func NewRouter(options ...Options) *gin.Engine {
 		context.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 	router.GET("/api/v1/system/app-version", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if opts.DB != nil {
+			var v appVersion
+			var key *string
+			err := opts.DB.QueryRow(c.Request.Context(), `SELECT version,force_update,android_object_key,android_download_url,android_sha256,ios_store_url FROM app_releases WHERE is_active`).Scan(&v.LatestVersion, &v.ForceUpdate, &key, &v.AndroidDownloadURL, &v.AndroidSHA256, &v.IOSStoreURL)
+			if err == nil {
+				v.AndroidDownloadURL, err = p.APKURL(c.Request.Context(), opts.Storage, key, v.AndroidDownloadURL)
+				if err != nil || !p.IsHTTPSURL(v.IOSStoreURL) || !validAndroidSHA256.MatchString(v.AndroidSHA256) {
+					p.Fail(c, p.VersionUnavailable())
+					return
+				}
+				c.JSON(200, v)
+				return
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				p.Fail(c, p.VersionUnavailable())
+				return
+			}
+		}
 		settings, ok := appVersionFromEnvironment()
 		if !ok {
-			apierror.Abort(c, apierror.New(http.StatusServiceUnavailable, "APP_VERSION_UNAVAILABLE", "Application version information is not configured."))
+			p.Fail(c, p.VersionUnavailable())
 			return
 		}
 		c.JSON(http.StatusOK, settings)
@@ -48,10 +77,6 @@ func NewRouter(options ...Options) *gin.Engine {
 	router.NoMethod(func(c *gin.Context) {
 		apierror.Abort(c, apierror.New(http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "The request method is not supported."))
 	})
-	var opts Options
-	if len(options) > 0 {
-		opts = options[0]
-	}
 	registerPhase1(router, opts)
 	return router
 }
@@ -70,16 +95,11 @@ func appVersionFromEnvironment() (appVersion, bool) {
 	if err != nil || (forceText != "true" && forceText != "false") {
 		return appVersion{}, false
 	}
-	if !isHTTPSURL(androidURL) || !isHTTPSURL(iosURL) {
+	if !p.IsHTTPSURL(androidURL) || !p.IsHTTPSURL(iosURL) {
 		return appVersion{}, false
 	}
 	return appVersion{
 		LatestVersion: version, ForceUpdate: forceUpdate,
 		AndroidDownloadURL: androidURL, AndroidSHA256: androidHash, IOSStoreURL: iosURL,
 	}, true
-}
-
-func isHTTPSURL(value string) bool {
-	parsed, err := url.ParseRequestURI(value)
-	return err == nil && parsed.Scheme == "https" && parsed.Hostname() != "" && parsed.User == nil && parsed.Fragment == ""
 }
