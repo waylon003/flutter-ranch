@@ -1,6 +1,7 @@
 package ranch_zone
 
 import (
+	"net/http"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -11,13 +12,22 @@ import (
 	p "moxton-ranch/backend/internal/platform"
 )
 
-type Service struct{ App *p.App }
+type Service struct {
+	App              *p.App
+	State            *p.ExpiringState
+	GoogleMapsAPIKey string
+	PlacesBaseURL    string
+	HTTPClient       *http.Client
+	places           placesCache
+}
 
 const RanchJSON = `(jsonb_strip_nulls(to_jsonb(r)) || jsonb_build_object('longitude',r.longitude,'latitude',r.latitude))`
 
 func (s *Service) Register(g *gin.RouterGroup) {
 	a := s.App
 	g.GET("/system/au-localities", a.Handle("", 200, nil, s.localities))
+	g.GET("/system/address-autocomplete", a.Handle("", 200, nil, s.addressAutocomplete))
+	g.GET("/system/address-details", a.Handle("", 200, nil, s.addressDetails))
 	g.GET("/ranches", a.Handle("", 200, nil, s.list))
 	g.POST("/ranches", a.Handle("createRanch", 201, nil, s.create))
 	g.GET("/ranches/:ranchId", a.Handle("", 200, p.Read, s.get))

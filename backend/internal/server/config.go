@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"moxton-ranch/backend/internal/auth_system"
@@ -30,6 +31,8 @@ func OptionsFromEnvironment(db *pgxpool.Pool) (Options, error) {
 	if opts.CORSAllowedOrigins, err = p.ParseOrigins(os.Getenv("CORS_ALLOWED_ORIGINS")); err != nil {
 		return opts, err
 	}
+	opts.GoogleMapsAPIKey = strings.TrimSpace(os.Getenv("GOOGLE_MAPS_API_KEY"))
+	opts.GooglePlacesBaseURL = strings.TrimSpace(os.Getenv("GOOGLE_PLACES_BASE_URL"))
 	secure, err := envBool("S3_USE_TLS", true)
 	if err != nil {
 		return opts, err

@@ -27,6 +27,8 @@ type Options struct {
 	CodeSender            auth_system.CodeSender
 	DevicePublicKeys      map[string]ed25519.PublicKey
 	ClaimVerifier         device_wool.DeviceClaimVerifier
+	GoogleMapsAPIKey      string
+	GooglePlacesBaseURL   string
 	Now                   func() time.Time
 }
 
@@ -53,7 +55,7 @@ func registerPhase1(router *gin.Engine, opts Options) {
 	auth.Register(router)
 	g := router.Group("/api/v1")
 	g.Use(auth.Authenticate())
-	(&ranch_zone.Service{App: app}).Register(g)
+	(&ranch_zone.Service{App: app, State: state, GoogleMapsAPIKey: opts.GoogleMapsAPIKey, PlacesBaseURL: opts.GooglePlacesBaseURL}).Register(g)
 	(&livestock.Service{App: app}).Register(g)
 	claims := opts.ClaimVerifier
 	if claims == nil {

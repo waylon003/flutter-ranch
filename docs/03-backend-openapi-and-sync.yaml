@@ -403,6 +403,86 @@ paths:
                     name: {type: string}
                     postcode: {type: string}
         default: {$ref: '#/components/responses/Error'}
+  /system/address-autocomplete:
+    get:
+      tags: [牧场与分区]
+      operationId: searchAddressAutocomplete
+      summary: 地址联想搜索（服务端代理 Google Places，未配置密钥时优雅降级）
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema: {type: string, minLength: 2, maxLength: 100}
+        - in: query
+          name: country
+          schema: {type: string, pattern: '^[a-z]{2}$', default: au}
+        - in: query
+          name: language
+          schema: {type: string, enum: [en, en-AU, zh-CN], default: en}
+        - in: query
+          name: session_token
+          schema: {type: string, maxLength: 128}
+      responses:
+        '200':
+          description: 返回地址联想候选列表；未配置服务端密钥时返回 configured=false 与空列表
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [configured, suggestions]
+                properties:
+                  configured: {type: boolean}
+                  suggestions:
+                    type: array
+                    maxItems: 6
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [place_id, description, main_text, secondary_text]
+                      properties:
+                        place_id: {type: string}
+                        description: {type: string}
+                        main_text: {type: string}
+                        secondary_text: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+  /system/address-details:
+    get:
+      tags: [牧场与分区]
+      operationId: getAddressDetails
+      summary: 按 place_id 获取结构化牧场地址、州、城镇与经纬度
+      parameters:
+        - in: query
+          name: place_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - in: query
+          name: language
+          schema: {type: string, enum: [en, en-AU, zh-CN], default: en}
+        - in: query
+          name: session_token
+          schema: {type: string, maxLength: 128}
+      responses:
+        '200':
+          description: 结构化地址与坐标信息
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [place_id, formatted_address, address_line1, locality, state_code, postcode, country_code, latitude, longitude, time_zone]
+                properties:
+                  place_id: {type: string}
+                  formatted_address: {type: string}
+                  address_line1: {type: string}
+                  locality: {type: string}
+                  state_code: {type: string}
+                  postcode: {type: string}
+                  country_code: {type: string}
+                  latitude: {type: [number, 'null']}
+                  longitude: {type: [number, 'null']}
+                  time_zone: {type: string}
+        default: {$ref: '#/components/responses/Error'}
   /me/feedback-uploads:
     post:
       tags: [身份与系统]
