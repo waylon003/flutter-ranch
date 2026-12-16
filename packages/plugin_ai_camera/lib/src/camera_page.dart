@@ -8,9 +8,13 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 import 'camera_album.dart';
+import 'camera_ble.dart';
 import 'camera_board.dart';
 import 'camera_cloud.dart';
+import 'camera_orchestrator.dart';
+import 'camera_ota.dart';
 import 'camera_video.dart';
+import 'camera_wifi.dart';
 
 enum _Source { device, cloud }
 
@@ -19,11 +23,13 @@ class CounterPage extends ConsumerStatefulWidget {
     required this.scope,
     required this.database,
     this.device,
+    this.autoConnect = false,
     super.key,
   });
   final RanchScope scope;
   final RanchDatabase database;
   final LocalDevice? device;
+  final bool autoConnect;
   @override
   ConsumerState<CounterPage> createState() => _CounterPageState();
 }
@@ -42,18 +48,56 @@ class _CounterPageState extends ConsumerState<CounterPage> {
       _simSn.isNotEmpty &&
       widget.device?.deviceSn == _simSn;
   final _host = TextEditingController(text: '10.42.0.1');
+  final _hotspotSsid = TextEditingController();
+  final _hotspotPsk = TextEditingController();
+  final _wifi = const CameraWifiChannel();
+  final _updateStore = CameraLocalUpdateStore();
   CameraBoard? _board;
   CameraArchive? _archive;
   StreamSubscription<CameraJson>? _subscription;
   Timer? _again;
   CameraJson _status = {};
-  String? _sdp, _error, _cloudNotice;
+  String? _sdp,
+      _error,
+      _cloudNotice,
+      _stageText,
+      _otaEventStatus,
+      _activeApSsid;
   bool _busy = false, _recording = false, _stale = false;
+  bool _previewExpanded = false,
+      _previewStopped = false,
+      _joinedHotspot = false;
   double? _progress;
   _Source _source = _Source.cloud;
   bool _hasMore = false, _album = false, _editNetwork = false;
   int _revision = 0;
   CameraJson? _transfer;
+  List<CameraLocalUpdateItem> _cachedUpdates = const [];
+  CameraRemoteUpdateInfo? _remoteUpdates;
+
+  void _setPreviewExpanded(bool value) {
+    if (_previewExpanded == value) return;
+    setState(() => _previewExpanded = value);
+    if (value) {
+      unawaited(
+        SystemChrome.setPreferredOrientations(const [
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]),
+      );
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+      );
+    } else {
+      unawaited(
+        SystemChrome.setPreferredOrientations(const [
+          DeviceOrientation.portraitUp,
+        ]),
+      );
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    }
+  }
+
   final _localIndex = <(int, int, int), CameraJson>{};
   (int, int, int) _key(CameraJson session, int id) =>
       (session['session_id'] as int, session['started_at_ms'] ?? 0, id);
@@ -81,16 +125,24 @@ class _CounterPageState extends ConsumerState<CounterPage> {
     _editNetwork = d == null;
     if (d != null) {
       _archive = _create(d.deviceSn);
-      Future.microtask(
-        () => _run(() async {
+      Future.microtask(() async {
+        await _run(() async {
           final ip = await _archive!.address();
           if (mounted) {
             _editNetwork = !_simulated && ip == null;
             _host.text = _simulated ? _simHost : ip ?? _host.text;
           }
           await _load(_Source.cloud);
-        }),
-      );
+        });
+        if (mounted && widget.autoConnect && _control && _board == null) {
+          final ble = ref.read(cameraBleControllerProvider);
+          final canReuseBle =
+              !_simulated &&
+              ble.isConnected &&
+              (ble.connectedSn.isEmpty || ble.connectedSn == d.deviceSn);
+          await _run(canReuseBle ? _connectByBle : _connect, connecting: true);
+        }
+      });
     }
   }
 
@@ -102,29 +154,42 @@ class _CounterPageState extends ConsumerState<CounterPage> {
     }
   }
 
-  Future<void> _run(Future<void> Function() task) async {
+  Future<void> _run(
+    Future<void> Function() task, {
+    bool connecting = false,
+  }) async {
     if (!mounted || _busy) return;
     setState(() {
       _busy = true;
       _error = null;
+      _stageText = null;
     });
     try {
       await task();
     } catch (e) {
       if (mounted) {
-        setState(
-          () => _error = switch (e) {
+        final directMessage = switch (e) {
+          StateError() => e.message,
+          TimeoutException() => e.message,
+          PlatformException() => e.message,
+          _ => null,
+        };
+        setState(() {
+          if (directMessage != null && directMessage.trim().isNotEmpty) {
+            _stageText = directMessage.trim();
+          }
+          _error = switch (e) {
             RanchFailure(code: 'CAMERA_UNCLAIMED') => 'cameraUnclaimed',
             RanchFailure(code: 'CAMERA_IDENTITY') => 'cameraIdentity',
             RanchFailure(kind: FailureKind.forbidden) => 'permissionDenied',
             RanchFailure(kind: FailureKind.conflict) => 'cameraConflict',
             FormatException() => 'cameraInvalid',
             _ =>
-              _board == null && _source != _Source.cloud
+              connecting || (_board == null && _source != _Source.cloud)
                   ? 'cameraFailed'
                   : 'cameraTransferError',
-          },
-        );
+          };
+        });
       }
     } finally {
       if (mounted) {
@@ -132,6 +197,7 @@ class _CounterPageState extends ConsumerState<CounterPage> {
           _busy = false;
           _progress = null;
           _transfer = null;
+          if (_error == null) _stageText = null;
         });
       }
     }
@@ -155,6 +221,7 @@ class _CounterPageState extends ConsumerState<CounterPage> {
         _board = board;
         _editNetwork = false;
         _stale = false;
+        _previewStopped = false;
         _source = _Source.device;
         _sessions = [];
       });
@@ -167,9 +234,145 @@ class _CounterPageState extends ConsumerState<CounterPage> {
       if (!board.collector) _listen(board);
       await _preview();
       await _load(_Source.device);
+      unawaited(_refreshCachedUpdates());
     } finally {
       if (board != _board) board.close();
     }
+  }
+
+  Future<void> _connectByBle() async {
+    if (!_control) return;
+    final ble = ref.read(cameraBleControllerProvider);
+    final orchestrator = CameraBleConnectOrchestrator(ble: ble, wifi: _wifi);
+    final result = await orchestrator.connectByBle(
+      expectedSn: _archive?.sn ?? widget.device?.deviceSn,
+      onStage: (stage) {
+        if (mounted) setState(() => _stageText = stage);
+      },
+    );
+    if (!_control) return;
+    _host.text = result.host;
+    _joinedHotspot = result.apSsid.isNotEmpty;
+    _activeApSsid = result.apSsid.isNotEmpty ? result.apSsid : null;
+    await _connect();
+    if (mounted && result.status.isNotEmpty) {
+      setState(() => _status = {...result.status, ..._status});
+    }
+  }
+
+  Future<void> _connectHotspotAndBoard() async {
+    if (!_control) return;
+    final ssid = _hotspotSsid.text.trim();
+    if (ssid.isEmpty) {
+      throw StateError('请先输入设备热点名称 (SSID)');
+    }
+    final host = _host.text.trim().isEmpty ? '10.42.0.1' : _host.text.trim();
+    setState(() => _stageText = '正在加入热点 $ssid...');
+    await _wifi.connectHotspot(
+      ssid: ssid,
+      psk: _hotspotPsk.text.trim(),
+      timeoutSec: 30,
+      expectedHost: host,
+      expectedPort: 8080,
+    );
+    _joinedHotspot = true;
+    _activeApSsid = ssid;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await _connect();
+  }
+
+  Future<void> _refreshCachedUpdates() async {
+    final sku = _effectiveSkuId;
+    if (sku.isEmpty) return;
+    try {
+      final list = await _updateStore.listCached(skuId: sku);
+      if (mounted) setState(() => _cachedUpdates = list);
+    } catch (_) {}
+  }
+
+  String get _effectiveSkuId {
+    final fromBoard = _board?.skuId?.trim() ?? '';
+    if (fromBoard.isNotEmpty) return fromBoard;
+    final fromStatus = _status['sku_id']?.toString().trim() ?? '';
+    if (fromStatus.isNotEmpty) return fromStatus;
+    return ref
+            .read(cameraBleControllerProvider)
+            .lastStatusData?['sku_id']
+            ?.toString()
+            .trim() ??
+        '';
+  }
+
+  Future<void> _setControlMode(String mode) async {
+    if (!_control ||
+        (_board == null &&
+            !ref.read(cameraBleControllerProvider).isConnected)) {
+      return;
+    }
+    final normalized = mode.trim().toUpperCase();
+    final ble = ref.read(cameraBleControllerProvider);
+    if (ble.isConnected) {
+      await ble.setControlMode(normalized);
+    } else if (_board != null) {
+      await _board!.setControlMode(normalized);
+    }
+    if (!mounted) return;
+    setState(() {
+      _status = {..._status, 'control_mode': normalized};
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _t('cameraModeChanged', {
+            'mode': _t(
+              normalized == 'AUTO' ? 'cameraModeAuto' : 'cameraModeManual',
+            ),
+          }),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _installUpdate(CameraLocalUpdateItem item) async {
+    final board = _board;
+    if (!_control || board == null) return;
+    if (!await _confirm(
+      _t('cameraOtaInstallConfirm', {
+        'type': item.type,
+        'version': item.version,
+      }),
+      _t('cameraOtaInstall'),
+    )) {
+      return;
+    }
+    if (!_control || _board != board) return;
+    if (!_previewStopped && _sdp != null) {
+      await _stopPreviewOnly();
+    }
+    await board.installLocalUpdate(
+      item,
+      onProgress: (p, stage) {
+        if (!mounted) return;
+        setState(() {
+          _progress = p;
+          _stageText = switch (stage) {
+            'create_session' => '创建设备更新会话...',
+            'hashing' => '校验更新包 SHA-256...',
+            'uploading' =>
+              '推送 ${item.type} ${(p * 100).clamp(0, 100).toStringAsFixed(0)}%',
+            'committing' => '提交安装中...',
+            _ => '更新包已提交',
+          };
+        });
+      },
+    );
+    if (!mounted) return;
+    try {
+      await board.identify(expected: _archive?.sn);
+    } catch (_) {
+      // 设备重启生效期间可能短暂断开，忽略本次刷新异常。
+    }
+    _message('cameraOtaInstallDone');
   }
 
   void _listen(CameraBoard board) {
@@ -177,8 +380,21 @@ class _CounterPageState extends ConsumerState<CounterPage> {
     _subscription = board.events().listen(
       (event) {
         if (_control && _board == board) {
+          final updateEvent = event['_event']?.toString();
+          if (updateEvent != null && updateEvent.startsWith('UPDATE_')) {
+            final detail =
+                event['message']?.toString() ??
+                event['stage']?.toString() ??
+                event['status']?.toString() ??
+                updateEvent;
+            setState(() {
+              _otaEventStatus = '$updateEvent ($detail)';
+              _stale = false;
+            });
+            return;
+          }
           setState(() {
-            _status = event;
+            _status = {..._status, ...event};
             _stale = false;
             if (event['counter_running'] is bool) {
               _recording = event['counter_running'];
@@ -200,8 +416,353 @@ class _CounterPageState extends ConsumerState<CounterPage> {
   }
 
   Future<void> _retryPreview() async {
-    setState(() => _sdp = null);
+    setState(() {
+      _sdp = null;
+      _previewStopped = false;
+    });
     await _preview();
+  }
+
+  Future<void> _stopPreviewOnly() async {
+    final board = _board;
+    if (board == null) return;
+    _setPreviewExpanded(false);
+    setState(() {
+      _sdp = null;
+      _previewStopped = true;
+    });
+    try {
+      await board.stopPreview();
+    } catch (_) {
+      // 设备侧已停止预览时忽略重复停止错误。
+    }
+  }
+
+  Future<void> _resetCounter() async {
+    if (!_control || _board == null) return;
+    if (!await _confirm(
+      _t('cameraResetConfirm'),
+      _t('cameraResetCount'),
+      danger: true,
+    )) {
+      return;
+    }
+    if (!_control || _board == null) return;
+    await _board!.resetCounter();
+    if (!mounted) return;
+    setState(() {
+      _status = {
+        ..._status,
+        'counter_total': 0,
+        'total_count': 0,
+        'total': 0,
+        'counter_left_to_right': 0,
+        'counter_right_to_left': 0,
+      };
+    });
+    _message('cameraResetDone');
+  }
+
+  Future<void> _deleteSession(CameraJson session) async {
+    final board = _board;
+    final id = session['session_id'];
+    if (!_control || board == null || id is! int) return;
+    if (!await _confirm(
+      _t('cameraDeleteSessionConfirm', {'number': id}),
+      _t('cameraDeleteSession'),
+      danger: true,
+    )) {
+      return;
+    }
+    if (!_control || _board != board) return;
+    await board.deleteSession(id, deleteFiles: true);
+    if (_active) await _load(_Source.device);
+    _message('cameraSessionDeleted');
+  }
+
+  Future<void> _backupAllPending() async {
+    if (!_control || _archive == null) return;
+    final pending = <CameraJson>[];
+    final seen = <int>{};
+    for (final s in _sessions) {
+      final id = s['session_id'];
+      if (id is! int || !seen.add(id)) continue;
+      final videos = (s['videos'] as List?)?.cast<CameraJson>() ?? const [];
+      final hasPendingVideo = videos.any((v) {
+        final clip = CameraClip(s, v);
+        final saved = _localIndex[_key(s, clip.id)];
+        final backedUp = clip.backedUp || saved?['backed_up'] == true;
+        return !backedUp && saved != null;
+      });
+      final countOnlyPending = videos.isEmpty && s['cloud_synced'] != true;
+      if (_canBackUp(s) && (hasPendingVideo || countOnlyPending)) {
+        pending.add(s);
+      }
+    }
+    if (pending.isEmpty) return;
+    var done = 0;
+    for (final s in pending) {
+      if (!_control) break;
+      setState(() {
+        _transfer = s;
+        _progress = done / pending.length;
+      });
+      await _archive!.upload(s);
+      done++;
+      if (mounted) {
+        setState(() => _progress = done / pending.length);
+      }
+    }
+    if (_active) await _load(_source);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_t('cameraBackupAllDone', {'done': done}))),
+      );
+    }
+  }
+
+  Future<void> _showDeviceInfoSheet() async {
+    final board = _board;
+    if (board == null) return;
+    await _refreshCachedUpdates();
+    if (!mounted) return;
+    final ble = ref.read(cameraBleControllerProvider);
+    final sku = _effectiveSkuId;
+    final kind = resolveCameraDeviceKind(sku);
+    var sheetBusy = false;
+    String? sheetNotice;
+
+    await showMoxtonSheet<void>(
+      context,
+      (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final strings = RanchStrings.of(sheetContext);
+          final unknown = strings.text('deviceUnknownValue');
+          final kindLabel = switch (kind) {
+            CameraDeviceKind.hasScreen => strings.text('cameraKindHasScreen'),
+            CameraDeviceKind.noScreen => strings.text('cameraKindNoScreen'),
+            CameraDeviceKind.unknown => unknown,
+          };
+
+          Widget row(String labelKey, String value) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    strings.text(labelKey),
+                    style: Theme.of(sheetContext).textTheme.bodySmall,
+                  ),
+                ),
+                const SizedBox(width: MoxtonSpacing.tight),
+                Flexible(
+                  child: Text(
+                    value,
+                    textAlign: TextAlign.end,
+                    style: Theme.of(sheetContext).textTheme.bodyMedium
+                        ?.copyWith(fontFeatures: MoxtonType.figures),
+                  ),
+                ),
+              ],
+            ),
+          );
+
+          Future<void> checkCloudUpdates() async {
+            if (sheetBusy || sku.isEmpty) return;
+            setSheetState(() {
+              sheetBusy = true;
+              sheetNotice = null;
+            });
+            try {
+              final client = CameraUpdateServerClient(
+                baseUrl: CameraUpdateServerClient.configuredBaseUrl,
+                store: _updateStore,
+              );
+              final info = await client.fetchLatest(sku);
+              if (mounted) setState(() => _remoteUpdates = info);
+              setSheetState(() {
+                sheetNotice = (info == null || info.availableItems.isEmpty)
+                    ? strings.text('cameraOtaNoRemote')
+                    : null;
+              });
+            } catch (e) {
+              setSheetState(() => sheetNotice = '$e');
+            } finally {
+              setSheetState(() => sheetBusy = false);
+            }
+          }
+
+          Future<void> downloadRemote(CameraRemoteUpdateItem item) async {
+            if (sheetBusy || sku.isEmpty) return;
+            setSheetState(() {
+              sheetBusy = true;
+              sheetNotice = null;
+            });
+            try {
+              final client = CameraUpdateServerClient(
+                baseUrl: CameraUpdateServerClient.configuredBaseUrl,
+                store: _updateStore,
+              );
+              await client.downloadPackage(skuId: sku, item: item);
+              await _refreshCachedUpdates();
+              setSheetState(
+                () => sheetNotice = strings.text('cameraOtaDownloaded'),
+              );
+            } catch (e) {
+              setSheetState(() => sheetNotice = '$e');
+            } finally {
+              setSheetState(() => sheetBusy = false);
+            }
+          }
+
+          final hasUpdateServer = CameraUpdateServerClient.configuredBaseUrl
+              .trim()
+              .isNotEmpty;
+          final remoteItems = _remoteUpdates?.availableItems ?? const [];
+
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                MoxtonSheetTitle(
+                  strings.text('cameraDeviceInfo'),
+                  subtitle: _archive?.sn,
+                ),
+                const SizedBox(height: MoxtonSpacing.regular),
+                row('cameraSku', sku.isNotEmpty ? sku : unknown),
+                row('cameraDeviceKind', kindLabel),
+                row(
+                  'cameraIp',
+                  _activeApSsid != null
+                      ? '$_activeApSsid · ${board.origin.host}:${board.origin.port}'
+                      : '${board.origin.host}:${board.origin.port}',
+                ),
+                row(
+                  'cameraBleConnectState',
+                  strings.text(
+                    ble.isConnected
+                        ? 'cameraBleConnected'
+                        : 'cameraBleDisconnected',
+                  ),
+                ),
+                row('cameraAppVersion', board.appVersion ?? unknown),
+                row('cameraModelVersion', board.modelVersion ?? unknown),
+                row(
+                  'cameraSseState',
+                  strings.text(
+                    _stale ? 'cameraSseReconnecting' : 'cameraSseLive',
+                  ),
+                ),
+                if (board.storage case final disk?) ...[
+                  const SizedBox(height: MoxtonSpacing.tight),
+                  _storage(disk),
+                ],
+                const Divider(height: MoxtonSpacing.section),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        strings.text('cameraOtaTitle'),
+                        style: Theme.of(sheetContext).textTheme.titleSmall,
+                      ),
+                    ),
+                    if (hasUpdateServer && sku.isNotEmpty)
+                      TextButton.icon(
+                        onPressed: sheetBusy ? null : checkCloudUpdates,
+                        icon: const Icon(Icons.cloud_sync_outlined, size: 18),
+                        label: Text(strings.text('cameraOtaCheckCloud')),
+                      ),
+                  ],
+                ),
+                if (sheetBusy) const LinearProgressIndicator(),
+                if (sheetNotice != null) ...[
+                  const SizedBox(height: MoxtonSpacing.inline),
+                  Text(
+                    sheetNotice!,
+                    style: Theme.of(sheetContext).textTheme.bodySmall?.copyWith(
+                      color: MoxtonColors.accentBright,
+                    ),
+                  ),
+                ],
+                if (_otaEventStatus != null) ...[
+                  const SizedBox(height: MoxtonSpacing.inline),
+                  Text(
+                    strings.text('cameraOtaEventStatus', {
+                      'status': _otaEventStatus!,
+                    }),
+                    style: Theme.of(
+                      sheetContext,
+                    ).textTheme.bodySmall?.copyWith(color: MoxtonColors.info),
+                  ),
+                ],
+                if (remoteItems.isNotEmpty) ...[
+                  const SizedBox(height: MoxtonSpacing.tight),
+                  for (final item in remoteItems)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('${item.type.toUpperCase()} ${item.version}'),
+                      subtitle: Text(
+                        '${(item.sizeBytes / 1048576).toStringAsFixed(1)} MB',
+                      ),
+                      trailing: FilledButton.tonal(
+                        onPressed: sheetBusy
+                            ? null
+                            : () => downloadRemote(item),
+                        child: Text(strings.text('cameraOtaDownload')),
+                      ),
+                    ),
+                ],
+                const SizedBox(height: MoxtonSpacing.inline),
+                if (_cachedUpdates.isEmpty)
+                  Text(
+                    hasUpdateServer
+                        ? strings.text('cameraOtaEmpty')
+                        : '${strings.text('cameraOtaEmpty')} · ${strings.text('cameraOtaNoServerHint')}',
+                    style: Theme.of(sheetContext).textTheme.bodySmall,
+                  )
+                else
+                  for (final item in _cachedUpdates)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('${item.type.toUpperCase()} ${item.version}'),
+                      subtitle: Text(
+                        '${(item.sizeBytes / 1048576).toStringAsFixed(1)} MB',
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: strings.text('cameraOtaDeleteCache'),
+                            onPressed: sheetBusy
+                                ? null
+                                : () async {
+                                    await _updateStore.deletePackage(item);
+                                    await _refreshCachedUpdates();
+                                    setSheetState(() {});
+                                  },
+                            icon: const Icon(Icons.delete_outline, size: 18),
+                          ),
+                          FilledButton.tonal(
+                            onPressed: _busy || sheetBusy
+                                ? null
+                                : () {
+                                    Navigator.pop(sheetContext);
+                                    unawaited(_run(() => _installUpdate(item)));
+                                  },
+                            child: Text(strings.text('cameraOtaInstall')),
+                          ),
+                        ],
+                      ),
+                    ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _preview() async {
@@ -223,32 +784,55 @@ class _CounterPageState extends ConsumerState<CounterPage> {
     if (!_recording) await _load(_Source.device);
   }
 
+  /// 主动「断开连接」：停止计数/预览 + 退出设备热点 + 发送 BLE release_session 并断开蓝牙。
   Future<void> _disconnect() async {
     final board = _board;
-    if (board == null) return;
-    if (_recording) {
+    final ble = ref.read(cameraBleControllerProvider);
+    if (board == null && !ble.isConnected) return;
+    if (board != null && _recording) {
       await board.record(false);
       if (!mounted) return;
       setState(() => _recording = false);
     }
     _again?.cancel();
     await _subscription?.cancel();
-    if (!mounted) return;
-    setState(() {
-      _board = null;
-      _status = {};
-      _sdp = null;
-    });
+    if (mounted) {
+      _setPreviewExpanded(false);
+      setState(() {
+        _board = null;
+        _status = {};
+        _sdp = null;
+        _previewStopped = false;
+        _activeApSsid = null;
+      });
+    }
     try {
-      await board.stopPreview();
+      await board?.stopPreview();
+    } catch (_) {
     } finally {
-      board.close();
-      await _load(_Source.cloud);
+      board?.close();
+      if (_joinedHotspot) {
+        _joinedHotspot = false;
+        await _wifi.disconnectHotspot().catchError((_) {});
+      }
+      if (ble.isConnected) {
+        await ble.disconnect();
+      }
+      if (mounted) await _load(_Source.cloud);
     }
   }
 
+  /// 「返回首页」语义：停止预览与 SSE、释放无外网热点恢复手机联网，但保持 BLE 连接便于下次秒连。
   @override
   void dispose() {
+    if (_previewExpanded) {
+      unawaited(
+        SystemChrome.setPreferredOrientations(const [
+          DeviceOrientation.portraitUp,
+        ]),
+      );
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    }
     _again?.cancel();
     _subscription?.cancel();
     _archive?.close();
@@ -258,7 +842,13 @@ class _CounterPageState extends ConsumerState<CounterPage> {
         board.stopPreview().catchError((_) {}).whenComplete(board.close),
       );
     }
+    if (_joinedHotspot) {
+      _joinedHotspot = false;
+      unawaited(_wifi.disconnectHotspot().catchError((_) {}));
+    }
     _host.dispose();
+    _hotspotSsid.dispose();
+    _hotspotPsk.dispose();
     super.dispose();
   }
 
@@ -580,6 +1170,16 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                           ),
                     child: Text(_t(keep ? 'cameraKeepCount' : 'cameraBackup')),
                   ),
+                if (_source == _Source.device && _board != null)
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() => _deleteSession(s)),
+                    style: TextButton.styleFrom(
+                      foregroundColor: MoxtonColors.error,
+                    ),
+                    child: Text(_t('cameraDeleteSession')),
+                  ),
               ],
             ),
         ],
@@ -640,6 +1240,13 @@ class _CounterPageState extends ConsumerState<CounterPage> {
           (clip.video['sha256'] == null ||
               saved['sha256'] == clip.video['sha256']);
     }).length;
+    final pendingBackupCount = cloud
+        ? clips.where((clip) {
+            final saved = _localIndex[_key(clip.session, clip.id)];
+            final backedUp = clip.backedUp || saved?['backed_up'] == true;
+            return !backedUp && saved != null && _canBackUp(clip.session);
+          }).length
+        : 0;
     return MoxtonCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -660,6 +1267,17 @@ class _CounterPageState extends ConsumerState<CounterPage> {
             value: done / clips.length,
             color: MoxtonColors.success,
           ),
+          if (cloud && _control && pendingBackupCount > 0) ...[
+            const SizedBox(height: MoxtonSpacing.tight),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: FilledButton.tonalIcon(
+                onPressed: _busy ? null : () => _run(_backupAllPending),
+                icon: const Icon(Icons.cloud_upload_outlined, size: 18),
+                label: Text(_t('cameraBackupAll')),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -759,6 +1377,114 @@ class _CounterPageState extends ConsumerState<CounterPage> {
         body: Center(child: Text(_t('permissionDenied'))),
       );
     }
+    final liveTotal =
+        _status['counter_total'] ?? _status['total_count'] ?? _status['total'];
+    final liveL2r = _status['counter_left_to_right'];
+    final liveR2l = _status['counter_right_to_left'];
+    final liveBattery = _status['battery_percent'];
+    final liveTemp = _status['temperature'];
+    final counterStateKey = _recording
+        ? 'cameraStateRunning'
+        : _status['counter_paused'] == true
+        ? 'cameraStatePaused'
+        : 'cameraStateIdle';
+    final counterStateColor = _recording
+        ? MoxtonColors.error
+        : _status['counter_paused'] == true
+        ? MoxtonColors.warning
+        : MoxtonColors.textSecondary;
+    if (_previewExpanded && connected && _sdp != null) {
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _setPreviewExpanded(false);
+        },
+        child: Scaffold(
+          backgroundColor: MoxtonColors.canvas,
+          body: CameraVideo(
+            sdp: _sdp,
+            recording: _recording && !_stale,
+            expanded: true,
+            onExpand: () => _setPreviewExpanded(false),
+            onRetry: () => _run(_retryPreview),
+            liveHud: Row(
+              children: [
+                Expanded(
+                  child: Center(
+                    child: MoxtonMapControl(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: MoxtonSpacing.regular,
+                          vertical: MoxtonSpacing.iconGap,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            MoxtonStatusBadge(
+                              label: _t(counterStateKey),
+                              icon: _recording
+                                  ? Icons.fiber_manual_record
+                                  : Icons.sensors_outlined,
+                              color: counterStateColor,
+                            ),
+                            if (_board?.collector != true) ...[
+                              const SizedBox(width: MoxtonSpacing.tight),
+                              MoxtonMeasurement(
+                                liveTotal == null
+                                    ? _t('deviceUnknownValue')
+                                    : '$liveTotal',
+                                unit: liveTotal == null
+                                    ? null
+                                    : _t('cameraSheep'),
+                              ),
+                            ],
+                            if (liveBattery != null) ...[
+                              const SizedBox(width: MoxtonSpacing.tight),
+                              Text(
+                                '$liveBattery${_t('metricPercent')}',
+                                style: Theme.of(context).textTheme.labelMedium
+                                    ?.copyWith(
+                                      fontFeatures: MoxtonType.figures,
+                                    ),
+                              ),
+                            ],
+                            if (liveTemp != null) ...[
+                              const SizedBox(width: MoxtonSpacing.iconGap),
+                              Text(
+                                '$liveTemp${_t('cameraDegrees')}',
+                                style: Theme.of(context).textTheme.labelMedium
+                                    ?.copyWith(
+                                      fontFeatures: MoxtonType.figures,
+                                    ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: MoxtonSpacing.inline),
+                MoxtonMapControl(
+                  child: IconButton(
+                    tooltip: _t(_recording ? 'cameraStop' : 'cameraStart'),
+                    onPressed: _busy || !_control ? null : () => _run(_record),
+                    color: _recording
+                        ? MoxtonColors.error
+                        : MoxtonColors.accentBright,
+                    icon: Icon(
+                      _recording
+                          ? Icons.stop_circle_outlined
+                          : Icons.fiber_manual_record,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return PopScope(
       canPop: !_recording && !_album,
       onPopInvokedWithResult: (didPop, result) async {
@@ -781,6 +1507,12 @@ class _CounterPageState extends ConsumerState<CounterPage> {
               ? BackButton(onPressed: () => setState(() => _album = false))
               : null,
           actions: [
+            if (connected && !_album)
+              IconButton(
+                tooltip: _t('cameraDeviceInfo'),
+                onPressed: _showDeviceInfoSheet,
+                icon: const Icon(Icons.info_outline),
+              ),
             if (!_album && _archive != null)
               IconButton(
                 tooltip: _t('cameraAlbum'),
@@ -789,7 +1521,9 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                     : () => setState(() => _album = true),
                 icon: const Icon(Icons.video_library_outlined),
               ),
-            if (connected && !_album)
+            if ((connected ||
+                    ref.watch(cameraBleControllerProvider).isConnected) &&
+                !_album)
               IconButton(
                 tooltip: _t('cameraDisconnect'),
                 onPressed: _busy || _recording ? null : () => _run(_disconnect),
@@ -802,6 +1536,26 @@ class _CounterPageState extends ConsumerState<CounterPage> {
           child: Column(
             children: [
               if (_busy) LinearProgressIndicator(value: _progress),
+              if (_stageText != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    MoxtonSpacing.page,
+                    MoxtonSpacing.iconGap,
+                    MoxtonSpacing.page,
+                    0,
+                  ),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      _stageText!,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: _error != null
+                            ? MoxtonColors.error
+                            : MoxtonColors.accentBright,
+                      ),
+                    ),
+                  ),
+                ),
               if (_error != null)
                 Padding(
                   padding: MoxtonSpacing.pageSides,
@@ -838,96 +1592,171 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                       ),
                       const SizedBox(height: MoxtonSpacing.tight),
                       if (!connected && _control)
-                        MoxtonCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(
+                        Builder(
+                          builder: (context) {
+                            final ble = ref.watch(cameraBleControllerProvider);
+                            final bleReady = ble.isConnected;
+                            return MoxtonCard(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  const Icon(
-                                    Icons.wifi_outlined,
-                                    color: MoxtonColors.accentBright,
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        bleReady
+                                            ? Icons.bluetooth_connected
+                                            : Icons.wifi_outlined,
+                                        color: bleReady
+                                            ? MoxtonColors.success
+                                            : MoxtonColors.accentBright,
+                                      ),
+                                      const SizedBox(
+                                        width: MoxtonSpacing.tight,
+                                      ),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              _t('cameraHotspotTitle'),
+                                              style: Theme.of(
+                                                context,
+                                              ).textTheme.titleSmall,
+                                            ),
+                                            Text(
+                                              bleReady
+                                                  ? '${_t('cameraBleConnected')} · ${_host.text}'
+                                                  : _host.text,
+                                              style: Theme.of(
+                                                context,
+                                              ).textTheme.bodySmall,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: _t('cameraIp'),
+                                        onPressed: _busy
+                                            ? null
+                                            : () => setState(
+                                                () => _editNetwork =
+                                                    !_editNetwork,
+                                              ),
+                                        icon: Icon(
+                                          _editNetwork
+                                              ? Icons.expand_less
+                                              : Icons.settings_outlined,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: MoxtonSpacing.tight),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          _t('cameraHotspotTitle'),
-                                          style: Theme.of(
-                                            context,
-                                          ).textTheme.titleSmall,
-                                        ),
-                                        Text(
-                                          _host.text,
-                                          style: Theme.of(
-                                            context,
-                                          ).textTheme.bodySmall,
-                                        ),
-                                      ],
+                                  if (_editNetwork) ...[
+                                    Text(_t('cameraGuide')),
+                                    const SizedBox(height: MoxtonSpacing.tight),
+                                    if (Platform.isAndroid)
+                                      OutlinedButton.icon(
+                                        icon: const Icon(Icons.wifi),
+                                        label: Text(_t('cameraWifi')),
+                                        onPressed: _busy
+                                            ? null
+                                            : () => _run(() async {
+                                                final opened =
+                                                    await const MethodChannel(
+                                                      'moxton.ranch/network_settings',
+                                                    ).invokeMethod<bool>(
+                                                      'openWifi',
+                                                    );
+                                                if (opened != true) {
+                                                  throw const RanchFailure(
+                                                    FailureKind.network,
+                                                  );
+                                                }
+                                              }),
+                                      ),
+                                    const SizedBox(height: MoxtonSpacing.tight),
+                                    TextField(
+                                      controller: _host,
+                                      enabled: !_busy,
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                            decimal: true,
+                                          ),
+                                      decoration: InputDecoration(
+                                        labelText: _t('cameraIp'),
+                                      ),
                                     ),
-                                  ),
-                                  IconButton(
-                                    tooltip: _t('cameraIp'),
+                                    if (Platform.isAndroid && !_simulated) ...[
+                                      const SizedBox(
+                                        height: MoxtonSpacing.tight,
+                                      ),
+                                      TextField(
+                                        controller: _hotspotSsid,
+                                        enabled: !_busy,
+                                        decoration: InputDecoration(
+                                          labelText: _t('cameraHotspotSsid'),
+                                        ),
+                                      ),
+                                      const SizedBox(
+                                        height: MoxtonSpacing.iconGap,
+                                      ),
+                                      TextField(
+                                        controller: _hotspotPsk,
+                                        enabled: !_busy,
+                                        obscureText: true,
+                                        decoration: InputDecoration(
+                                          labelText: _t('cameraHotspotPsk'),
+                                        ),
+                                      ),
+                                      const SizedBox(
+                                        height: MoxtonSpacing.iconGap,
+                                      ),
+                                      OutlinedButton.icon(
+                                        icon: const Icon(
+                                          Icons.wifi_tethering_outlined,
+                                        ),
+                                        onPressed: _busy
+                                            ? null
+                                            : () => _run(
+                                                _connectHotspotAndBoard,
+                                                connecting: true,
+                                              ),
+                                        label: Text(_t('cameraHotspotJoin')),
+                                      ),
+                                    ],
+                                  ],
+                                  const SizedBox(height: MoxtonSpacing.iconGap),
+                                  FilledButton.icon(
+                                    icon: const Icon(Icons.link),
                                     onPressed: _busy
                                         ? null
-                                        : () => setState(
-                                            () => _editNetwork = !_editNetwork,
-                                          ),
-                                    icon: Icon(
-                                      _editNetwork
-                                          ? Icons.expand_less
-                                          : Icons.settings_outlined,
-                                    ),
+                                        : () =>
+                                              _run(_connect, connecting: true),
+                                    label: Text(_t('cameraConnect')),
                                   ),
+                                  if (!_simulated &&
+                                      (Platform.isAndroid ||
+                                          Platform.isIOS)) ...[
+                                    const SizedBox(
+                                      height: MoxtonSpacing.iconGap,
+                                    ),
+                                    FilledButton.tonalIcon(
+                                      icon: const Icon(
+                                        Icons.bluetooth_searching,
+                                      ),
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _run(
+                                              _connectByBle,
+                                              connecting: true,
+                                            ),
+                                      label: Text(_t('cameraBleConnect')),
+                                    ),
+                                  ],
                                 ],
                               ),
-                              if (_editNetwork) ...[
-                                Text(_t('cameraGuide')),
-                                const SizedBox(height: MoxtonSpacing.tight),
-                                if (Platform.isAndroid)
-                                  OutlinedButton.icon(
-                                    icon: const Icon(Icons.wifi),
-                                    label: Text(_t('cameraWifi')),
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _run(() async {
-                                            final opened =
-                                                await const MethodChannel(
-                                                  'moxton.ranch/network_settings',
-                                                ).invokeMethod<bool>(
-                                                  'openWifi',
-                                                );
-                                            if (opened != true) {
-                                              throw const RanchFailure(
-                                                FailureKind.network,
-                                              );
-                                            }
-                                          }),
-                                  ),
-                                const SizedBox(height: MoxtonSpacing.tight),
-                                TextField(
-                                  controller: _host,
-                                  enabled: !_busy,
-                                  keyboardType:
-                                      const TextInputType.numberWithOptions(
-                                        decimal: true,
-                                      ),
-                                  decoration: InputDecoration(
-                                    labelText: _t('cameraIp'),
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: MoxtonSpacing.iconGap),
-                              FilledButton.icon(
-                                icon: const Icon(Icons.link),
-                                onPressed: _busy ? null : () => _run(_connect),
-                                label: Text(_t('cameraConnect')),
-                              ),
-                            ],
-                          ),
+                            );
+                          },
                         ),
                       if (connected) ...[
                         ClipRRect(
@@ -936,7 +1765,42 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                           ),
                           child: AspectRatio(
                             aspectRatio: 16 / 9,
-                            child: _sdp == null
+                            child: _previewStopped
+                                ? ColoredBox(
+                                    color: MoxtonColors.surface,
+                                    child: Center(
+                                      child: Padding(
+                                        padding: MoxtonSpacing.pageSides,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              _t('cameraPreviewPausedHint'),
+                                              textAlign: TextAlign.center,
+                                              style: Theme.of(
+                                                context,
+                                              ).textTheme.bodySmall,
+                                            ),
+                                            const SizedBox(
+                                              height: MoxtonSpacing.tight,
+                                            ),
+                                            FilledButton.tonalIcon(
+                                              onPressed: _busy
+                                                  ? null
+                                                  : () => _run(_retryPreview),
+                                              icon: const Icon(
+                                                Icons.play_circle_outline,
+                                              ),
+                                              label: Text(
+                                                _t('cameraOpenPreview'),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                : _sdp == null
                                 ? Center(
                                     child: _busy
                                         ? const CircularProgressIndicator()
@@ -948,11 +1812,63 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                                 : CameraVideo(
                                     sdp: _sdp,
                                     recording: _recording && !_stale,
+                                    onExpand: () => _setPreviewExpanded(true),
                                     onRetry: () => _run(_retryPreview),
                                   ),
                           ),
                         ),
-                        const SizedBox(height: MoxtonSpacing.tight),
+                        const SizedBox(height: MoxtonSpacing.iconGap),
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: MoxtonSpacing.tight,
+                          runSpacing: MoxtonSpacing.inline,
+                          children: [
+                            MoxtonStatusBadge(
+                              label: _t(counterStateKey),
+                              icon: _recording
+                                  ? Icons.fiber_manual_record
+                                  : Icons.sensors_outlined,
+                              color: counterStateColor,
+                            ),
+                            Wrap(
+                              spacing: MoxtonSpacing.inline,
+                              children: [
+                                TextButton.icon(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _run(
+                                          _previewStopped
+                                              ? _retryPreview
+                                              : _stopPreviewOnly,
+                                        ),
+                                  icon: Icon(
+                                    _previewStopped
+                                        ? Icons.videocam_outlined
+                                        : Icons.videocam_off_outlined,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    _t(
+                                      _previewStopped
+                                          ? 'cameraOpenPreview'
+                                          : 'cameraPausePreview',
+                                    ),
+                                  ),
+                                ),
+                                if (!_previewStopped)
+                                  TextButton.icon(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _run(_retryPreview),
+                                    icon: const Icon(Icons.refresh, size: 18),
+                                    label: Text(_t('cameraRetryVideo')),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: MoxtonSpacing.inline),
                         MoxtonCard(
                           child: Wrap(
                             spacing: MoxtonSpacing.section,
@@ -960,54 +1876,258 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                             children: [
                               _reading(
                                 'homeCount',
-                                _status['counter_total'] ??
-                                    _status['total_count'] ??
-                                    _status['total'],
+                                liveTotal,
                                 _t('cameraSheep'),
                               ),
+                              if (liveL2r != null ||
+                                  liveR2l != null ||
+                                  _board?.collector != true) ...[
+                                _reading(
+                                  'cameraLeftToRight',
+                                  liveL2r,
+                                  _t('cameraSheep'),
+                                ),
+                                _reading(
+                                  'cameraRightToLeft',
+                                  liveR2l,
+                                  _t('cameraSheep'),
+                                ),
+                              ],
                               _reading(
                                 'counterBattery',
-                                _status['battery_percent'],
+                                liveBattery,
                                 _t('metricPercent'),
                               ),
                               _reading(
                                 'counterTemp',
-                                _status['temperature'],
+                                liveTemp,
                                 _t('cameraDegrees'),
                               ),
                             ],
                           ),
                         ),
                         const SizedBox(height: MoxtonSpacing.tight),
-                        FilledButton.icon(
-                          onPressed: _busy || !_control
-                              ? null
-                              : () => _run(_record),
-                          style: _recording
-                              ? FilledButton.styleFrom(
-                                  backgroundColor: MoxtonColors.error,
-                                )
-                              : null,
-                          icon: Icon(
-                            _recording
-                                ? Icons.stop_circle_outlined
-                                : Icons.fiber_manual_record,
-                          ),
-                          label: Text(
-                            _t(_recording ? 'cameraStop' : 'cameraStart'),
-                          ),
+                        Builder(
+                          builder: (context) {
+                            final rawMode =
+                                (_status['control_mode'] ?? _status['mode'])
+                                    ?.toString()
+                                    .trim()
+                                    .toUpperCase() ??
+                                '';
+                            final hasControlMode =
+                                rawMode == 'AUTO' || rawMode == 'MANUAL';
+                            final bleConnected = ref
+                                .watch(cameraBleControllerProvider)
+                                .isConnected;
+                            final showModeSwitch =
+                                _board?.collector != true &&
+                                (hasControlMode || bleConnected);
+                            final controlMode = hasControlMode
+                                ? rawMode
+                                : 'MANUAL';
+                            final allowManualOps =
+                                !hasControlMode || controlMode == 'MANUAL';
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (_otaEventStatus != null) ...[
+                                  MoxtonCard(
+                                    backgroundColor: MoxtonColors.surfaceRaised,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: MoxtonSpacing.tight,
+                                      vertical: MoxtonSpacing.iconGap,
+                                    ),
+                                    child: Text(
+                                      _t('cameraOtaEventStatus', {
+                                        'status': _otaEventStatus!,
+                                      }),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(color: MoxtonColors.info),
+                                    ),
+                                  ),
+                                  const SizedBox(height: MoxtonSpacing.tight),
+                                ],
+                                if (showModeSwitch) ...[
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          _t('cameraControlMode'),
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.labelLarge,
+                                        ),
+                                      ),
+                                      SegmentedButton<String>(
+                                        showSelectedIcon: false,
+                                        segments: [
+                                          ButtonSegment<String>(
+                                            value: 'AUTO',
+                                            label: Text(_t('cameraModeAuto')),
+                                          ),
+                                          ButtonSegment<String>(
+                                            value: 'MANUAL',
+                                            label: Text(_t('cameraModeManual')),
+                                          ),
+                                        ],
+                                        selected: {controlMode},
+                                        onSelectionChanged: _busy || !_control
+                                            ? null
+                                            : (selection) {
+                                                if (selection.isNotEmpty) {
+                                                  unawaited(
+                                                    _run(
+                                                      () => _setControlMode(
+                                                        selection.first,
+                                                      ),
+                                                    ),
+                                                  );
+                                                }
+                                              },
+                                      ),
+                                    ],
+                                  ),
+                                  if (!allowManualOps) ...[
+                                    const SizedBox(
+                                      height: MoxtonSpacing.inline,
+                                    ),
+                                    Text(
+                                      _t('cameraModeAutoHint'),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: MoxtonColors.warning,
+                                          ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: MoxtonSpacing.tight),
+                                ],
+                                LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final stacked =
+                                        constraints.maxWidth < 380 ||
+                                        MediaQuery.textScalerOf(
+                                              context,
+                                            ).scale(14) >
+                                            17;
+                                    final primaryBtn = FilledButton.icon(
+                                      onPressed:
+                                          _busy || !_control || !allowManualOps
+                                          ? null
+                                          : () => _run(_record),
+                                      style: _recording
+                                          ? FilledButton.styleFrom(
+                                              backgroundColor:
+                                                  MoxtonColors.error,
+                                            )
+                                          : null,
+                                      icon: Icon(
+                                        _recording
+                                            ? Icons.stop_circle_outlined
+                                            : Icons.fiber_manual_record,
+                                      ),
+                                      label: Text(
+                                        _t(
+                                          _recording
+                                              ? 'cameraStop'
+                                              : 'cameraStart',
+                                        ),
+                                      ),
+                                    );
+                                    if (_board?.collector == true) {
+                                      return SizedBox(
+                                        width: double.infinity,
+                                        child: primaryBtn,
+                                      );
+                                    }
+                                    final resetBtn = OutlinedButton.icon(
+                                      onPressed:
+                                          _busy || !_control || !allowManualOps
+                                          ? null
+                                          : () => _run(_resetCounter),
+                                      icon: const Icon(Icons.restart_alt),
+                                      label: Text(_t('cameraResetCount')),
+                                    );
+                                    if (stacked) {
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          primaryBtn,
+                                          const SizedBox(
+                                            height: MoxtonSpacing.tight,
+                                          ),
+                                          resetBtn,
+                                        ],
+                                      );
+                                    }
+                                    return Row(
+                                      children: [
+                                        Expanded(child: primaryBtn),
+                                        const SizedBox(
+                                          width: MoxtonSpacing.tight,
+                                        ),
+                                        resetBtn,
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ],
+                            );
+                          },
                         ),
                       ],
                       const SizedBox(height: MoxtonSpacing.section),
                     ],
                     MoxtonSectionTitle(
                       title: _album ? _archive!.sn : _t('cameraHistory'),
-                      trailing: IconButton(
-                        onPressed: _busy
-                            ? null
-                            : () => _run(() => _load(_source)),
-                        tooltip: _t('refresh'),
-                        icon: const Icon(Icons.refresh),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (!_album &&
+                              _source == _Source.cloud &&
+                              _control &&
+                              _sessions.any((s) {
+                                if (!_canBackUp(s)) return false;
+                                final videos =
+                                    (s['videos'] as List?)
+                                        ?.cast<CameraJson>() ??
+                                    const [];
+                                if (videos.isEmpty) {
+                                  return s['cloud_synced'] != true;
+                                }
+                                return videos.any((v) {
+                                  final clip = CameraClip(s, v);
+                                  final saved = _localIndex[_key(s, clip.id)];
+                                  final backedUp =
+                                      clip.backedUp ||
+                                      saved?['backed_up'] == true;
+                                  return !backedUp && saved != null;
+                                });
+                              }))
+                            TextButton.icon(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _run(_backupAllPending),
+                              icon: const Icon(
+                                Icons.cloud_upload_outlined,
+                                size: 18,
+                              ),
+                              label: Text(_t('cameraBackupAll')),
+                            ),
+                          IconButton(
+                            onPressed: _busy
+                                ? null
+                                : () => _run(() => _load(_source)),
+                            tooltip: _t('refresh'),
+                            icon: const Icon(Icons.refresh),
+                          ),
+                        ],
                       ),
                     ),
                     SizedBox(

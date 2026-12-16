@@ -9,6 +9,7 @@ class RanchMapView {
   CameraPosition? camera;
   MapType type = MapType.satellite;
   bool fittedZones = false;
+  bool loadedNativeOnce = false;
 }
 
 final ranchMapViewProvider = Provider.family<RanchMapView, RanchScope>(

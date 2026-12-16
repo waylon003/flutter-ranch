@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
@@ -39,6 +41,10 @@ class HomeDeviceCards extends ConsumerStatefulWidget {
     required this.zones,
     required this.selectedZone,
     required this.canManage,
+    this.zoneColors = const {},
+    this.selectedSns = const {},
+    this.onLongPressDevice,
+    this.onToggleSelect,
     super.key,
   });
   final RanchScope scope;
@@ -47,12 +53,16 @@ class HomeDeviceCards extends ConsumerStatefulWidget {
   final List<LocalZone> zones;
   final String? selectedZone;
   final bool canManage;
+  final Map<String, Color> zoneColors;
+  final Set<String> selectedSns;
+  final ValueChanged<String>? onLongPressDevice;
+  final ValueChanged<String>? onToggleSelect;
 
   @override
-  ConsumerState<HomeDeviceCards> createState() => _HomeDeviceCardsState();
+  ConsumerState<HomeDeviceCards> createState() => HomeDeviceCardsState();
 }
 
-class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
+class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
   List<String> _order = [];
   Set<String> _large = {};
   bool _saving = false;
@@ -66,12 +76,23 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
     _ready = _restore();
   }
 
+  @override
+  void didUpdateWidget(covariant HomeDeviceCards oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != widget.scope) {
+      _order = [];
+      _large = {};
+      _ready = _restore();
+    }
+  }
+
   Future<bool> _restore() async {
+    final target = widget.scope;
     try {
       final data = await ref
           .read(ranchSecureTokenStoreProvider)
-          .readCachedJson(widget.scope.userId, _cacheKey);
-      if (mounted && data is Map) {
+          .readCachedJson(target.userId, 'home.cards.v1.${target.ranchId}');
+      if (mounted && target == widget.scope && data is Map) {
         final order = data['order'], large = data['large'];
         setState(() {
           if (order is List) {
@@ -107,10 +128,238 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
     }
   }
 
-  void _message(String key) {
-    ScaffoldMessenger.of(
+  void _message(String key, [Map<String, Object> args = const {}]) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(RanchStrings.of(context).text(key, args))),
+    );
+  }
+
+  Future<bool> _ensureLayoutReady() async {
+    if (_saving) return false;
+    final loaded = await _ready;
+    if (!mounted) return false;
+    if (!loaded) {
+      _message('homeLayoutReadError');
+      _ready = _restore();
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> toggleSizeFor(Set<String> sns) async {
+    if (sns.isEmpty || !await _ensureLayoutReady()) return;
+    final allLarge = sns.every(_large.contains);
+    final next = {..._large};
+    if (allLarge) {
+      next.removeAll(sns);
+    } else {
+      next.addAll(sns);
+    }
+    await _save(_order, next);
+  }
+
+  Future<void> toggleSingleSize(String sn) => toggleSizeFor({sn});
+
+  Future<void> pinToTop(Set<String> sns) async {
+    if (sns.isEmpty || !await _ensureLayoutReady()) return;
+    final ordered = _sorted.map((d) => d.deviceSn).toList();
+    final pinned = [
+      for (final sn in ordered)
+        if (sns.contains(sn)) sn,
+    ];
+    final rest = [
+      for (final sn in ordered)
+        if (!sns.contains(sn)) sn,
+    ];
+    await _save([...pinned, ...rest], _large);
+    if (mounted) _message('homePinnedTop');
+  }
+
+  Future<void> openSortPage() async {
+    if (widget.devices.length <= 1 || !await _ensureLayoutReady() || !mounted) {
+      return;
+    }
+    final order = await Navigator.of(context, rootNavigator: true)
+        .push<List<String>>(
+          MaterialPageRoute(
+            builder: (_) =>
+                _SortDevices(devices: _sorted, products: widget.products),
+          ),
+        );
+    if (mounted && order != null) await _save(order, _large);
+  }
+
+  Future<void> openSettings(String sn) async {
+    final device = widget.devices.where((d) => d.deviceSn == sn).firstOrNull;
+    if (device == null || !widget.canManage) return;
+    final product = widget.products[device.productType];
+    if (product?.supportsManagement != true) return;
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<bool>(
+        builder: (_) => RanchDeviceManagementPage(
+          scope: widget.scope,
+          sn: sn,
+          camera: device.productType == 'ai_camera',
+          productType: _productTypeOf(device.productType),
+        ),
+      ),
+    );
+  }
+
+  Future<bool> moveZones(Set<String> sns) async {
+    final targets = widget.devices
+        .where((d) => sns.contains(d.deviceSn))
+        .toList();
+    if (targets.isEmpty) return false;
+    if (targets.length == 1) {
+      return _moveZone(targets.single);
+    }
+    if (!widget.canManage) {
+      _message('permissionDenied');
+      return false;
+    }
+    final db = ref.read(ranchDatabaseProvider);
+    final cloudIds = <String, String>{};
+    for (final device in targets) {
+      final raw = await findCachedDeviceRecord(
+        database: db,
+        scope: widget.scope,
+        sn: device.deviceSn,
+        productType: device.productType,
+      );
+      if (raw?['id'] case final String id) {
+        cloudIds[device.deviceSn] = id;
+      }
+    }
+    if (!mounted) return false;
+    if (cloudIds.isEmpty) {
+      _message('zoneMoveClaimFirst');
+      return false;
+    }
+
+    var busy = false;
+    String? error;
+    final movedCount = await showMoxtonSheet<int>(
       context,
-    ).showSnackBar(SnackBar(content: Text(RanchStrings.of(context).text(key))));
+      (sheetContext) => StatefulBuilder(
+        builder: (context, setSheet) {
+          final strings = RanchStrings.of(context);
+          Future<void> select(String? targetZoneId) async {
+            if (busy) return;
+            if (!ref.read(ranchCloudAuthorizedProvider)) {
+              setSheet(() => error = strings.text('sessionPaused'));
+              return;
+            }
+            setSheet(() {
+              busy = true;
+              error = null;
+            });
+            try {
+              final client = ref.read(cloudHttpClientProvider);
+              var moved = 0;
+              var touchedCloud = false;
+              for (final device in targets) {
+                final cloudId = cloudIds[device.deviceSn];
+                if (cloudId == null) continue;
+                if (device.zoneId == targetZoneId) {
+                  moved++;
+                  continue;
+                }
+                if (isMockDeviceId(cloudId)) {
+                  await updateMockDeviceLocally(
+                    database: db,
+                    scope: widget.scope,
+                    sn: device.deviceSn,
+                    zoneId: targetZoneId,
+                  );
+                } else {
+                  await client.request(
+                    'PATCH',
+                    '/ranches/${widget.scope.ranchId}/devices/$cloudId',
+                    scope: widget.scope,
+                    body: {'zone_id': targetZoneId},
+                  );
+                  touchedCloud = true;
+                }
+                moved++;
+              }
+              if (touchedCloud) {
+                await CloudWoolSyncEngine(
+                  database: db,
+                  client: client,
+                  isAuthorized: (_) =>
+                      widget.canManage &&
+                      ref.read(ranchCloudAuthorizedProvider),
+                ).refreshDevices(widget.scope);
+              }
+              if (sheetContext.mounted) Navigator.pop(sheetContext, moved);
+            } on Object catch (failure) {
+              if (sheetContext.mounted) {
+                setSheet(() {
+                  busy = false;
+                  error = identityFailure(sheetContext, failure);
+                });
+              }
+            }
+          }
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              MoxtonSheetTitle(
+                strings.text('homeMoveZone'),
+                subtitle: strings.text('homeSelectedCount', {
+                  'count': targets.length,
+                }),
+              ),
+              if (busy) ...[
+                const SizedBox(height: MoxtonSpacing.tight),
+                const LinearProgressIndicator(),
+              ],
+              if (error != null) ...[
+                const SizedBox(height: MoxtonSpacing.tight),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    error!,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: MoxtonColors.error),
+                  ),
+                ),
+              ],
+              const SizedBox(height: MoxtonSpacing.tight),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.layers_clear_outlined),
+                title: Text(strings.text('noZone')),
+                onTap: busy ? null : () => select(null),
+              ),
+              for (final zone in widget.zones)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: _ZoneDotLeading(
+                    color: widget.zoneColors[zone.zoneId],
+                  ),
+                  title: Text(zone.name),
+                  onTap: busy ? null : () => select(zone.zoneId),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+    if (movedCount == null || !mounted) return false;
+    if (movedCount < targets.length) {
+      _message('homeMoveZonePartial', {
+        'moved': movedCount,
+        'total': targets.length,
+      });
+    } else {
+      _message('homeDevicesMoved', {'count': movedCount});
+    }
+    return movedCount > 0;
   }
 
   List<LocalDevice> get _sorted {
@@ -292,10 +541,10 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
     }
   }
 
-  Future<void> _moveZone(LocalDevice device) async {
+  Future<bool> _moveZone(LocalDevice device) async {
     if (!widget.canManage) {
       _message('permissionDenied');
-      return;
+      return false;
     }
     final db = ref.read(ranchDatabaseProvider);
     final raw = await findCachedDeviceRecord(
@@ -305,7 +554,7 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
       productType: device.productType,
     );
     final cloudId = raw?['id'];
-    if (!mounted) return;
+    if (!mounted) return false;
     if (cloudId is! String) {
       final claim = await showMoxtonSheet<bool>(context, (sheetContext) {
         final strings = RanchStrings.of(sheetContext);
@@ -344,7 +593,7 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
         );
       });
       if (claim == true && mounted) {
-        await Navigator.of(context, rootNavigator: true).push(
+        final claimed = await Navigator.of(context, rootNavigator: true).push(
           MaterialPageRoute<bool>(
             builder: (_) => RanchDeviceManagementPage(
               scope: widget.scope,
@@ -355,8 +604,9 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
             ),
           ),
         );
+        return claimed == true;
       }
-      return;
+      return false;
     }
 
     var busy = false;
@@ -453,7 +703,9 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
               for (final zone in widget.zones)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.map_outlined),
+                  leading: _ZoneDotLeading(
+                    color: widget.zoneColors[zone.zoneId],
+                  ),
                   title: Text(zone.name),
                   trailing: device.zoneId == zone.zoneId
                       ? const Icon(
@@ -468,7 +720,11 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
         },
       ),
     );
-    if (moved == true && mounted) _message('deviceMoved');
+    if (moved == true && mounted) {
+      _message('deviceMoved');
+      return true;
+    }
+    return false;
   }
 
   @override
@@ -530,12 +786,15 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
     final product = widget.products[device.productType];
     final zone = zones[device.zoneId] ?? strings.text('noZone');
     final large = _large.contains(device.deviceSn);
+    final editing = widget.selectedSns.isNotEmpty;
+    final selected = widget.selectedSns.contains(device.deviceSn);
     return KeyedSubtree(
       key: ValueKey(device.deviceSn),
       child: Builder(
         builder: (cardContext) {
           void options() => _options(device, cardContext);
-          return product?.buildCard(device, zone, large, options) ??
+          final card =
+              product?.buildCard(device, zone, large, options) ??
               MoxtonDeviceCard(
                 name: device.name,
                 serial: device.deviceSn,
@@ -549,10 +808,45 @@ class _HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
                 ),
                 details: large ? Text(device.productType) : null,
               );
+          return MoxtonDeviceCardSelectionScope(
+            editing: editing,
+            selected: selected,
+            isLarge: large,
+            zoneColor: device.zoneId != null
+                ? widget.zoneColors[device.zoneId]
+                : null,
+            onLongPress: widget.onLongPressDevice != null
+                ? () => widget.onLongPressDevice!(device.deviceSn)
+                : options,
+            onToggleSelect: () => widget.onToggleSelect?.call(device.deviceSn),
+            onQuickResize: () => unawaited(toggleSingleSize(device.deviceSn)),
+            child: card,
+          );
         },
       ),
     );
   }
+}
+
+class _ZoneDotLeading extends StatelessWidget {
+  const _ZoneDotLeading({this.color});
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 24,
+    height: 24,
+    child: Center(
+      child: Container(
+        width: 12,
+        height: 12,
+        decoration: BoxDecoration(
+          color: color ?? MoxtonColors.accentBright,
+          shape: BoxShape.circle,
+        ),
+      ),
+    ),
+  );
 }
 
 DeviceProductType? _productTypeOf(String wire) => switch (wire) {

@@ -22,6 +22,26 @@ abstract final class MoxtonColors {
   static const overlay = Color(0xF21B1B1B);
   static const chartBar = Color(0xFFF08B42);
   static const chartBarSoft = Color(0xFFC56328);
+
+  /// 跨端同步的 8 色卫星地图分区调色板（与 Web 后台 zoneColors.ts 保持完全一致）。
+  static const zonePalette = <Color>[
+    Color(0xFFF39A50), // 品牌琥珀橙
+    Color(0xFF4DA6FF), // 晴空钴蓝
+    Color(0xFF5BD196), // 牧草翠绿
+    Color(0xFFE8C547), // 麦穗金黄
+    Color(0xFFB58BFF), // 薰衣紫罗兰
+    Color(0xFF4FD1D9), // 溪流青碧
+    Color(0xFFFF7B89), // 晚霞珊瑚红
+    Color(0xFFA8D85B), // 春野青柠
+  ];
+
+  /// 按全牧场分区 ID 升序稳定映射颜色，确保前 8 个分区互不撞色且 App/Web 同色。
+  static Color zoneColor(String zoneId, Iterable<String> allZoneIds) {
+    final sorted = allZoneIds.toSet().toList()..sort();
+    final index = sorted.indexOf(zoneId);
+    if (index >= 0) return zonePalette[index % zonePalette.length];
+    return zonePalette.first;
+  }
 }
 
 abstract final class MoxtonSpacing {

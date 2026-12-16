@@ -522,5 +522,126 @@ void main() {
         expect(tester.takeException(), isNull);
       }
     });
+
+    testWidgets('添加设备中心展示复刻手机雷达动画、双快捷入口与3款真实硬件，并在绑定后展示闭环引导', (tester) async {
+      tester.view.physicalSize = const Size(360, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await seedZone('z1', '北区一号草场');
+      String? openedSn;
+      final serverDevices = <Map<String, dynamic>>[];
+      final client = CloudHttpClient(
+        Uri.parse('https://api.moxton.test'),
+        session: () => RanchAuthSession(
+          userId: scope.userId,
+          accessToken: 'token',
+          expiresAt: DateTime.utc(2100),
+        ),
+        transport: MockClient((request) async {
+          if (request.method == 'POST' &&
+              request.url.path == '/api/v1/ranches/ranch-a/devices') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            final created = {
+              'id': 'dev-hub-1',
+              'ranch_id': scope.ranchId,
+              'device_sn': body['device_sn'],
+              'product_type': body['product_type'],
+              'name': body['name'],
+              'zone_id': body['zone_id'],
+              'status': 'active',
+            };
+            serverDevices.add(created);
+            return http.Response(jsonEncode(created), 201);
+          }
+          if (request.method == 'GET' &&
+              request.url.path == '/api/v1/ranches/ranch-a/devices') {
+            return http.Response(jsonEncode(serverDevices), 200);
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      addTearDown(client.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ranchDatabaseProvider.overrideWithValue(db),
+            ranchSecureTokenStoreProvider.overrideWithValue(store),
+            cloudHttpClientProvider.overrideWithValue(client),
+            ranchCloudAuthorizedProvider.overrideWith((_) => true),
+            ranchAuthSessionProvider.overrideWith(
+              (_) => RanchAuthSession(
+                userId: scope.userId,
+                accessToken: 'token',
+                expiresAt: DateTime.utc(2100),
+              ),
+            ),
+            activeRanchIdProvider.overrideWith((_) => scope.ranchId),
+            ranchMembershipsProvider.overrideWith(
+              (_) => const [
+                RanchMembership(
+                  ranch: {'id': 'ranch-a', 'name': '莫克斯顿牧场'},
+                  role: RanchRole.owner,
+                ),
+              ],
+            ),
+          ],
+          child: MaterialApp(
+            theme: moxtonTheme(),
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: ranchSupportedLocales,
+            localizationsDelegates: ranchLocalizationsDelegates,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(1.3)),
+              child: child!,
+            ),
+            home: RanchAddDeviceHubPage(
+              scope: scope,
+              initialZoneId: 'z1',
+              scanDuration: const Duration(milliseconds: 300),
+              onScanProductCode: (_) async => const ParsedProductCode(
+                sn: 'SC-088',
+                productType: DeviceProductType.aiCamera,
+              ),
+              onOpenBoundDevice: (_, device) async {
+                openedSn = device['device_sn'] as String?;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(MoxtonPhoneRadar), findsOneWidget);
+      expect(find.text('发现的设备'), findsOneWidget);
+      expect(find.text('扫码添加'), findsOneWidget);
+      expect(find.text('手动输入 SN'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // 点击扫码添加，自动预填 SN 与数羊仪机型进入确认页。
+      await tester.tap(find.text('扫码添加'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RanchAddDevicePage), findsOneWidget);
+      expect(find.text('SC-088'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('确认添加'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('确认添加'));
+      await tester.pumpAndSettle();
+
+      // 绑定成功后展示闭环引导抽屉，点「立即使用」回调打开该设备。
+      expect(find.text('设备已添加'), findsOneWidget);
+      expect(find.text('立即使用'), findsOneWidget);
+      await tester.tap(find.text('立即使用'));
+      await tester.pumpAndSettle();
+      expect(openedSn, 'SC-088');
+    });
   });
 }

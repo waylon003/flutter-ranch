@@ -13,8 +13,9 @@ import 'device_scanner.dart';
 /// 设备卡片按类型选择独立工作台。
 Map<String, HomeProduct> homeProducts(
   RanchScope scope,
-  ValueChanged<LocalDevice> openAnalyzer,
-) => {
+  ValueChanged<LocalDevice> openAnalyzer, {
+  ValueChanged<LocalDevice>? quickConnectAnalyzer,
+}) => {
   DeviceProductType.rfidPrinter.wireValue: readOnlyProduct(
     labelKey: 'earTagPrinter',
     icon: Icons.print_outlined,
@@ -32,6 +33,9 @@ Map<String, HomeProduct> homeProducts(
       zone: zone,
       large: large,
       onOpen: () => openAnalyzer(device),
+      onQuickConnect: quickConnectAnalyzer == null
+          ? null
+          : () => quickConnectAnalyzer(device),
       onOptions: options,
     ),
   ),
@@ -42,6 +46,7 @@ Map<String, HomeProduct> homeProducts(
     buildCard: (device, zone, large, options) => Consumer(
       builder: (context, ref, _) {
         final strings = RanchStrings.of(context);
+        final canImport = ref.watch(activeRanchRoleProvider)?.canImport == true;
         return MoxtonDeviceCard(
           name: device.name,
           serial: device.deviceSn,
@@ -49,6 +54,22 @@ Map<String, HomeProduct> homeProducts(
           icon: Icons.filter_center_focus_outlined,
           onOptions: options,
           onOpen: () => openCounter(context, ref, scope, device),
+          quickAction: canImport && device.status != 'inactive'
+              ? MoxtonCardQuickAction(
+                  icon: Icons.videocam_outlined,
+                  tooltip: strings.text('homeQuickConnectDevice', {
+                    'name': device.name,
+                  }),
+                  label: large ? strings.text('homeQuickConnectShort') : null,
+                  onPressed: () => openCounter(
+                    context,
+                    ref,
+                    scope,
+                    device,
+                    autoConnect: true,
+                  ),
+                )
+              : null,
           status: Text(
             strings.text(
               device.status == 'inactive' ? 'homeDisabled' : 'homeDisconnected',
@@ -65,16 +86,147 @@ Map<String, HomeProduct> homeProducts(
 Future<void> openCounter(
   BuildContext context,
   WidgetRef ref,
-  RanchScope scope, [
-  LocalDevice? device,
-]) {
+  RanchScope scope,
+  LocalDevice? device, {
+  bool autoConnect = false,
+}) {
   final database = ref.read(ranchDatabaseProvider);
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
-      builder: (_) =>
-          CounterPage(scope: scope, database: database, device: device),
+      builder: (_) => CounterPage(
+        scope: scope,
+        database: database,
+        device: device,
+        autoConnect: autoConnect,
+      ),
     ),
   );
+}
+
+class AddDeviceHubPage extends ConsumerStatefulWidget {
+  const AddDeviceHubPage({
+    required this.scope,
+    this.initialZoneId,
+    this.onOpenBoundDevice,
+    super.key,
+  });
+
+  final RanchScope scope;
+  final String? initialZoneId;
+  final Future<void> Function(
+    BuildContext context,
+    Map<String, dynamic> device,
+  )?
+  onOpenBoundDevice;
+
+  @override
+  ConsumerState<AddDeviceHubPage> createState() => _AddDeviceHubPageState();
+}
+
+class _AddDeviceHubPageState extends ConsumerState<AddDeviceHubPage> {
+  late final _CameraNearbyBleScanner _scanner = _CameraNearbyBleScanner(
+    ref.read(cameraBleControllerProvider),
+  );
+
+  @override
+  void dispose() {
+    _scanner.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RanchAddDeviceHubPage(
+    scope: widget.scope,
+    initialZoneId: widget.initialZoneId,
+    nearbyScanner: _scanner,
+    onOpenBoundDevice: widget.onOpenBoundDevice,
+    onScanProductCode: (scanContext) async {
+      final result = await Navigator.of(scanContext, rootNavigator: true)
+          .push<QuickScanResult>(
+            MaterialPageRoute(
+              builder: (_) => const QuickScanPage(snOnly: true),
+            ),
+          );
+      return result is QuickScanProduct ? result.parsed : null;
+    },
+  );
+}
+
+class _CameraNearbyBleScanner extends RanchNearbyScanner {
+  _CameraNearbyBleScanner(this._ble) {
+    _ble.addListener(notifyListeners);
+  }
+
+  final CameraBleController _ble;
+
+  @override
+  NearbyScanSnapshot get snapshot {
+    final report = _ble.lastScanStartReport;
+    final issue = switch (report?.blockReason) {
+      CameraBleScanBlockReason.adapterOff => NearbyScanIssue.adapterOff,
+      CameraBleScanBlockReason.permissionDenied =>
+        report?.permissions?.shouldOpenSettings == true
+            ? NearbyScanIssue.permanentlyDenied
+            : NearbyScanIssue.permissionDenied,
+      CameraBleScanBlockReason.bleUnsupported => NearbyScanIssue.unsupported,
+      CameraBleScanBlockReason.startFailed => NearbyScanIssue.error,
+      null => NearbyScanIssue.none,
+    };
+    final devices = _ble.targetResults
+        .map(
+          (r) => NearbyDiscoveredDevice(
+            id: r.device.remoteId.str,
+            name: _ble.displayName(r),
+            rssi: r.rssi,
+            productType: DeviceProductType.aiCamera,
+          ),
+        )
+        .toList();
+    return NearbyScanSnapshot(
+      scanning: _ble.isScanning,
+      issue: issue,
+      devices: devices,
+      message: report?.message ?? '',
+    );
+  }
+
+  @override
+  Future<void> startScan({
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    await _ble.startScan(timeout: timeout);
+  }
+
+  @override
+  Future<void> stopScan() => _ble.stopScan();
+
+  @override
+  Future<bool> turnOnBluetooth() => _ble.turnOnBluetooth();
+
+  @override
+  Future<bool> openSettings() => _ble.openSystemSettings();
+
+  @override
+  Future<({String? sn, DeviceProductType? productType})?> inspectDevice(
+    NearbyDiscoveredDevice device,
+  ) async {
+    final match = _ble.targetResults
+        .where((r) => r.device.remoteId.str == device.id)
+        .firstOrNull;
+    if (match == null) return null;
+    final status = await _ble.connectAndQueryInfo(match);
+    final sn = status['device_sn']?.toString().trim();
+    return (
+      sn: (sn != null && sn.isNotEmpty) ? sn : null,
+      productType: DeviceProductType.aiCamera,
+    );
+  }
+
+  @override
+  void dispose() {
+    _ble.removeListener(notifyListeners);
+    super.dispose();
+  }
 }
 
 class AddDevicePage extends StatelessWidget {
@@ -83,6 +235,7 @@ class AddDevicePage extends StatelessWidget {
     this.initialSn,
     this.initialProductType,
     this.initialZoneId,
+    this.onOpenBoundDevice,
     super.key,
   });
 
@@ -90,6 +243,11 @@ class AddDevicePage extends StatelessWidget {
   final String? initialSn;
   final DeviceProductType? initialProductType;
   final String? initialZoneId;
+  final Future<void> Function(
+    BuildContext context,
+    Map<String, dynamic> device,
+  )?
+  onOpenBoundDevice;
 
   @override
   Widget build(BuildContext context) => RanchAddDevicePage(
@@ -97,6 +255,7 @@ class AddDevicePage extends StatelessWidget {
     initialSn: initialSn,
     initialProductType: initialProductType,
     initialZoneId: initialZoneId,
+    onOpenBoundDevice: onOpenBoundDevice,
     onScanProductCode: (scanContext) async {
       final result = await Navigator.of(scanContext, rootNavigator: true)
           .push<QuickScanResult>(

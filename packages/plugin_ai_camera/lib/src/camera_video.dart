@@ -23,6 +23,7 @@ class CameraVideo extends StatefulWidget {
     this.recording = false,
     this.expanded = false,
     this.onExpand,
+    this.liveHud,
     super.key,
   }) : assert((sdp == null) != (path == null));
   final String? sdp, path;
@@ -30,6 +31,7 @@ class CameraVideo extends StatefulWidget {
   final bool expanded;
   final VoidCallback? onExpand;
   final VoidCallback? onRetry;
+  final Widget? liveHud;
   @override
   State<CameraVideo> createState() => _CameraVideoState();
 }
@@ -163,7 +165,23 @@ class _CameraVideoState extends State<CameraVideo> {
           ),
           if (loading) const Center(child: CircularProgressIndicator()),
           if (!failed && !loading && widget.sdp != null)
-            CameraViewfinder(recording: widget.recording),
+            CameraViewfinder(
+              recording: widget.recording,
+              expanded: widget.expanded,
+              onExpand: widget.onExpand,
+            ),
+          if (widget.expanded && widget.sdp != null && widget.liveHud != null)
+            Positioned(
+              top: 0,
+              left: 64,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                left: false,
+                minimum: const EdgeInsets.all(MoxtonSpacing.iconGap),
+                child: widget.liveHud!,
+              ),
+            ),
           if (failed)
             Center(
               child: FilledButton.tonalIcon(
@@ -276,8 +294,15 @@ class _CameraVideoState extends State<CameraVideo> {
 
 /// 取景线只叠加在实时画面上，不写入录像或本地回放。
 class CameraViewfinder extends StatefulWidget {
-  const CameraViewfinder({required this.recording, super.key});
+  const CameraViewfinder({
+    required this.recording,
+    this.expanded = false,
+    this.onExpand,
+    super.key,
+  });
   final bool recording;
+  final bool expanded;
+  final VoidCallback? onExpand;
 
   @override
   State<CameraViewfinder> createState() => _CameraViewfinderState();
@@ -302,7 +327,7 @@ class _CameraViewfinderState extends State<CameraViewfinder> {
                 color: MoxtonColors.error,
               ),
             ),
-        if (widget.recording)
+        if (widget.recording && !widget.expanded)
           Positioned(
             top: MoxtonSpacing.iconGap,
             left: MoxtonSpacing.iconGap,
@@ -317,15 +342,44 @@ class _CameraViewfinderState extends State<CameraViewfinder> {
         Positioned(
           bottom: MoxtonSpacing.iconGap,
           right: MoxtonSpacing.iconGap,
-          child: MoxtonMapControl(
-            child: IconButton(
-              tooltip: strings.text(
-                _guides ? 'cameraHideGuides' : 'cameraShowGuides',
-              ),
-              icon: Icon(
-                _guides ? Icons.grid_off_outlined : Icons.grid_on_outlined,
-              ),
-              onPressed: () => setState(() => _guides = !_guides),
+          child: SafeArea(
+            top: false,
+            left: false,
+            bottom: widget.expanded,
+            right: widget.expanded,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                MoxtonMapControl(
+                  child: IconButton(
+                    tooltip: strings.text(
+                      _guides ? 'cameraHideGuides' : 'cameraShowGuides',
+                    ),
+                    icon: Icon(
+                      _guides
+                          ? Icons.grid_off_outlined
+                          : Icons.grid_on_outlined,
+                    ),
+                    onPressed: () => setState(() => _guides = !_guides),
+                  ),
+                ),
+                if (widget.onExpand != null) ...[
+                  const SizedBox(width: MoxtonSpacing.inline),
+                  MoxtonMapControl(
+                    child: IconButton(
+                      tooltip: strings.text(
+                        widget.expanded ? 'cameraCollapse' : 'cameraExpand',
+                      ),
+                      icon: Icon(
+                        widget.expanded
+                            ? Icons.fullscreen_exit
+                            : Icons.fullscreen,
+                      ),
+                      onPressed: widget.onExpand,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ),

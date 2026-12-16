@@ -46,6 +46,9 @@ final ranchCachedDevicesProvider = StreamProvider.autoDispose
           .watch();
     });
 
+/// 首页是否处于长按设备卡片多选编辑态；宿主壳据此隐藏主底栏让位给上下文操作栏。
+final ranchHomeEditingDevicesProvider = StateProvider<bool>((ref) => false);
+
 enum _HomeAddAction { add, scan }
 
 class RanchHomePage extends ConsumerStatefulWidget {
@@ -71,11 +74,30 @@ class RanchHomePage extends ConsumerStatefulWidget {
 
 class _RanchHomePageState extends ConsumerState<RanchHomePage>
     with WidgetsBindingObserver {
+  final _cardsKey = GlobalKey<HomeDeviceCardsState>();
   String? _zoneId;
   bool _mapCollapsed = false;
+  int _fitAllTrigger = 0;
+  Set<String> _selectedDeviceSns = {};
   int _mapPreferenceGeneration = 0;
   Future<void> _mapPreferenceWrite = Future<void>.value();
   RanchScope get scope => widget.scope;
+
+  void _setSelectedDevices(Set<String> next) {
+    setState(() => _selectedDeviceSns = next);
+    ref.read(ranchHomeEditingDevicesProvider.notifier).state = next.isNotEmpty;
+  }
+
+  void _enterDeviceEdit(String sn) {
+    _setSelectedDevices({..._selectedDeviceSns, sn});
+  }
+
+  void _toggleDeviceSelection(String sn) {
+    final next = {..._selectedDeviceSns};
+    if (!next.remove(sn)) next.add(sn);
+    _setSelectedDevices(next);
+  }
+
   VoidCallback? get onScan =>
       ref.read(activeRanchRoleProvider)?.canImport == true
       ? widget.onScan
@@ -174,7 +196,16 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scope != scope) {
       _zoneId = null;
+      _fitAllTrigger = 0;
       _mapCollapsed = false;
+      if (_selectedDeviceSns.isNotEmpty) {
+        _selectedDeviceSns = {};
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref.read(ranchHomeEditingDevicesProvider.notifier).state = false;
+          }
+        });
+      }
       unawaited(_restoreMapPreference(scope));
     }
   }
@@ -204,6 +235,18 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
         ref.watch(ranchCachedDevicesProvider(scope)).valueOrNull ??
         <LocalDevice>[];
     final selected = zones.where((z) => z.zoneId == _zoneId).firstOrNull;
+    final zoneIds = zones.map((z) => z.zoneId).toList(growable: false);
+    final zoneColors = {
+      for (final z in zones)
+        z.zoneId: MoxtonColors.zoneColor(z.zoneId, zoneIds),
+    };
+    final deviceCounts = <String, int>{};
+    for (final device in devices) {
+      final zoneId = device.zoneId;
+      if (zoneId != null && zoneId.isNotEmpty) {
+        deviceCounts[zoneId] = (deviceCounts[zoneId] ?? 0) + 1;
+      }
+    }
     final visible = devices
         .where((d) => selected == null || d.zoneId == selected.zoneId)
         .toList();
@@ -214,383 +257,705 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
         ref.watch(ranchInternetProvider).valueOrNull == true &&
         ref.watch(ranchMapsConfiguredProvider).valueOrNull == true;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    return Scaffold(
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    MoxtonSpacing.page,
-                    MoxtonSpacing.tight,
-                    MoxtonSpacing.page,
-                    MoxtonSpacing.tight,
+    final visibleSnSet = {for (final d in visible) d.deviceSn};
+    final activeSelected = _selectedDeviceSns.intersection(visibleSnSet);
+    final editingDevices = activeSelected.isNotEmpty;
+    if (_selectedDeviceSns.isNotEmpty && !editingDevices) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _selectedDeviceSns.isNotEmpty) {
+          _setSelectedDevices({});
+        }
+      });
+    }
+    final allSelected =
+        visible.isNotEmpty && activeSelected.length == visible.length;
+    final singleSelectedDevice = activeSelected.length == 1
+        ? visible.where((d) => d.deviceSn == activeSelected.single).firstOrNull
+        : null;
+    final canOpenSingleSettings =
+        manager &&
+        singleSelectedDevice != null &&
+        widget.products[singleSelectedDevice.productType]?.supportsManagement ==
+            true;
+    return PopScope(
+      canPop: !editingDevices,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && editingDevices) _setSelectedDevices({});
+      },
+      child: Scaffold(
+        bottomNavigationBar: editingDevices
+            ? _HomeDeviceActionDock(
+                actions: [
+                  _DockAction(
+                    icon: Icons.aspect_ratio_outlined,
+                    label: strings.text('homeToggleSize'),
+                    onTap: () => unawaited(
+                      _cardsKey.currentState?.toggleSizeFor(activeSelected),
+                    ),
                   ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextButton(
-                          onPressed:
-                              widget.onSelectRanch ??
-                              () => showRanchSwitcherSheet(context),
-                          style: TextButton.styleFrom(
-                            alignment: Alignment.centerLeft,
-                            padding: EdgeInsets.zero,
-                            foregroundColor: MoxtonColors.textPrimary,
-                          ),
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  ref
-                                          .watch(activeRanchMembershipProvider)
-                                          ?.name ??
-                                      scope.ranchId,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.titleLarge,
-                                ),
-                              ),
-                              const SizedBox(width: MoxtonSpacing.iconGap),
-                              const Icon(
-                                Icons.expand_more,
-                                size: MoxtonIconSize.regular,
-                              ),
-                            ],
-                          ),
+                  _DockAction(
+                    icon: Icons.vertical_align_top_rounded,
+                    label: strings.text('homePinTop'),
+                    onTap: () => unawaited(
+                      _cardsKey.currentState?.pinToTop(activeSelected),
+                    ),
+                  ),
+                  if (manager) ...[
+                    _DockAction(
+                      icon: Icons.drive_file_move_outline,
+                      label: strings.text('homeMoveZone'),
+                      onTap: () async {
+                        final moved =
+                            await _cardsKey.currentState?.moveZones(
+                              activeSelected,
+                            ) ??
+                            false;
+                        if (moved && mounted) _setSelectedDevices({});
+                      },
+                    ),
+                    _DockAction(
+                      icon: Icons.settings_outlined,
+                      label: strings.text('homeSettings'),
+                      onTap: canOpenSingleSettings
+                          ? () {
+                              final sn = activeSelected.single;
+                              _setSelectedDevices({});
+                              unawaited(
+                                _cardsKey.currentState?.openSettings(sn),
+                              );
+                            }
+                          : null,
+                    ),
+                  ] else if (devices.length > 1)
+                    _DockAction(
+                      icon: Icons.swap_vert_rounded,
+                      label: strings.text('homeSortCards'),
+                      onTap: () {
+                        _setSelectedDevices({});
+                        unawaited(_cardsKey.currentState?.openSortPage());
+                      },
+                    ),
+                ],
+              )
+            : null,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (editingDevices)
+                    DecoratedBox(
+                      decoration: const BoxDecoration(
+                        color: MoxtonColors.surfaceRaised,
+                        border: Border(
+                          bottom: BorderSide(color: MoxtonColors.border),
                         ),
                       ),
-                      Builder(
-                        builder: (context) {
-                          final pending =
-                              ref
-                                  .watch(ranchLocalSummaryProvider(scope))
-                                  .valueOrNull
-                                  ?.pendingCloudCount ??
-                              0;
-                          return IconButton(
-                            tooltip: strings.text('cloudQueue'),
-                            onPressed: () =>
-                                Navigator.of(context, rootNavigator: true).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                        RanchCloudQueuePage(scope: scope),
-                                  ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: MoxtonSpacing.tight,
+                          vertical: MoxtonSpacing.inline,
+                        ),
+                        child: Row(
+                          children: [
+                            TextButton(
+                              onPressed: () => _setSelectedDevices(
+                                allSelected ? {} : visibleSnSet,
+                              ),
+                              child: Text(
+                                strings.text(
+                                  allSelected
+                                      ? 'homeClearSelection'
+                                      : 'homeSelectAll',
                                 ),
-                            icon: Badge(
-                              isLabelVisible: pending > 0,
-                              label: Text(pending > 99 ? '99+' : '$pending'),
-                              backgroundColor: MoxtonColors.accentBright,
-                              textColor: MoxtonColors.accentOn,
-                              child: const Icon(
-                                Icons.cloud_queue_outlined,
-                                size: MoxtonIconSize.prominent,
                               ),
                             ),
-                          );
-                        },
-                      ),
-                      if (_hasAddAction)
-                        PopupMenuButton<_HomeAddAction>(
-                          tooltip: strings.text('deviceActions'),
-                          enabled: canImport,
-                          useRootNavigator: true,
-                          position: PopupMenuPosition.under,
-                          icon: Icon(
-                            Icons.add,
-                            size: MoxtonIconSize.navigation,
-                            color: canImport
-                                ? MoxtonColors.accentBright
-                                : MoxtonColors.textMuted,
-                          ),
-                          onSelected: (action) {
-                            if (!mounted || !canImport) return;
-                            switch (action) {
-                              case _HomeAddAction.add:
-                                _resolveAdd(selected?.zoneId)?.call();
-                              case _HomeAddAction.scan:
-                                onScan?.call();
-                            }
-                          },
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              value: _HomeAddAction.add,
-                              child: MoxtonMenuItem(
-                                Icons.devices_outlined,
-                                strings.text('addDevice'),
+                            Expanded(
+                              child: Text(
+                                strings.text('homeSelectedCount', {
+                                  'count': activeSelected.length,
+                                }),
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(
+                                      fontFeatures: MoxtonType.figures,
+                                    ),
                               ),
                             ),
-                            PopupMenuItem(
-                              value: _HomeAddAction.scan,
-                              child: MoxtonMenuItem(
-                                Icons.qr_code_scanner,
-                                strings.text('quickScan'),
+                            IconButton(
+                              tooltip: strings.text('homeDone'),
+                              onPressed: () => _setSelectedDevices({}),
+                              icon: const Icon(
+                                Icons.check,
+                                color: MoxtonColors.accentBright,
                               ),
                             ),
                           ],
-                        )
-                      else
-                        IconButton(
-                          tooltip: strings.text('uiScanWoolAnalyzera9a2ce'),
-                          onPressed: onScan,
-                          icon: const Icon(
-                            Icons.qr_code_scanner,
-                            size: MoxtonIconSize.prominent,
-                            color: MoxtonColors.accentBright,
-                          ),
                         ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: MoxtonSpacing.pageSides,
-                  child: AnimatedSize(
-                    duration: reduceMotion
-                        ? Duration.zero
-                        : const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.topCenter,
-                    child: _mapCollapsed
-                        ? MoxtonCard(
-                            borderRadius: MoxtonRadius.control,
-                            padding: EdgeInsets.zero,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                minHeight: kMinInteractiveDimension,
+                      ),
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        MoxtonSpacing.page,
+                        MoxtonSpacing.tight,
+                        MoxtonSpacing.page,
+                        MoxtonSpacing.tight,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextButton(
+                              onPressed:
+                                  widget.onSelectRanch ??
+                                  () => showRanchSwitcherSheet(context),
+                              style: TextButton.styleFrom(
+                                alignment: Alignment.centerLeft,
+                                padding: EdgeInsets.zero,
+                                foregroundColor: MoxtonColors.textPrimary,
                               ),
                               child: Row(
                                 children: [
-                                  Expanded(
-                                    child: InkWell(
-                                      onTap: _toggleMap,
-                                      child: ConstrainedBox(
-                                        constraints: const BoxConstraints(
-                                          minHeight: kMinInteractiveDimension,
-                                        ),
-                                        child: Padding(
-                                          padding:
-                                              const EdgeInsetsDirectional.only(
-                                                start: MoxtonSpacing.regular,
-                                                end: MoxtonSpacing.tight,
-                                              ),
-                                          child: Row(
-                                            children: [
-                                              const Icon(
-                                                Icons.map_outlined,
-                                                size: MoxtonIconSize.regular,
-                                                color: MoxtonColors.textPrimary,
-                                              ),
-                                              const SizedBox(
-                                                width: MoxtonSpacing.iconGap,
-                                              ),
-                                              Expanded(
-                                                child: Text.rich(
-                                                  TextSpan(
-                                                    children: [
-                                                      TextSpan(
-                                                        text: strings.text(
-                                                          'homeExpandMap',
-                                                        ),
-                                                        style: Theme.of(
-                                                          context,
-                                                        ).textTheme.labelLarge,
-                                                      ),
-                                                      if (!nativeMap)
-                                                        TextSpan(
-                                                          text:
-                                                              ' · ${strings.text('homeMapOfflineShort')}',
-                                                          style:
-                                                              Theme.of(context)
-                                                                  .textTheme
-                                                                  .labelSmall,
-                                                        ),
-                                                    ],
-                                                  ),
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                ),
-                                              ),
-                                              const SizedBox(
-                                                width: MoxtonSpacing.inline,
-                                              ),
-                                              const Icon(
-                                                Icons.expand_more,
-                                                size: MoxtonIconSize.small,
-                                                color:
-                                                    MoxtonColors.textSecondary,
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
+                                  Flexible(
+                                    child: Text(
+                                      ref
+                                              .watch(
+                                                activeRanchMembershipProvider,
+                                              )
+                                              ?.name ??
+                                          scope.ranchId,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleLarge,
                                     ),
                                   ),
-                                  IconButton(
-                                    tooltip: strings.text('mapExpand'),
-                                    onPressed: () =>
-                                        _openFullscreenMap(selected?.zoneId),
-                                    icon: const Icon(Icons.fullscreen),
+                                  const SizedBox(width: MoxtonSpacing.iconGap),
+                                  const Icon(
+                                    Icons.expand_more,
+                                    size: MoxtonIconSize.regular,
                                   ),
                                 ],
                               ),
                             ),
-                          )
-                        : RanchMapCard(
-                            scope: scope,
-                            zones: zones,
-                            height: (constraints.maxHeight * .35).clamp(
-                              150,
-                              240,
-                            ),
-                            selectedZoneId: selected?.zoneId,
-                            onSelected: (id) => setState(
-                              () => _zoneId = id.isEmpty ? null : id,
-                            ),
-                            onCollapse: _toggleMap,
                           ),
-                  ),
-                ),
-                const SizedBox(height: MoxtonSpacing.tight),
-                Padding(
-                  padding: MoxtonSpacing.pageSides,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            spacing: MoxtonSpacing.iconGap,
-                            children: [
-                              MoxtonZoneTab(
-                                label: strings.text('uiAllZonesc6f34d'),
-                                selected: selected == null,
-                                onTap: () => setState(() => _zoneId = null),
-                              ),
-                              for (final zone in zones)
-                                MoxtonZoneTab(
-                                  label: zone.name,
-                                  selected: zone.zoneId == selected?.zoneId,
-                                  onTap: () =>
-                                      setState(() => _zoneId = zone.zoneId),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: MoxtonSpacing.inline),
-                      const SizedBox(
-                        height: 22,
-                        child: VerticalDivider(width: 1),
-                      ),
-                      IconButton(
-                        tooltip: strings.text('zoneManage'),
-                        onPressed: () => _openZoneManagement(selected?.zoneId),
-                        icon: const Icon(Icons.format_list_bulleted_rounded),
-                      ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    MoxtonSpacing.page,
-                    MoxtonSpacing.tight,
-                    MoxtonSpacing.page,
-                    MoxtonSpacing.tight,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          selected?.name ?? strings.text('homeAllDevicesTitle'),
-                          style: Theme.of(context).textTheme.bodySmall,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: MoxtonSpacing.tight),
-                      Text(
-                        strings.text(
-                          visible.length == 1
-                              ? 'homeSingleDevice'
-                              : 'homeDeviceCount',
-                          {'count': visible.length},
-                        ),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: visible.isEmpty
-                      ? Center(
-                          child: SingleChildScrollView(
-                            padding: MoxtonSpacing.pageSides,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.sensors_outlined,
-                                  size: MoxtonIconSize.empty,
-                                  color: MoxtonColors.textMuted,
-                                ),
-                                const SizedBox(height: MoxtonSpacing.tight),
-                                Text(
-                                  strings.text(
-                                    selected != null && devices.isNotEmpty
-                                        ? 'homeNoDevices'
-                                        : 'homeRanchNoDevices',
-                                  ),
-                                  style: Theme.of(
-                                    context,
-                                  ).textTheme.titleMedium,
-                                  textAlign: TextAlign.center,
-                                ),
-                                const SizedBox(height: MoxtonSpacing.tight),
-                                if (selected != null && devices.isNotEmpty)
-                                  FilledButton(
-                                    onPressed: () =>
-                                        setState(() => _zoneId = null),
-                                    child: Text(
-                                      strings.text('homeViewAllZones'),
-                                    ),
-                                  )
-                                else if (onScan != null)
-                                  FilledButton.icon(
-                                    onPressed:
-                                        _resolveAdd(selected?.zoneId) ?? onScan,
-                                    icon: const Icon(Icons.add),
-                                    label: Text(
-                                      strings.text(
-                                        !_hasAddAction
-                                            ? 'homeAddAnalyzer'
-                                            : 'addDevice',
+                          Builder(
+                            builder: (context) {
+                              final pending =
+                                  ref
+                                      .watch(ranchLocalSummaryProvider(scope))
+                                      .valueOrNull
+                                      ?.pendingCloudCount ??
+                                  0;
+                              return IconButton(
+                                tooltip: strings.text('cloudQueue'),
+                                onPressed: () =>
+                                    Navigator.of(
+                                      context,
+                                      rootNavigator: true,
+                                    ).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            RanchCloudQueuePage(scope: scope),
                                       ),
                                     ),
+                                icon: Badge(
+                                  isLabelVisible: pending > 0,
+                                  label: Text(
+                                    pending > 99 ? '99+' : '$pending',
                                   ),
+                                  backgroundColor: MoxtonColors.accentBright,
+                                  textColor: MoxtonColors.accentOn,
+                                  child: const Icon(
+                                    Icons.cloud_queue_outlined,
+                                    size: MoxtonIconSize.prominent,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                          if (_hasAddAction)
+                            PopupMenuButton<_HomeAddAction>(
+                              tooltip: strings.text('deviceActions'),
+                              enabled: canImport,
+                              useRootNavigator: true,
+                              position: PopupMenuPosition.under,
+                              icon: Icon(
+                                Icons.add,
+                                size: MoxtonIconSize.navigation,
+                                color: canImport
+                                    ? MoxtonColors.accentBright
+                                    : MoxtonColors.textMuted,
+                              ),
+                              onSelected: (action) {
+                                if (!mounted || !canImport) return;
+                                switch (action) {
+                                  case _HomeAddAction.add:
+                                    _resolveAdd(selected?.zoneId)?.call();
+                                  case _HomeAddAction.scan:
+                                    onScan?.call();
+                                }
+                              },
+                              itemBuilder: (context) => [
+                                PopupMenuItem(
+                                  value: _HomeAddAction.add,
+                                  child: MoxtonMenuItem(
+                                    Icons.devices_outlined,
+                                    strings.text('addDevice'),
+                                  ),
+                                ),
+                                PopupMenuItem(
+                                  value: _HomeAddAction.scan,
+                                  child: MoxtonMenuItem(
+                                    Icons.qr_code_scanner,
+                                    strings.text('quickScan'),
+                                  ),
+                                ),
+                              ],
+                            )
+                          else
+                            IconButton(
+                              tooltip: strings.text('uiScanWoolAnalyzera9a2ce'),
+                              onPressed: onScan,
+                              icon: const Icon(
+                                Icons.qr_code_scanner,
+                                size: MoxtonIconSize.prominent,
+                                color: MoxtonColors.accentBright,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  IgnorePointer(
+                    ignoring: editingDevices,
+                    child: AnimatedOpacity(
+                      duration: reduceMotion
+                          ? Duration.zero
+                          : const Duration(milliseconds: 160),
+                      opacity: editingDevices ? 0.42 : 1.0,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Padding(
+                            padding: MoxtonSpacing.pageSides,
+                            child: AnimatedSize(
+                              duration: reduceMotion
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 200),
+                              curve: Curves.easeOutCubic,
+                              alignment: Alignment.topCenter,
+                              child: _mapCollapsed
+                                  ? MoxtonCard(
+                                      borderRadius: MoxtonRadius.control,
+                                      padding: EdgeInsets.zero,
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          minHeight: kMinInteractiveDimension,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Expanded(
+                                              child: InkWell(
+                                                onTap: _toggleMap,
+                                                child: ConstrainedBox(
+                                                  constraints: const BoxConstraints(
+                                                    minHeight:
+                                                        kMinInteractiveDimension,
+                                                  ),
+                                                  child: Padding(
+                                                    padding:
+                                                        const EdgeInsetsDirectional.only(
+                                                          start: MoxtonSpacing
+                                                              .regular,
+                                                          end: MoxtonSpacing
+                                                              .tight,
+                                                        ),
+                                                    child: Row(
+                                                      children: [
+                                                        const Icon(
+                                                          Icons.map_outlined,
+                                                          size: MoxtonIconSize
+                                                              .regular,
+                                                          color: MoxtonColors
+                                                              .textPrimary,
+                                                        ),
+                                                        const SizedBox(
+                                                          width: MoxtonSpacing
+                                                              .iconGap,
+                                                        ),
+                                                        Expanded(
+                                                          child: Text.rich(
+                                                            TextSpan(
+                                                              children: [
+                                                                TextSpan(
+                                                                  text: strings
+                                                                      .text(
+                                                                        'homeExpandMap',
+                                                                      ),
+                                                                  style: Theme.of(
+                                                                    context,
+                                                                  ).textTheme.labelLarge,
+                                                                ),
+                                                                if (!nativeMap)
+                                                                  TextSpan(
+                                                                    text:
+                                                                        ' · ${strings.text('homeMapOfflineShort')}',
+                                                                    style: Theme.of(
+                                                                      context,
+                                                                    ).textTheme.labelSmall,
+                                                                  ),
+                                                              ],
+                                                            ),
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: MoxtonSpacing
+                                                              .inline,
+                                                        ),
+                                                        const Icon(
+                                                          Icons.expand_more,
+                                                          size: MoxtonIconSize
+                                                              .small,
+                                                          color: MoxtonColors
+                                                              .textSecondary,
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            IconButton(
+                                              tooltip: strings.text(
+                                                'mapExpand',
+                                              ),
+                                              onPressed: () =>
+                                                  _openFullscreenMap(
+                                                    selected?.zoneId,
+                                                  ),
+                                              icon: const Icon(
+                                                Icons.fullscreen,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    )
+                                  : RanchMapCard(
+                                      scope: scope,
+                                      zones: zones,
+                                      height: (constraints.maxHeight * .35)
+                                          .clamp(150, 240),
+                                      selectedZoneId: selected?.zoneId,
+                                      deviceCounts: deviceCounts,
+                                      zoneColors: zoneColors,
+                                      fitAllTrigger: _fitAllTrigger,
+                                      onSelected: (id) => setState(
+                                        () => _zoneId = id.isEmpty ? null : id,
+                                      ),
+                                      onFitAll: () => setState(() {
+                                        _zoneId = null;
+                                        _fitAllTrigger++;
+                                      }),
+                                      onCollapse: _toggleMap,
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(height: MoxtonSpacing.tight),
+                          Padding(
+                            padding: MoxtonSpacing.pageSides,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      spacing: MoxtonSpacing.iconGap,
+                                      children: [
+                                        MoxtonZoneTab(
+                                          label: strings.text(
+                                            'uiAllZonesc6f34d',
+                                          ),
+                                          selected: selected == null,
+                                          onTap: () => setState(() {
+                                            _zoneId = null;
+                                            _fitAllTrigger++;
+                                          }),
+                                        ),
+                                        for (final zone in zones)
+                                          MoxtonZoneTab(
+                                            label: zone.name,
+                                            selected:
+                                                zone.zoneId == selected?.zoneId,
+                                            indicatorColor:
+                                                zoneColors[zone.zoneId],
+                                            onTap: () => setState(
+                                              () => _zoneId = zone.zoneId,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: MoxtonSpacing.inline),
+                                const SizedBox(
+                                  height: 22,
+                                  child: VerticalDivider(width: 1),
+                                ),
+                                IconButton(
+                                  tooltip: strings.text('zoneManage'),
+                                  onPressed: () =>
+                                      _openZoneManagement(selected?.zoneId),
+                                  icon: const Icon(
+                                    Icons.format_list_bulleted_rounded,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
-                        )
-                      : HomeDeviceCards(
-                          key: ValueKey(scope),
-                          scope: scope,
-                          products: widget.products,
-                          zones: zones,
-                          selectedZone: selected?.zoneId,
-                          devices: devices,
-                          canManage: manager,
+                        ],
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      MoxtonSpacing.page,
+                      MoxtonSpacing.tight,
+                      MoxtonSpacing.page,
+                      MoxtonSpacing.tight,
+                    ),
+                    child: Row(
+                      children: [
+                        if (selected != null) ...[
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color:
+                                  zoneColors[selected.zoneId] ??
+                                  MoxtonColors.accentBright,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: MoxtonSpacing.iconGap),
+                        ],
+                        Expanded(
+                          child: Text(
+                            selected?.name ??
+                                strings.text('homeAllDevicesTitle'),
+                            style: Theme.of(context).textTheme.bodySmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                ),
-              ],
-            );
-          },
+                        const SizedBox(width: MoxtonSpacing.tight),
+                        Text(
+                          strings.text(
+                            visible.length == 1
+                                ? 'homeSingleDevice'
+                                : 'homeDeviceCount',
+                            {'count': visible.length},
+                          ),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: visible.isEmpty
+                        ? Center(
+                            child: SingleChildScrollView(
+                              padding: MoxtonSpacing.pageSides,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.sensors_outlined,
+                                    size: MoxtonIconSize.empty,
+                                    color: MoxtonColors.textMuted,
+                                  ),
+                                  const SizedBox(height: MoxtonSpacing.tight),
+                                  Text(
+                                    strings.text(
+                                      selected != null && devices.isNotEmpty
+                                          ? 'homeNoDevices'
+                                          : 'homeRanchNoDevices',
+                                    ),
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleMedium,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                  const SizedBox(height: MoxtonSpacing.tight),
+                                  if (selected != null && devices.isNotEmpty)
+                                    if ((_resolveAdd(selected.zoneId) ?? onScan)
+                                        case final addAction?)
+                                      Wrap(
+                                        alignment: WrapAlignment.center,
+                                        spacing: MoxtonSpacing.tight,
+                                        runSpacing: MoxtonSpacing.tight,
+                                        children: [
+                                          FilledButton.icon(
+                                            onPressed: addAction,
+                                            icon: const Icon(Icons.add),
+                                            label: Text(
+                                              strings.text(
+                                                !_hasAddAction
+                                                    ? 'homeAddAnalyzer'
+                                                    : 'addDevice',
+                                              ),
+                                            ),
+                                          ),
+                                          OutlinedButton(
+                                            onPressed: () => setState(() {
+                                              _zoneId = null;
+                                              _fitAllTrigger++;
+                                            }),
+                                            child: Text(
+                                              strings.text('homeViewAllZones'),
+                                            ),
+                                          ),
+                                        ],
+                                      )
+                                    else
+                                      FilledButton(
+                                        onPressed: () => setState(() {
+                                          _zoneId = null;
+                                          _fitAllTrigger++;
+                                        }),
+                                        child: Text(
+                                          strings.text('homeViewAllZones'),
+                                        ),
+                                      )
+                                  else if (onScan != null)
+                                    FilledButton.icon(
+                                      onPressed:
+                                          _resolveAdd(selected?.zoneId) ??
+                                          onScan,
+                                      icon: const Icon(Icons.add),
+                                      label: Text(
+                                        strings.text(
+                                          !_hasAddAction
+                                              ? 'homeAddAnalyzer'
+                                              : 'addDevice',
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : HomeDeviceCards(
+                            key: _cardsKey,
+                            scope: scope,
+                            products: widget.products,
+                            zones: zones,
+                            selectedZone: selected?.zoneId,
+                            devices: devices,
+                            canManage: manager,
+                            zoneColors: zoneColors,
+                            selectedSns: activeSelected,
+                            onLongPressDevice: _enterDeviceEdit,
+                            onToggleSelect: _toggleDeviceSelection,
+                          ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
   }
+}
+
+class _DockAction {
+  const _DockAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+}
+
+class _HomeDeviceActionDock extends StatelessWidget {
+  const _HomeDeviceActionDock({required this.actions});
+
+  final List<_DockAction> actions;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: MoxtonColors.surfaceRaised,
+      border: Border(top: BorderSide(color: MoxtonColors.border)),
+    ),
+    child: SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: MoxtonSpacing.inline,
+          vertical: MoxtonSpacing.inline,
+        ),
+        child: Row(
+          children: [
+            for (final action in actions)
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(MoxtonRadius.control),
+                  onTap: action.onTap,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 56),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 6,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            action.icon,
+                            size: MoxtonIconSize.regular,
+                            color: action.onTap != null
+                                ? MoxtonColors.textPrimary
+                                : MoxtonColors.textMuted,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            action.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: action.onTap != null
+                                      ? MoxtonColors.textPrimary
+                                      : MoxtonColors.textMuted,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class _HomeLoadingCard extends StatelessWidget {

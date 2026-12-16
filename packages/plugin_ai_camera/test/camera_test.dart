@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart' as basic_crypto;
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -472,5 +474,343 @@ void main() {
       expect(await archive.local(), isEmpty);
       expect(await (await archive.file(s, 84)).exists(), isFalse);
     }
+  });
+
+  test(
+    '解析设备版本信息、COUNTER_STATUS 方向计数，以及 resetCounter / deleteSession 协议',
+    () async {
+      final ops = <String>[];
+      Map<String, dynamic>? deleteSessionBody;
+      final richInfo = {
+        'ok': true,
+        'device_sn': 'SC-018',
+        'sku_id': 'rv1126b-sheep',
+        'app_version': '1.4.2',
+        'model_version': '2026-05-01',
+      };
+      final board = CameraBoard(
+        '10.42.0.1',
+        client: MockClient((req) async {
+          switch (req.url.path) {
+            case '/api/ping':
+              return http.Response('{"ok":true}', 200);
+            case '/api/info':
+              return http.Response(jsonEncode(richInfo), 200);
+            case '/api/op':
+              final decoded = jsonDecode(req.body) as Map<String, dynamic>;
+              ops.add(decoded['op'] as String);
+              return http.Response('{"ok":true}', 200);
+            case '/api/files/session/delete':
+              deleteSessionBody = jsonDecode(req.body) as Map<String, dynamic>;
+              return http.Response('{"ok":true}', 200);
+            case '/api/events':
+              return http.Response(
+                'event: COUNTER_STATUS\ndata: {"data":{"counter_total":15,"counter_left_to_right":10,"counter_right_to_left":5,"counter_running":true}}\n\n',
+                200,
+              );
+            default:
+              return http.Response('{}', 404);
+          }
+        }),
+      );
+      addTearDown(board.close);
+
+      await board.identify(expected: 'SC-018');
+      expect(board.skuId, 'rv1126b-sheep');
+      expect(board.appVersion, '1.4.2');
+      expect(board.modelVersion, '2026-05-01');
+
+      final event = await board.events().first;
+      expect(event['counter_total'], 15);
+      expect(event['counter_left_to_right'], 10);
+      expect(event['counter_right_to_left'], 5);
+
+      await board.resetCounter();
+      expect(ops, ['counter_reset']);
+
+      await board.deleteSession(42, deleteFiles: true);
+      expect(deleteSessionBody, {'session_id': 42, 'delete_files': true});
+    },
+  );
+
+  testWidgets('实时取景覆盖层支持全屏切换按钮且保持 48dp 最小触控区', (tester) async {
+    var expanded = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: moxtonTheme(),
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: ranchSupportedLocales,
+        localizationsDelegates: ranchLocalizationsDelegates,
+        home: StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            body: SizedBox(
+              width: 360,
+              height: 202,
+              child: CameraViewfinder(
+                recording: true,
+                expanded: expanded,
+                onExpand: () => setState(() => expanded = !expanded),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final expandBtn = find.byTooltip('全屏播放');
+    expect(expandBtn, findsOneWidget);
+    expect(tester.getSize(expandBtn).shortestSide, greaterThanOrEqualTo(48));
+    await tester.tap(expandBtn);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('退出全屏'), findsOneWidget);
+  });
+
+  test('X25519 + Ed25519 本地安全握手与 AES-256-GCM 加密信封往返校验', () async {
+    String? storedSeed;
+    final keyStore = CameraLocalOpsKeyStore(
+      readSeed: (_) async => storedSeed,
+      writeSeed: (_, value) async => storedSeed = value,
+    );
+    final opsKey = await keyStore.ensureKey();
+    final opsKeyAgain = await keyStore.ensureKey();
+    expect(opsKey.kid, startsWith('ops-'));
+    expect(opsKeyAgain.kid, opsKey.kid);
+    expect(opsKeyAgain.publicKeyB64, opsKey.publicKeyB64);
+
+    // 模拟设备侧 X25519 密钥对与服务端 proof 计算。
+    final x25519 = X25519();
+    final deviceKp = await x25519.newKeyPair();
+    final devicePub = (await deviceKp.extractPublicKey()).bytes;
+    final deviceNonce = List<int>.generate(16, (i) => i + 1);
+
+    final engine = CameraHandshakeEngine();
+    final hello = await engine.buildHandshakeHello(
+      purpose: 'OPS',
+      deviceSn: 'SC-018',
+      skuId: 'rv1126b-sheep-noscreen',
+    );
+    final clientNonce = cameraBase64UrlNoPadDecode(
+      hello['client_nonce'] as String,
+    );
+    final clientPub = cameraBase64UrlNoPadDecode(hello['client_pub'] as String);
+
+    final auth = await engine.buildHandshakeAuth(
+      challengeEvent: {
+        'event': 'HANDSHAKE_CHALLENGE',
+        'data': {
+          'device_nonce': cameraBase64UrlNoPadEncode(deviceNonce),
+          'device_pub': cameraBase64UrlNoPadEncode(devicePub),
+        },
+      },
+      authType: 'LOCAL_OPS_KEY',
+      localOpsAuth: {
+        'ops_kid': opsKey.kid,
+        'public_key_b64': opsKey.publicKeyB64,
+      },
+      signTranscriptHash: (hash) => keyStore.signBytes(opsKey, hash),
+    );
+    expect((auth['auth'] as Map)['signature'], isNotEmpty);
+
+    // 设备侧独立推导 handshake_key 与 server_proof。
+    final shared = await (await x25519.sharedSecretKey(
+      keyPair: deviceKp,
+      remotePublicKey: SimplePublicKey(clientPub, type: KeyPairType.x25519),
+    )).extractBytes();
+    final salt = basic_crypto.sha256.convert([
+      ...clientNonce,
+      ...deviceNonce,
+    ]).bytes;
+    final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
+    final handshakeKey = await (await hkdf.deriveKey(
+      secretKey: SecretKey(shared),
+      nonce: salt,
+      info: utf8.encode('sheep/local/handshake_key'),
+    )).extractBytes();
+    final transcript = {
+      'purpose': 'OPS',
+      'device_sn': 'SC-018',
+      'sku_id': 'rv1126b-sheep-noscreen',
+      'client_nonce': cameraBase64UrlNoPadEncode(clientNonce),
+      'device_nonce': cameraBase64UrlNoPadEncode(deviceNonce),
+      'client_pub': cameraBase64UrlNoPadEncode(clientPub),
+      'device_pub': cameraBase64UrlNoPadEncode(devicePub),
+      'auth.type': 'LOCAL_OPS_KEY',
+      'proof_context': 'local_ops_key',
+    };
+    final transcriptHash = basic_crypto.sha256
+        .convert(utf8.encode(cameraCanonicalJson(transcript)))
+        .bytes;
+    final serverProof = (await Hmac.sha256().calculateMac([
+      ...transcriptHash,
+      ...utf8.encode('server'),
+    ], secretKey: SecretKey(handshakeKey))).bytes;
+
+    final session = await engine.consumeHandshakeOk({
+      'event': 'HANDSHAKE_OK',
+      'data': {
+        'session_id': 'sid-99',
+        'nonce_prefix': cameraBase64UrlNoPadEncode([1, 2, 3, 4]),
+        'server_proof': cameraBase64UrlNoPadEncode(serverProof),
+        'ap': {
+          'ssid': 'MOXTON-SC018',
+          'psk': 'secret1234',
+          'api_base': 'http://10.42.0.1:8080',
+        },
+      },
+    });
+    expect(session.sessionId, 'sid-99');
+    expect(session.apSsid, 'MOXTON-SC018');
+
+    // 验证 AES-256-GCM 双向加密信封。
+    final aes = AesGcm.with256bits();
+    final secureClient = CameraLocalSecureClient(
+      session: session,
+      sendEnvelope: ({required path, required envelope}) async {
+        final seq = envelope['seq'] as int;
+        final aad = utf8.encode('local|POST|$path|${session.sessionId}|$seq');
+        final reqBox = SecretBox(
+          cameraBase64UrlNoPadDecode(envelope['ct'] as String),
+          nonce: cameraBase64UrlNoPadDecode(envelope['nonce'] as String),
+          mac: Mac(cameraBase64UrlNoPadDecode(envelope['tag'] as String)),
+        );
+        final decrypted = jsonDecode(
+          utf8.decode(
+            await aes.decrypt(
+              reqBox,
+              secretKey: SecretKey(session.sessionKey),
+              aad: aad,
+            ),
+          ),
+        );
+        expect(decrypted['type'], 'OPS_LOCAL');
+        final respNonce = buildCameraEnvelopeNonce(session.noncePrefix, seq);
+        final respBox = await aes.encrypt(
+          utf8.encode(cameraCanonicalJson({'ok': true, 'device_sn': 'SC-018'})),
+          secretKey: SecretKey(session.sessionKey),
+          nonce: respNonce,
+          aad: aad,
+        );
+        return CameraLocalEnvelopeResponse(
+          statusCode: 200,
+          body: {
+            'sid': session.sessionId,
+            'seq': seq,
+            'nonce': cameraBase64UrlNoPadEncode(respNonce),
+            'ct': cameraBase64UrlNoPadEncode(respBox.cipherText),
+            'tag': cameraBase64UrlNoPadEncode(respBox.mac.bytes),
+          },
+        );
+      },
+    );
+
+    final opened = await secureClient.sessionOpenOpsLocal(
+      opsKid: opsKey.kid,
+      signature: 'sig',
+    );
+    expect(opened['ok'], isTrue);
+    expect(opened['device_sn'], 'SC-018');
+  });
+
+  test('setControlMode、本地 OTA 缓存管理、分片上传提交及 UPDATE_* SSE 事件', () async {
+    final dir = await Directory.systemTemp.createTemp('camera-ota-test');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = CameraLocalUpdateStore(documentsDirProvider: () async => dir);
+    final appDir = await store.updatesTypeDir(
+      skuId: 'rv1126b-sheep-noscreen',
+      type: 'firmware',
+    );
+    final payloadBytes = List<int>.generate(10000, (i) => i % 251);
+    final pkgFile = File('${appDir.path}/2.1.0.tar.gz');
+    await pkgFile.writeAsBytes(payloadBytes);
+
+    final cached = await store.listCached(skuId: 'rv1126b-sheep-noscreen');
+    expect(cached, hasLength(1));
+    expect(cached.single.deviceKind, 'app');
+    expect(cached.single.version, '2.1.0');
+    expect(
+      resolveCameraDeviceKind('rv1126b-sheep-noscreen'),
+      CameraDeviceKind.noScreen,
+    );
+    expect(
+      resolveCameraDeviceKind('rv1126b-sheep-screen'),
+      CameraDeviceKind.hasScreen,
+    );
+
+    final receivedBytes = <int>[];
+    Map<String, dynamic>? modePayload;
+    Map<String, dynamic>? commitPayload;
+    final board = CameraBoard(
+      '10.42.0.1',
+      client: MockClient((req) async {
+        switch (req.url.path) {
+          case '/api/ping':
+            return http.Response('{"ok":true}', 200);
+          case '/api/info':
+            return http.Response(jsonEncode(info), 200);
+          case '/api/op':
+            modePayload = jsonDecode(req.body) as Map<String, dynamic>;
+            return http.Response('{"ok":true}', 200);
+          case '/api/update/session':
+            expect(jsonDecode(req.body), {'kind': 'app'});
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'session_id': 'upd-1',
+                'chunk_size': 4096,
+              }),
+              200,
+            );
+          case '/api/update/chunk/upd-1':
+            final offset = int.parse(req.url.queryParameters['offset']!);
+            expect(offset, receivedBytes.length);
+            receivedBytes.addAll(req.bodyBytes);
+            return http.Response(
+              jsonEncode({'ok': true, 'next_offset': receivedBytes.length}),
+              200,
+            );
+          case '/api/update/commit/upd-1':
+            commitPayload = jsonDecode(req.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({'ok': true, 'kind': 'app', 'version': '2.1.0'}),
+              200,
+            );
+          case '/api/events':
+            return http.Response(
+              'event: UPDATE_PROGRESS\ndata: {"event":"UPDATE_PROGRESS","data":{"stage":"installing","progress":80}}\n\n',
+              200,
+            );
+          default:
+            return http.Response('{}', 404);
+        }
+      }),
+    );
+    addTearDown(board.close);
+
+    await board.identify(expected: 'SC-018');
+    await board.setControlMode('MANUAL');
+    expect(modePayload, {'op': 'set_control_mode', 'mode': 'MANUAL'});
+
+    final progressStages = <String>[];
+    final commitResp = await board.installLocalUpdate(
+      cached.single,
+      onProgress: (_, stage) => progressStages.add(stage),
+    );
+    expect(commitResp['ok'], isTrue);
+    expect(receivedBytes, payloadBytes);
+    expect(commitPayload, {
+      'sha256': basic_crypto.sha256.convert(payloadBytes).toString(),
+      'size': payloadBytes.length,
+    });
+    expect(
+      progressStages,
+      containsAll(['create_session', 'uploading', 'committed']),
+    );
+
+    final updateEvent = await board.events().first;
+    expect(updateEvent['_event'], 'UPDATE_PROGRESS');
+    expect(updateEvent['stage'], 'installing');
+
+    await store.deletePackage(cached.single);
+    expect(await store.listCached(skuId: 'rv1126b-sheep-noscreen'), isEmpty);
   });
 }

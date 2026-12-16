@@ -2,6 +2,7 @@ export 'src/ranch_pages.dart';
 export 'src/identity_pages.dart';
 export 'src/system_pages.dart';
 export 'src/device_binding.dart';
+export 'src/add_device_hub.dart';
 export 'src/device_management.dart';
 export 'src/ranch_maps.dart';
 export 'src/zone_geometry.dart';

@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:ranch_core/ranch_core.dart';
+
+import 'camera_ota.dart';
 
 typedef CameraJson = Map<String, dynamic>;
 
@@ -36,6 +39,9 @@ class CameraBoard {
   final Uri origin;
   final http.Client _client;
   String? _sn;
+  String? skuId;
+  String? appVersion;
+  String? modelVersion;
   bool collector = false;
   ({int total, int used})? storage;
   void close() => _client.close();
@@ -106,6 +112,22 @@ class CameraBoard {
       throw const RanchFailure(FailureKind.conflict, code: 'CAMERA_IDENTITY');
     }
     collector = sku == 'rv1126b-datacollector';
+    skuId = sku is String && sku.trim().isNotEmpty ? sku.trim() : null;
+    final statusMap = status is Map
+        ? (status['data'] is Map ? status['data'] as Map : status)
+        : null;
+    String? pickVersion(List<String> keys) {
+      for (final key in keys) {
+        final direct = info[key];
+        if (direct is String && direct.trim().isNotEmpty) return direct.trim();
+        final nested = statusMap?[key];
+        if (nested is String && nested.trim().isNotEmpty) return nested.trim();
+      }
+      return null;
+    }
+
+    appVersion = pickVersion(['app_version', 'firmware_version', 'version']);
+    modelVersion = pickVersion(['model_version']);
     _sn = sn;
     return info;
   }
@@ -155,6 +177,149 @@ class CameraBoard {
     }
   }
 
+  Future<void> resetCounter() async {
+    await _verify();
+    final message = await _text(
+      '/api/op',
+      body: jsonEncode({'op': 'counter_reset'}),
+    );
+    if (message.trim().startsWith('{') && jsonDecode(message)['ok'] == false) {
+      throw const RanchFailure(FailureKind.server);
+    }
+  }
+
+  Future<void> setControlMode(String mode) async {
+    await _verify();
+    final normalized = mode.trim().toUpperCase();
+    if (normalized != 'AUTO' && normalized != 'MANUAL') {
+      throw ArgumentError.value(mode, 'mode', 'Expected AUTO or MANUAL');
+    }
+    final message = await _text(
+      '/api/op',
+      body: jsonEncode({'op': 'set_control_mode', 'mode': normalized}),
+    );
+    if (message.trim().startsWith('{') && jsonDecode(message)['ok'] == false) {
+      throw const RanchFailure(FailureKind.server);
+    }
+  }
+
+  Future<CameraJson> createUpdateSession(String kind) async {
+    await _verify();
+    final normalized = kind == 'firmware' ? 'app' : kind;
+    final decoded =
+        jsonDecode(
+              await _text(
+                '/api/update/session',
+                body: jsonEncode({'kind': normalized}),
+              ),
+            )
+            as CameraJson;
+    if (decoded['ok'] == false) {
+      throw const RanchFailure(FailureKind.server);
+    }
+    return decoded;
+  }
+
+  Future<CameraJson> queryUpdateSession(String sessionId) async {
+    await _verify();
+    return jsonDecode(await _text('/api/update/session/$sessionId'))
+        as CameraJson;
+  }
+
+  Future<int> uploadUpdateChunk({
+    required String sessionId,
+    required int offset,
+    required List<int> bytes,
+  }) async {
+    final req = http.Request(
+      'POST',
+      origin.resolve('/api/update/chunk/$sessionId?offset=$offset'),
+    )..followRedirects = false;
+    req.headers['content-type'] = 'application/octet-stream';
+    req.bodyBytes = bytes;
+    final response = await _client
+        .send(req)
+        .timeout(const Duration(seconds: 20));
+    final bodyBytes = await response.stream.toBytes();
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw const RanchFailure(FailureKind.network);
+    }
+    final decoded = jsonDecode(utf8.decode(bodyBytes)) as CameraJson;
+    return (decoded['next_offset'] as num?)?.toInt() ?? offset + bytes.length;
+  }
+
+  Future<CameraJson> commitUpdate({
+    required String sessionId,
+    required String sha256,
+    required int size,
+  }) async {
+    await _verify();
+    final decoded =
+        jsonDecode(
+              await _text(
+                '/api/update/commit/$sessionId',
+                body: jsonEncode({'sha256': sha256, 'size': size}),
+              ),
+            )
+            as CameraJson;
+    if (decoded['ok'] == false) {
+      throw const RanchFailure(FailureKind.server);
+    }
+    return decoded;
+  }
+
+  Future<CameraJson> installLocalUpdate(
+    CameraLocalUpdateItem item, {
+    void Function(double progress, String stage)? onProgress,
+  }) async {
+    final file = File(item.filePath);
+    if (!await file.exists()) {
+      throw FileSystemException('更新包不存在', item.filePath);
+    }
+    onProgress?.call(0.02, 'create_session');
+    final created = await createUpdateSession(item.deviceKind);
+    final sessionId = created['session_id']?.toString().trim() ?? '';
+    if (sessionId.isEmpty) {
+      throw const FormatException('Missing update session_id');
+    }
+    final chunkSize = ((created['chunk_size'] as num?)?.toInt() ?? 1024 * 1024)
+        .clamp(4096, 4 * 1024 * 1024);
+
+    onProgress?.call(0.06, 'hashing');
+    final digest = (await crypto.sha256.bind(file.openRead()).first).toString();
+    final total = await file.length();
+
+    final raf = await file.open();
+    var offset = 0;
+    try {
+      while (offset < total) {
+        final remain = total - offset;
+        final size = remain < chunkSize ? remain : chunkSize;
+        final chunk = await raf.read(size);
+        if (chunk.isEmpty) break;
+        offset = await uploadUpdateChunk(
+          sessionId: sessionId,
+          offset: offset,
+          bytes: chunk,
+        );
+        if (total > 0) {
+          onProgress?.call(0.08 + 0.84 * (offset / total), 'uploading');
+        }
+      }
+    } finally {
+      await raf.close();
+    }
+
+    onProgress?.call(0.95, 'committing');
+    final result = await commitUpdate(
+      sessionId: sessionId,
+      sha256: digest,
+      size: total,
+    );
+    onProgress?.call(1.0, 'committed');
+    return result;
+  }
+
   Stream<CameraJson> events() async* {
     await _verify();
     final r = await _request('/api/events?tail=1&replay_session=0');
@@ -175,13 +340,24 @@ class CameraBoard {
       if (raw.isEmpty) continue;
       try {
         final v = jsonDecode(raw);
-        if (v is! CameraJson || (v['event'] ?? name) != 'STATUS_REPORT') {
+        final eventName = v is CameraJson
+            ? (v['event']?.toString() ?? name)
+            : null;
+        final isSupportedEvent =
+            eventName == 'STATUS_REPORT' ||
+            eventName == 'COUNTER_STATUS' ||
+            (eventName != null && eventName.startsWith('UPDATE_'));
+        if (v is! CameraJson || !isSupportedEvent) {
           continue;
         }
         final info = v['data'] ?? v;
         if (info is CameraJson &&
             (info['device_sn'] == null || info['device_sn'] == _sn)) {
-          yield info;
+          if (eventName != null && eventName.startsWith('UPDATE_')) {
+            yield <String, dynamic>{...info, '_event': eventName};
+          } else {
+            yield info;
+          }
         }
       } on FormatException {
         continue;
@@ -230,6 +406,17 @@ class CameraBoard {
       '/api/files/video/delete',
       body: 'video_id=$id&delete_file=true&keep_record=true',
       type: 'application/x-www-form-urlencoded',
+    );
+    if (jsonDecode(message)['ok'] != true) {
+      throw const RanchFailure(FailureKind.server);
+    }
+  }
+
+  Future<void> deleteSession(int sessionId, {bool deleteFiles = true}) async {
+    await _verify();
+    final message = await _text(
+      '/api/files/session/delete',
+      body: jsonEncode({'session_id': sessionId, 'delete_files': deleteFiles}),
     );
     if (jsonDecode(message)['ok'] != true) {
       throw const RanchFailure(FailureKind.server);

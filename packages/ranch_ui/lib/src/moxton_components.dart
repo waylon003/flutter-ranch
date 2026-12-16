@@ -307,28 +307,48 @@ class MoxtonZoneTab extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.indicatorColor,
     super.key,
   });
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final Color? indicatorColor;
   @override
-  Widget build(BuildContext context) => ChoiceChip(
-    selected: selected,
-    showCheckmark: false,
-    onSelected: (_) => onTap(),
-    label: Text(
-      label,
-      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-        color: selected
-            ? MoxtonColors.accentBright
-            : MoxtonColors.textSecondary,
+  Widget build(BuildContext context) {
+    final accent = indicatorColor ?? MoxtonColors.accentBright;
+    return ChoiceChip(
+      selected: selected,
+      showCheckmark: false,
+      onSelected: (_) => onTap(),
+      selectedColor: indicatorColor == null
+          ? MoxtonColors.surfaceSelected
+          : accent.withValues(alpha: 0.18),
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (indicatorColor != null) ...[
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: indicatorColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
+          Text(
+            label,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              color: selected ? accent : MoxtonColors.textSecondary,
+            ),
+          ),
+        ],
       ),
-    ),
-    side: BorderSide(
-      color: selected ? MoxtonColors.accent : MoxtonColors.border,
-    ),
-  );
+      side: BorderSide(color: selected ? accent : MoxtonColors.border),
+    );
+  }
 }
 
 class MoxtonFilter extends StatelessWidget {
@@ -585,6 +605,118 @@ Future<T?> showMoxtonSheet<T>(BuildContext context, WidgetBuilder builder) =>
       ),
     );
 
+/// 首页设备卡片长按多选态作用域，所有产品插件复用 `MoxtonDeviceCard` 即可自动获得米家风格选态交互。
+class MoxtonDeviceCardSelectionScope extends InheritedWidget {
+  const MoxtonDeviceCardSelectionScope({
+    required this.editing,
+    required this.selected,
+    required this.isLarge,
+    required this.onLongPress,
+    required this.onToggleSelect,
+    this.onQuickResize,
+    this.zoneColor,
+    required super.child,
+    super.key,
+  });
+
+  final bool editing;
+  final bool selected;
+  final bool isLarge;
+  final VoidCallback onLongPress;
+  final VoidCallback onToggleSelect;
+  final VoidCallback? onQuickResize;
+  final Color? zoneColor;
+
+  static MoxtonDeviceCardSelectionScope? maybeOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<MoxtonDeviceCardSelectionScope>();
+
+  @override
+  bool updateShouldNotify(MoxtonDeviceCardSelectionScope oldWidget) =>
+      editing != oldWidget.editing ||
+      selected != oldWidget.selected ||
+      isLarge != oldWidget.isLarge ||
+      zoneColor != oldWidget.zoneColor;
+}
+
+/// 设备卡片右下角的一键快连按钮，提供 48dp 独立触控热区而不干扰卡片主体点击。
+class MoxtonCardQuickAction extends StatelessWidget {
+  const MoxtonCardQuickAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.label,
+    super.key,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasLabel = label != null && label!.isNotEmpty;
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        child: Material(
+          color: MoxtonColors.surfaceSelected,
+          shape: hasLabel
+              ? StadiumBorder(
+                  side: BorderSide(
+                    color: MoxtonColors.accent.withValues(alpha: 0.7),
+                  ),
+                )
+              : CircleBorder(
+                  side: BorderSide(
+                    color: MoxtonColors.accent.withValues(alpha: 0.7),
+                  ),
+                ),
+          child: InkWell(
+            customBorder: hasLabel
+                ? const StadiumBorder()
+                : const CircleBorder(),
+            onTap: onPressed,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: hasLabel ? MoxtonSpacing.tight : 8,
+                  vertical: 8,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      icon,
+                      size: MoxtonIconSize.small,
+                      color: MoxtonColors.accentBright,
+                    ),
+                    if (hasLabel) ...[
+                      const SizedBox(width: 5),
+                      Text(
+                        label!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(color: MoxtonColors.accentBright),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 首页设备的公共交互。各产品提供自己的状态、摘要和快捷操作。
 class MoxtonDeviceCard extends StatelessWidget {
   const MoxtonDeviceCard({
@@ -595,6 +727,7 @@ class MoxtonDeviceCard extends StatelessWidget {
     required this.status,
     required this.onOptions,
     this.onOpen,
+    this.quickAction,
     this.details,
     super.key,
   });
@@ -606,102 +739,226 @@ class MoxtonDeviceCard extends StatelessWidget {
   final Widget status;
   final VoidCallback onOptions;
   final VoidCallback? onOpen;
+  final Widget? quickAction;
   final Widget? details;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return MoxtonCard(
-      onTap: onOpen,
-      onLongPress: onOptions,
+    final scope = MoxtonDeviceCardSelectionScope.maybeOf(context);
+    final editing = scope?.editing == true;
+    final selected = scope?.selected == true;
+    final isLarge = scope?.isLarge == true;
+    final card = MoxtonCard(
+      onTap: editing ? scope?.onToggleSelect : onOpen,
+      onLongPress: editing
+          ? scope?.onToggleSelect
+          : (scope?.onLongPress ?? onOptions),
+      backgroundColor: editing && selected
+          ? MoxtonColors.surfaceSelected
+          : MoxtonColors.surface,
+      borderColor: editing && selected
+          ? MoxtonColors.accentBright
+          : MoxtonColors.border,
       padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsetsDirectional.only(
-              start: MoxtonSpacing.card,
-              end: MoxtonSpacing.inline,
-              top: MoxtonSpacing.inline,
-            ),
-            child: Row(
+      child: AnimatedOpacity(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 160),
+        opacity: editing && !selected ? 0.72 : 1.0,
+        child: Stack(
+          children: [
+            Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(
-                  icon,
-                  size: MoxtonIconSize.prominent,
-                  color: MoxtonColors.accentBright,
-                ),
-                const Spacer(),
-                IconButton(
-                  tooltip: RanchStrings.of(
-                    context,
-                  ).text('homeCardOptions', {'name': name}),
-                  onPressed: onOptions,
-                  icon: const Icon(
-                    Icons.more_horiz,
-                    color: MoxtonColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              MoxtonSpacing.card,
-              0,
-              MoxtonSpacing.card,
-              MoxtonSpacing.card,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  style: text.titleMedium,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (serial != name) ...[
-                  const SizedBox(height: MoxtonSpacing.inline),
-                  Text(
-                    serial,
-                    style: text.bodySmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-                const SizedBox(height: MoxtonSpacing.iconGap),
-                Row(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
-                      Icons.place_outlined,
-                      size: 14,
-                      color: MoxtonColors.textMuted,
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(
+                        start: MoxtonSpacing.card,
+                        end: MoxtonSpacing.inline,
+                        top: MoxtonSpacing.inline,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            icon,
+                            size: MoxtonIconSize.prominent,
+                            color: MoxtonColors.accentBright,
+                          ),
+                          const Spacer(),
+                          if (editing)
+                            Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: AnimatedContainer(
+                                duration:
+                                    MediaQuery.disableAnimationsOf(context)
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 150),
+                                width: 24,
+                                height: 24,
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? MoxtonColors.accentBright
+                                      : MoxtonColors.surfaceRaised,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: selected
+                                        ? MoxtonColors.accentBright
+                                        : MoxtonColors.textMuted,
+                                    width: 1.5,
+                                  ),
+                                ),
+                                child: selected
+                                    ? const Icon(
+                                        Icons.check,
+                                        size: 16,
+                                        color: MoxtonColors.accentOn,
+                                      )
+                                    : null,
+                              ),
+                            )
+                          else
+                            IconButton(
+                              tooltip: RanchStrings.of(
+                                context,
+                              ).text('homeCardOptions', {'name': name}),
+                              onPressed: onOptions,
+                              icon: const Icon(
+                                Icons.more_horiz,
+                                color: MoxtonColors.textSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(width: MoxtonSpacing.inline),
-                    Expanded(
-                      child: Text(
-                        zone,
-                        style: text.labelSmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: MoxtonSpacing.card,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            name,
+                            style: text.titleMedium,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (serial != name) ...[
+                            const SizedBox(height: MoxtonSpacing.inline),
+                            Text(
+                              serial,
+                              style: text.bodySmall,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                          const SizedBox(height: MoxtonSpacing.iconGap),
+                          Row(
+                            children: [
+                              if (scope?.zoneColor != null)
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: scope!.zoneColor,
+                                    shape: BoxShape.circle,
+                                  ),
+                                )
+                              else
+                                const Icon(
+                                  Icons.place_outlined,
+                                  size: 14,
+                                  color: MoxtonColors.textMuted,
+                                ),
+                              const SizedBox(width: MoxtonSpacing.inline),
+                              Expanded(
+                                child: Text(
+                                  zone,
+                                  style: text.labelSmall,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: MoxtonSpacing.iconGap),
-                status,
-                if (details != null) ...[
-                  const SizedBox(height: MoxtonSpacing.tight),
-                  const Divider(),
-                  const SizedBox(height: MoxtonSpacing.tight),
-                  details!,
-                ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    MoxtonSpacing.card,
+                    MoxtonSpacing.iconGap,
+                    MoxtonSpacing.card,
+                    MoxtonSpacing.card,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 40),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(child: status),
+                            if (!editing && quickAction != null) ...[
+                              const SizedBox(width: MoxtonSpacing.inline),
+                              quickAction!,
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (details != null) ...[
+                        const SizedBox(height: MoxtonSpacing.tight),
+                        const Divider(),
+                        const SizedBox(height: MoxtonSpacing.tight),
+                        details!,
+                      ],
+                    ],
+                  ),
+                ),
               ],
             ),
-          ),
-        ],
+            if (editing && selected && scope?.onQuickResize != null)
+              PositionedDirectional(
+                end: 6,
+                bottom: 6,
+                child: Material(
+                  color: MoxtonColors.surfaceRaised,
+                  shape: const CircleBorder(
+                    side: BorderSide(color: MoxtonColors.border),
+                  ),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: scope!.onQuickResize,
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Icon(
+                        isLarge
+                            ? Icons.close_fullscreen_rounded
+                            : Icons.open_in_full_rounded,
+                        size: 14,
+                        color: MoxtonColors.accentBright,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
+    return card;
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
@@ -78,6 +80,7 @@ class WoolDevicePage extends ConsumerStatefulWidget {
     this.scope,
     this.device,
     this.onConnectScan,
+    this.autoConnect = false,
     super.key,
   }) : assert(
          session != null || (scope != null && device != null),
@@ -88,6 +91,7 @@ class WoolDevicePage extends ConsumerStatefulWidget {
   final RanchScope? scope;
   final LocalDevice? device;
   final Future<DeviceSession?> Function(BuildContext context)? onConnectScan;
+  final bool autoConnect;
 
   @override
   ConsumerState<WoolDevicePage> createState() => _WoolDevicePageState();
@@ -125,6 +129,12 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
           deviceSn: active.identity.deviceSn,
           mode: DeviceConnectionMode.manual,
         );
+      });
+    } else if (widget.autoConnect && widget.onConnectScan != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _session == null && !_connecting) {
+          unawaited(_connect());
+        }
       });
     }
   }

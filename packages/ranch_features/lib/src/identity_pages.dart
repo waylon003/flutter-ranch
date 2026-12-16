@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
+import 'map_interaction.dart';
 import 'ranch_pages.dart';
 import 'system_pages.dart';
 
@@ -909,14 +911,27 @@ class RanchEditPage extends ConsumerStatefulWidget {
   ConsumerState<RanchEditPage> createState() => _RanchEditPageState();
 }
 
+String _newPlacesSessionToken() {
+  final random = math.Random.secure();
+  String hex(int count) =>
+      List.generate(count, (_) => random.nextInt(16).toRadixString(16)).join();
+  return '${hex(8)}-${hex(4)}-4${hex(3)}-${(8 + random.nextInt(4)).toRadixString(16)}${hex(3)}-${hex(12)}';
+}
+
 class _RanchEditPageState extends ConsumerState<RanchEditPage> {
   final _form = GlobalKey<FormState>();
   late final TextEditingController _name, _locality, _address;
   late String _state, _timeZone;
   String? _selectedLocality, _error;
+  double? _latitude, _longitude;
   List<Map<String, dynamic>> _results = [];
+  List<Map<String, dynamic>> _addressSuggestions = [];
   bool _busy = false;
+  bool _searchingAddress = false;
   Timer? _searchDebounce;
+  Timer? _addressDebounce;
+  String _placesSessionToken = _newPlacesSessionToken();
+
   @override
   void initState() {
     super.initState();
@@ -929,11 +944,18 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
     _address = TextEditingController(text: ranch?['address'] as String? ?? '');
     _state = ranch?['state_code'] as String? ?? 'NSW';
     _timeZone = ranch?['time_zone'] as String? ?? 'Australia/Sydney';
+    final lat = ranch?['latitude'];
+    final lng = ranch?['longitude'];
+    if (lat is num && lng is num) {
+      _latitude = lat.toDouble();
+      _longitude = lng.toDouble();
+    }
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _addressDebounce?.cancel();
     _name.dispose();
     _locality.dispose();
     _address.dispose();
@@ -960,6 +982,103 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
       } catch (_) {
         // 自动联想静默失败，用户仍可点击搜索按钮重试。
       }
+    });
+  }
+
+  void _onAddressChanged(String value) {
+    _addressDebounce?.cancel();
+    final query = value.trim();
+    if (query.length < 2) {
+      if (_addressSuggestions.isNotEmpty || _searchingAddress) {
+        setState(() {
+          _addressSuggestions = [];
+          _searchingAddress = false;
+        });
+      }
+      return;
+    }
+    _addressDebounce = Timer(const Duration(milliseconds: 350), () async {
+      if (!mounted || _busy) return;
+      setState(() => _searchingAddress = true);
+      try {
+        final response = await ref
+            .read(ranchIdentityControllerProvider)
+            .addressAutocomplete(
+              query,
+              language: identityLocale(context),
+              sessionToken: _placesSessionToken,
+            );
+        if (!mounted || _address.text.trim() != query) return;
+        final items = response.configured
+            ? response.suggestions
+            : <Map<String, dynamic>>[];
+        setState(() {
+          _addressSuggestions = items;
+          _searchingAddress = false;
+        });
+      } catch (_) {
+        if (mounted) {
+          setState(() {
+            _addressSuggestions = [];
+            _searchingAddress = false;
+          });
+        }
+      }
+    });
+  }
+
+  Future<void> _selectAddressSuggestion(Map<String, dynamic> item) async {
+    final placeId = (item['place_id'] as String?)?.trim() ?? '';
+    final fallbackDesc = (item['description'] as String?)?.trim() ?? '';
+    if (placeId.isEmpty) {
+      if (fallbackDesc.isNotEmpty) {
+        setState(() {
+          _address.text = fallbackDesc;
+          _addressSuggestions = [];
+        });
+      }
+      return;
+    }
+    await _run(() async {
+      final details = await ref
+          .read(ranchIdentityControllerProvider)
+          .addressDetails(
+            placeId,
+            language: identityLocale(context),
+            sessionToken: _placesSessionToken,
+          );
+      _placesSessionToken = _newPlacesSessionToken();
+      if (!mounted) return;
+      final formatted = (details['formatted_address'] as String?)?.trim() ?? '';
+      final line1 = (details['address_line1'] as String?)?.trim() ?? '';
+      final stateCode = (details['state_code'] as String?)?.trim() ?? '';
+      final locality = (details['locality'] as String?)?.trim() ?? '';
+      final tz = (details['time_zone'] as String?)?.trim() ?? '';
+      final lat = details['latitude'];
+      final lng = details['longitude'];
+      setState(() {
+        _address.text = formatted.isNotEmpty
+            ? formatted
+            : (line1.isNotEmpty ? line1 : fallbackDesc);
+        if (auStateCodes.contains(stateCode)) {
+          _state = stateCode;
+          _timeZone = auStateTimeZones[stateCode] ?? _timeZone;
+        }
+        if (auTimeZones.contains(tz)) {
+          _timeZone = tz;
+        }
+        if (locality.isNotEmpty) {
+          _selectedLocality = locality;
+          _locality.text = locality;
+          _results = [];
+        }
+        if (lat is num && lng is num) {
+          _latitude = lat.toDouble();
+          _longitude = lng.toDouble();
+        }
+        _addressSuggestions = [];
+        _searchingAddress = false;
+      });
     });
   }
 
@@ -1005,6 +1124,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
               ),
               const SizedBox(height: MoxtonSpacing.regular),
               DropdownButtonFormField<String>(
+                key: ValueKey('state-$_state'),
                 initialValue: _state,
                 decoration: InputDecoration(
                   labelText: identityText(context, 'state'),
@@ -1079,9 +1199,113 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                 maxLength: 300,
                 decoration: InputDecoration(
                   labelText: identityText(context, 'address'),
+                  hintText: identityText(context, 'addressSearchHint'),
                   counterText: '',
+                  prefixIcon: const Icon(Icons.place_outlined),
+                  suffixIcon: _searchingAddress
+                      ? const Padding(
+                          padding: EdgeInsets.all(14),
+                          child: SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : null,
                 ),
+                onChanged: _onAddressChanged,
               ),
+              if (_addressSuggestions.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: MoxtonSpacing.inline),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: MoxtonColors.surfaceRaised,
+                      borderRadius: BorderRadius.circular(MoxtonRadius.control),
+                      border: Border.all(color: MoxtonColors.border),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (
+                          var i = 0;
+                          i < _addressSuggestions.length;
+                          i++
+                        ) ...[
+                          if (i > 0) const Divider(height: 1),
+                          ListTile(
+                            dense: true,
+                            leading: const Icon(
+                              Icons.location_on_outlined,
+                              size: MoxtonIconSize.small,
+                              color: MoxtonColors.accentBright,
+                            ),
+                            title: Text(
+                              (_addressSuggestions[i]['main_text'] as String?)
+                                          ?.isNotEmpty ==
+                                      true
+                                  ? _addressSuggestions[i]['main_text']
+                                        as String
+                                  : (_addressSuggestions[i]['description']
+                                            as String? ??
+                                        ''),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle:
+                                (_addressSuggestions[i]['secondary_text']
+                                            as String?)
+                                        ?.isNotEmpty ==
+                                    true
+                                ? Text(
+                                    _addressSuggestions[i]['secondary_text']
+                                        as String,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  )
+                                : null,
+                            onTap: _busy
+                                ? null
+                                : () => _selectAddressSuggestion(
+                                    _addressSuggestions[i],
+                                  ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              if (_latitude != null && _longitude != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: MoxtonSpacing.iconGap),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.gps_fixed,
+                        size: 14,
+                        color: MoxtonColors.success,
+                      ),
+                      const SizedBox(width: MoxtonSpacing.inline),
+                      Expanded(
+                        child: Text(
+                          identityText(context, 'addressLocationPinned', {
+                            'lat': _latitude!.toStringAsFixed(4),
+                            'lng': _longitude!.toStringAsFixed(4),
+                          }),
+                          style:
+                              (Theme.of(context).textTheme.bodySmall ??
+                                      const TextStyle())
+                                  .copyWith(
+                                    color: MoxtonColors.textSecondary,
+                                    fontFeatures: MoxtonType.figures,
+                                  ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               const SizedBox(height: MoxtonSpacing.section),
               FilledButton(
                 onPressed: _busy
@@ -1096,7 +1320,25 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                               'locality': _selectedLocality,
                               'time_zone': _timeZone,
                               'address': _address.text.trim(),
+                              if (_latitude != null && _longitude != null) ...{
+                                'latitude': _latitude,
+                                'longitude': _longitude,
+                              },
                             }, id: widget.membership?.id);
+                        final editedId = widget.membership?.id;
+                        final userId = ref
+                            .read(ranchAuthSessionProvider)
+                            ?.userId;
+                        if (editedId != null &&
+                            userId != null &&
+                            _latitude != null &&
+                            _longitude != null) {
+                          ref.invalidate(
+                            ranchMapViewProvider(
+                              RanchScope(userId: userId, ranchId: editedId),
+                            ),
+                          );
+                        }
                         if (context.mounted) Navigator.pop(context);
                       }),
                 child: Text(identityText(context, 'save')),

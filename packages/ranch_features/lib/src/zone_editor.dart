@@ -5,11 +5,13 @@ class RanchZoneEditorPage extends ConsumerStatefulWidget {
     required this.scope,
     this.zone,
     this.startDrawing = false,
+    this.zoneColor = MoxtonColors.accentBright,
     super.key,
   });
   final RanchScope scope;
   final LocalZone? zone;
   final bool startDrawing;
+  final Color zoneColor;
   @override
   ConsumerState<RanchZoneEditorPage> createState() => _ZoneEditorState();
 }
@@ -135,8 +137,8 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
     if (mounted) setState(() => _distanceMarkers = {});
     try {
       final icons = await Future.wait<BitmapDescriptor>([
-        _bitmaps.point(start: false, ratio: ratio),
-        _bitmaps.point(start: true, ratio: ratio),
+        _bitmaps.point(start: false, ratio: ratio, color: widget.zoneColor),
+        _bitmaps.point(start: true, ratio: ratio, color: widget.zoneColor),
         for (final edge in edges)
           _bitmaps.distance(
             strings.text(
@@ -151,6 +153,7 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
             ),
             ratio: ratio,
             textScaler: scaler,
+            color: widget.zoneColor,
           ),
       ]);
       if (mounted && epoch == _annotationEpoch) {
@@ -400,7 +403,11 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                             onCameraMove: (camera) => view.camera = camera,
                             onTap: canDraw ? _addPoint : null,
                             polygons: _vertices.length >= 3 && !_drawingMode
-                                ? _polygons({'draft': _vertices}, 'draft')
+                                ? _polygons(
+                                    {'draft': _vertices},
+                                    'draft',
+                                    zoneColors: {'draft': widget.zoneColor},
+                                  )
                                 : {},
                             polylines: _vertices.length >= 2 && _drawingMode
                                 ? {
@@ -414,7 +421,7 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                                 LatLng(p.latitude, p.longitude),
                                           )
                                           .toList(),
-                                      color: MoxtonColors.accentBright,
+                                      color: widget.zoneColor,
                                       width: 3,
                                     ),
                                   }
@@ -482,6 +489,7 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                 ? {'draft': _vertices}
                                 : {},
                             selectedZoneId: 'draft',
+                            zoneColors: {'draft': widget.zoneColor},
                           ),
                   ),
                   SafeArea(

@@ -53,6 +53,7 @@ class WoolHomeCard extends ConsumerWidget {
     required this.large,
     required this.onOpen,
     required this.onOptions,
+    this.onQuickConnect,
     super.key,
   });
   final RanchScope scope;
@@ -61,11 +62,13 @@ class WoolHomeCard extends ConsumerWidget {
   final bool large;
   final VoidCallback onOpen;
   final VoidCallback onOptions;
+  final VoidCallback? onQuickConnect;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = RanchStrings.of(context);
     final active = ref.watch(woolActiveSessionProvider);
+    final canImport = ref.watch(activeRanchRoleProvider)?.canImport == true;
     final session =
         active != null &&
             active.scope == scope &&
@@ -73,6 +76,11 @@ class WoolHomeCard extends ConsumerWidget {
             active.identity.productType == DeviceProductType.woolAnalyzer
         ? active
         : null;
+    final showQuickConnect =
+        onQuickConnect != null &&
+        canImport &&
+        device.status != 'inactive' &&
+        session == null;
     return MoxtonDeviceCard(
       name: device.name,
       serial: device.deviceSn,
@@ -80,6 +88,16 @@ class WoolHomeCard extends ConsumerWidget {
       icon: Icons.sensors_outlined,
       onOpen: onOpen,
       onOptions: onOptions,
+      quickAction: showQuickConnect
+          ? MoxtonCardQuickAction(
+              icon: Icons.qr_code_scanner,
+              tooltip: strings.text('homeQuickConnectDevice', {
+                'name': device.name,
+              }),
+              label: large ? strings.text('homeQuickConnectShort') : null,
+              onPressed: onQuickConnect!,
+            )
+          : null,
       status: StreamBuilder<DeviceConnectionState>(
         key: ObjectKey(session),
         stream: session?.states,

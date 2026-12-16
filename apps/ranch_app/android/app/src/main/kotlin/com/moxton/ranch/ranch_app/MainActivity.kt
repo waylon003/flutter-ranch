@@ -11,12 +11,17 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var cameraWifi: CameraWifiChannel? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         flutterEngine.platformViewsController.registry.registerViewFactory(
             "moxton.counter/video", CameraVideoFactory(flutterEngine.dartExecutor.binaryMessenger)
         )
         registerCameraCovers(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        cameraWifi = CameraWifiChannel(applicationContext).also {
+            it.register(flutterEngine.dartExecutor.binaryMessenger)
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moxton.ranch/network_settings")
             .setMethodCallHandler { call, result ->
@@ -49,5 +54,11 @@ class MainActivity : FlutterActivity() {
                     result.success(false)
                 }
             }
+    }
+
+    override fun onDestroy() {
+        cameraWifi?.dispose()
+        cameraWifi = null
+        super.onDestroy()
     }
 }

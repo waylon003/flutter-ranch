@@ -565,6 +565,54 @@ class RanchIdentityController {
               )
               as List)
           .cast<Map<String, dynamic>>();
+
+  Future<({bool configured, List<Map<String, dynamic>> suggestions})>
+  addressAutocomplete(
+    String query, {
+    String country = 'au',
+    String language = 'en',
+    String? sessionToken,
+  }) async {
+    final params = <String, String>{
+      'q': query.trim(),
+      'country': country,
+      'language': language,
+      if (sessionToken != null && sessionToken.isNotEmpty)
+        'session_token': sessionToken,
+    };
+    final uri = Uri(
+      path: '/system/address-autocomplete',
+      queryParameters: params,
+    );
+    final decoded =
+        jsonDecode((await client.accountRequest('GET', uri.toString())).body)
+            as Map<String, dynamic>;
+    final list = (decoded['suggestions'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => item.cast<String, dynamic>())
+        .toList(growable: false);
+    return (configured: decoded['configured'] == true, suggestions: list);
+  }
+
+  Future<Map<String, dynamic>> addressDetails(
+    String placeId, {
+    String language = 'en',
+    String? sessionToken,
+  }) async {
+    final params = <String, String>{
+      'place_id': placeId,
+      'language': language,
+      if (sessionToken != null && sessionToken.isNotEmpty)
+        'session_token': sessionToken,
+    };
+    final uri = Uri(path: '/system/address-details', queryParameters: params);
+    return (jsonDecode(
+              (await client.accountRequest('GET', uri.toString())).body,
+            )
+            as Map)
+        .cast<String, dynamic>();
+  }
+
   Future<void> deleteRanch(RanchScope scope) async {
     if (ref.read(activeRanchRoleProvider) != RanchRole.owner) {
       throw const RanchFailure(FailureKind.forbidden);

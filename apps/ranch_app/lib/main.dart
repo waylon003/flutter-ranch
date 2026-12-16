@@ -169,6 +169,12 @@ final routerProvider = Provider<GoRouter>((ref) {
                     products: homeProducts(
                       ref.watch(appRanchScopeProvider),
                       (device) => _openAnalyzer(context, ref, device),
+                      quickConnectAnalyzer: (device) => _openAnalyzer(
+                        context,
+                        ref,
+                        device,
+                        autoConnect: true,
+                      ),
                     ),
                     onSelectRanch: () => showRanchSwitcherSheet(context),
                     onAddInZone: (zoneId) async {
@@ -178,9 +184,11 @@ final routerProvider = Provider<GoRouter>((ref) {
                         rootNavigator: true,
                       ).push<Map<String, dynamic>>(
                         MaterialPageRoute(
-                          builder: (_) => AddDevicePage(
+                          builder: (_) => AddDeviceHubPage(
                             scope: scope,
                             initialZoneId: zoneId,
+                            onOpenBoundDevice: (ctx, device) =>
+                                _openBoundDevice(ctx, ref, scope, device),
                           ),
                         ),
                       );
@@ -245,7 +253,13 @@ Future<void> _quickScan(BuildContext context, WidgetRef ref) async {
         context,
         rootNavigator: true,
       ).push<Map<String, dynamic>>(
-        MaterialPageRoute(builder: (_) => AddDevicePage(scope: scope)),
+        MaterialPageRoute(
+          builder: (_) => AddDevicePage(
+            scope: scope,
+            onOpenBoundDevice: (ctx, device) =>
+                _openBoundDevice(ctx, ref, scope, device),
+          ),
+        ),
       );
       if (context.mounted && scope == ref.read(activeRanchScopeProvider)) {
         ref.invalidate(ranchLocalSummaryProvider(scope));
@@ -318,6 +332,8 @@ Future<void> _quickScan(BuildContext context, WidgetRef ref) async {
             scope: scope,
             initialSn: parsed.sn,
             initialProductType: parsed.productType,
+            onOpenBoundDevice: (ctx, device) =>
+                _openBoundDevice(ctx, ref, scope, device),
           ),
         ),
       );
@@ -327,11 +343,42 @@ Future<void> _quickScan(BuildContext context, WidgetRef ref) async {
   }
 }
 
+Future<void> _openBoundDevice(
+  BuildContext context,
+  WidgetRef ref,
+  RanchScope scope,
+  Map<String, dynamic> device,
+) async {
+  final sn = (device['device_sn'] as String?)?.trim() ?? '';
+  if (sn.isEmpty) return;
+  final db = ref.read(appRanchDatabaseProvider);
+  final local = await findLocalDeviceBySn(database: db, scope: scope, sn: sn);
+  if (!context.mounted || local == null) return;
+  if (local.productType == DeviceProductType.aiCamera.wireValue) {
+    await openCounter(context, ref, scope, local);
+  } else if (local.productType == DeviceProductType.woolAnalyzer.wireValue) {
+    await _openAnalyzer(context, ref, local);
+  } else if (local.productType == DeviceProductType.rfidPrinter.wireValue) {
+    final fallbackZone = RanchStrings.of(context).text('noZone');
+    final zoneName =
+        await findLocalZoneName(
+          database: db,
+          scope: scope,
+          zoneId: local.zoneId,
+        ) ??
+        fallbackZone;
+    if (context.mounted) {
+      await openPrinterOverview(context, local, zoneName);
+    }
+  }
+}
+
 Future<void> _openAnalyzer(
   BuildContext context,
   WidgetRef ref,
-  LocalDevice device,
-) async {
+  LocalDevice device, {
+  bool autoConnect = false,
+}) async {
   final scope = ref.read(appRanchScopeProvider);
   final active = ref.read(woolActiveSessionProvider);
   final matching =
@@ -347,6 +394,7 @@ Future<void> _openAnalyzer(
         scope: scope,
         device: device,
         session: matching,
+        autoConnect: autoConnect,
         onConnectScan: (pageContext) =>
             _connectOrScanAnalyzer(pageContext, ref, scope, device),
       ),
@@ -499,37 +547,49 @@ class _RouteRefresh extends ChangeNotifier {
   void refresh() => notifyListeners();
 }
 
-class _TabShell extends StatelessWidget {
+class _TabShell extends ConsumerWidget {
   const _TabShell({required this.shell});
   final StatefulNavigationShell shell;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
+    final editingDevices =
+        shell.currentIndex == 0 && ref.watch(ranchHomeEditingDevicesProvider);
     return Scaffold(
       body: shell,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: shell.currentIndex,
-        onDestinationSelected: (index) =>
-            shell.goBranch(index, initialLocation: index == shell.currentIndex),
-        destinations: [
-          NavigationDestination(
-            icon: const Icon(Icons.home_outlined),
-            selectedIcon: const Icon(Icons.home),
-            label: l10n.pasture,
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.bar_chart_outlined),
-            selectedIcon: const Icon(Icons.bar_chart),
-            label: l10n.reports,
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.person_outline),
-            selectedIcon: const Icon(Icons.person),
-            label: l10n.profile,
-          ),
-        ],
-      ),
+      bottomNavigationBar: editingDevices
+          ? null
+          : NavigationBar(
+              selectedIndex: shell.currentIndex,
+              onDestinationSelected: (index) {
+                if (index != 0 && ref.read(ranchHomeEditingDevicesProvider)) {
+                  ref.read(ranchHomeEditingDevicesProvider.notifier).state =
+                      false;
+                }
+                shell.goBranch(
+                  index,
+                  initialLocation: index == shell.currentIndex,
+                );
+              },
+              destinations: [
+                NavigationDestination(
+                  icon: const Icon(Icons.home_outlined),
+                  selectedIcon: const Icon(Icons.home),
+                  label: l10n.pasture,
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.bar_chart_outlined),
+                  selectedIcon: const Icon(Icons.bar_chart),
+                  label: l10n.reports,
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.person_outline),
+                  selectedIcon: const Icon(Icons.person),
+                  label: l10n.profile,
+                ),
+              ],
+            ),
     );
   }
 }

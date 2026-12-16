@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:ranch_features/src/zone_map_bitmaps.dart';
+import 'package:ranch_ui/ranch_ui.dart';
 
 void main() {
   testWidgets('顶点是居中的圆点且透明边缘提供48dp触摸范围', (tester) async {
@@ -52,6 +53,44 @@ void main() {
         ),
         same(normal),
       );
+    });
+  });
+  testWidgets('分区设备图标徽标保证48dp最小触控区且按分区颜色和数量缓存', (tester) async {
+    await tester.runAsync(() async {
+      final renderer = ZoneMapBitmaps();
+      final badgeA =
+          await renderer.zoneDeviceBadge(
+                count: 3,
+                zoneColor: MoxtonColors.zonePalette[0],
+                selected: false,
+                ratio: 2,
+                textScaler: TextScaler.noScaling,
+              )
+              as BytesMapBitmap;
+      final badgeACached =
+          await renderer.zoneDeviceBadge(
+                count: 3,
+                zoneColor: MoxtonColors.zonePalette[0],
+                selected: false,
+                ratio: 2,
+                textScaler: TextScaler.noScaling,
+              )
+              as BytesMapBitmap;
+      final badgeB =
+          await renderer.zoneDeviceBadge(
+                count: 12,
+                zoneColor: MoxtonColors.zonePalette[1],
+                selected: true,
+                zoneLabel: 'North paddock',
+                ratio: 2,
+                textScaler: TextScaler.noScaling,
+              )
+              as BytesMapBitmap;
+      expect(badgeA.width, greaterThanOrEqualTo(48));
+      expect(badgeA.height, greaterThanOrEqualTo(48));
+      expect(badgeACached, same(badgeA));
+      expect(badgeB, isNot(same(badgeA)));
+      expect(badgeB.height, greaterThan(badgeA.height!));
     });
   });
 }

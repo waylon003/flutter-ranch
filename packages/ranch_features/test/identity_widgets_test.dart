@@ -260,6 +260,86 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets(
+    'ranch form address autocomplete fills state, locality, timezone and coordinates',
+    (tester) async {
+      Map<String, dynamic>? savedBody;
+      await mount(
+        tester,
+        const RanchEditPage(),
+        MockClient((request) async {
+          if (request.url.path.endsWith('/system/address-autocomplete')) {
+            return http.Response(
+              jsonEncode({
+                'configured': true,
+                'suggestions': [
+                  {
+                    'place_id': 'ChIJArmidale1',
+                    'description': 'Armidale NSW 2350, Australia',
+                    'main_text': 'Armidale',
+                    'secondary_text': 'NSW 2350, Australia',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/system/address-details')) {
+            return http.Response(
+              jsonEncode({
+                'place_id': 'ChIJArmidale1',
+                'formatted_address':
+                    '123 Beardy St, Armidale NSW 2350, Australia',
+                'address_line1': '123 Beardy St',
+                'locality': 'Armidale',
+                'state_code': 'QLD',
+                'postcode': '4350',
+                'country_code': 'AU',
+                'latitude': -27.5598,
+                'longitude': 151.9507,
+                'time_zone': 'Australia/Brisbane',
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/ranches') &&
+              request.method == 'POST') {
+            savedBody = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({
+                'ranch': {'id': 'ranch-new', ...savedBody!},
+                'role': 'owner',
+              }),
+              201,
+            );
+          }
+          return http.Response('[]', 200);
+        }),
+      );
+      await tester.enterText(
+        find.byType(TextFormField).at(0),
+        'Highland Station',
+      );
+      await reveal(tester, find.byType(TextFormField).at(2));
+      await tester.enterText(find.byType(TextFormField).at(2), 'Armidale');
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+      expect(find.text('NSW 2350, Australia'), findsOneWidget);
+      await tester.tap(find.text('NSW 2350, Australia'));
+      await tester.pumpAndSettle();
+      expect(find.text('Australia/Brisbane'), findsOneWidget);
+      expect(find.textContaining('-27.5598, 151.9507'), findsOneWidget);
+      await reveal(tester, find.text('Save'));
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(savedBody?['state_code'], 'QLD');
+      expect(savedBody?['locality'], 'Armidale');
+      expect(savedBody?['time_zone'], 'Australia/Brisbane');
+      expect(savedBody?['latitude'], -27.5598);
+      expect(savedBody?['longitude'], 151.9507);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
   for (final size in [const Size(360, 800), const Size(800, 900)]) {
     for (final scale in [1.0, 2.0]) {
       testWidgets('sign in fits ${size.width} dp at text scale $scale', (

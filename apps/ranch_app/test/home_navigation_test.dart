@@ -293,14 +293,15 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
 
-    // 右上角「＋」菜单仅两项，进入添加设备页隐藏底栏。
+    // 右上角「＋」菜单仅两项，进入添加设备中心隐藏底栏并展示手机雷达动画。
     await tester.tap(find.byTooltip('Device actions'));
     await tester.pumpAndSettle();
     expect(find.text('Add device'), findsOneWidget);
     expect(find.text('Scan QR code'), findsOneWidget);
     await tester.tap(find.text('Add device'));
     await tester.pumpAndSettle();
-    expect(find.byType(AddDevicePage), findsOneWidget);
+    expect(find.byType(AddDeviceHubPage), findsOneWidget);
+    expect(find.byType(MoxtonPhoneRadar), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -487,4 +488,96 @@ void main() {
       await tester.pump();
     });
   }
+
+  testWidgets('空分区状态同时展示添加设备与查看全部分区，且分区标签颜色互异', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await seedZone(scopeA, 'z1', 'North paddock', withBoundary: true);
+    await seedZone(scopeA, 'z2', 'Empty paddock', withBoundary: true);
+    await db.cacheDevices(scopeA, [
+      {
+        'id': 'dev-1',
+        'device_sn': 'WA-001',
+        'name': 'Analyzer 01',
+        'product_type': 'wool_analyzer',
+        'zone_id': 'z1',
+        'status': 'active',
+      },
+    ]);
+
+    String? addedInZone;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ranchSecureTokenStoreProvider.overrideWithValue(store),
+          ranchDatabaseProvider.overrideWithValue(db),
+          woolDatabaseProvider.overrideWithValue(db),
+          ranchInternetProvider.overrideWith((_) => Stream.value(false)),
+          ranchMapsConfiguredProvider.overrideWith((_) async => false),
+          ranchAuthSessionProvider.overrideWith(
+            (_) => RanchAuthSession(
+              userId: scopeA.userId,
+              accessToken: 'token',
+              expiresAt: DateTime.utc(2100),
+            ),
+          ),
+          activeRanchIdProvider.overrideWith((_) => scopeA.ranchId),
+          ranchMembershipsProvider.overrideWith(
+            (_) => [
+              const RanchMembership(
+                ranch: {'id': 'ranch-a', 'name': 'Moxton Station'},
+                role: RanchRole.owner,
+              ),
+            ],
+          ),
+        ],
+        child: MaterialApp(
+          theme: moxtonTheme(),
+          locale: const Locale('zh', 'CN'),
+          localizationsDelegates: ranchLocalizationsDelegates,
+          supportedLocales: ranchSupportedLocales,
+          home: RanchHomePage(
+            scope: scopeA,
+            onScan: () {},
+            onAddInZone: (zoneId) => addedInZone = zoneId,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 验证不同分区使用不同的主题区分色。
+    final tabs = tester
+        .widgetList<MoxtonZoneTab>(find.byType(MoxtonZoneTab))
+        .toList();
+    expect(tabs.length, 3);
+    expect(tabs[0].indicatorColor, isNull);
+    expect(tabs[1].indicatorColor, isNotNull);
+    expect(tabs[2].indicatorColor, isNotNull);
+    expect(tabs[1].indicatorColor, isNot(equals(tabs[2].indicatorColor)));
+
+    // 切到空分区后，同时展示“添加设备”和“查看全部分区”。
+    await tester.ensureVisible(
+      find.widgetWithText(MoxtonZoneTab, 'Empty paddock'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MoxtonZoneTab, 'Empty paddock'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加设备'), findsOneWidget);
+    expect(find.text('查看全部分区'), findsOneWidget);
+
+    await tester.tap(find.text('添加设备'));
+    await tester.pumpAndSettle();
+    expect(addedInZone, 'z2');
+
+    await tester.tap(find.text('查看全部分区'));
+    await tester.pumpAndSettle();
+    expect(find.text('Analyzer 01'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 }

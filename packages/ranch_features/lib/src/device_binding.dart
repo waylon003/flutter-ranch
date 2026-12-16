@@ -443,6 +443,7 @@ class RanchAddDevicePage extends ConsumerStatefulWidget {
     this.initialProductType,
     this.initialZoneId,
     this.onScanProductCode,
+    this.onOpenBoundDevice,
     this.allowDevMock = _defaultAllowDevDeviceMock,
     super.key,
   });
@@ -453,6 +454,11 @@ class RanchAddDevicePage extends ConsumerStatefulWidget {
   final String? initialZoneId;
   final Future<ParsedProductCode?> Function(BuildContext context)?
   onScanProductCode;
+  final Future<void> Function(
+    BuildContext context,
+    Map<String, dynamic> device,
+  )?
+  onOpenBoundDevice;
   final bool allowDevMock;
 
   @override
@@ -570,6 +576,123 @@ class _RanchAddDevicePageState extends ConsumerState<RanchAddDevicePage> {
         allowDevMock: widget.allowDevMock,
       );
       if (!mounted) return;
+      final openBound = widget.onOpenBoundDevice;
+      if (openBound != null) {
+        setState(() => _busy = false);
+        final zoneName =
+            _zones.where((z) => z.zoneId == _zoneId).firstOrNull?.name ??
+            strings.text('noZone');
+        final zoneColor = _zoneId != null
+            ? MoxtonColors.zoneColor(_zoneId!, _zones.map((z) => z.zoneId))
+            : null;
+        final openNow = await showMoxtonSheet<bool>(context, (sheetContext) {
+          final sheetStrings = RanchStrings.of(sheetContext);
+          final text = Theme.of(sheetContext).textTheme;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: MoxtonColors.success.withValues(alpha: 0.16),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.check_circle_outline,
+                      color: MoxtonColors.success,
+                      size: 26,
+                    ),
+                  ),
+                  const SizedBox(width: MoxtonSpacing.tight),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          sheetStrings.text('addDeviceSuccessTitle'),
+                          style: text.titleLarge,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          sheetStrings.text(
+                            result.alreadyExisted
+                                ? 'addDeviceAlreadyExists'
+                                : result.mocked
+                                ? 'addDeviceSuccessMock'
+                                : 'addDeviceSuccess',
+                          ),
+                          style: text.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: MoxtonSpacing.regular),
+              MoxtonCard(
+                backgroundColor: MoxtonColors.surfaceRaised,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name, style: text.titleMedium),
+                    const SizedBox(height: MoxtonSpacing.inline),
+                    Text(
+                      sn,
+                      style: text.bodySmall?.copyWith(
+                        fontFeatures: MoxtonType.figures,
+                      ),
+                    ),
+                    const SizedBox(height: MoxtonSpacing.iconGap),
+                    Row(
+                      children: [
+                        if (zoneColor != null) ...[
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: zoneColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Expanded(
+                          child: Text(
+                            zoneName,
+                            style: text.labelSmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: MoxtonSpacing.regular),
+              FilledButton(
+                onPressed: () => Navigator.pop(sheetContext, true),
+                child: Text(sheetStrings.text('addDeviceOpenNow')),
+              ),
+              const SizedBox(height: MoxtonSpacing.tight),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(sheetContext, false),
+                child: Text(sheetStrings.text('addDeviceBackHome')),
+              ),
+            ],
+          );
+        });
+        if (!mounted) return;
+        if (openNow == true) {
+          await openBound(context, result.device);
+        }
+        if (mounted) Navigator.of(context).pop(result.device);
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -703,9 +826,13 @@ class _RanchAddDevicePageState extends ConsumerState<RanchAddDevicePage> {
             ),
             const SizedBox(height: MoxtonSpacing.regular),
             DropdownButtonFormField<String?>(
-              key: ValueKey('${_zones.length}:$_zoneId'),
+              key: ValueKey(
+                '${_zones.length}:${_zones.any((z) => z.zoneId == _zoneId) ? _zoneId : null}',
+              ),
               isExpanded: true,
-              initialValue: _zoneId,
+              initialValue: _zones.any((z) => z.zoneId == _zoneId)
+                  ? _zoneId
+                  : null,
               decoration: InputDecoration(
                 labelText: strings.text('deviceZone'),
                 prefixIcon: const Icon(Icons.map_outlined),
@@ -718,7 +845,25 @@ class _RanchAddDevicePageState extends ConsumerState<RanchAddDevicePage> {
                 for (final z in _zones)
                   DropdownMenuItem<String?>(
                     value: z.zoneId,
-                    child: Text(z.name, overflow: TextOverflow.ellipsis),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: MoxtonColors.zoneColor(
+                              z.zoneId,
+                              _zones.map((e) => e.zoneId),
+                            ),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(z.name, overflow: TextOverflow.ellipsis),
+                        ),
+                      ],
+                    ),
                   ),
               ],
               onChanged: allowed && !_busy
