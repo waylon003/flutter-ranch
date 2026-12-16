@@ -1,0 +1,111 @@
+<script setup lang="ts">
+import {token} from './styles/theme'
+import {NSkeleton} from 'naive-ui'
+import {useRouter} from 'vue-router'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRanch, useAction } from './ranch/workspace'
+import WorkspaceChart from './ranch/WorkspaceChart.vue'
+import IconGlyph from './ranch/IconGlyph.vue'
+
+interface Dashboard {
+  inactive_device_count:number;attention_flock_count:number;zone_count: number; sheep_count: number; flock_count: number
+  active_devices: Record<'wool_analyzer' | 'ai_camera' | 'rfid_printer', number>
+  wool_records_30d: number; mean_um_30d: number | null
+  wool_trend: { date: string; record_count: number; mean_um: number | null }[]
+  recent_camera_sessions: { device_id:string; id: string; device_name: string; started_at_ms: number; total: number | null }[]
+}
+const { t, locale } = useI18n()
+const { api, ranch, role, date } = useRanch()
+const updatedAt=defineModel<number>()
+const { busy, error, run } = useAction()
+const router=useRouter()
+const openSession=(s:Dashboard['recent_camera_sessions'][number])=>router.push({path:'/ranch/camera',query:{device_id:s.device_id,session_id:s.id}})
+const total=computed(()=>Object.values(dash.value!.active_devices).reduce((a,b)=>a+b,0))
+const dash = ref<Dashboard>()
+const metrics = computed(() => {
+  const d = dash.value
+  return d ? [
+    ['zones', 'zones', d.zone_count], ['flocks', 'livestock', d.flock_count],
+    ['sheep', 'livestock', d.sheep_count], ['devices', 'devices', Object.values(d.active_devices).reduce((sum, n) => sum + n, 0)],
+  ] as const : []
+})
+const option = computed(() => {
+  const today = new Date()
+  const dates = Array.from({length: 30}, (_,i) => new Date(today.valueOf() - (29-i)*86400000).toISOString().slice(0,10))
+  const counts = new Map(dash.value?.wool_trend.map(day => [day.date, day]))
+  for (const date of counts.keys()) if (!dates.includes(date)) dates.push(date)
+  dates.sort()
+  return {
+    animation: false, tooltip: {trigger: 'axis', renderMode: 'richText',axisPointer:{label:{formatter:({value}:{value:string})=>value+' UTC'}}},
+    legend: { bottom: 0, itemWidth: 14, itemHeight: 9 },
+    grid: { left: 38, right: 46, top: 40, bottom: 60 },
+    xAxis: {type:'category', data: dates.map(day => day.slice(5)), axisLabel: {hideOverlap:true,showMaxLabel:true,interval:(i:number)=>counts.has(dates[i])||i%7===0}, axisTick: {show:false}},
+    yAxis: [{ type:'value', name:t('records'),minInterval:1,splitLine:{lineStyle:{type:'dashed',color:token('chart-grid')}} }, {type:'value', name:'μm',scale:true, splitLine:{show:false}}],
+    series: [
+      { name:t('todayCount'), type:'bar', data:dates.map(d => counts.get(d)?.record_count ?? 0),
+        itemStyle:{color:token('chart-slate'),borderRadius:[3,3,0,0]}, barMaxWidth:20 },
+      { name:t('meanLabel'), type:'line', yAxisIndex:1, connectNulls:false,showAllSymbol:true,symbol:'circle',symbolSize:10, itemStyle:{color:token('brand-accent'),borderWidth:2,borderColor:token('bg-surface')},
+        data: dates.map(d => counts.get(d)?.mean_um == null ? null : Number(counts.get(d)!.mean_um!.toFixed(2))) },
+    ],
+  }
+})
+let timer: number
+function refreshDashboard() {
+  if (document.hidden || busy.value) return
+  void run(async () => { dash.value = await api('/dashboard');updatedAt.value=Date.now() })
+}
+onMounted(() => {
+  refreshDashboard()
+  timer = window.setInterval(refreshDashboard, 60000)
+  document.addEventListener('visibilitychange', refreshDashboard)
+})
+onUnmounted(() => {
+  window.clearInterval(timer)
+  document.removeEventListener('visibilitychange', refreshDashboard)
+})
+</script>
+
+<template>
+  <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
+  <NSkeleton v-else-if="busy && !dash" height="80px" :repeat="4"/>
+  <template v-else-if="dash">
+    <div class="split overview-meta"><span>{{ ranch.locality }}, {{ ranch.state_code }} · {{ ranch.time_zone }}</span><span>{{ t('role_'+role) }}</span></div>
+    <div v-if="!dash.zone_count&&!total&&!dash.inactive_device_count" class="card cluster mb-4"><b>{{t('quickStart')}}</b><router-link v-for="(key,i) in ['zones','devices','livestock']" :key="key" :to="'/ranch/'+key">{{i+1}} · {{t(['addZone','addDevice','addFlock'][i])}} →</router-link></div>
+    <div class="metrics">
+      <router-link v-for="[key,route,value] in metrics" :key="key" class="card metric" :to="{path:'/ranch/'+route,query:key==='sheep'?{tab:'sheep'}:{}}">
+        <div class="split"><span>{{ t(key) }}</span><IconGlyph :name="key" /></div>
+        <strong>{{ value.toLocaleString(locale) }}</strong><span v-if="key==='flocks'&&dash.attention_flock_count" class="badge attention">{{t('health_attention')}} · {{dash.attention_flock_count}}</span>
+      </router-link>
+    </div>
+    <div class="overview-grid">
+      <section class="card">
+        <div class="split"><h2>{{ t('woolTrend') }}</h2><small>{{t('utcTrend')}}</small></div>
+        <div class="cluster summary">
+          <div>{{ t('records') }}<strong>{{ dash.wool_records_30d }}</strong></div>
+          <div>{{ t('mean') }}<strong>{{ dash.mean_um_30d?.toFixed(2) ?? '—' }} <small>μm</small></strong></div>
+        </div>
+        <WorkspaceChart v-if="dash.wool_trend.length" :option="option" :label="t('woolTrend')" />
+        <p v-else class="empty">{{ t('noWool') }}</p>
+      </section>
+      <section class="card">
+        <div class="split"><h2>{{ t('deviceMix') }}</h2><router-link to="/ranch/devices">{{ t('seeAll') }} →</router-link></div>
+        <div v-for="(count,type) in dash.active_devices" :key="type" class="row-line split"><span>{{ t(type) }}</span><b>{{ count }}</b><div class="meter"><i :style="{width:100*count/Math.max(1,total)+'%'}"/></div></div>
+        <div class="split"><span v-if="dash.inactive_device_count" class="badge attention">{{t('inactive')}} · {{dash.inactive_device_count}}</span><router-link v-if="role==='owner'||role==='admin'" to="/ranch/devices?add=1">＋ {{t('addDevice')}}</router-link></div>
+      </section>
+    </div>
+    <section class="card">
+      <div class="split mb-4"><h2>{{ t('camera') }}</h2><router-link to="/ranch/camera">{{ t('seeAll') }} →</router-link></div>
+      <div v-if="dash.recent_camera_sessions.length" class="table-wrap">
+        <table>
+          <thead><tr><th>{{ t('ai_camera') }}</th><th>{{ t('start') }}</th><th class="num">{{ t('total') }}</th></tr></thead>
+          <tbody><tr tabindex="0" class="clickable" @click="openSession(item)" @keydown.enter="openSession(item)" v-for="item in dash.recent_camera_sessions" :key="item.id">
+            <td>{{ item.device_name }}</td><td>{{ item.started_at_ms ? date(item.started_at_ms) : t('unknown') }}</td>
+            <td class="num">{{ item.total ?? t('unknown') }}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <p v-else class="empty">{{ t('noCamera') }}</p>
+    </section>
+  </template>
+</template>

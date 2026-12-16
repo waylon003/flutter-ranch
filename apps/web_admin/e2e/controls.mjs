@@ -1,0 +1,34 @@
+export async function select(p,root,field,label){
+ const choice=field?root.locator('label:has(.n-select):visible').filter({hasText:new RegExp('^'+field)}).last():root.locator('.n-select:visible').first()
+ const direct=root.locator('.n-select[aria-label="'+field+'"]:visible')
+ const trigger=await direct.count()?direct:choice
+ if(!label){await trigger.hover();await trigger.locator('.n-base-clear').click();return}
+ await trigger.locator('.n-base-selection').click()
+ const searchInput=trigger.locator('input')
+ if(await searchInput.count())await searchInput.fill(label)
+ const menu=p.locator('.n-select-menu:visible:not([class*="leave-active"])')
+ await menu.getByText(label,{exact:true}).click()
+ await menu.waitFor({state:'hidden'})
+}
+// 抽屉和弹窗只拍当前视口，避免长页面滚动后把固定遮罩拼进正文。
+export async function capture(page,path){
+ await page.locator('.n-message:visible, .n-select-menu:visible').first().waitFor({state:'hidden'})
+ if(await page.locator('.mobile-nav:visible').count()){
+  await page.waitForFunction(()=>{
+   const menu=document.querySelector('.mobile-nav')
+   if(!menu)return false
+   const rect=menu.getBoundingClientRect()
+   return rect.left>=-0.5 && rect.right<=innerWidth && rect.width>200
+  })
+ }
+ const overlay=await page.locator('.panel-dialog:visible, .mobile-nav:visible, .lightbox:visible').count()
+ await page.screenshot({path,fullPage:!overlay,animations:'disabled'})
+}
+export async function pickRanch(p,name){
+ await p.locator('.ranch-picker').click()
+ await p.locator('.choices button').filter({hasText:name}).first().click()
+}
+export async function account(p,name){
+ await p.locator('.account').click()
+ await p.locator('.n-dropdown-option').filter({hasText:name}).click()
+}

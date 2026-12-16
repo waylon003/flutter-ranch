@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 1040">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#dce1db"/><stop offset=".48" stop-color="#f7eedb"/>
+    </linearGradient>
+    <linearGradient id="grass" x2=".2" y2="1">
+      <stop stop-color="#8c9a76"/><stop offset="1" stop-color="#41584b"/>
+    </linearGradient>
+    <g id="gum">
+      <path d="M-5 0L-2-53-14-78-2-61 6-107 5-62 25-88 4-52 6 0Z" fill="#394f44"/>
+      <path d="M-12-58Q-49-49-45-76Q-62-102-28-111Q-26-129-4-123Q16-144 36-112Q62-112 51-87Q61-66 32-70Q25-52 14-65L28-92 2-70-8-93Z" fill="#475f50"/>
+    </g>
+    <g id="sheep">
+      <path d="M-7 6v7m11-7 1 7" stroke="#233c34" stroke-width="2.5"/>
+      <path d="M-12 1Q-15-8-6-8Q-1-13 8-8Q15-5 10 4Q6 10-6 8Q-12 8-12 1Z" fill="#f4eddb"/>
+      <path d="M8-5Q15-8 17 2L14 4 8 1Z" fill="#344a40"/>
+    </g>
+    <filter id="paper">
+      <feTurbulence type="fractalNoise" baseFrequency=".65" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H840V1040H0Z"/>
+  <circle cx="570" cy="308" r="89" fill="#d6a165"/>
+  <path d="M0 409Q123 347 210 397L376 357Q420 366 516 385L677 332Q769 299 840 324V510H0Z" fill="#afb6a6"/>
+  <path d="M0 353Q103 323 301 418Q429 464 587 412Q719 362 840 393V583H0Z" fill="#91a392"/>
+  <path d="M0 471Q114 401 297 438T625 484Q747 468 840 447V758H0Z" fill="#cad0a9"/>
+  <path d="M0 541Q221 510 383 538T840 438V733H0Z" fill="#677d66"/>
+  <use href="#gum" transform="translate(639 494) scale(.56)"/>
+  <use href="#gum" transform="translate(681 485) scale(.41)"/>
+  <use href="#gum" transform="translate(711 479) scale(.28)"/>
+  <path d="M0 466Q176 451 391 562T840 615V846H0Z" fill="#a6af82"/>
+  <path d="M840 562Q698 534 474 605T0 657V900H840Z" fill="url(#grass)"/>
+  <path d="M0 622Q133 561 312 652T840 727V1040H0Z" fill="#3e6050"/>
+  <use href="#gum" transform="translate(221 635) scale(1.25)"/>
+  <use href="#gum" transform="translate(134 611) scale(.66)"/>
+  <g fill="none" stroke="#384f46" stroke-width="3">
+    <path d="M0 492Q114 496 340 570" stroke-width="1"/>
+    <path d="M34 484v32m62-23v28m60-20v25m55-11v21m49-7v19m41-5v18m33-6v17"/>
+  </g>
+  <path d="M0 827Q240 757 521 717T840 645V1040H0Z" fill="#2f5043"/>
+  <use href="#sheep" x="548" y="762"/>
+  <use href="#sheep" x="635" y="736"/>
+  <use href="#sheep" transform="translate(582 774) scale(-1.2 1.2)"/>
+  <use href="#sheep" transform="translate(422 821) scale(1.5)"/>
+  <use href="#sheep" transform="translate(481 804) scale(-1.4 1.4)"/>
+  <use href="#sheep" transform="translate(281 840) scale(1.7)"/>
+  <path d="M0 806Q154 799 364 881T840 905V1040H0Z" fill="#1c362f"/>
+  <path filter="url(#paper)" opacity=".15" d="M0 0H840V1040H0Z"/>
+</svg>

@@ -1,0 +1,57 @@
+<script setup lang="ts">
+import {computed,ref} from 'vue'
+import {NDropdown,useMessage} from 'naive-ui'
+import {useI18n} from 'vue-i18n'
+import {useSession} from '../session'
+import PanelDialog from './PanelDialog.vue'
+import Choice from '../Choice.vue'
+import DropFile from '../DropFile.vue'
+import {useAction} from './workspace'
+import {uploadMedia} from './media'
+export interface Profile{id:string;display_name:string;email?:string;phone_e164?:string;active_ranch_id:string|null}
+const props=defineProps<{user:Profile}>()
+const emit=defineEmits<{logout:[];updated:[user:Profile]}>()
+const session=useSession(),{t,locale}=useI18n(),toast=useMessage()
+const {busy,error,run}=useAction()
+const mode=ref(''), name=ref(''),category=ref('other'),description=ref(''),files=ref<File[]>([])
+const hint=computed(()=>props.user.email?.replace(/^(.{1,2})[^@]*@/,'$1***@')||props.user.phone_e164?.replace(/^(.{3}).*(.{4})$/,'$1****$2')||'—')
+const options=computed(()=>['profile','feedbackForm','logout'].map(key=>({label:t(key),key})))
+function open(key:string){
+ if(key==='logout'){emit('logout');return}
+ name.value=props.user.display_name;mode.value=key;description.value=error.value='';category.value='other';files.value=[]
+}
+const invalid=computed(()=>files.value.some(f=>!['image/png','image/jpeg'].includes(f.type)||!f.size||f.size>10485760))
+function submit(){
+ void run(async()=>{
+ if(mode.value==='profile'){
+  emit('updated',await session.api<Profile>('ranch','/me','PATCH',{display_name:name.value.trim()}))
+  toast.success(t('saved'))
+ }else{
+  const attachments=[]
+  for(const f of files.value)attachments.push(await uploadMedia(f,meta=>session.api('ranch','/me/feedback-uploads','POST',{...meta,content_type:f.type}),async(upload_id,completion_token)=>({upload_id,completion_token})))
+  await session.api('ranch','/me/feedback','POST',{attachments,message:description.value.trim(),category:category.value,locale:locale.value})
+  toast.success(t('feedbackOK'))
+ }
+ mode.value=''
+ })
+}
+</script>
+<template>
+ <NDropdown :options="options" trigger="click" @select="open">
+ <button class="account cluster link" :aria-label="t('profile')" :title="hint">
+ <b>{{ (user.display_name||hint).slice(0,1).toUpperCase() }}</b><span>{{user.display_name||hint}}<small v-if="user.display_name">{{hint}}</small></span>⌄</button>
+ </NDropdown>
+ <PanelDialog v-if="mode" :title="t(mode)" action="save" :error="error" :busy="busy" :disabled="mode==='profile'?!name.trim()||name===user.display_name:!description.trim()||invalid"
+ :dirty="mode==='profile'?name!==user.display_name:!!description||files.length>0||category!=='other'" @cancel="mode=''" @submit="submit">
+ <div class="fields">
+ <template v-if="mode==='profile'">
+ <div class="span-all">{{user.email}} {{user.phone_e164}}</div>
+ <label class="span-all">{{t('displayName')}}<input v-model="name" maxlength="80" required></label></template>
+ <template v-else>
+ <label class="span-all">{{t('category')}}<Choice v-model="category" :items="['bug','hardware','feature','ux','other']"/></label>
+ <label class="span-all">{{t('feedbackText')}}<textarea v-model="description" rows="5" maxlength="4000" required/></label>
+ <div class="span-all" :class="{error:invalid}">{{t('screens')}}<DropFile multiple accept="image/jpeg,image/png" :disabled="busy" @files="files=$event"/></div>
+ </template></div>
+ </PanelDialog>
+</template>
+<style scoped>.account b{display:grid;place-items:center;border-radius:50%;width:34px;height:34px;background:var(--action-primary);color:white}.account span{text-align:left;max-width:170px;text-overflow:ellipsis;overflow:hidden}.account small{display:block;font-weight:400}@media(max-width:760px){.account span{display:none}}</style>

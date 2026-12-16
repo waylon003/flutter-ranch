@@ -1,0 +1,27 @@
+<script setup lang="ts">
+defineProps<{ name: string }>()
+const strokes: Record<string, string> = {
+  flocks:'M3 9l4-3 4 3-4 3z M13 9l4-3 4 3-4 3z M8 16l4-3 4 3-4 3z',
+ sheep:'M6 10Q2 10 3 6Q5 4 7 6C8 1 16 1 17 6Q20 4 21 6Q22 10 18 10L16 18Q12 23 8 18Z M9 11v1 M15 11v1 M11 16h2',
+ ranches:'M3 21V5h10v16 M13 10h8v11H2 M6 9h4 M6 13h4 M16 14h2 M7 21v-4h2v4',
+  overview: 'M3 3h7v10H3z M14 3h7v6h-7z M3 17h7v4H3z M14 13h7v8h-7z',
+  zones: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2z M9 3v16 M15 5v16',
+  devices: 'M6 4h12v16H6z M9 8h6 M11 16h2 M3 8v8 M21 8v8',
+  wool: 'M3 20h18 M5 16v-5 M10 16V4 M15 16V7 M20 16v-3',
+  camera: 'M3 5h12v14H3z M15 10l6-4v12l-6-4',
+  livestock: 'M2 12l10-9 10 9 M4 10v11h16V10 M8 21v-8h8v8 M8 13l8 8 M16 13l-8 8',
+  members: 'M15 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M3 21v-1a7 5 0 0 1 14 0v1 M18 5a4 4 0 0 1 0 7 M20 16q2 1 2 5',
+  refresh: 'M20 10a8 8 0 1 0-1 6 M20 4v6h-6',
+  mail: 'M3 5h18v14H3z M3 6l9 7 9-7',
+  publish: 'M12 16V3 M7 8l5-5 5 5 M4 14v6h16v-6',
+  document: 'M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h6',
+  settings: 'M4 6h6 M14 6h6 M4 12h10 M18 12h2 M4 18h2 M10 18h10 M10 4h4v4h-4z M14 10h4v4h-4z M6 16h4v4H6z',
+  plus: 'M12 4v16 M4 12h16',
+}
+</script>
+
+<template>
+  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+    <path :d="strokes[name]" />
+  </svg>
+</template>
