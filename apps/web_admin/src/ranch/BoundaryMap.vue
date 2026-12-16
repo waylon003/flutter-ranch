@@ -3,9 +3,19 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { distance,project, unproject, boundaryIssue } from './geometry'
 import { geocode,configured, loadMaps, observeFailure } from './maps'
+import { ZONE_PALETTE, hexAlpha, visualCenter, zoneColor } from './zoneColors'
 import type { Point, Zone } from './workspace'
 
-const props = defineProps<{ home: Point; initialZoom: number; points: Point[]; others: Zone[]; editing: boolean }>()
+const props = defineProps<{
+  home: Point
+  initialZoom: number
+  points: Point[]
+  others: Zone[]
+  editing: boolean
+  selectedZone?: Zone
+  zoneColors?: Record<string, string>
+  deviceCounts?: Record<string, number>
+}>()
 const emit = defineEmits<{ choose:[zone:Zone]; change: [points: Point[], continuing?: boolean] }>()
 const { t } = useI18n()
 const view = ref<HTMLDivElement>()
@@ -20,11 +30,38 @@ const failed = ref(false)
 const loading = ref(configured)
 const invalid = computed(() => props.points.length >= 3 && !!boundaryIssue(props.points))
 const layer=ref('satellite'),address=ref(''),locationError=ref(false),vertex=ref(-1),coords=ref<Point>([0,0])
+const allZoneIds = computed(() => [
+  ...props.others.map(z => z.id),
+  ...(props.selectedZone ? [props.selectedZone.id] : []),
+])
+function colorFor(zoneId?: string): string {
+  if (!zoneId) return ZONE_PALETTE[props.others.length % ZONE_PALETTE.length]
+  return props.zoneColors?.[zoneId] ?? zoneColor(zoneId, allZoneIds.value)
+}
+const currentColor = computed(() => colorFor(props.selectedZone?.id))
 const zones=computed(()=>props.others.flatMap(z=>{
  const ring=z.boundary_geojson?.coordinates[0].slice(0,-1)
  if(!ring?.length)return []
- return [{z,at:screen(ring.reduce<Point>((p,v)=>[p[0]+v[0]/ring.length,p[1]+v[1]/ring.length],[0,0]))}]
+ const count = props.deviceCounts?.[z.id] ?? 0
+ return [{
+   z,
+   at: screen(visualCenter(ring)),
+   color: colorFor(z.id),
+   count,
+   badgeText: count > 99 ? '99+' : String(count),
+ }]
 }))
+const selectedBadge = computed(() => {
+  if (props.editing || !props.selectedZone || props.points.length < 3) return null
+  const count = props.deviceCounts?.[props.selectedZone.id] ?? 0
+  return {
+    z: props.selectedZone,
+    at: screen(visualCenter(props.points)),
+    color: currentColor.value,
+    count,
+    badgeText: count > 99 ? '99+' : String(count),
+  }
+})
 const edges=computed(()=>props.points.slice(0,props.points.length===2?1:undefined).flatMap((p,i)=>{
  if(props.points.length<2)return []
  const b=props.points[(i+1)%props.points.length],a1=screen(p),b1=screen(b)
@@ -177,9 +214,38 @@ onUnmounted(() => {
       <div v-if="grid" class="gridpad" @click="add(geo($event))"></div>
       <svg class="map-paths" width="100%" height="100%" aria-hidden="true">
         <polygon v-for="zone in others" :key="zone.id" :points="path(zone.boundary_geojson?.coordinates[0] ?? [])"
-          stroke="var(--other-boundary)" stroke-width="2" stroke-dasharray="6 3" fill="transparent" :class="{pick:!editing}" @click.stop="!editing&&emit('choose',zone)" />
-        <text v-for="o in zones" :key="o.z.id" :x="o.at[0]" :y="o.at[1]" :class="{pick:!editing}" @click.stop="!editing&&emit('choose',o.z)">{{o.z.name}}</text>
-        <polygon class="boundary" :points="path(points)" :stroke="invalid?'var(--danger)':'var(--boundary)'" stroke-width="2.5" fill="var(--boundary-fill)"/>
+          :stroke="colorFor(zone.id)" stroke-width="2" stroke-dasharray="6 3" :fill="hexAlpha(colorFor(zone.id), 0.14)" :class="{pick:!editing}" @click.stop="!editing&&emit('choose',zone)" />
+        <polygon class="boundary" :points="path(points)" :stroke="invalid?'var(--danger)':currentColor" stroke-width="2.5" :fill="invalid?'rgba(214,76,62,0.22)':hexAlpha(currentColor, 0.24)"/>
+        <g v-for="o in zones" :key="'badge-'+o.z.id" :transform="`translate(${o.at[0]}, ${o.at[1]})`" :class="{pick:!editing}" @click.stop="!editing&&emit('choose',o.z)">
+          <title>{{ o.z.name }}{{ o.count > 0 ? ' · ' + t('zoneDeviceBadge', { n: o.count }) : '' }}</title>
+          <template v-if="o.count > 0">
+            <rect x="-17" y="-17" width="34" height="34" rx="10" fill="rgba(23,25,31,0.92)" :stroke="o.color" stroke-width="2" />
+            <g fill="none" stroke="#F4F5F7" stroke-width="1.6" stroke-linecap="round">
+              <circle cx="0" cy="0" r="2.2" fill="#F4F5F7" stroke="none" />
+              <path d="M-5.5 -4.2 A 6.8 6.8 0 0 0 -5.5 4.2 M5.5 -4.2 A 6.8 6.8 0 0 1 5.5 4.2" />
+              <path d="M-9 -6.8 A 11 11 0 0 0 -9 6.8 M9 -6.8 A 11 11 0 0 1 9 6.8" opacity="0.72" />
+            </g>
+            <rect :x="o.badgeText.length > 2 ? 4 : 7" y="-23" :width="o.badgeText.length > 2 ? 26 : o.badgeText.length > 1 ? 22 : 18" height="17" rx="8.5" :fill="o.color" stroke="#141519" stroke-width="1.5" />
+            <text class="badge-count" :x="o.badgeText.length > 2 ? 17 : o.badgeText.length > 1 ? 18 : 16" y="-11">{{ o.badgeText }}</text>
+            <text y="30">{{ o.z.name }}</text>
+          </template>
+          <text v-else y="4">{{ o.z.name }}</text>
+        </g>
+        <g v-if="selectedBadge" :transform="`translate(${selectedBadge.at[0]}, ${selectedBadge.at[1]})`">
+          <title>{{ selectedBadge.z.name }}{{ selectedBadge.count > 0 ? ' · ' + t('zoneDeviceBadge', { n: selectedBadge.count }) : '' }}</title>
+          <template v-if="selectedBadge.count > 0">
+            <rect x="-18" y="-18" width="36" height="36" rx="11" fill="rgba(23,25,31,0.96)" :stroke="selectedBadge.color" stroke-width="2.5" />
+            <g fill="none" stroke="#F4F5F7" stroke-width="1.7" stroke-linecap="round">
+              <circle cx="0" cy="0" r="2.3" fill="#F4F5F7" stroke="none" />
+              <path d="M-5.5 -4.2 A 6.8 6.8 0 0 0 -5.5 4.2 M5.5 -4.2 A 6.8 6.8 0 0 1 5.5 4.2" />
+              <path d="M-9 -6.8 A 11 11 0 0 0 -9 6.8 M9 -6.8 A 11 11 0 0 1 9 6.8" opacity="0.78" />
+            </g>
+            <rect :x="selectedBadge.badgeText.length > 2 ? 4 : 7" y="-24" :width="selectedBadge.badgeText.length > 2 ? 26 : selectedBadge.badgeText.length > 1 ? 22 : 18" height="17" rx="8.5" :fill="selectedBadge.color" stroke="#141519" stroke-width="1.5" />
+            <text class="badge-count" :x="selectedBadge.badgeText.length > 2 ? 17 : selectedBadge.badgeText.length > 1 ? 18 : 16" y="-12">{{ selectedBadge.badgeText }}</text>
+            <text y="32">{{ selectedBadge.z.name }}</text>
+          </template>
+          <text v-else y="4">{{ selectedBadge.z.name }}</text>
+        </g>
         <text v-for="(edge,i) in edges" :key="i" :x="edge.x" :y="edge.y-12">{{edge.label}}</text>
         <g v-if="editing && points.length >= 3 && points.length < 999">
           <circle v-for="(pt,i) in points" :key="i" class="midpoint" r="4" :cx="(screen(pt)[0]+screen(points[(i+1)%points.length])[0])/2"
@@ -209,6 +275,7 @@ onUnmounted(() => {
 </template>
 <style scoped>
 .map-paths text{fill:white;stroke:var(--glass);stroke-width:4px;paint-order:stroke;text-anchor:middle;font-size:12px;font-weight:600;stroke-linejoin:round}
+.map-paths text.badge-count{fill:#141519;stroke:none;font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums}
 .pick{pointer-events:all;cursor:pointer}
 .map-controls{max-width:calc(100% - 24px);background:var(--glass);color:white;backdrop-filter:blur(10px);border-radius:16px;padding:4px}
 .map-controls .btn{background:transparent;box-shadow:none;color:white}

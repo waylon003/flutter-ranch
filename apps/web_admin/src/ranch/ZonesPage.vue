@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import {useDirty} from '../guard'
 import BoundaryMap from './BoundaryMap.vue'
 import { area, boundaryIssue } from './geometry'
+import { zoneColorMap } from './zoneColors'
 import { useRanch, useAction, type Device,type Flock,type Point, type Zone } from './workspace'
 import PanelDialog from './PanelDialog.vue'
 import IconGlyph from './IconGlyph.vue'
@@ -33,6 +34,14 @@ const history = ref<Point[][]>([])
 const map = ref<InstanceType<typeof BoundaryMap>>()
 const x = ref<number | ''>(''), y = ref<number | ''>('')
 const others = computed(() => zones.value.filter(z => z.id !== selected.value?.id))
+const zoneColors = computed(() => zoneColorMap(zones.value))
+const deviceCounts = computed(() => {
+  const counts: Record<string, number> = {}
+  for (const device of devices.value) {
+    if (device.zone_id) counts[device.zone_id] = (counts[device.zone_id] ?? 0) + 1
+  }
+  return counts
+})
 const home: Point = [ranch.longitude ?? 133.7751, ranch.latitude ?? -25.2744]
 const issue = computed(() => boundaryIssue(points.value))
 const sqm = computed(() => area(points.value))
@@ -100,14 +109,14 @@ onMounted(() => run(async () => {
       <input v-if="zones.length>8" class="field" type="search" v-model="filter" :placeholder="t('zoneName')">
       <button v-for="z in zones.filter(v=>v.name.toLowerCase().includes(filter.toLowerCase()))" :key="z.id" class="zone-choice" :disabled="busy || editing" :aria-pressed="z.id === selected?.id"
         @click="choose(z)">
-        <b>{{ z.name }}</b>
-        <small>{{ z.boundary_geojson ? number(area(z.boundary_geojson.coordinates[0]) / 10000) + ' ha' : t('noBoundary') }}</small>
+        <span class="cluster"><span class="zone-dot" :style="{ background: zoneColors[z.id] }"></span><b>{{ z.name }}</b></span>
+        <small>{{ z.boundary_geojson ? number(area(z.boundary_geojson.coordinates[0]) / 10000) + ' ha' : t('noBoundary') }}<template v-if="deviceCounts[z.id]"> · {{ t('zoneDeviceBadge', { n: deviceCounts[z.id] }) }}</template></small>
       </button>
     </section>
     <section class="card map-card">
       <div class="split mb-4">
         <input v-if="editing" v-model="name" class="field" maxlength="100" :aria-label="t('zoneName')" :placeholder="t('zoneName')">
-        <h2 v-else>{{ selected?.name ?? t('zones') }}</h2>
+        <h2 v-else class="cluster"><span v-if="selected" class="zone-dot" :style="{ background: zoneColors[selected.id] }"></span><span>{{ selected?.name ?? t('zones') }}</span></h2>
         <div v-if="maintain && !editing && selected" class="cluster">
           <button class="text-btn danger" :disabled="busy" @click="error=''; removing=true">{{ t('remove') }}</button>
           <button class="btn" :disabled="busy" @click="choose(selected,true)">{{ t('editZone') }}</button>
@@ -118,7 +127,7 @@ onMounted(() => run(async () => {
         </div>
       </div>
       <p v-if="error && !removing" role="alert" class="alert">{{ t(error) }}</p>
-      <BoundaryMap ref="map" :points="points" :others="others" :home="home" :initial-zoom="ranch.longitude != null && ranch.latitude != null ? 15 : 4" :editing="editing && !busy" @change="change" @choose="choose" />
+      <BoundaryMap ref="map" :selected-zone="selected" :zone-colors="zoneColors" :device-counts="deviceCounts" :points="points" :others="others" :home="home" :initial-zoom="ranch.longitude != null && ranch.latitude != null ? 15 : 4" :editing="editing && !busy" @change="change" @choose="choose" />
       <div class="split row-line">
         <div class="cluster">
           <b>{{ issue ? '—' : number(sqm / 10000) }} {{t('areaHa')}}</b>

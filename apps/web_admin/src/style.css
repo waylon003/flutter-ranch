@@ -8,14 +8,23 @@ a, .link { padding: 0; border: none; color: var(--ink); background: transparent;
 .link:hover, a:hover { text-decoration: underline }
 .floating, .worktop { display: flex; justify-content: space-between; align-items: center; padding: 20px 5vw; background: var(--bg-surface); border-bottom: 1px solid var(--border-default) }
 header.floating { z-index:2;position: absolute; width: 100%; padding: 36px 4vw; background: transparent; border: 0 }
-.brand { letter-spacing: .15em; font-size: 20px; font-weight: 800 }
-.login { display: grid; grid-template-columns: 52% 48%; min-height: 100dvh; background: var(--bg-surface) }
-.landscape { filter:grayscale(.85); background: var(--bg-subtle) url(/pasture.svg) center bottom / cover no-repeat; display: flex; align-items: flex-end; padding: 4vw; color: var(--other-boundary); font-size: 12px; letter-spacing: .26em; font-weight: 600 }
+.brand-logo { display: block; width: 100%; height: auto }
+.floating .brand-logo { width: clamp(138px, 14vw, 188px) }
+.login { display: grid; grid-template-columns: 52% 48%; min-height: 100dvh; color: var(--login-ink); background: var(--login-paper) }
+/* 晨雾中的羊群，analogicus，CC0。https://commons.wikimedia.org/wiki/File:Sheep_in_morning_mist.jpg */
+.landscape {
+  background:
+    linear-gradient(180deg, rgba(255,249,231,.72), transparent 25%, transparent 80%, rgba(52,31,16,.56)),
+    var(--login-sky) url(/pasture.webp) 62% 70% / cover no-repeat;
+  display: flex; align-items: flex-end; padding: 4vw;
+  color: var(--login-paper); font-size: 12px; letter-spacing: .26em; font-weight: 600;
+}
 .form-pane { display: grid; place-items: center; padding: 110px 36px 64px }
 .login-form { width: min(376px,100%) }
 h1 { font-size: 30px; font-weight: 650; letter-spacing: -.025em; line-height: 1.4 }
 h2 { font-size: 18px; margin: 0; font-weight: 600 }
 .login-form h1 { margin: 0 0 20px }
+.login-form .tabs button[aria-pressed=true], .login-form .text-btn { color: var(--accent-text) }
 .tabs { display: flex; gap: 28px; margin-bottom: 28px; border-bottom: 1px solid var(--border-default) }
 .tabs button { padding: 10px 0; background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--text-secondary) }
 .tabs button[aria-pressed=true] { border-color: var(--brand-accent); color: var(--ink); font-weight: 600 }
@@ -23,7 +32,10 @@ h2 { font-size: 18px; margin: 0; font-weight: 600 }
 .agreement { margin-top: 18px; font-size: 13px; display: flex; gap: 9px; align-items: flex-start }
 .agreement label { margin-inline-end: .3em }
 .agreement input { width: 16px; height: 16px; margin: 2px 0; accent-color: var(--brand-accent); flex: none }
-.login-form > .n-button { margin-top: 26px; height: 46px; font-weight: 600 }
+.login-form > .n-button { margin-top: 26px; height: 46px; font-weight: 600; background: var(--login-action) }
+.login-form > .n-button:is(:hover,:focus-visible):enabled { background: var(--accent-text) }
+.login-form > .n-button:disabled { background: var(--login-disabled); color: var(--login-disabled-text); opacity: 1 }
+.login-form > .n-button :is(.n-button__border,.n-button__state-border) { border-color: transparent }
 .switch { display: block; margin: 28px auto 0; text-align: center; font-weight: 500; font-size: 14px; color: var(--text-secondary) }
 .notice { position: fixed; top: 80px; right: 5%; background: var(--bg-surface); padding: 15px; color: var(--danger) }
 .error { color: var(--danger) }
@@ -31,12 +43,12 @@ h2 { font-size: 18px; margin: 0; font-weight: 600 }
 .empty { padding: 48px 12px; text-align: center }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; margin-bottom: 18px }
 @media (max-width: 800px) {
-  .login { display: block }
-  .landscape { min-height: 30vh; filter: grayscale(.82); background-position: center 49%; background-size: cover }
+  .login { display: block; min-height: 100dvh; padding-top: 66px }
+  .landscape { height: clamp(174px, 50vw, 340px); background-position: center, 62% 78% }
   .landscape span, .area { display: none }
-  header.floating { background:var(--nav); padding: 16px 6vw }
-  .form-pane { padding: 36px 7vw }
-  .brand { font-size: 16px }
+  header.floating { height: 66px; background: var(--login-paper); padding: 0 6vw }
+  .form-pane { padding: 26px 7vw }
+  .login .login-form .switch { margin-top: 34px }
   .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px }
   h1 { font-size: 26px }
 }

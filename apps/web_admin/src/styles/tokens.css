@@ -7,4 +7,6 @@
  --info:#1D5F8A; --info-bg:#EBF4FA; --neutral-bg:#F0EFEA; --progress:#444397; --progress-bg:#EEEEFF;
  --boundary:#F39A50; --boundary-fill:rgba(243,154,80,.16); --other-boundary:rgba(255,255,255,.75); --glass:rgba(20,20,22,.84);
  --pdf-card:#F5F6F8; --grid-map:#484746; --ink:var(--text-primary); --line:var(--border-default);
+ --login-paper:#FFFCF5; --login-sky:#FFE19D; --login-ink:#352519;
+ --login-action:#BB4D0A; --login-disabled:#F9D5AE; --login-disabled-text:#744323;
 }

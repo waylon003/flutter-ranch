@@ -242,6 +242,8 @@ const labels: Record<string, [string, string]> = {
   pendingFilter: ["筛选条件已更改。点击「筛选」更新列表后再导出。","Filters changed. Apply them to update the list before exporting."],
   inviteUnavailable: ["邀请通知暂时无法发送，请稍后重试。","Invitation delivery is unavailable. Try again later."],
   seeAll: ["查看全部","View all"],
+  addressSearchPlaceholder: ["输入牧场地址可自动联想并填充坐标","Type ranch address for autocomplete & coordinates"],
+  zoneDeviceBadge: ["{n} 台设备","{n} devices"],
 }
 export const ranchZh = Object.fromEntries(Object.entries(labels).map(([key, value]) => [key, value[0]]))
 export const ranchEn = Object.fromEntries(Object.entries(labels).map(([key, value]) => [key, value[1]]))

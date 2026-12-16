@@ -38,8 +38,7 @@ async function signOut() {
     <AdminShell v-else-if="signedIn && route.path.startsWith('/admin/') && route.path !== '/admin/login'" @logout="signOut" />
     <template v-else-if="route.path === '/login' || route.path === '/admin/login'">
     <header class="floating">
-      <div class="flex items-center gap-3"><img src="/mark.svg" width="36" height="36" alt=""><strong class="brand">MOXTON</strong>
-      </div>
+      <img class="brand-logo" src="/moxton-logo.png" width="741" height="178" alt="Moxton Robotics">
       <div class="flex items-center gap-5">
         <button class="link" @click="locale = locale === 'zh-CN' ? 'en-AU' : 'zh-CN'">
           {{ locale === 'zh-CN' ? 'English' : '中文' }}

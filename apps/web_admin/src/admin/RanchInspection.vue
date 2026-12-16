@@ -12,6 +12,7 @@ import { useI18n } from 'vue-i18n'
 import { useAdmin,useOperation,type Binding } from './admin'
 import { byId,query,usePage,type Ranch,type Zone,type Device } from '../ranch/workspace'
 import { area } from '../ranch/geometry'
+import { zoneColorMap } from '../ranch/zoneColors'
 import { type Measurement } from '../ranch/wool'
 import PanelDialog from '../ranch/PanelDialog.vue'
 import BoundaryMap from '../ranch/BoundaryMap.vue'
@@ -45,6 +46,14 @@ const binding=ref<Binding>()
 const tab=ref('ranchInfo')
 const cameras=computed(()=>data.value?.devices.filter(d=>d.product_type==='ai_camera') ?? [])
 const analysers=computed(()=>data.value?.devices.filter(d=>d.product_type==='wool_analyzer') ?? [])
+const zoneColors = computed(() => zoneColorMap(data.value?.zones ?? []))
+const deviceCounts = computed(() => {
+  const counts: Record<string, number> = {}
+  for (const d of data.value?.devices ?? []) {
+    if (!d.unbound_at && d.zone_id) counts[d.zone_id] = (counts[d.zone_id] ?? 0) + 1
+  }
+  return counts
+})
 const animal=ref(''), analyser=ref(''), camera=ref('')
 const focus=ref<Zone>()
 const map=ref<InstanceType<typeof BoundaryMap>>()
@@ -144,9 +153,9 @@ watch(()=>route.query.section,restore)
         </table></div>
         <p v-if="!data.devices.length" class="muted">{{ t('noResults') }}</p>
         <h2 class="mt-6">{{ t('zones') }}</h2>
-        <BoundaryMap v-if="data.zones.some(z=>z.boundary_geojson)" ref="map" :home="[data.ranch.longitude??133.775,data.ranch.latitude??-25.274]" :points="focus?.boundary_geojson?.coordinates[0].slice(0,-1)??[]" :others="data.zones.filter(z=>z.id!==focus?.id)" :editing="false" :initial-zoom="15" @choose="z=>focus=z"/>
+        <BoundaryMap v-if="data.zones.some(z=>z.boundary_geojson)" ref="map" :selected-zone="focus" :zone-colors="zoneColors" :device-counts="deviceCounts" :home="[data.ranch.longitude??133.775,data.ranch.latitude??-25.274]" :points="focus?.boundary_geojson?.coordinates[0].slice(0,-1)??[]" :others="data.zones.filter(z=>z.id!==focus?.id)" :editing="false" :initial-zoom="15" @choose="z=>focus=z"/>
         <div v-for="z in data.zones" :key="z.id" class="row-line split">
-          <button class="text-btn" @click="focus=z;map?.$el.scrollIntoView({behavior:'smooth',block:'center'})">{{z.name}}</button><button v-if="z.boundary_geojson" class="text-btn" @click="selectedZone=z">{{ t('nav_zones') }}</button><span>{{ z.boundary_geojson ? (area(z.boundary_geojson.coordinates[0])/10000).toLocaleString(locale)+' ha' : t('noBoundary') }}</span>
+          <button class="text-btn cluster" @click="focus=z;map?.$el.scrollIntoView({behavior:'smooth',block:'center'})"><span class="zone-dot" :style="{ background: zoneColors[z.id] }"></span><span>{{z.name}}</span><small v-if="deviceCounts[z.id]" class="muted">· {{ t('zoneDeviceBadge', { n: deviceCounts[z.id] }) }}</small></button><button v-if="z.boundary_geojson" class="text-btn" @click="selectedZone=z">{{ t('nav_zones') }}</button><span>{{ z.boundary_geojson ? (area(z.boundary_geojson.coordinates[0])/10000).toLocaleString(locale)+' ha' : t('noBoundary') }}</span>
         </div>
         <p v-if="!data.zones.length" class="muted">{{ t('noZones') }}</p>
       </template>
@@ -204,7 +213,7 @@ watch(()=>route.query.section,restore)
     </template>
   </section>
   <PanelDialog v-if="selectedZone?.boundary_geojson && data" wide :title="selectedZone.name+' · '+t('readOnly')" @cancel="selectedZone=undefined">
-    <BoundaryMap :editing="false" :home="[data.ranch.longitude ?? 133.775, data.ranch.latitude ?? -25.274]"
+    <BoundaryMap :editing="false" :selected-zone="selectedZone" :zone-colors="zoneColors" :device-counts="deviceCounts" :home="[data.ranch.longitude ?? 133.775, data.ranch.latitude ?? -25.274]"
       :initial-zoom="15" :points="selectedZone.boundary_geojson.coordinates[0].slice(0,-1)" :others="data.zones.filter(z=>z.id!==selectedZone?.id)" />
   </PanelDialog>
   <UnbindDialog v-if="binding" :binding="binding" @cancel="binding=undefined" @done="unbound" />

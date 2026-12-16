@@ -86,7 +86,9 @@ onMounted(() => refresh())
   <div class="workbench">
     <header class="worktop">
       <button v-if="current" class="icon-btn menu-toggle" :aria-label="t('navMenu')" @click="nav=true">☰</button>
-      <router-link class="wordmark cluster" to="/ranch/overview"><img src="/mark.svg" width="34" height="34" alt=""><strong class="brand">MOXTON</strong></router-link>
+      <router-link class="wordmark" to="/ranch/overview">
+        <img class="brand-logo" src="/moxton-logo.png" width="741" height="178" alt="Moxton Robotics">
+      </router-link>
       <NPopover v-if="current" v-model:show="picker" trigger="click" placement="bottom-start" :show-arrow="false">
        <template #trigger><button class="ranch-picker split" :aria-label="t('switchRanch')" :disabled="busy"><span>{{current.ranch.name}}</span>⌄</button></template>
        <div class="choices">

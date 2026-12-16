@@ -7,11 +7,7 @@
   font-size: 14px;
 }
 .workbench .worktop { grid-column: 1/-1; position: sticky; top: 0; z-index: 5; padding: 0 30px 0 24px; gap: 24px; justify-content: flex-start }
-.wordmark { width: 171px; color: var(--ink) }
-.wordmark:hover { text-decoration: none }
-.workbench .brand { font-size: 18px }
-.workbench .wordmark { flex-wrap: nowrap }
-.workbench .wordmark img { flex: none }
+.wordmark { display: block; width: 150px; flex: none; margin-right: 21px }
 .workbench .top-actions { flex-wrap: nowrap; white-space: nowrap }
 .worktop .top-actions { margin-left: auto; gap: 20px; font-size: 13px }
 .ranch-picker { padding: 6px 12px; max-width: min(36vw,400px); font: inherit; font-weight: 600; background: var(--bg-subtle); color: var(--ink); border: 1px solid var(--line); border-radius: 8px }
@@ -60,7 +56,8 @@
 .inbox { position: relative }
 .inbox b { position: absolute; font-size: 10px; right: -5px; top: -3px; color: var(--bg-surface); background: var(--action-primary); padding: 3px 5px; border-radius: 10px }
 .danger { color: var(--danger) }
-.workbench button:disabled:not(.zone-choice) { opacity: .53 }
+.workbench button:disabled:not(.zone-choice), button.btn:disabled, button.text-btn:disabled, button.icon-btn:disabled { opacity: .53 }
+.zone-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0 }
 .dialog-content { min-height: 0; overflow: auto; padding: 21px 24px; overflow-wrap: anywhere }
 .panel-dialog { width: min(520px, 94vw); max-height: 92dvh; padding: 0; border: 0; border-radius: 15px; color: var(--ink); box-shadow: 0 12px 64px rgba(0,0,0,.09) }
 .panel-dialog.wide { width: min(900px, 96vw) }
@@ -115,7 +112,7 @@
  .work-nav nav { display:grid }
  .work-nav a { padding: 10px 13px; gap: 7px }
  .workbench .worktop { padding: 16px 20px; gap: 12px }
- .wordmark { width: auto }
+ .wordmark { width: 130px; margin-right: 0 }
 }
 @media(max-width: 760px) {
  .work-main { padding: 20px 14px }
@@ -123,7 +120,7 @@
  .heading-row { margin-bottom: 16px }
  .workbench .worktop { flex-wrap: wrap; padding: 12px 16px }
  .worktop .top-actions { gap: 12px }
- .workbench .brand { font-size: 15px }
+ .wordmark { width: clamp(100px, 30vw, 126px) }
  .ranch-picker { order: 3; width: 100%; max-width: none }
  .zone-layout { grid-template-columns: minmax(0, 1fr); gap: 12px }
  .zone-list { max-height: 255px }
@@ -141,9 +138,10 @@
  .fields { grid-template-columns: minmax(0,1fr) }
  .map-view { height: 350px }
 }
-@media(max-width: 440px) {
- .workbench .brand { display: none }
- .workbench .wordmark { width: 35px }
+@media(max-width: 380px) {
+ .workbench .worktop { gap: 6px; padding-inline: 9px }
+ .worktop .top-actions { gap: 8px }
+ .operations .ops-title { order: 3 }
 }
 
 .panel-dialog { background: var(--bg-surface); font-size:14px; margin:auto }
