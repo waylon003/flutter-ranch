@@ -98,7 +98,12 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
         await Future<void>.delayed(const Duration(milliseconds: 500));
       }
+      final markers = tester.widget<GoogleMap>(find.byType(GoogleMap)).markers;
+      expect(markers, hasLength(1));
+      expect(markers.single.infoWindow.title, zone.name);
+      expect(markers.single.icon, isA<BytesMapBitmap>());
       binding.reportData = {
+        'zeroDeviceZoneLabel': markers.single.infoWindow.title,
         'nativeConfigured': true,
         'satelliteMode': true,
         'polygonCount': widget.polygons.length,

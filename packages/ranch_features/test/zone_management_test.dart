@@ -250,7 +250,7 @@ void main() {
     await tester.tap(find.text('Delete zone'));
     await tester.pumpAndSettle();
     expect(find.text('Delete "Nursery"?'), findsOneWidget);
-    await tester.tap(find.text('Delete'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete zone'));
     await tester.pumpAndSettle();
     expect(find.text('Nursery'), findsNothing);
 

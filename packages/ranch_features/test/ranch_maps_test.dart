@@ -16,6 +16,7 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_features/ranch_features.dart';
 import 'package:ranch_ui/ranch_ui.dart';
+import 'package:ranch_features/src/zone_map_bitmaps.dart';
 
 const scope = RanchScope(userId: 'user-a', ranchId: 'ranch-a');
 final boundary = ZoneGeometry.polygon([
@@ -89,6 +90,7 @@ void main() {
     Widget page, {
     RanchRole role = RanchRole.owner,
     bool online = false,
+    MockClient? transport,
     Stream<bool>? connectivity,
     bool configured = false,
     double scale = 1,
@@ -106,7 +108,7 @@ void main() {
     final client = CloudHttpClient(
       Uri.parse('https://cloud.invalid'),
       credentials: const CloudCredential('token'),
-      transport: MockClient((_) async => http.Response('[]', 200)),
+      transport: transport ?? MockClient((_) async => http.Response('[]', 200)),
     );
     if (seed != null) await seed(db);
     final container = ProviderContainer(
@@ -173,6 +175,81 @@ void main() {
     return container;
   }
 
+  test('地图按纬度、经度解析并拒绝越界坐标', () {
+    expect(
+      parseRanchCoordinates('-34.512, 148.921'),
+      const LatLng(-34.512, 148.921),
+    );
+    expect(parseRanchCoordinates(' -90， 180 '), const LatLng(-90, 180));
+    for (final query in [
+      '91, 83',
+      '34, -182',
+      'NaN, 3',
+      'Sydney',
+      '123 Main St',
+    ]) {
+      expect(parseRanchCoordinates(query), isNull);
+    }
+  });
+  testWidgets('零设备分区绘制独立名称，改名后刷新缓存', (tester) async {
+    final bitmaps = ZoneMapBitmaps();
+    Future<BitmapDescriptor> badge(String label) => bitmaps.zoneDeviceBadge(
+      count: 0,
+      zoneColor: MoxtonColors.accentBright,
+      selected: false,
+      ratio: 2,
+      textScaler: const TextScaler.linear(1.3),
+      zoneLabel: label,
+    );
+    final first = await tester.runAsync(() => badge('North paddock'));
+    final other = await tester.runAsync(() => badge('West'));
+    expect(first, isNotNull);
+    expect(first, isNot(same(other)));
+    expect(await tester.runAsync(() => badge('North paddock')), same(first));
+  });
+  testWidgets('全屏地址联想与详情共享会话，坐标不发网络请求', (tester) async {
+    final calls = <Uri>[];
+    await mount(
+      tester,
+      const RanchMapWorkspacePage(scope: scope),
+      scale: 1.3,
+      repositoryFactory: CachedZonesRepository.new,
+      transport: MockClient((request) async {
+        final uri = request.url;
+        calls.add(uri);
+        if (uri.path.endsWith('address-autocomplete')) {
+          return http.Response(
+            '{"configured":true,"suggestions":[{"description":"Sydney NSW","place_id":"abc"}]}',
+            200,
+          );
+        }
+        return http.Response('{"latitude":-33.86,"longitude":151.2}', 200);
+      }),
+    );
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.byIcon(Icons.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '-34.512, 148.921');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Go to location'), findsOneWidget);
+    expect(calls, isEmpty);
+    await tester.enterText(find.byType(TextField), 'Syd');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sydney NSW'));
+    await tester.pumpAndSettle();
+    expect(calls.map((u) => u.path), [
+      '/api/v1/system/address-autocomplete',
+      '/api/v1/system/address-details',
+    ]);
+    expect(calls.last.queryParameters['place_id'], 'abc');
+    expect(calls.first.queryParameters['session_token'], isNotEmpty);
+    expect(
+      calls.last.queryParameters['session_token'],
+      calls.first.queryParameters['session_token'],
+    );
+    expect(find.byType(TextField), findsNothing);
+  });
   testWidgets('地图收起期间恢复联网仍刷新分区，展开和重复在线通知不重复请求', (tester) async {
     final network = StreamController<bool>()..add(false);
     addTearDown(network.close);
@@ -215,7 +292,13 @@ void main() {
     );
     expect(find.byType(GoogleMap), findsNothing);
     expect(find.byType(RanchOfflineOutline), findsOneWidget);
-    expect(find.textContaining('not configured'), findsOneWidget);
+    final outline = tester.widget<RanchOfflineOutline>(
+      find.byType(RanchOfflineOutline),
+    );
+    expect(outline.deviceCounts, isEmpty);
+    expect(outline.zoneNames['zone-a'], 'North paddock');
+    expect(find.bySemanticsLabel(RegExp('North paddock')), findsWidgets);
+    expect(find.text('Satellite map unavailable'), findsOneWidget);
     expect(
       find.text('Offline outlines, not satellite imagery'),
       findsOneWidget,

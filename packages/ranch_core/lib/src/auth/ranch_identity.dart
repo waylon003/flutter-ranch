@@ -256,22 +256,137 @@ class RanchIdentityController {
     String? challengeId,
     bool password = false,
     String? expectedUserId,
+  }) => _authenticate(
+    input: input,
+    secret: secret,
+    legalVersion: legalVersion.isEmpty ? null : legalVersion,
+    challengeId: challengeId,
+    password: password,
+    expectedUserId: expectedUserId,
+  );
+  Future<void> register({
+    required String input,
+    required String code,
+    required String password,
+    required String challengeId,
+    required String legalVersion,
+  }) => _authenticate(
+    input: input,
+    secret: code,
+    legalVersion: legalVersion,
+    challengeId: challengeId,
+    registrationPassword: password,
+  );
+  Future<bool> socialAvailable() async {
+    try {
+      final response = await client.publicRequest('GET', '/auth/social');
+      return jsonDecode(response.body)['enabled'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>> startSocial(String provider) async =>
+      jsonDecode(
+            (await client.publicRequest(
+              'POST',
+              '/auth/social/start',
+              body: {'provider': provider, 'platform': 'app'},
+            )).body,
+          )
+          as Map<String, dynamic>;
+
+  Future<void> socialLogin(
+    Map<String, String> identity,
+    String locale, {
+    String? version,
+    bool create = false,
+  }) => _authenticate(
+    input: '',
+    secret: '',
+    social: {
+      'identity': identity,
+      'locale': locale,
+      'action': create ? 'create' : 'login',
+    },
+    legalVersion: version,
+  );
+
+  Future<void> bindAndSignIn(
+    Map<String, String> identity, {
+    required String input,
+    required String secret,
+    required bool password,
+    String? challengeId,
+    String? version,
+  }) => _authenticate(
+    input: input,
+    secret: secret,
+    password: password,
+    challengeId: challengeId,
+    legalVersion: version,
+    link: identity,
+  );
+
+  Future<List<Map<String, dynamic>>> linkedIdentities() async =>
+      (jsonDecode((await client.accountRequest('GET', '/me/identities')).body)
+              as List)
+          .cast<Map<String, dynamic>>();
+  Future<void> manageIdentity({
+    String? id,
+    Map<String, String>? ticket,
+    required String challengeId,
+    required String code,
+  }) async {
+    final verification = {'challenge_id': challengeId, 'code': code};
+    await client.accountRequest(
+      'POST',
+      id == null
+          ? '/me/identities/link'
+          : '/me/identities/${Uri.encodeComponent(id)}/unlink',
+      body: id == null
+          ? {'identity': ticket, 'verification': verification}
+          : verification,
+    );
+  }
+
+  Future<void> _authenticate({
+    Map<String, dynamic>? social,
+    Map<String, String>? link,
+    required String input,
+    required String secret,
+    String? legalVersion,
+    String? registrationPassword,
+    String? challengeId,
+    bool password = false,
+    String? expectedUserId,
   }) async {
     final epoch = ++_authEpoch;
     final previousSession = ref.read(ranchAuthSessionProvider);
     final response = await client.publicRequest(
       'POST',
-      '/auth/sessions',
+      social == null ? '/auth/sessions' : '/auth/social/sessions',
       body: {
-        'method': password ? 'password' : 'code',
         'client_id': await store.clientId(),
-        'accepted_legal_version': legalVersion,
-        if (password) 'identifier': LoginIdentifier.parse(input).toJson(),
-        if (password)
-          'password': secret
+        'accepted_legal_version': ?legalVersion,
+        if (social != null)
+          ...social
         else ...{
-          'challenge_id': challengeId,
-          'code': secret,
+          'link_identity': ?link,
+          'method': registrationPassword != null
+              ? 'register'
+              : password
+              ? 'password'
+              : 'code',
+          if (!password && registrationPassword == null) 'sign_in_only': true,
+          'password': ?registrationPassword,
+          if (password) 'identifier': LoginIdentifier.parse(input).toJson(),
+          if (password)
+            'password': secret
+          else ...{
+            'challenge_id': challengeId,
+            'code': secret,
+          },
         },
       },
     );

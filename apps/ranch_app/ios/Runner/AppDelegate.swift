@@ -31,6 +31,14 @@ import Network
       binaryMessenger: registrar.messenger()
     )
     channel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "installedVersion" {
+        let info = Bundle.main.infoDictionary
+        result([
+          "version": info?["CFBundleShortVersionString"] as? String ?? "",
+          "build": info?["CFBundleVersion"] as? String ?? ""
+        ])
+        return
+      }
       if call.method == "mapsConfigured" {
         result(self?.mapsConfigured ?? false)
         return

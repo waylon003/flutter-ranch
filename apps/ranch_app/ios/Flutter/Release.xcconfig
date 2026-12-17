@@ -3,3 +3,4 @@
 
 // 本机创建 MapsSecrets.xcconfig，填写 GOOGLE_MAPS_API_KEY。
 #include? "MapsSecrets.xcconfig"
+#include? "RanchLoginDomain.xcconfig"

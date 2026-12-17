@@ -45,7 +45,7 @@ void main() {
       }),
     );
     addTearDown(board.close);
-    await board.identify();
+    await board.identify(expected: 'SC-018');
     await board.sessions();
     expect(board.storage, (total: 40, used: 8));
     expect(
@@ -281,7 +281,7 @@ void main() {
       }),
     );
     addTearDown(board.close);
-    await board.identify();
+    await board.identify(expected: 'SC-018');
     sn = 'SC-019';
     await expectLater(board.record(true), throwsA(isA<RanchFailure>()));
   });
@@ -430,7 +430,10 @@ void main() {
       directory: dir,
     );
     addTearDown(store.close);
-    await store.remember('10.42.0.1', 'counter');
+    await expectLater(
+      store.remember('10.42.0.1'),
+      throwsA(isA<RanchFailure>()),
+    );
     final board = CameraBoard(
       '10.42.0.1',
       client: MockClient(
@@ -440,7 +443,7 @@ void main() {
       ),
     );
     addTearDown(board.close);
-    await board.identify();
+    await board.identify(expected: 'SC-018');
     const s = {
       'session_id': 12,
       'started_at_ms': 1234,
@@ -571,8 +574,13 @@ void main() {
       readSeed: (_) async => storedSeed,
       writeSeed: (_, value) async => storedSeed = value,
     );
-    final opsKey = await keyStore.ensureKey();
-    final opsKeyAgain = await keyStore.ensureKey();
+    Future<CameraLocalOpsKey> loadKey() => keyStore.ensureKey(
+      userId: scope.userId,
+      ranchId: scope.ranchId,
+      deviceSn: 'SC-018',
+    );
+    final opsKey = await loadKey();
+    final opsKeyAgain = await loadKey();
     expect(opsKey.kid, startsWith('ops-'));
     expect(opsKeyAgain.kid, opsKey.kid);
     expect(opsKeyAgain.publicKeyB64, opsKey.publicKeyB64);

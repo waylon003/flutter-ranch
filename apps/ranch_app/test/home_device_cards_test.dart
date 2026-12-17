@@ -53,10 +53,32 @@ void main() {
   });
   tearDown(() async => db.close());
 
-  Future<void> show(WidgetTester tester, RanchScope scope) async {
+  Future<void> show(
+    WidgetTester tester,
+    RanchScope scope, {
+    bool viewer = false,
+  }) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          if (viewer) ...[
+            ranchAuthSessionProvider.overrideWith(
+              (_) => RanchAuthSession(
+                userId: scope.userId,
+                accessToken: 'test',
+                expiresAt: DateTime.utc(2100),
+              ),
+            ),
+            activeRanchIdProvider.overrideWith((_) => scope.ranchId),
+            ranchMembershipsProvider.overrideWith(
+              (_) => [
+                RanchMembership(
+                  ranch: {'id': scope.ranchId, 'name': 'Demo'},
+                  role: RanchRole.viewer,
+                ),
+              ],
+            ),
+          ],
           ranchSecureTokenStoreProvider.overrideWithValue(store),
           ranchDatabaseProvider.overrideWithValue(db),
           woolDatabaseProvider.overrideWithValue(db),
@@ -140,17 +162,36 @@ void main() {
     await dismiss(tester);
   });
 
-  testWidgets('数羊仪与耳标打印机打开各自页面，不触发测毛仪连接', (tester) async {
+  testWidgets('未登录不能通过缓存卡片打开数羊仪控制页', (tester) async {
     tester.view.physicalSize = const Size(390, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await show(tester, a);
+    await tester.tap(find.text('Device C1'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Your ranch role does not allow this action'),
+      findsOneWidget,
+    );
+    expect(find.text('Live preview'), findsNothing);
+    expect(find.text('BLE auto-connect'), findsNothing);
+    await dismiss(tester);
+  });
+
+  testWidgets('数羊仪与耳标打印机打开各自页面，不触发测毛仪连接', (tester) async {
+    tester.view.physicalSize = const Size(390, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await show(tester, a, viewer: true);
     for (final (sn, title) in [('C1', 'Live preview'), ('P1', 'Print jobs')]) {
       await tester.tap(find.text('Device $sn'));
       await tester.pumpAndSettle();
       expect(find.text(title), findsOneWidget);
       if (sn == 'C1') {
+        expect(find.text('BLE auto-connect'), findsNothing);
+        expect(find.text('Connect and preview'), findsNothing);
         await tester.tap(find.text('Device'));
         await tester.pumpAndSettle();
         expect(
@@ -234,6 +275,10 @@ void main() {
     expect(tester.getSize(card('C1')).width, greaterThan(smallWidth));
 
     await tester.tap(find.text('移到顶部'));
+    await tester.pumpAndSettle();
+    // 两张大卡置顶后，第三行可能尚未进入 ListView 的构建范围。
+    final list = find.ancestor(of: card('C1'), matching: find.byType(ListView));
+    await tester.drag(list, Offset(0, -tester.getSize(list).height / 2));
     await tester.pumpAndSettle();
     expect(
       tester.getTopLeft(card('C1')).dy,

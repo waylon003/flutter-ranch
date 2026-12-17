@@ -167,10 +167,10 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
       await write;
     } on Object {
       if (mounted && target == scope) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(RanchStrings.of(context).text('homeLayoutError')),
-          ),
+        showMoxtonToast(
+          context,
+          RanchStrings.of(context).text('homeLayoutError'),
+          type: MoxtonToastType.error,
         );
       }
     }
@@ -225,15 +225,33 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context);
     ref.watch(ranchHomeZoneRefreshProvider(scope));
-    final rawZones =
-        ref.watch(ranchCachedZonesProvider(scope)).valueOrNull ?? <LocalZone>[];
+    final cachedZones = ref.watch(ranchCachedZonesProvider(scope));
+    final rawZones = cachedZones.valueOrNull ?? <LocalZone>[];
     final zones = orderLocalZones(
       rawZones,
       ref.watch(ranchZoneOrderProvider(scope)),
     );
-    final devices =
-        ref.watch(ranchCachedDevicesProvider(scope)).valueOrNull ??
-        <LocalDevice>[];
+    final cachedDevices = ref.watch(ranchCachedDevicesProvider(scope));
+    if ((cachedZones.isLoading && !cachedZones.hasValue) ||
+        (cachedDevices.isLoading && !cachedDevices.hasValue)) {
+      return const SafeArea(
+        child: SingleChildScrollView(
+          padding: MoxtonSpacing.cardPadding,
+          child: Column(
+            children: [
+              MoxtonSkeletonBox(height: 48),
+              SizedBox(height: MoxtonSpacing.tight),
+              MoxtonSkeletonBox(height: 216, radius: MoxtonRadius.card),
+              SizedBox(height: MoxtonSpacing.tight),
+              MoxtonSkeletonBox(height: 48),
+              SizedBox(height: MoxtonSpacing.tight),
+              MoxtonSkeletonList(count: 2),
+            ],
+          ),
+        ),
+      );
+    }
+    final devices = cachedDevices.valueOrNull ?? <LocalDevice>[];
     final selected = zones.where((z) => z.zoneId == _zoneId).firstOrNull;
     final zoneIds = zones.map((z) => z.zoneId).toList(growable: false);
     final zoneColors = {
@@ -961,8 +979,7 @@ class _HomeDeviceActionDock extends StatelessWidget {
 class _HomeLoadingCard extends StatelessWidget {
   const _HomeLoadingCard();
   @override
-  Widget build(BuildContext context) =>
-      const MoxtonCard(child: Center(child: CircularProgressIndicator()));
+  Widget build(BuildContext context) => const MoxtonSkeletonCard();
 }
 
 class RanchProfilePage extends ConsumerWidget {

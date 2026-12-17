@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'moxton_transitions.dart';
 
 abstract final class MoxtonColors {
+  static const taskBarrier = Color(0xB3101010);
+  static const sheetBarrier = Color(0xB3000000);
+  static const dialogBarrier = Color(0xB8000000);
+  static const shimmer = Color(0xFF2C2C2C);
+  static const offline = Color(0xFFABBECB);
   static const canvas = Color(0xFF101010);
   static const surface = Color(0xFF1B1B1B);
   static const surfaceRaised = Color(0xFF242424);
@@ -219,6 +225,13 @@ ThemeData moxtonTheme({Brightness brightness = Brightness.dark}) {
 
   return ThemeData(
     useMaterial3: true,
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: MoxtonTransitions(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+      },
+    ),
     brightness: brightness,
     colorScheme: scheme,
     scaffoldBackgroundColor: MoxtonColors.canvas,
@@ -480,6 +493,7 @@ ThemeData moxtonTheme({Brightness brightness = Brightness.dark}) {
     ),
     progressIndicatorTheme: const ProgressIndicatorThemeData(
       color: MoxtonColors.accentBright,
+      refreshBackgroundColor: MoxtonColors.surfaceRaised,
       linearTrackColor: MoxtonColors.surfaceRaised,
     ),
     switchTheme: SwitchThemeData(

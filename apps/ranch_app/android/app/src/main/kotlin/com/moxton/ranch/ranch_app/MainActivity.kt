@@ -25,6 +25,18 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moxton.ranch/network_settings")
             .setMethodCallHandler { call, result ->
+                if (call.method == "installedVersion") {
+                    @Suppress("DEPRECATION")
+                    val info = packageManager.getPackageInfo(packageName, 0)
+                    @Suppress("DEPRECATION")
+                    val build = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        info.longVersionCode
+                    } else {
+                        info.versionCode.toLong()
+                    }
+                    result.success(mapOf("version" to info.versionName, "build" to build.toString()))
+                    return@setMethodCallHandler
+                }
                 if (call.method == "mapsConfigured") {
                     val key = packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA)
                         .metaData?.getString("com.google.android.geo.API_KEY")?.trim().orEmpty()

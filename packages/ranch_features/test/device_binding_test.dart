@@ -311,6 +311,11 @@ void main() {
       // 暂不关联分区 + 自定义名称成功提交。
       returnConflict = false;
       await tester.enterText(find.byType(TextField).at(1), 'South Gate');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This SN is already bound to another ranch or device type'),
+        findsNothing,
+      );
       await tester.scrollUntilVisible(
         find.byType(FilledButton),
         200,
@@ -325,6 +330,41 @@ void main() {
         'name': 'South Gate',
         'zone_id': null,
       });
+    });
+
+    test('数羊仪被服务端拒绝后不能用调试模拟绑定获得控制权', () async {
+      final client = CloudHttpClient(
+        Uri.parse('https://api.moxton.test'),
+        credentials: const CloudCredential('test'),
+        transport: MockClient(
+          (_) async => http.Response('{"code":"VALIDATION_ERROR"}', 400),
+        ),
+      );
+      addTearDown(client.close);
+      await expectLater(
+        bindDeviceBySn(
+          database: db,
+          client: client,
+          scope: scope,
+          sn: 'SC-018',
+          productType: DeviceProductType.aiCamera,
+          name: 'SC-018',
+          zoneId: null,
+          isAuthorized: true,
+          allowDevMock: true,
+        ),
+        throwsA(
+          isA<RanchFailure>().having(
+            (e) => e.kind,
+            'kind',
+            FailureKind.validation,
+          ),
+        ),
+      );
+      expect(
+        await findLocalDeviceBySn(database: db, scope: scope, sn: 'SC-018'),
+        isNull,
+      );
     });
 
     testWidgets('旧后端缺少 SN 直绑接口返回 400 时，debug 模拟模式自动降级并持久化到本地缓存', (

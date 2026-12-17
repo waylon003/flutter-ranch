@@ -9,3 +9,4 @@ export 'src/zone_geometry.dart';
 export 'src/zone_repository.dart';
 export 'src/map_interaction.dart';
 export 'src/home_device_cards.dart' show HomeProduct;
+export 'src/app_version.dart' show requiresRanchUpdate;

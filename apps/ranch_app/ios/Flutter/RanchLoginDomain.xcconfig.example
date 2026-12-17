@@ -1,0 +1,2 @@
+// 另存为 RanchLoginDomain.xcconfig。此处只填牧场 Web 主机名。
+RANCH_LOGIN_HOST = ranchadmin.moxton.ai

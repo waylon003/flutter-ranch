@@ -207,22 +207,13 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
 
   Future<void> _clearBoundary() async {
     final strings = RanchStrings.of(context);
-    final clear = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(strings.text('mapClearBoundary')),
-        content: Text(strings.text('mapClearConfirm')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(strings.text('cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(strings.text('mapClearBoundary')),
-          ),
-        ],
-      ),
+    final clear = await showMoxtonConfirmDialog(
+      context,
+      title: strings.text('mapClearBoundary'),
+      message: strings.text('mapClearConfirm'),
+      confirmLabel: strings.text('mapClearBoundary'),
+      destructive: true,
+      barrierDismissible: false,
     );
     if (clear == true && mounted) {
       _drawing.clear();
@@ -233,22 +224,14 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
   Future<void> _leave() async {
     if (_busy) return;
     final strings = RanchStrings.of(context);
-    final leave = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(strings.text('zoneDraftLeaveTitle')),
-        content: Text(strings.text('zoneDraftLeaveBody')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(strings.text('zoneContinue')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(strings.text('zoneKeepDraft')),
-          ),
-        ],
-      ),
+    final leave = await showMoxtonConfirmDialog(
+      context,
+      title: strings.text('zoneDraftLeaveTitle'),
+      message: strings.text('zoneDraftLeaveBody'),
+      confirmLabel: strings.text('zoneKeepDraft'),
+      destructive: false,
+      barrierDismissible: true,
+      cancelLabel: strings.text('zoneContinue'),
     );
     if (leave != true || !mounted) return;
     try {
@@ -295,7 +278,7 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
         );
       }
       if (mounted && _error == null) {
-        setState(() => _error = identityFailure(context, error));
+        setState(() => _error = identityFailureText(context, error));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -304,22 +287,14 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
 
   Future<void> _discardDraft() async {
     final strings = RanchStrings.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(strings.text('zoneDiscardDraft')),
-        content: Text(strings.text('zoneDiscardDraftNotice')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(strings.text('zoneContinue')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(strings.text('confirm')),
-          ),
-        ],
-      ),
+    final confirmed = await showMoxtonConfirmDialog(
+      context,
+      title: strings.text('zoneDiscardDraft'),
+      message: strings.text('zoneDiscardDraftNotice'),
+      confirmLabel: strings.text('zoneDiscardDraft'),
+      destructive: true,
+      barrierDismissible: false,
+      cancelLabel: strings.text('zoneContinue'),
     );
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
@@ -490,6 +465,7 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                 : {},
                             selectedZoneId: 'draft',
                             zoneColors: {'draft': widget.zoneColor},
+                            zoneNames: {'draft': _name.text},
                           ),
                   ),
                   SafeArea(
@@ -544,6 +520,11 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                         }
                                       }
                                     : null,
+                              ),
+                              const SizedBox(width: MoxtonSpacing.iconGap),
+                              _MapSearchButton(
+                                map: () => online && configured ? _map : null,
+                                enabled: !_busy,
                               ),
                             ],
                           ),
@@ -679,21 +660,12 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                       child: Text(strings.text('retry')),
                                     ),
                                   ],
-                                  if (_error != null)
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        top: MoxtonSpacing.tight,
-                                      ),
-                                      child: Semantics(
-                                        liveRegion: true,
-                                        child: Text(
-                                          strings.text(_error!),
-                                          style: const TextStyle(
-                                            color: MoxtonColors.warning,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
+                                  MoxtonInlineAlert(
+                                    message: _error == null
+                                        ? null
+                                        : strings.text(_error!),
+                                    type: MoxtonAlertType.warning,
+                                  ),
                                   if (_drawingMode) ...[
                                     if (_vertices.isEmpty)
                                       Align(
@@ -798,18 +770,10 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                                           ),
                                         ],
                                         Expanded(
-                                          child: FilledButton(
+                                          child: MoxtonButton(
+                                            loading: _busy,
                                             onPressed: enabled ? _save : null,
-                                            child: _busy
-                                                ? const SizedBox(
-                                                    width: 20,
-                                                    height: 20,
-                                                    child:
-                                                        CircularProgressIndicator(
-                                                          strokeWidth: 2,
-                                                        ),
-                                                  )
-                                                : Text(strings.text('save')),
+                                            label: strings.text('save'),
                                           ),
                                         ),
                                       ],

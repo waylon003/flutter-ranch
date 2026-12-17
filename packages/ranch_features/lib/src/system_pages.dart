@@ -8,6 +8,7 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'identity_pages.dart';
+import 'app_version.dart';
 
 class RanchLegalPage extends ConsumerStatefulWidget {
   const RanchLegalPage({this.documents, super.key});
@@ -18,7 +19,7 @@ class RanchLegalPage extends ConsumerStatefulWidget {
 
 class _RanchLegalPageState extends ConsumerState<RanchLegalPage> {
   Map<String, dynamic>? _documents;
-  String? _error;
+  MoxtonFailureNotice? _error;
   bool _busy = false;
   @override
   void initState() {
@@ -66,14 +67,14 @@ class _RanchLegalPageState extends ConsumerState<RanchLegalPage> {
           style: Theme.of(context).textTheme.titleLarge,
         ),
         const SizedBox(height: MoxtonSpacing.tight),
-        SelectableText(_documents!['terms_markdown'] as String),
+        _LegalMarkdown(_documents!['terms_markdown'] as String),
         const SizedBox(height: MoxtonSpacing.section),
         Text(
           identityText(context, 'privacy'),
           style: Theme.of(context).textTheme.titleLarge,
         ),
         const SizedBox(height: MoxtonSpacing.tight),
-        SelectableText(_documents!['privacy_markdown'] as String),
+        _LegalMarkdown(_documents!['privacy_markdown'] as String),
       ],
       if (_error != null)
         OutlinedButton(
@@ -82,6 +83,67 @@ class _RanchLegalPageState extends ConsumerState<RanchLegalPage> {
         ),
     ],
   );
+}
+
+/// 仅解析法务文档需要的排版。链接保留文字，绝不加载远程媒体或执行 HTML。
+class _LegalMarkdown extends StatelessWidget {
+  const _LegalMarkdown(this.source);
+  final String source;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).textTheme;
+    final heading = RegExp(r'^(#{1,6})\s+');
+    final bullet = RegExp(r'^[-+*]\s+');
+    final bold = RegExp(r'\*\*([^*\n]+)\*\*');
+    final link = RegExp(r'!?\[([^\]]*)\]\([^)]*\)');
+    final lines = const LineSplitter().convert(source);
+    return SelectionArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: lines.where((l) => l.trim().isNotEmpty).map((line) {
+          final raw = line.trim();
+          final title = heading.hasMatch(raw);
+          final item = bullet.hasMatch(raw);
+          final text = raw
+              .replaceFirst(heading, '')
+              .replaceFirst(bullet, '•  ')
+              .replaceAllMapped(link, (m) => m[1]!);
+          final spans = <InlineSpan>[];
+          var start = 0;
+          for (final m in bold.allMatches(text)) {
+            spans.add(TextSpan(text: text.substring(start, m.start)));
+            spans.add(
+              TextSpan(
+                text: m[1],
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: MoxtonColors.textPrimary,
+                ),
+              ),
+            );
+            start = m.end;
+          }
+          spans.add(TextSpan(text: text.substring(start)));
+          return Padding(
+            padding: EdgeInsets.only(
+              left: item ? MoxtonSpacing.iconGap : 0,
+              top: title ? MoxtonSpacing.tight : 0,
+              bottom: MoxtonSpacing.iconGap,
+            ),
+            child: Semantics(
+              header: title,
+              child: Text.rich(
+                TextSpan(children: spans),
+                style: title
+                    ? theme.titleMedium
+                    : theme.bodyMedium?.copyWith(height: 1.6),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
 }
 
 class RanchFeedbackPage extends ConsumerStatefulWidget {
@@ -93,7 +155,9 @@ class RanchFeedbackPage extends ConsumerStatefulWidget {
 class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
   final _message = TextEditingController();
   final _files = <XFile>[];
-  String? _error;
+  MoxtonFailureNotice? _error;
+  String _category = 'other';
+  int _uploaded = 0;
   bool _busy = false;
   @override
   void dispose() {
@@ -120,7 +184,12 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
           code: 'INVALID_ATTACHMENT',
         );
       }
-      if (mounted) setState(() => _files.add(file));
+      if (mounted) {
+        setState(() {
+          _error = null;
+          _files.add(file);
+        });
+      }
     } catch (error) {
       if (mounted) setState(() => _error = identityFailure(context, error));
     }
@@ -129,6 +198,7 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
   Future<void> _submit() async {
     setState(() {
       _busy = true;
+      _uploaded = 0;
       _error = null;
     });
     final uploader = FeedbackAttachmentUploader(
@@ -141,6 +211,7 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
       }
       final attachments = <Map<String, String>>[];
       for (final file in _files) {
+        if (!mounted) return;
         final bytes = await file.readAsBytes();
         final isPng =
             bytes.length >= 8 &&
@@ -166,6 +237,8 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
             sha256: sha256.convert(bytes).toString(),
           ),
         );
+        if (!mounted) return;
+        setState(() => _uploaded = attachments.length);
       }
       await ref
           .read(cloudHttpClientProvider)
@@ -174,12 +247,17 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
             '/me/feedback',
             body: {
               'message': _message.text.trim(),
+              'category': _category,
               'locale': locale,
               'attachments': attachments,
             },
           );
       if (mounted) {
-        identityMessage(context, identityText(context, 'feedbackSent'));
+        identityMessage(
+          context,
+          identityText(context, 'feedbackSent'),
+          type: MoxtonToastType.success,
+        );
         Navigator.pop(context);
       }
     } catch (error) {
@@ -187,7 +265,7 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
         setState(
           () => _error =
               error is RanchFailure && error.code == 'INVALID_ATTACHMENT'
-              ? identityText(context, 'attachmentInvalid')
+              ? MoxtonFailureNotice(identityText(context, 'attachmentInvalid'))
               : identityFailure(context, error),
         );
       }
@@ -202,10 +280,39 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
     title: identityText(context, 'feedback'),
     busy: _busy,
     error: _error,
+    onDismiss: () => setState(() => _error = null),
     children: [
+      Text(
+        identityText(context, 'feedbackCategory'),
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      const SizedBox(height: MoxtonSpacing.iconGap),
+      Wrap(
+        spacing: MoxtonSpacing.iconGap,
+        children: [
+          for (final kind in ['bug', 'hardware', 'feature', 'ux', 'other'])
+            ChoiceChip(
+              selected: kind == _category,
+              label: Text(identityText(context, 'feedback_$kind')),
+              onSelected: _busy
+                  ? null
+                  : (_) {
+                      MoxtonHaptics.selection();
+                      setState(() {
+                        _category = kind;
+                        _error = null;
+                      });
+                    },
+            ),
+        ],
+      ),
+      const SizedBox(height: MoxtonSpacing.tight),
       MoxtonCard(
         child: TextField(
           controller: _message,
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
           maxLength: 4000,
           minLines: 5,
           maxLines: 12,
@@ -220,7 +327,12 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
         ListTile(
           title: Text(file.name),
           trailing: IconButton(
-            onPressed: _busy ? null : () => setState(() => _files.remove(file)),
+            onPressed: _busy
+                ? null
+                : () => setState(() {
+                    _error = null;
+                    _files.remove(file);
+                  }),
             tooltip: identityText(context, 'cancel'),
             icon: const Icon(Icons.close),
           ),
@@ -232,16 +344,25 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
         label: Text(identityText(context, 'addAttachment')),
       ),
       const SizedBox(height: MoxtonSpacing.regular),
-      FilledButton(
-        onPressed: _busy ? null : _submit,
-        child: Text(identityText(context, 'submitFeedback')),
+      MoxtonButton(
+        onPressed: _submit,
+        loading: _busy,
+        label: identityText(context, 'submitFeedback'),
+        loadingLabel: _files.isNotEmpty && _uploaded < _files.length
+            ? identityText(context, 'uploadingAttachment', {
+                'current': _uploaded + 1,
+                'total': _files.length,
+              })
+            : identityText(context, 'submitting'),
       ),
     ],
   );
 }
 
 class RanchVersionPage extends ConsumerStatefulWidget {
-  const RanchVersionPage({this.initialVersion, super.key});
+  const RanchVersionPage({this.initialVersion, super.key}) : _verified = false;
+  const RanchVersionPage._checked(this.initialVersion) : _verified = true;
+  final bool _verified;
   final Map<String, dynamic>? initialVersion;
   @override
   ConsumerState<RanchVersionPage> createState() => _RanchVersionPageState();
@@ -249,13 +370,16 @@ class RanchVersionPage extends ConsumerStatefulWidget {
 
 class _RanchVersionPageState extends ConsumerState<RanchVersionPage> {
   Map<String, dynamic>? _version;
-  String? _error;
+  MoxtonFailureNotice? _error;
   bool _busy = false;
   @override
   void initState() {
     super.initState();
-    _version = widget.initialVersion;
-    if (_version == null) Future.microtask(_load);
+    if (widget._verified) {
+      _version = widget.initialVersion;
+    } else {
+      Future.microtask(_load);
+    }
   }
 
   Future<void> _load() async {
@@ -264,14 +388,17 @@ class _RanchVersionPageState extends ConsumerState<RanchVersionPage> {
       _error = null;
     });
     try {
-      final response = await ref
-          .read(cloudHttpClientProvider)
-          .publicRequest('GET', '/system/app-version');
-      if (mounted) {
-        setState(
-          () => _version = jsonDecode(response.body) as Map<String, dynamic>,
-        );
-      }
+      final source =
+          widget.initialVersion ??
+          jsonDecode(
+                (await ref
+                        .read(cloudHttpClientProvider)
+                        .publicRequest('GET', '/system/app-version'))
+                    .body,
+              )
+              as Map<String, dynamic>;
+      final checked = await checkedRanchVersion(source);
+      if (mounted) setState(() => _version = checked);
     } catch (error) {
       if (mounted) setState(() => _error = identityFailure(context, error));
     } finally {
@@ -358,7 +485,9 @@ class _RanchVersionGuardState extends ConsumerState<RanchVersionGuard> {
       final response = await ref
           .read(cloudHttpClientProvider)
           .publicRequest('GET', '/system/app-version');
-      final version = jsonDecode(response.body) as Map<String, dynamic>;
+      final version = await checkedRanchVersion(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      );
       if (!mounted) return;
       setState(() => _version = version);
     } catch (_) {
@@ -368,6 +497,6 @@ class _RanchVersionGuardState extends ConsumerState<RanchVersionGuard> {
 
   @override
   Widget build(BuildContext context) => _version?['force_update'] == true
-      ? RanchVersionPage(initialVersion: _version)
+      ? RanchVersionPage._checked(_version)
       : widget.child;
 }

@@ -64,6 +64,11 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         manifestPlaceholders["GOOGLE_MAPS_API_KEY"] = mapsApiKey
+        val loginHost = System.getenv("RANCH_LOGIN_HOST").orEmpty()
+        require(loginHost.isEmpty() || loginHost.matches(Regex("[a-z0-9.-]+")))
+        val statements = if (loginHost.isEmpty()) "[]" else
+            """[{"include":"https://$loginHost/.well-known/assetlinks.json"}]"""
+        resValue("string", "asset_statements", statements.replace("\"", "\\\""))
     }
 
     buildTypes {

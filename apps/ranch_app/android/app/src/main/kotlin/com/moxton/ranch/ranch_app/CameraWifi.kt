@@ -87,7 +87,8 @@ internal class CameraWifiChannel(context: Context) {
             result.error("NO_SERVICE", "系统网络服务不可用", null)
             return
         }
-        if (isConnectedToTargetSsid(ssid) || isOnExpectedSubnet(expectedHost, expectedPort)) {
+        // 多台数羊仪使用同一网段，IP 前缀相同不能证明已连接目标热点。
+        if (isConnectedToTargetSsid(ssid)) {
             result.success(mapOf("ok" to true, "ssid" to ssid))
             return
         }
@@ -302,12 +303,6 @@ internal class CameraWifiChannel(context: Context) {
         } catch (_: Exception) {
             false
         }
-    }
-
-    private fun isOnExpectedSubnet(expectedHost: String?, expectedPort: Int?): Boolean {
-        val cm = connectivityManager ?: return false
-        val active = cm.activeNetwork ?: return false
-        return isOnExpectedSubnet(active, expectedHost, expectedPort)
     }
 
     private fun isOnExpectedSubnet(

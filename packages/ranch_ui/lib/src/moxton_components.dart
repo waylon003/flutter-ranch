@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'moxton_theme.dart';
+import 'moxton_haptics.dart';
+import 'moxton_transitions.dart';
 import 'ranch_strings.dart';
 
 class MoxtonCard extends StatelessWidget {
@@ -234,74 +236,6 @@ class MoxtonBrandMark extends StatelessWidget {
   );
 }
 
-/// 供后续云端登录入口使用的 Moxton 品牌表单。
-///
-/// 组件不管理认证状态或网络请求，由宿主在接入 Go 登录流程时提供回调。
-class MoxtonSignInCard extends StatelessWidget {
-  const MoxtonSignInCard({
-    required this.onSubmit,
-    required this.onRequestCode,
-    this.footer,
-    super.key,
-  });
-
-  final VoidCallback onSubmit;
-  final VoidCallback onRequestCode;
-  final Widget? footer;
-
-  @override
-  Widget build(BuildContext context) => MoxtonCard(
-    backgroundColor: MoxtonColors.surface,
-    borderRadius: MoxtonRadius.large,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Center(child: MoxtonBrandMark()),
-        const SizedBox(height: MoxtonSpacing.section),
-        TextField(
-          keyboardType: TextInputType.phone,
-          textInputAction: TextInputAction.next,
-          decoration: InputDecoration(
-            prefixIcon: const Icon(Icons.person_outline),
-            hintText: RanchStrings.of(context).text('uiPhoneOrEmail933f83'),
-          ),
-        ),
-        const SizedBox(height: MoxtonSpacing.tight),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                keyboardType: TextInputType.number,
-                textInputAction: TextInputAction.done,
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.pin_outlined),
-                  hintText: RanchStrings.of(
-                    context,
-                  ).text('uiVerificationCodeb9766e'),
-                ),
-              ),
-            ),
-            const SizedBox(width: MoxtonSpacing.tight),
-            TextButton(
-              onPressed: onRequestCode,
-              child: Text(RanchStrings.of(context).text('uiGetCode089397')),
-            ),
-          ],
-        ),
-        const SizedBox(height: MoxtonSpacing.regular),
-        FilledButton(
-          onPressed: onSubmit,
-          child: Text(RanchStrings.of(context).text('uiSignInRegisterd85627')),
-        ),
-        if (footer != null) ...[
-          const SizedBox(height: MoxtonSpacing.tight),
-          footer!,
-        ],
-      ],
-    ),
-  );
-}
-
 class MoxtonZoneTab extends StatelessWidget {
   const MoxtonZoneTab({
     required this.label,
@@ -320,7 +254,10 @@ class MoxtonZoneTab extends StatelessWidget {
     return ChoiceChip(
       selected: selected,
       showCheckmark: false,
-      onSelected: (_) => onTap(),
+      onSelected: (_) {
+        if (!selected) MoxtonHaptics.selection();
+        onTap();
+      },
       selectedColor: indicatorColor == null
           ? MoxtonColors.surfaceSelected
           : accent.withValues(alpha: 0.18),
@@ -583,27 +520,63 @@ class MoxtonSheetTitle extends StatelessWidget {
 }
 
 /// 统一在根导航层弹出的底部选择器／短表单，保证覆盖底部 Tab 并适配安全区与键盘。
-Future<T?> showMoxtonSheet<T>(BuildContext context, WidgetBuilder builder) =>
-    showModalBottomSheet<T>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (sheetContext) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-        ),
-        child: SafeArea(
-          top: false,
-          minimum: const EdgeInsets.only(bottom: MoxtonSpacing.regular),
-          child: SingleChildScrollView(
-            padding: MoxtonSpacing.pageSides,
-            child: builder(sheetContext),
-          ),
+Future<T?> showMoxtonSheet<T>(
+  BuildContext context,
+  WidgetBuilder builder, {
+  String? title,
+  String? subtitle,
+  WidgetBuilder? header,
+  WidgetBuilder? footer,
+}) => showModalBottomSheet<T>(
+  context: context,
+  useRootNavigator: true,
+  isScrollControlled: true,
+  useSafeArea: true,
+  showDragHandle: true,
+  barrierColor: MoxtonColors.sheetBarrier,
+  sheetAnimationStyle: AnimationStyle(
+    duration: moxtonDuration(context),
+    reverseDuration: moxtonDuration(context),
+  ),
+  shape: const RoundedRectangleBorder(
+    side: BorderSide(color: MoxtonColors.border),
+    borderRadius: BorderRadius.vertical(
+      top: Radius.circular(MoxtonRadius.large),
+    ),
+  ),
+  constraints: BoxConstraints(
+    maxHeight: MediaQuery.sizeOf(context).height * .88,
+    maxWidth: 640,
+  ),
+  builder: (sheet) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+    child: SafeArea(
+      top: false,
+      minimum: const EdgeInsets.only(bottom: MoxtonSpacing.regular),
+      child: Padding(
+        padding: MoxtonSpacing.pageSides,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (title != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+                child: MoxtonSheetTitle(title, subtitle: subtitle),
+              ),
+            if (header != null) header(sheet),
+            Flexible(child: SingleChildScrollView(child: builder(sheet))),
+            if (footer != null)
+              Padding(
+                padding: const EdgeInsets.only(top: MoxtonSpacing.tight),
+                child: footer(sheet),
+              ),
+          ],
         ),
       ),
-    );
+    ),
+  ),
+);
 
 /// 首页设备卡片长按多选态作用域，所有产品插件复用 `MoxtonDeviceCard` 即可自动获得米家风格选态交互。
 class MoxtonDeviceCardSelectionScope extends InheritedWidget {
@@ -681,7 +654,10 @@ class MoxtonCardQuickAction extends StatelessWidget {
                 : const CircleBorder(),
             onTap: onPressed,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+              constraints: const BoxConstraints(
+                minWidth: kMinInteractiveDimension,
+                minHeight: kMinInteractiveDimension,
+              ),
               child: Padding(
                 padding: EdgeInsets.symmetric(
                   horizontal: hasLabel ? MoxtonSpacing.tight : 8,
@@ -753,7 +729,10 @@ class MoxtonDeviceCard extends StatelessWidget {
       onTap: editing ? scope?.onToggleSelect : onOpen,
       onLongPress: editing
           ? scope?.onToggleSelect
-          : (scope?.onLongPress ?? onOptions),
+          : () {
+              MoxtonHaptics.medium();
+              (scope?.onLongPress ?? onOptions)();
+            },
       backgroundColor: editing && selected
           ? MoxtonColors.surfaceSelected
           : MoxtonColors.surface,
@@ -907,7 +886,9 @@ class MoxtonDeviceCard extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 40),
+                        constraints: const BoxConstraints(
+                          minHeight: kMinInteractiveDimension,
+                        ),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
@@ -943,12 +924,12 @@ class MoxtonDeviceCard extends StatelessWidget {
                     customBorder: const CircleBorder(),
                     onTap: scope!.onQuickResize,
                     child: Padding(
-                      padding: const EdgeInsets.all(6),
+                      padding: const EdgeInsets.all(16),
                       child: Icon(
                         isLarge
                             ? Icons.close_fullscreen_rounded
                             : Icons.open_in_full_rounded,
-                        size: 14,
+                        size: MoxtonIconSize.small,
                         color: MoxtonColors.accentBright,
                       ),
                     ),

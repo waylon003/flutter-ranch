@@ -68,6 +68,51 @@ class ZoneMapBitmaps {
     },
   );
 
+  Future<BitmapDescriptor> zoneNameBadge({
+    required String name,
+    required Color zoneColor,
+    required bool selected,
+    required double ratio,
+    required TextScaler textScaler,
+  }) => _cached(
+    'name-$name-${zoneColor.toARGB32()}-$selected-$ratio-${textScaler.scale(13)}',
+    () async {
+      final text = TextPainter(
+        text: TextSpan(text: name.trim(), style: MoxtonType.tooltip),
+        textDirection: TextDirection.ltr,
+        textScaler: textScaler,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: 144);
+      final size = Size(
+        math.max(48, text.width + 24),
+        math.max(48, text.height + 16),
+      );
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)..scale(ratio);
+      final center = size.center(Offset.zero);
+      final pill = RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: center,
+          width: text.width + 20,
+          height: text.height + 10,
+        ),
+        const Radius.circular(MoxtonRadius.pill),
+      );
+      canvas.drawRRect(pill, Paint()..color = MoxtonColors.overlay);
+      canvas.drawRRect(
+        pill,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = selected ? 2 : 1
+          ..color = zoneColor,
+      );
+      text.paint(canvas, center - Offset(text.width / 2, text.height / 2));
+      text.dispose();
+      return _bitmap(recorder, size, ratio);
+    },
+  );
+
   /// 卫星地图上的分区关联设备可视化图标 + 数量徽标（所有设备类型汇总）。
   Future<BitmapDescriptor> zoneDeviceBadge({
     required int count,
@@ -78,10 +123,16 @@ class ZoneMapBitmaps {
     String? zoneLabel,
   }) {
     final badgeText = count > 99 ? '99+' : '$count';
-    final trimmed = zoneLabel?.trim();
-    final shortLabel = trimmed != null && trimmed.length > 10
-        ? '${trimmed.substring(0, 9)}…'
-        : trimmed;
+    final shortLabel = zoneLabel?.trim();
+    if (count <= 0 && shortLabel != null && shortLabel.isNotEmpty) {
+      return zoneNameBadge(
+        name: shortLabel,
+        zoneColor: zoneColor,
+        selected: selected,
+        ratio: ratio,
+        textScaler: textScaler,
+      );
+    }
     final key =
         'zone-dev-$badgeText-${zoneColor.toARGB32()}-$selected-${shortLabel ?? ''}-$ratio-${textScaler.scale(11)}';
     return _cached(key, () async {
@@ -103,22 +154,12 @@ class ZoneMapBitmaps {
       TextPainter? labelPainter;
       if (shortLabel != null && shortLabel.isNotEmpty) {
         labelPainter = TextPainter(
-          text: TextSpan(
-            text: shortLabel,
-            style: const TextStyle(
-              fontSize: 11,
-              height: 1.15,
-              fontWeight: FontWeight.w600,
-              color: MoxtonColors.textPrimary,
-            ),
-          ),
+          text: TextSpan(text: shortLabel, style: MoxtonType.tooltip),
           textDirection: TextDirection.ltr,
           maxLines: 1,
-          textScaler: textScaler.clamp(
-            minScaleFactor: 1.0,
-            maxScaleFactor: 1.2,
-          ),
-        )..layout(maxWidth: 112);
+          ellipsis: '…',
+          textScaler: textScaler,
+        )..layout(maxWidth: 144);
       }
 
       const tileSize = 32.0;
@@ -230,7 +271,7 @@ class ZoneMapBitmaps {
       );
       countPainter.dispose();
 
-      // 可选底部精简分区名标签（全屏地图使用）。
+      // 设备数量与分区名称一起绘制。
       if (labelPainter != null) {
         final labelRect = Rect.fromCenter(
           center: Offset(

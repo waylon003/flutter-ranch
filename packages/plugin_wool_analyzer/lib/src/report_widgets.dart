@@ -43,15 +43,21 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
     try {
       await ref.read(woolCloudSyncProvider).run(scope);
       if (!mounted || widget.scope != scope) return;
-      final complete = await ref
-          .read(woolCloudPhotoProvider)
-          .uploadCached(
-            scope,
-            confirmCellular: (bytes) => confirmWoolPhotoData(context, bytes),
-          );
+      final complete = await runWithMoxtonLoading(
+        context,
+        RanchStrings.of(context).text('backupRunning'),
+        () => ref
+            .read(woolCloudPhotoProvider)
+            .uploadCached(
+              scope,
+              confirmCellular: (bytes) => confirmWoolPhotoData(context, bytes),
+            ),
+      );
       if (mounted && widget.scope == scope && complete) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(RanchStrings.of(context).text('backupDone'))),
+        showMoxtonToast(
+          context,
+          RanchStrings.of(context).text('backupDone'),
+          type: MoxtonToastType.success,
         );
       }
     } catch (error) {
@@ -147,16 +153,14 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
     Map<String, String> labels = const {},
     bool searchable = false,
   }) async {
-    final chosen = await showMoxtonSheet<String>(
+    final chosen = await showMoxtonPickerSheet<String>(
       context,
-      (sheetContext) => _FilterOptionSheet(
-        title: title,
-        allLabel: allLabel,
-        options: options,
-        current: current,
-        labels: labels,
-        searchable: searchable,
-      ),
+      title: title,
+      items: [_clearFilterSentinel, ...options],
+      label: (item) =>
+          item == _clearFilterSentinel ? allLabel : labels[item] ?? item,
+      selected: current ?? _clearFilterSentinel,
+      searchable: searchable,
     );
     if (!mounted || chosen == null) return;
     onSelected(chosen == _clearFilterSentinel ? null : chosen);
@@ -201,11 +205,7 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
               onPressed: _backingUp ? null : _backupPhotos,
               tooltip: strings.text('backupPhotos'),
               icon: _backingUp
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const MoxtonSpinner()
                   : const Icon(Icons.cloud_upload_outlined),
             ),
         ],
@@ -224,6 +224,10 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
             return RanchStateView(
               state: RanchViewState.loading,
               title: strings.text('uiLoadingReportsae7c93'),
+              loadingBuilder: (_) => const Padding(
+                padding: MoxtonSpacing.cardPadding,
+                child: MoxtonSkeletonList(),
+              ),
             );
           }
           final all = snapshot.data!;
@@ -344,19 +348,12 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                   ],
                 ],
               ),
-              if (_refreshing) ...[
-                const SizedBox(height: MoxtonSpacing.iconGap),
-                const LinearProgressIndicator(),
-              ],
-              if (_cloudError != null) ...[
-                const SizedBox(height: MoxtonSpacing.iconGap),
-                Text(
-                  strings.text('cloudReportsCached'),
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: MoxtonColors.warning),
-                ),
-              ],
+              MoxtonInlineAlert(
+                message: _cloudError != null
+                    ? strings.text('cloudReportsCached')
+                    : null,
+                type: MoxtonAlertType.offline,
+              ),
               const SizedBox(height: MoxtonSpacing.tight),
               if (filtered.isEmpty)
                 Padding(
@@ -400,9 +397,17 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
               ],
             ],
           );
-          return repo == null
-              ? list
-              : RefreshIndicator(onRefresh: _refresh, child: list);
+          return MoxtonTopProgressBar(
+            visible: _refreshing,
+            child: repo == null
+                ? list
+                : RefreshIndicator(
+                    backgroundColor: MoxtonColors.surfaceRaised,
+                    color: MoxtonColors.accentBright,
+                    onRefresh: _refresh,
+                    child: list,
+                  ),
+          );
         },
       ),
     );
@@ -453,87 +458,6 @@ String _formatReadableTime(Object? raw, {DateTime? fallback}) {
   if (parsed == null) return '';
   return '${parsed.year}-${_twoDigits(parsed.month)}-${_twoDigits(parsed.day)} '
       '${_twoDigits(parsed.hour)}:${_twoDigits(parsed.minute)}';
-}
-
-class _FilterOptionSheet extends StatefulWidget {
-  const _FilterOptionSheet({
-    required this.title,
-    required this.allLabel,
-    required this.options,
-    required this.current,
-    required this.labels,
-    required this.searchable,
-  });
-
-  final String title;
-  final String allLabel;
-  final List<String> options;
-  final String? current;
-  final Map<String, String> labels;
-  final bool searchable;
-
-  @override
-  State<_FilterOptionSheet> createState() => _FilterOptionSheetState();
-}
-
-class _FilterOptionSheetState extends State<_FilterOptionSheet> {
-  final _query = TextEditingController();
-
-  @override
-  void dispose() {
-    _query.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final needle = _query.text.trim().toLowerCase();
-    final visible = widget.options
-        .where((item) {
-          if (needle.isEmpty) return true;
-          final label = (widget.labels[item] ?? item).toLowerCase();
-          return label.contains(needle) || item.toLowerCase().contains(needle);
-        })
-        .toList(growable: false);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        MoxtonSheetTitle(widget.title),
-        if (widget.searchable) ...[
-          const SizedBox(height: MoxtonSpacing.tight),
-          TextField(
-            controller: _query,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              hintText: RanchStrings.of(
-                context,
-              ).text('reportFilterSearchEarTag'),
-              prefixIcon: const Icon(Icons.search),
-            ),
-          ),
-        ],
-        const SizedBox(height: MoxtonSpacing.tight),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(widget.allLabel),
-          trailing: widget.current == null
-              ? const Icon(Icons.check, color: MoxtonColors.accentBright)
-              : null,
-          onTap: () => Navigator.pop(context, _clearFilterSentinel),
-        ),
-        for (final item in visible)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(widget.labels[item] ?? item),
-            trailing: widget.current == item
-                ? const Icon(Icons.check, color: MoxtonColors.accentBright)
-                : null,
-            onTap: () => Navigator.pop(context, item),
-          ),
-      ],
-    );
-  }
 }
 
 class _AdvancedFiltersResult {
@@ -800,6 +724,7 @@ Widget _batchReport(
             children: [
               TextButton.icon(
                 onPressed: () => _export(
+                  context: context,
                   locale: locale,
                   database: database,
                   scope: scope,
@@ -811,6 +736,7 @@ Widget _batchReport(
               ),
               TextButton.icon(
                 onPressed: () => _exportLongImage(
+                  context: context,
                   locale: locale,
                   database: database,
                   scope: scope,
@@ -829,50 +755,64 @@ Widget _batchReport(
 }
 
 Future<void> _export({
+  required BuildContext context,
   required String locale,
   required RanchDatabase database,
   required RanchScope scope,
   required List<LocalWoolRecord> contextRecords,
   required String batchName,
-}) async {
-  final bytes = await const WoolReportExporter().pdf(
-    WoolReportDocument(
-      title: batchName,
-      locale: locale,
-      records: contextRecords,
-      missingPhotoCount: await _missingPhotoCount(
-        database,
-        scope,
-        contextRecords,
+}) => runWithMoxtonLoading(
+  context,
+  RanchStrings.of(context).text('generatingReport'),
+  () async {
+    final bytes = await const WoolReportExporter().pdf(
+      WoolReportDocument(
+        title: batchName,
+        locale: locale,
+        records: contextRecords,
+        missingPhotoCount: await _missingPhotoCount(
+          database,
+          scope,
+          contextRecords,
+        ),
+        photosByRecordId: await _cachedPreviews(
+          database,
+          scope,
+          contextRecords,
+        ),
       ),
-      photosByRecordId: await _cachedPreviews(database, scope, contextRecords),
-    ),
-  );
-  await WoolShareService().share(
-    bytes,
-    'moxton-wool-report.pdf',
-    'application/pdf',
-  );
-}
+    );
+    await WoolShareService().share(
+      bytes,
+      'moxton-wool-report.pdf',
+      'application/pdf',
+    );
+  },
+);
 
 Future<void> _exportLongImage({
+  required BuildContext context,
   required String locale,
   required RanchDatabase database,
   required RanchScope scope,
   required List<LocalWoolRecord> records,
   required String title,
-}) async {
-  final pages = await const WoolReportExporter().longImages(
-    WoolReportDocument(
-      title: title,
-      locale: locale,
-      records: records,
-      missingPhotoCount: await _missingPhotoCount(database, scope, records),
-      photosByRecordId: await _cachedPreviews(database, scope, records),
-    ),
-  );
-  await WoolShareService().shareImages(pages, 'batch-report');
-}
+}) => runWithMoxtonLoading(
+  context,
+  RanchStrings.of(context).text('generatingReport'),
+  () async {
+    final pages = await const WoolReportExporter().longImages(
+      WoolReportDocument(
+        title: title,
+        locale: locale,
+        records: records,
+        missingPhotoCount: await _missingPhotoCount(database, scope, records),
+        photosByRecordId: await _cachedPreviews(database, scope, records),
+      ),
+    );
+    await WoolShareService().shareImages(pages, 'batch-report');
+  },
+);
 
 Future<int> _missingPhotoCount(
   RanchDatabase database,
@@ -1211,37 +1151,23 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
     final reportLocale = Localizations.localeOf(context).languageCode == 'zh'
         ? 'zh-CN'
         : 'en-AU';
-    final format = await showMoxtonSheet<String>(
+    final format = await showMoxtonPickerSheet<String>(
       context,
-      (sheetContext) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          MoxtonSheetTitle(
-            strings.text('reportShareAction'),
-            subtitle: '${record.animalId} · ${record.batchName}',
-          ),
-          const SizedBox(height: MoxtonSpacing.tight),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.picture_as_pdf_outlined),
-            title: Text(strings.text('uiSharePDF60b9be')),
-            onTap: () => Navigator.pop(sheetContext, 'pdf'),
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.image_outlined),
-            title: Text(strings.text('uiShareLongImageaaeeb7')),
-            onTap: () => Navigator.pop(sheetContext, 'image'),
-          ),
-        ],
+      title: strings.text('reportShareAction'),
+      subtitle: '${record.animalId} · ${record.batchName}',
+      items: const ['pdf', 'image'],
+      label: (id) => strings.text(
+        id == 'pdf' ? 'uiSharePDF60b9be' : 'uiShareLongImageaaeeb7',
       ),
+      icon: (id) =>
+          id == 'pdf' ? Icons.picture_as_pdf_outlined : Icons.image_outlined,
     );
     if (!mounted || format == null) return;
     final db = ref.read(woolDatabaseProvider);
     final title = '${record.animalId} · ${record.batchName}';
     if (format == 'pdf') {
       await _export(
+        context: context,
         locale: reportLocale,
         database: db,
         scope: widget.scope,
@@ -1250,6 +1176,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
       );
     } else {
       await _exportLongImage(
+        context: context,
         locale: reportLocale,
         database: db,
         scope: widget.scope,
@@ -1306,14 +1233,14 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
       ],
     ),
     body: _loading
-        ? const Center(child: CircularProgressIndicator())
+        ? const Padding(
+            padding: MoxtonSpacing.cardPadding,
+            child: MoxtonSkeletonList(),
+          )
         : _failure != null && _record == null
         ? Center(
             child: Text(
-              _failure!.code ??
-                  RanchStrings.of(
-                    context,
-                  ).text('uiCouldNotLoadTheRecord433da0'),
+              RanchStrings.of(context).text('uiCouldNotLoadTheRecord433da0'),
             ),
           )
         : _record == null
@@ -1507,36 +1434,31 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 const SizedBox(height: MoxtonSpacing.tight),
-                OutlinedButton.icon(
+                MoxtonButton(
+                  variant: MoxtonButtonVariant.secondary,
+                  loading: _downloading,
                   onPressed:
                       !ref.watch(woolCanImportProvider(widget.scope)) ||
                           _downloading
                       ? null
                       : _connectAndDownload,
-                  icon: const Icon(Icons.photo_outlined),
-                  label: Text(
-                    RanchStrings.of(context).text('uiViewDeviceImagesf169ef'),
-                  ),
+                  icon: Icons.photo_outlined,
+                  label: RanchStrings.of(
+                    context,
+                  ).text('uiViewDeviceImagesf169ef'),
                 ),
               ],
-              if (_downloading) ...[
-                const SizedBox(height: MoxtonSpacing.tight),
-                const LinearProgressIndicator(),
-              ],
+
               if (_failure != null) ...[
                 const SizedBox(height: MoxtonSpacing.tight),
-                Text(
-                  _failure!.code == 'PHOTO_GONE'
+                MoxtonInlineAlert(
+                  message: _failure!.code == 'PHOTO_GONE'
                       ? RanchStrings.of(
                           context,
                         ).text('uiImageRemovedFromDevice410PHOTOGONEffe461')
-                      : _failure!.code ??
-                            RanchStrings.of(
-                              context,
-                            ).text('uiImageDownloadFaileda1bfb8'),
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: MoxtonColors.error),
+                      : RanchStrings.of(
+                          context,
+                        ).text('uiImageDownloadFaileda1bfb8'),
                 ),
               ],
             ],
@@ -1639,6 +1561,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: () => _export(
+                  context: context,
                   locale: reportLocale,
                   database: ref.read(woolDatabaseProvider),
                   scope: widget.scope,
@@ -1653,6 +1576,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: () => _exportLongImage(
+                  context: context,
                   locale: reportLocale,
                   database: ref.read(woolDatabaseProvider),
                   scope: widget.scope,

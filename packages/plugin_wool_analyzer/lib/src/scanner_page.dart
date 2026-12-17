@@ -75,6 +75,7 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
       }
       return;
     }
+    MoxtonHaptics.light();
     setState(() {
       _busy = true;
       _failure = null;
@@ -83,35 +84,21 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
     if (!mounted) return;
     try {
       if (target.mode == DeviceConnectionMode.ap) {
-        final continueToSettings = await showDialog<bool>(
-          context: context,
-          barrierDismissible: false,
-          builder: (context) => AlertDialog(
-            title: Text(
-              RanchStrings.of(context).text('uiJoinTheAnalyzerHotspot214f8b'),
-            ),
-            content: Text(
-              RanchStrings.of(
-                context,
-              ).text('uiJoinInSystemNetworkSettingsDeviceValidation848d6c', {
+        final continueToSettings = await showMoxtonConfirmDialog(
+          context,
+          title: RanchStrings.of(
+            context,
+          ).text('uiJoinTheAnalyzerHotspot214f8b'),
+          message: RanchStrings.of(context)
+              .text('uiJoinInSystemNetworkSettingsDeviceValidation848d6c', {
                 'p0':
                     target.hotspot?.ssid ??
                     RanchStrings.of(context).text('hotspotNameFallback'),
               }),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(RanchStrings.of(context).text('uiCancel0fbf79')),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(
-                  RanchStrings.of(context).text('uiOpenNetworkSettings492166'),
-                ),
-              ),
-            ],
-          ),
+          confirmLabel: RanchStrings.of(
+            context,
+          ).text('uiOpenNetworkSettings492166'),
+          barrierDismissible: false,
         );
         if (continueToSettings != true) {
           if (mounted) {
@@ -157,15 +144,13 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
         await session.close();
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            RanchStrings.of(context).text('uiImportedDuplicates7734e8', {
-              'p0': '${result.imported}',
-              'p1': '${result.duplicates}',
-            }),
-          ),
-        ),
+      showMoxtonToast(
+        context,
+        RanchStrings.of(context).text('uiImportedDuplicates7734e8', {
+          'p0': result.imported,
+          'p1': result.duplicates,
+        }),
+        type: MoxtonToastType.success,
       );
       Navigator.of(context).pop<DeviceSession>(session);
     } on RanchFailure catch (failure) {
@@ -298,11 +283,16 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
                           ).text('uiContinuePreviousDeviceSync7bf36c'),
                         ),
                       ),
-                    if (_busy) const LinearProgressIndicator(),
                   ],
                 ),
               ),
             ),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: MoxtonTopProgressBar(visible: _busy),
           ),
         ],
       ),

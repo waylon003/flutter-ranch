@@ -46,7 +46,11 @@ Map<String, HomeProduct> homeProducts(
     buildCard: (device, zone, large, options) => Consumer(
       builder: (context, ref, _) {
         final strings = RanchStrings.of(context);
-        final canImport = ref.watch(activeRanchRoleProvider)?.canImport == true;
+        final canControl =
+            ref.watch(cameraControlScopeProvider) == scope &&
+            device.accountId == scope.userId &&
+            device.ranchId == scope.ranchId &&
+            device.status == 'active';
         return MoxtonDeviceCard(
           name: device.name,
           serial: device.deviceSn,
@@ -54,7 +58,7 @@ Map<String, HomeProduct> homeProducts(
           icon: Icons.filter_center_focus_outlined,
           onOptions: options,
           onOpen: () => openCounter(context, ref, scope, device),
-          quickAction: canImport && device.status != 'inactive'
+          quickAction: canControl
               ? MoxtonCardQuickAction(
                   icon: Icons.videocam_outlined,
                   tooltip: strings.text('homeQuickConnectDevice', {
@@ -214,8 +218,8 @@ class _CameraNearbyBleScanner extends RanchNearbyScanner {
         .where((r) => r.device.remoteId.str == device.id)
         .firstOrNull;
     if (match == null) return null;
-    final status = await _ble.connectAndQueryInfo(match);
-    final sn = status['device_sn']?.toString().trim();
+    // 添加前尚无归属证明，只读广播，不建立 GATT 连接。
+    final sn = advertisedCameraSerial(match);
     return (
       sn: (sn != null && sn.isNotEmpty) ? sn : null,
       productType: DeviceProductType.aiCamera,

@@ -163,7 +163,7 @@ class _CameraVideoState extends State<CameraVideo> {
               ),
             ),
           ),
-          if (loading) const Center(child: CircularProgressIndicator()),
+          if (loading) const Center(child: MoxtonSpinner(size: 28)),
           if (!failed && !loading && widget.sdp != null)
             CameraViewfinder(
               recording: widget.recording,

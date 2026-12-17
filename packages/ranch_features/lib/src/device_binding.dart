@@ -311,7 +311,12 @@ Future<DeviceBindResult> bindDeviceBySn({
       alreadyExisted: response.statusCode == 200,
     );
   } on RanchFailure catch (e) {
-    if (!allowDevMock || e.kind != FailureKind.validation) rethrow;
+    // 数羊仪可以控制实体设备，后端未确认归属时不能模拟绑定成功。
+    if (productType == DeviceProductType.aiCamera ||
+        !allowDevMock ||
+        e.kind != FailureKind.validation) {
+      rethrow;
+    }
     return _bindMockDeviceLocally(
       database: database,
       scope: scope,
@@ -471,7 +476,7 @@ class _RanchAddDevicePageState extends ConsumerState<RanchAddDevicePage> {
   late DeviceProductType _productType;
   bool _manualTypePicked = false;
   String? _zoneId;
-  String? _error;
+  MoxtonFailureNotice? _error;
   bool _busy = false;
   List<LocalZone> _zones = [];
 
@@ -550,12 +555,17 @@ class _RanchAddDevicePageState extends ConsumerState<RanchAddDevicePage> {
   Future<void> _submit() async {
     final strings = RanchStrings.of(context);
     if (!_allowed) {
-      setState(() => _error = strings.text('addDeviceNoPermission'));
+      setState(
+        () =>
+            _error = MoxtonFailureNotice(strings.text('addDeviceNoPermission')),
+      );
       return;
     }
     final sn = _sn.text.trim();
     if (!isValidDeviceSn(sn)) {
-      setState(() => _error = strings.text('addDeviceSnInvalid'));
+      setState(
+        () => _error = MoxtonFailureNotice(strings.text('addDeviceSnInvalid')),
+      );
       return;
     }
     final name = _name.text.trim().isEmpty ? sn : _name.text.trim();
@@ -693,25 +703,23 @@ class _RanchAddDevicePageState extends ConsumerState<RanchAddDevicePage> {
         if (mounted) Navigator.of(context).pop(result.device);
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            strings.text(
-              result.alreadyExisted
-                  ? 'addDeviceAlreadyExists'
-                  : result.mocked
-                  ? 'addDeviceSuccessMock'
-                  : 'addDeviceSuccess',
-            ),
-          ),
+      showMoxtonToast(
+        context,
+        strings.text(
+          result.alreadyExisted
+              ? 'addDeviceAlreadyExists'
+              : result.mocked
+              ? 'addDeviceSuccessMock'
+              : 'addDeviceSuccess',
         ),
+        type: MoxtonToastType.success,
       );
       Navigator.of(context).pop(result.device);
     } on RanchFailure catch (e) {
       if (!mounted) return;
       setState(
         () => _error = e.code == 'DEVICE_CLAIM_CONFLICT'
-            ? strings.text('addDeviceConflict')
+            ? MoxtonFailureNotice(strings.text('addDeviceConflict'))
             : identityFailure(context, e),
       );
     } catch (e) {
@@ -740,151 +748,155 @@ class _RanchAddDevicePageState extends ConsumerState<RanchAddDevicePage> {
       ),
       body: SafeArea(
         top: false,
-        child: ListView(
-          padding: MoxtonSpacing.pageInsets(context),
-          children: [
-            if (_busy) ...[
-              const LinearProgressIndicator(),
+        child: MoxtonTopProgressBar(
+          visible: _busy,
+          child: ListView(
+            padding: MoxtonSpacing.pageInsets(context),
+            children: [
+              if (!allowed) ...[
+                MoxtonCard(
+                  backgroundColor: MoxtonColors.surfaceRaised,
+                  child: Text(
+                    strings.text('addDeviceNoPermission'),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: MoxtonColors.warning,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: MoxtonSpacing.regular),
+              ],
+              Text(
+                strings.text('addDeviceType'),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               const SizedBox(height: MoxtonSpacing.tight),
-            ],
-            if (!allowed) ...[
-              MoxtonCard(
-                backgroundColor: MoxtonColors.surfaceRaised,
-                child: Text(
-                  strings.text('addDeviceNoPermission'),
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(color: MoxtonColors.warning),
+              for (final (type, icon, labelKey) in const [
+                (
+                  DeviceProductType.woolAnalyzer,
+                  Icons.sensors_outlined,
+                  'woolAnalyzer',
+                ),
+                (
+                  DeviceProductType.aiCamera,
+                  Icons.filter_center_focus_outlined,
+                  'sheepCounter',
+                ),
+                (
+                  DeviceProductType.rfidPrinter,
+                  Icons.print_outlined,
+                  'earTagPrinter',
+                ),
+              ]) ...[
+                _ProductOptionCard(
+                  icon: icon,
+                  label: strings.text(labelKey),
+                  selected: _productType == type,
+                  enabled: allowed && !_busy,
+                  onTap: () => setState(() {
+                    _productType = type;
+                    _manualTypePicked = true;
+                    _error = null;
+                  }),
+                ),
+                const SizedBox(height: MoxtonSpacing.iconGap),
+              ],
+              const SizedBox(height: MoxtonSpacing.tight),
+              TextField(
+                controller: _sn,
+                enabled: allowed && !_busy,
+                maxLength: 128,
+                autocorrect: false,
+                enableSuggestions: false,
+                textCapitalization: TextCapitalization.characters,
+                textInputAction: TextInputAction.next,
+                onChanged: _onSnChanged,
+                decoration: InputDecoration(
+                  labelText: strings.text('addDeviceSn'),
+                  hintText: strings.text('addDeviceSnHint'),
+                  prefixIcon: const Icon(Icons.tag),
+                  counterText: '',
                 ),
               ),
               const SizedBox(height: MoxtonSpacing.regular),
-            ],
-            Text(
-              strings.text('addDeviceType'),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: MoxtonSpacing.tight),
-            for (final (type, icon, labelKey) in const [
-              (
-                DeviceProductType.woolAnalyzer,
-                Icons.sensors_outlined,
-                'woolAnalyzer',
-              ),
-              (
-                DeviceProductType.aiCamera,
-                Icons.filter_center_focus_outlined,
-                'sheepCounter',
-              ),
-              (
-                DeviceProductType.rfidPrinter,
-                Icons.print_outlined,
-                'earTagPrinter',
-              ),
-            ]) ...[
-              _ProductOptionCard(
-                icon: icon,
-                label: strings.text(labelKey),
-                selected: _productType == type,
+              TextField(
+                controller: _name,
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
                 enabled: allowed && !_busy,
-                onTap: () => setState(() {
-                  _productType = type;
-                  _manualTypePicked = true;
-                  _error = null;
-                }),
-              ),
-              const SizedBox(height: MoxtonSpacing.iconGap),
-            ],
-            const SizedBox(height: MoxtonSpacing.tight),
-            TextField(
-              controller: _sn,
-              enabled: allowed && !_busy,
-              maxLength: 128,
-              autocorrect: false,
-              enableSuggestions: false,
-              textCapitalization: TextCapitalization.characters,
-              textInputAction: TextInputAction.next,
-              onChanged: _onSnChanged,
-              decoration: InputDecoration(
-                labelText: strings.text('addDeviceSn'),
-                hintText: strings.text('addDeviceSnHint'),
-                prefixIcon: const Icon(Icons.tag),
-                counterText: '',
-              ),
-            ),
-            const SizedBox(height: MoxtonSpacing.regular),
-            TextField(
-              controller: _name,
-              enabled: allowed && !_busy,
-              maxLength: 100,
-              textInputAction: TextInputAction.done,
-              decoration: InputDecoration(
-                labelText: strings.text('deviceName'),
-                hintText: strings.text('addDeviceNameHint'),
-                prefixIcon: const Icon(Icons.edit_outlined),
-                counterText: '',
-              ),
-            ),
-            const SizedBox(height: MoxtonSpacing.regular),
-            DropdownButtonFormField<String?>(
-              key: ValueKey(
-                '${_zones.length}:${_zones.any((z) => z.zoneId == _zoneId) ? _zoneId : null}',
-              ),
-              isExpanded: true,
-              initialValue: _zones.any((z) => z.zoneId == _zoneId)
-                  ? _zoneId
-                  : null,
-              decoration: InputDecoration(
-                labelText: strings.text('deviceZone'),
-                prefixIcon: const Icon(Icons.map_outlined),
-              ),
-              items: [
-                DropdownMenuItem<String?>(
-                  value: null,
-                  child: Text(strings.text('noZone')),
+                maxLength: 100,
+                textInputAction: TextInputAction.done,
+                decoration: InputDecoration(
+                  labelText: strings.text('deviceName'),
+                  hintText: strings.text('addDeviceNameHint'),
+                  prefixIcon: const Icon(Icons.edit_outlined),
+                  counterText: '',
                 ),
-                for (final z in _zones)
+              ),
+              const SizedBox(height: MoxtonSpacing.regular),
+              DropdownButtonFormField<String?>(
+                key: ValueKey(
+                  '${_zones.length}:${_zones.any((z) => z.zoneId == _zoneId) ? _zoneId : null}',
+                ),
+                isExpanded: true,
+                initialValue: _zones.any((z) => z.zoneId == _zoneId)
+                    ? _zoneId
+                    : null,
+                decoration: InputDecoration(
+                  labelText: strings.text('deviceZone'),
+                  prefixIcon: const Icon(Icons.map_outlined),
+                ),
+                items: [
                   DropdownMenuItem<String?>(
-                    value: z.zoneId,
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: MoxtonColors.zoneColor(
-                              z.zoneId,
-                              _zones.map((e) => e.zoneId),
-                            ),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(z.name, overflow: TextOverflow.ellipsis),
-                        ),
-                      ],
-                    ),
+                    value: null,
+                    child: Text(strings.text('noZone')),
                   ),
-              ],
-              onChanged: allowed && !_busy
-                  ? (v) => setState(() => _zoneId = v)
-                  : null,
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: MoxtonSpacing.tight),
-              Text(
-                _error!,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: MoxtonColors.error),
+                  for (final z in _zones)
+                    DropdownMenuItem<String?>(
+                      value: z.zoneId,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: MoxtonColors.zoneColor(
+                                z.zoneId,
+                                _zones.map((e) => e.zoneId),
+                              ),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              z.name,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                onChanged: allowed && !_busy
+                    ? (v) => setState(() {
+                        _zoneId = v;
+                        _error = null;
+                      })
+                    : null,
+              ),
+              MoxtonErrorBanner(
+                notice: _error,
+                onDismiss: () => setState(() => _error = null),
+              ),
+              const SizedBox(height: MoxtonSpacing.section),
+              MoxtonButton(
+                loading: _busy,
+                onPressed: allowed && !_busy ? _submit : null,
+                label: strings.text('addDeviceConfirm'),
               ),
             ],
-            const SizedBox(height: MoxtonSpacing.section),
-            FilledButton(
-              onPressed: allowed && !_busy ? _submit : null,
-              child: Text(strings.text('addDeviceConfirm')),
-            ),
-          ],
+          ),
         ),
       ),
     );

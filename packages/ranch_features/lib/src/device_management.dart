@@ -32,7 +32,8 @@ class RanchDeviceManagementPage extends ConsumerStatefulWidget {
 
 class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
   final _name = TextEditingController();
-  String? _zone, _id, _error;
+  String? _zone, _id;
+  MoxtonFailureNotice? _error;
   bool _busy = false, _active = true;
   late DeviceProductType _productType;
   List<LocalZone> _zones = [];
@@ -155,7 +156,9 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
       if (mounted) {
         setState(
           () => _error = e.code == 'DEVICE_CLAIM_CONFLICT'
-              ? RanchStrings.of(context).text('addDeviceConflict')
+              ? MoxtonFailureNotice(
+                  RanchStrings.of(context).text('addDeviceConflict'),
+                )
               : identityFailure(context, e),
         );
       }
@@ -179,6 +182,7 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
       ),
       busy: _busy,
       error: _error,
+      onDismiss: () => setState(() => _error = null),
       children: [
         Text(widget.sn, style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: MoxtonSpacing.regular),
@@ -187,6 +191,9 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
         else
           TextField(
             controller: _name,
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
             enabled: allowed && !_busy,
             maxLength: 100,
             decoration: InputDecoration(
@@ -206,7 +213,10 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
               DropdownMenuItem(value: z.zoneId, child: Text(z.name)),
           ],
           onChanged: allowed && !_busy
-              ? (v) => setState(() => _zone = v)
+              ? (v) => setState(() {
+                  _zone = v;
+                  _error = null;
+                })
               : null,
         ),
         if (_id == null) ...[
@@ -220,13 +230,17 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
             title: Text(strings.text('deviceActive')),
             value: _active,
             onChanged: allowed && !_busy
-                ? (v) => setState(() => _active = v)
+                ? (v) => setState(() {
+                    _active = v;
+                    _error = null;
+                  })
                 : null,
           ),
         const SizedBox(height: MoxtonSpacing.section),
-        FilledButton(
+        MoxtonButton(
+          loading: _busy,
           onPressed: allowed && !_busy ? _save : null,
-          child: Text(strings.text(_id == null ? 'deviceClaim' : 'save')),
+          label: strings.text(_id == null ? 'deviceClaim' : 'save'),
         ),
         if (!widget.camera) ...[
           const SizedBox(height: MoxtonSpacing.tight),
@@ -395,7 +409,13 @@ class _QueueRetryState extends ConsumerState<_QueueRetryButton> {
         isAuthorized: (_) => allowed,
       ).run(widget.scope);
     } catch (e) {
-      if (mounted) identityMessage(context, identityFailure(context, e));
+      if (mounted) {
+        identityMessage(
+          context,
+          identityFailureText(context, e),
+          type: MoxtonToastType.error,
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -118,13 +118,13 @@ void main() {
     // 主屏仅 1 个实心主按钮，不出现双「保存」。
     expect(find.byType(FilledButton), findsOneWidget);
     expect(find.text('邮箱'), findsOneWidget);
-    expect(find.text('手机号'), findsOneWidget);
+    expect(find.text('手机号'), findsNothing);
     expect(find.text('更换'), findsOneWidget);
-    expect(find.text('绑定'), findsOneWidget);
+    expect(find.text('绑定'), findsNothing);
 
-    await tester.tap(find.text('绑定'));
+    await tester.tap(find.text('更换'));
     await tester.pumpAndSettle();
-    expect(find.text('更换邮箱 / 手机号'), findsOneWidget);
+    expect(find.text('更换邮箱'), findsOneWidget);
     expect(find.text('获取验证码'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());

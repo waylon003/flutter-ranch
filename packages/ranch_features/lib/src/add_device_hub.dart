@@ -380,20 +380,20 @@ class _RanchAddDeviceHubPageState extends ConsumerState<RanchAddDeviceHubPage> {
           initialProductType: info.productType ?? device.productType,
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(RanchStrings.of(context).text('addHubBleReadFailed')),
-          ),
+        showMoxtonToast(
+          context,
+          RanchStrings.of(context).text('addHubBleReadFailed'),
+          type: MoxtonToastType.error,
         );
         await _openBindForm(initialProductType: device.productType);
       }
     } catch (_) {
       if (!mounted) return;
       setState(() => _inspectingNearby = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(RanchStrings.of(context).text('addHubBleReadFailed')),
-        ),
+      showMoxtonToast(
+        context,
+        RanchStrings.of(context).text('addHubBleReadFailed'),
+        type: MoxtonToastType.error,
       );
     }
   }
@@ -564,19 +564,22 @@ class _RanchAddDeviceHubPageState extends ConsumerState<RanchAddDeviceHubPage> {
                         ],
                       ),
                       const SizedBox(height: MoxtonSpacing.tight),
-                      Center(child: MoxtonPhoneRadar(scanning: isScanning)),
-                      if (_inspectingNearby) ...[
-                        const SizedBox(height: MoxtonSpacing.tight),
-                        const LinearProgressIndicator(),
-                        const SizedBox(height: MoxtonSpacing.iconGap),
-                        Text(
-                          strings.text('addHubBleReadingSn'),
-                          textAlign: TextAlign.center,
-                          style: text.bodySmall?.copyWith(
-                            color: MoxtonColors.accentBright,
-                          ),
+                      MoxtonTopProgressBar(
+                        visible: _inspectingNearby,
+                        child: Stack(
+                          alignment: Alignment.bottomCenter,
+                          children: [
+                            Center(
+                              child: MoxtonPhoneRadar(scanning: isScanning),
+                            ),
+                            if (_inspectingNearby)
+                              Text(
+                                strings.text('addHubBleReadingSn'),
+                                style: text.bodySmall,
+                              ),
+                          ],
                         ),
-                      ],
+                      ),
                       if (nearby.issue == NearbyScanIssue.adapterOff) ...[
                         const SizedBox(height: MoxtonSpacing.tight),
                         _NearbyIssueBanner(

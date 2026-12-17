@@ -14,15 +14,19 @@ typedef CameraJson = Map<String, dynamic>;
 
 /// 测试固件仅在设备 Wi-Fi 内提供 HTTP。此客户端不接触云令牌和设备同步令牌。
 class CameraBoard {
-  CameraBoard(String host, {http.Client? client, int port = 8080})
-    : origin = Uri(scheme: 'http', host: host, port: port),
-      _client =
-          client ??
-          IOClient(
-            HttpClient()
-              ..connectionTimeout = const Duration(seconds: 5)
-              ..findProxy = (_) => 'DIRECT',
-          ) {
+  CameraBoard(
+    String host, {
+    http.Client? client,
+    int port = 8080,
+    this.authorize,
+  }) : origin = Uri(scheme: 'http', host: host, port: port),
+       _client =
+           client ??
+           IOClient(
+             HttpClient()
+               ..connectionTimeout = const Duration(seconds: 5)
+               ..findProxy = (_) => 'DIRECT',
+           ) {
     final a = InternetAddress.tryParse(host);
     if (port < 1 ||
         port > 65535 ||
@@ -37,6 +41,7 @@ class CameraBoard {
     }
   }
   final Uri origin;
+  final Future<void> Function()? authorize;
   final http.Client _client;
   String? _sn;
   String? skuId;
@@ -51,6 +56,7 @@ class CameraBoard {
     String? body,
     String? type,
   }) async {
+    await authorize?.call();
     final req = http.Request(
       body == null ? 'GET' : 'POST',
       origin.resolve(path),
@@ -86,7 +92,7 @@ class CameraBoard {
     return utf8.decode(bytes);
   }
 
-  Future<CameraJson> identify({String? expected}) async {
+  Future<CameraJson> identify({required String expected}) async {
     if ((await _text('/api/ping')).trim().isEmpty) {
       throw const RanchFailure(FailureKind.network);
     }
@@ -96,7 +102,8 @@ class CameraBoard {
         sn.trim().isEmpty ||
         sn.length > 128 ||
         sn != sn.trim() ||
-        (expected != null && sn != expected)) {
+        sn != expected ||
+        (_sn != null && sn != _sn)) {
       throw const RanchFailure(FailureKind.conflict, code: 'CAMERA_IDENTITY');
     }
     final sku = info['sku_id'];
@@ -231,6 +238,7 @@ class CameraBoard {
     required int offset,
     required List<int> bytes,
   }) async {
+    await _verify();
     final req = http.Request(
       'POST',
       origin.resolve('/api/update/chunk/$sessionId?offset=$offset'),

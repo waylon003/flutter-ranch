@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -32,6 +33,23 @@ Future<void> reveal(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  testWidgets('启动页只显示居中的品牌标志', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: moxtonTheme(),
+        supportedLocales: ranchSupportedLocales,
+        localizationsDelegates: ranchLocalizationsDelegates,
+        home: const RanchSplashPage(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    final logo = find.byType(MoxtonBrandMark);
+    expect(logo, findsOneWidget);
+    expect(find.byType(Text), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.getCenter(logo), tester.getCenter(find.byType(Scaffold)));
+  });
+
   Future<ProviderContainer> mount(
     WidgetTester tester,
     Widget page,
@@ -70,85 +88,95 @@ void main() {
     return container;
   }
 
-  testWidgets(
-    'sign in requires legal consent, normalizes Australian number and enters real account',
-    (tester) async {
-      final seen = <http.Request>[];
-      final container = await mount(
-        tester,
-        const RanchSignInPage(),
-        MockClient((request) async {
-          seen.add(request);
-          final body = switch (request.url.path) {
-            '/api/v1/system/legal' => {
-              'version': 'legal-v1',
-              'privacy_markdown': 'privacy',
-              'terms_markdown': 'terms',
-            },
-            '/api/v1/auth/challenges' => {
-              'challenge_id': 'challenge',
-              'expires_in': 300,
-              'retry_after': 30,
-            },
-            '/api/v1/auth/sessions' => {
-              'access_token': 'access',
-              'refresh_token': 'refresh',
-              'expires_in': 3600,
-              'recent_login_token': null,
-              'recent_login_expires_at': null,
-              'user': {
-                'id': 'account',
-                'display_name': 'A',
-                'locale': 'en-AU',
-                'active_ranch_id': null,
-              },
-            },
-            '/api/v1/me' => {
+  testWidgets('email registration requires consent and sets a password', (
+    tester,
+  ) async {
+    final seen = <http.Request>[];
+    final container = await mount(
+      tester,
+      const RanchSignInPage(),
+      MockClient((request) async {
+        seen.add(request);
+        final body = switch (request.url.path) {
+          '/api/v1/system/legal' => {
+            'version': 'legal-v1',
+            'privacy_markdown': 'privacy',
+            'terms_markdown': 'terms',
+          },
+          '/api/v1/auth/challenges' => {
+            'challenge_id': 'challenge',
+            'expires_in': 300,
+            'retry_after': 30,
+          },
+          '/api/v1/auth/sessions' => {
+            'access_token': 'access',
+            'refresh_token': 'refresh',
+            'expires_in': 3600,
+            'recent_login_token': null,
+            'recent_login_expires_at': null,
+            'user': {
               'id': 'account',
               'display_name': 'A',
               'locale': 'en-AU',
               'active_ranch_id': null,
             },
-            '/api/v1/ranches' => <Object>[],
-            _ => throw StateError(request.url.toString()),
-          };
-          return http.Response(jsonEncode(body), 200);
-        }),
-      );
-      await tester.tap(find.text('Use code'));
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign in'))
-            .onPressed,
-        isNull,
-      );
-      await tester.enterText(find.byType(TextFormField).at(0), '0412 345 678');
-      await reveal(tester, find.text('Get code'));
-      await tester.tap(find.text('Get code'));
-      await tester.pumpAndSettle();
-      final challenge = seen.firstWhere(
-        (r) => r.url.path.endsWith('/challenges'),
-      );
-      expect(jsonDecode(challenge.body)['identifier'], {
-        'kind': 'phone',
-        'value': '+61412345678',
-      });
-      expect(find.text('Resend in 30s'), findsOneWidget);
-      await tester.enterText(find.byType(TextFormField).at(1), '123456');
-      await reveal(tester, find.byType(CheckboxListTile));
-      await tester.tap(find.byType(Checkbox));
-      await tester.pumpAndSettle();
-      await reveal(tester, find.text('Sign in'));
-      await tester.tap(find.text('Sign in'));
-      await tester.pumpAndSettle();
-      expect(container.read(ranchAuthSessionProvider)?.userId, 'account');
-      expect(container.read(activeRanchIdProvider), isNull);
-      final login = seen.firstWhere((r) => r.url.path.endsWith('/sessions'));
-      expect(jsonDecode(login.body)['accepted_legal_version'], 'legal-v1');
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+          },
+          '/api/v1/me' => {
+            'id': 'account',
+            'display_name': 'A',
+            'locale': 'en-AU',
+            'active_ranch_id': null,
+          },
+          '/api/v1/ranches' => <Object>[],
+          _ => throw StateError(request.url.toString()),
+        };
+        return http.Response(jsonEncode(body), 200);
+      }),
+    );
+    await tester.tap(find.text('Create account'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Create account'),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'Owner@example.test',
+    );
+    await reveal(tester, find.text('Get code'));
+    await tester.tap(find.text('Get code'));
+    await tester.pumpAndSettle();
+    final challenge = seen.firstWhere(
+      (r) => r.url.path.endsWith('/challenges'),
+    );
+    expect(jsonDecode(challenge.body)['identifier'], {
+      'kind': 'email',
+      'value': 'owner@example.test',
+    });
+    expect(find.text('Resend in 30s'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).at(1), '123456');
+    await tester.enterText(
+      find.byType(TextFormField).at(2),
+      'moxton-test-2026',
+    );
+    await reveal(tester, find.byType(CheckboxListTile));
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    await reveal(tester, find.widgetWithText(FilledButton, 'Create account'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
+    await tester.pumpAndSettle();
+    expect(container.read(ranchAuthSessionProvider)?.userId, 'account');
+    expect(container.read(activeRanchIdProvider), isNull);
+    final login = seen.firstWhere((r) => r.url.path.endsWith('/sessions'));
+    expect(jsonDecode(login.body)['method'], 'register');
+    expect(jsonDecode(login.body)['password'], 'moxton-test-2026');
+    expect(jsonDecode(login.body)['accepted_legal_version'], 'legal-v1');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
     'failed password login retains inputs and shows a recoverable error',
     (tester) async {
@@ -157,14 +185,7 @@ void main() {
         const RanchSignInPage(),
         MockClient((request) async {
           if (request.url.path.endsWith('/legal')) {
-            return http.Response(
-              jsonEncode({
-                'version': 'v1',
-                'privacy_markdown': '',
-                'terms_markdown': '',
-              }),
-              200,
-            );
+            return http.Response('{}', 503);
           }
           return http.Response(
             '{"code":"INVALID_CREDENTIALS","request_id":"request-1"}',
@@ -177,9 +198,7 @@ void main() {
         'person@example.com',
       );
       await tester.enterText(find.byType(TextFormField).at(1), 'my-secret');
-      await reveal(tester, find.byType(CheckboxListTile));
-      await tester.tap(find.byType(Checkbox));
-      await tester.pumpAndSettle();
+      expect(find.byType(CheckboxListTile), findsNothing);
       await reveal(tester, find.text('Sign in'));
       await tester.tap(find.text('Sign in'));
       await tester.pumpAndSettle();
@@ -187,10 +206,90 @@ void main() {
       expect(find.text('my-secret'), findsOneWidget);
       await tester.drag(find.byType(ListView), const Offset(0, 1000));
       await tester.pumpAndSettle();
-      expect(find.textContaining('request-1'), findsOneWidget);
+      expect(find.textContaining('request-1'), findsNothing);
+      expect(find.textContaining('Request ID'), findsNothing);
+      expect(find.byIcon(Icons.copy_outlined), findsNothing);
+      expect(find.textContaining('Check your account'), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField).at(1), 'corrected');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Check your account'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets('业务错误不带编号，系统故障只展示前八位并复制完整诊断码', (tester) async {
+    const id = '01234567-abcdef';
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await mount(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) {
+            for (final kind in FailureKind.values) {
+              final failure = RanchFailure(kind, requestId: id);
+              final notice = identityFailure(context, failure);
+              expect(
+                notice.showDiagnostic,
+                kind == FailureKind.server || kind == FailureKind.unknown,
+              );
+              expect(
+                identityFailureText(context, failure),
+                isNot(contains(id)),
+              );
+            }
+            return MoxtonErrorBanner(
+              notice: identityFailure(
+                context,
+                const RanchFailure(FailureKind.server, requestId: id),
+              ),
+            );
+          },
+        ),
+      ),
+      MockClient((_) async => http.Response('', 500)),
+    );
+    expect(find.textContaining('01234567'), findsOneWidget);
+    expect(find.textContaining(id), findsNothing);
+    await tester.tap(find.byIcon(Icons.copy_outlined));
+    await tester.pumpAndSettle();
+    expect(copied, id);
+    expect(find.text('Diagnostic code copied'), findsOneWidget);
+  });
+  testWidgets('反馈提交包含所选分类，修改内容立即清除失败提示', (tester) async {
+    Map<String, dynamic>? payload;
+    await mount(
+      tester,
+      const RanchFeedbackPage(),
+      MockClient((req) async {
+        payload = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          '{"code":"BAD_INPUT","request_id":"ignore-me"}',
+          422,
+        );
+      }),
+    );
+    await tester.tap(find.text('Hardware'));
+    await tester.enterText(find.byType(TextField), 'Device issue');
+    await tester.pumpAndSettle();
+    final submit = find.byType(MoxtonButton);
+    await reveal(tester, submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(payload?['category'], 'hardware');
+    expect(find.byIcon(Icons.error_outline), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Updated');
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.error_outline), findsNothing);
+  });
   testWidgets(
     'no ranch onboarding offers create and pending invitation acceptance',
     (tester) async {

@@ -129,8 +129,12 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
   }
 
   void _message(String key, [Map<String, Object> args = const {}]) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(RanchStrings.of(context).text(key, args))),
+    showMoxtonToast(
+      context,
+      RanchStrings.of(context).text(key, args),
+      type: key.endsWith('Error')
+          ? MoxtonToastType.error
+          : MoxtonToastType.info,
     );
   }
 
@@ -238,7 +242,7 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
     }
 
     var busy = false;
-    String? error;
+    MoxtonFailureNotice? error;
     final movedCount = await showMoxtonSheet<int>(
       context,
       (sheetContext) => StatefulBuilder(
@@ -247,7 +251,10 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
           Future<void> select(String? targetZoneId) async {
             if (busy) return;
             if (!ref.read(ranchCloudAuthorizedProvider)) {
-              setSheet(() => error = strings.text('sessionPaused'));
+              setSheet(
+                () =>
+                    error = MoxtonFailureNotice(strings.text('sessionPaused')),
+              );
               return;
             }
             setSheet(() {
@@ -303,52 +310,49 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
             }
           }
 
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              MoxtonSheetTitle(
-                strings.text('homeMoveZone'),
-                subtitle: strings.text('homeSelectedCount', {
-                  'count': targets.length,
-                }),
-              ),
-              if (busy) ...[
-                const SizedBox(height: MoxtonSpacing.tight),
-                const LinearProgressIndicator(),
-              ],
-              if (error != null) ...[
-                const SizedBox(height: MoxtonSpacing.tight),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    error!,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall?.copyWith(color: MoxtonColors.error),
+          return PopScope(
+            canPop: !busy,
+            child: MoxtonTopProgressBar(
+              visible: busy,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  MoxtonErrorBanner(
+                    notice: error,
+                    onDismiss: () => setSheet(() => error = null),
                   ),
-                ),
-              ],
-              const SizedBox(height: MoxtonSpacing.tight),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.layers_clear_outlined),
-                title: Text(strings.text('noZone')),
-                onTap: busy ? null : () => select(null),
-              ),
-              for (final zone in widget.zones)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: _ZoneDotLeading(
-                    color: widget.zoneColors[zone.zoneId],
+                  const SizedBox(height: MoxtonSpacing.tight),
+                  MoxtonPickerTile(
+                    label: strings.text('noZone'),
+                    selected: false,
+                    icon: Icons.layers_clear_outlined,
+                    onTap: busy ? null : () => select(null),
                   ),
-                  title: Text(zone.name),
-                  onTap: busy ? null : () => select(zone.zoneId),
-                ),
-            ],
+                  for (final zone in widget.zones)
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        top: MoxtonSpacing.iconGap,
+                      ),
+                      child: MoxtonPickerTile(
+                        label: zone.name,
+                        selected: false,
+                        leading: _ZoneDotLeading(
+                          color: widget.zoneColors[zone.zoneId],
+                        ),
+                        onTap: busy ? null : () => select(zone.zoneId),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           );
         },
       ),
+      title: RanchStrings.of(context).text('homeMoveZone'),
+      subtitle: RanchStrings.of(
+        context,
+      ).text('homeSelectedCount', {'count': targets.length}),
     );
     if (movedCount == null || !mounted) return false;
     if (movedCount < targets.length) {
@@ -610,7 +614,7 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
     }
 
     var busy = false;
-    String? error;
+    MoxtonFailureNotice? error;
     final moved = await showMoxtonSheet<bool>(
       context,
       (sheetContext) => StatefulBuilder(
@@ -623,7 +627,10 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
               return;
             }
             if (!ref.read(ranchCloudAuthorizedProvider)) {
-              setSheet(() => error = strings.text('sessionPaused'));
+              setSheet(
+                () =>
+                    error = MoxtonFailureNotice(strings.text('sessionPaused')),
+              );
               return;
             }
             setSheet(() {
@@ -666,59 +673,47 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
             }
           }
 
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              MoxtonSheetTitle(
-                strings.text('homeMoveZone'),
-                subtitle: device.name,
-              ),
-              if (busy) ...[
-                const SizedBox(height: MoxtonSpacing.tight),
-                const LinearProgressIndicator(),
-              ],
-              if (error != null) ...[
-                const SizedBox(height: MoxtonSpacing.tight),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    error!,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall?.copyWith(color: MoxtonColors.error),
+          return PopScope(
+            canPop: !busy,
+            child: MoxtonTopProgressBar(
+              visible: busy,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  MoxtonErrorBanner(
+                    notice: error,
+                    onDismiss: () => setSheet(() => error = null),
                   ),
-                ),
-              ],
-              const SizedBox(height: MoxtonSpacing.tight),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.layers_clear_outlined),
-                title: Text(strings.text('noZone')),
-                trailing: device.zoneId == null
-                    ? const Icon(Icons.check, color: MoxtonColors.accentBright)
-                    : null,
-                onTap: busy ? null : () => select(null),
-              ),
-              for (final zone in widget.zones)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: _ZoneDotLeading(
-                    color: widget.zoneColors[zone.zoneId],
+                  const SizedBox(height: MoxtonSpacing.tight),
+                  MoxtonPickerTile(
+                    label: strings.text('noZone'),
+                    selected: device.zoneId == null,
+                    icon: Icons.layers_clear_outlined,
+                    onTap: busy ? null : () => select(null),
                   ),
-                  title: Text(zone.name),
-                  trailing: device.zoneId == zone.zoneId
-                      ? const Icon(
-                          Icons.check,
-                          color: MoxtonColors.accentBright,
-                        )
-                      : null,
-                  onTap: busy ? null : () => select(zone.zoneId),
-                ),
-            ],
+                  for (final zone in widget.zones)
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        top: MoxtonSpacing.iconGap,
+                      ),
+                      child: MoxtonPickerTile(
+                        label: zone.name,
+                        selected: device.zoneId == zone.zoneId,
+                        leading: _ZoneDotLeading(
+                          color: widget.zoneColors[zone.zoneId],
+                        ),
+                        onTap: busy ? null : () => select(zone.zoneId),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           );
         },
       ),
+      title: RanchStrings.of(context).text('homeMoveZone'),
+      subtitle: device.name,
     );
     if (moved == true && mounted) {
       _message('deviceMoved');

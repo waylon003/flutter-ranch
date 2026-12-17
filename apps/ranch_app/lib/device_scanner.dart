@@ -97,6 +97,7 @@ class _QuickScanPageState extends State<QuickScanPage> {
       return;
     }
     _handled = true;
+    MoxtonHaptics.light();
     Navigator.of(context).pop<QuickScanResult>(result);
   }
 
@@ -203,18 +204,12 @@ class _QuickScanPageState extends State<QuickScanPage> {
                         style: Theme.of(context).textTheme.bodyLarge,
                         textAlign: TextAlign.center,
                       ),
-                      if (_errorKey != null) ...[
-                        const SizedBox(height: MoxtonSpacing.tight),
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            strings.text(_errorKey!),
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(color: MoxtonColors.error),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      ],
+                      MoxtonInlineAlert(
+                        message: _errorKey == null
+                            ? null
+                            : strings.text(_errorKey!),
+                        onDismiss: () => setState(() => _errorKey = null),
+                      ),
                       if (!widget.snOnly) ...[
                         const SizedBox(height: MoxtonSpacing.regular),
                         OutlinedButton.icon(

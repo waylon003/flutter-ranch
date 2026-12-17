@@ -321,23 +321,31 @@ class CameraLocalOpsKeyStore {
   final Future<String?> Function(String key)? _readSeed;
   final Future<void> Function(String key, String value)? _writeSeed;
 
-  Future<CameraLocalOpsKey> ensureKey() async {
+  Future<CameraLocalOpsKey> ensureKey({
+    required String userId,
+    required String ranchId,
+    required String deviceSn,
+  }) async {
+    final namespace = basic_crypto.sha256.convert(
+      utf8.encode(jsonEncode([userId, ranchId, deviceSn])),
+    );
+    final storageKey = '${_seedKey}_$namespace';
     var seedB64 = '';
     if (_readSeed != null) {
-      seedB64 = (await _readSeed(_seedKey)) ?? '';
+      seedB64 = (await _readSeed(storageKey)) ?? '';
     } else {
       final prefs = await SharedPreferences.getInstance();
-      seedB64 = prefs.getString(_seedKey) ?? '';
+      seedB64 = prefs.getString(storageKey) ?? '';
     }
     if (seedB64.isEmpty) {
       final generated = await _ed25519.newKeyPair();
       final seed = await generated.extractPrivateKeyBytes();
       seedB64 = cameraBase64UrlNoPadEncode(seed);
       if (_writeSeed != null) {
-        await _writeSeed(_seedKey, seedB64);
+        await _writeSeed(storageKey, seedB64);
       } else {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_seedKey, seedB64);
+        await prefs.setString(storageKey, seedB64);
       }
     }
 

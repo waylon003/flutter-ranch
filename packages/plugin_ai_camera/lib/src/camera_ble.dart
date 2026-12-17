@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:ranch_core/ranch_core.dart';
 
 /// 复刻并收口自旧版 moxton-camera `BleProvisionController` 与 `DeviceProfileResolver`：
 /// 保留 Nordic UART 风格 Service/Control/Status UUID、分片写入 (`ble_chunk`)、
@@ -17,6 +18,39 @@ final Guid kCameraBleStatusUuid = Guid('6E400003-B5A3-F393-E0A9-E50E24DCCA9E');
 
 const int _kBleCommandChunkDataChars = 360;
 const int _kBleDirectWriteSafeBytes = 480;
+
+/// 只解析当前广播声明的完整序列号，不使用系统缓存的名称或 MAC 地址。
+String? cameraAdvertisedSn(String name, Iterable<List<int>> serviceData) {
+  final values = <String>{};
+  for (final bytes in serviceData) {
+    final text = utf8.decode(bytes, allowMalformed: true);
+    for (final field in text.split(RegExp(r'[;&,\s]'))) {
+      final pair = field.split('=');
+      if (const {'sn', 'device_sn'}.contains(pair.first.toLowerCase())) {
+        if (pair.length != 2 || pair.last.isEmpty) return null;
+        values.add(pair.last);
+      }
+    }
+  }
+  final match = RegExp(
+    r'^(?:RV1126B-SHEEP|SheepCounter|Sheep)[-_: ](.+)$',
+    caseSensitive: false,
+  ).firstMatch(name);
+  if (match != null) values.add(match[1]!);
+  return values.length == 1 ? values.single : null;
+}
+
+String? advertisedCameraSerial(ScanResult result) => cameraAdvertisedSn(
+  result.advertisementData.advName,
+  result.advertisementData.serviceData.values,
+);
+
+bool matchesCameraSerial(ScanResult result, String expected) {
+  if (expected.isEmpty || expected.trim() != expected) return false;
+  final adv = result.advertisementData;
+  return advertisedCameraSerial(result) == expected ||
+      (adv.advName == expected && adv.serviceData.isEmpty);
+}
 
 enum CameraDeviceKind { hasScreen, noScreen, unknown }
 
@@ -129,13 +163,18 @@ class CameraBleController extends ChangeNotifier {
 
   List<String> get logs => List<String>.unmodifiable(_logs);
   String get connectedId => connectedDevice?.remoteId.str ?? '';
-  String get connectedSn =>
-      lastStatusData?['device_sn']?.toString().trim() ?? '';
+  String get connectedSn {
+    final sn = lastStatusData?['device_sn'];
+    return sn is String && sn == sn.trim() ? sn : '';
+  }
+
   bool get isConnected => connectionState == BluetoothConnectionState.connected;
   bool get isAdapterOn => adapterState == BluetoothAdapterState.on;
   int get scanSessionId => _scanSeq;
 
   void _resetConnectionState({bool notify = true}) {
+    lastStatusData = null;
+    lastEvent = null;
     _controlChar = null;
     _statusChar = null;
     stopKeepAlive();
@@ -335,8 +374,12 @@ class CameraBleController extends ChangeNotifier {
 
   Future<Map<String, dynamic>> connectAndQueryInfo(
     ScanResult result, {
+    required String expectedSn,
     void Function(String stage)? onStage,
   }) async {
+    if (_disposed || !matchesCameraSerial(result, expectedSn)) {
+      throw const RanchFailure(FailureKind.conflict, code: 'CAMERA_IDENTITY');
+    }
     if (isConnected &&
         connectedId == result.device.remoteId.str &&
         _controlChar != null) {
@@ -366,11 +409,16 @@ class CameraBleController extends ChangeNotifier {
       await result.device.disconnect();
     } catch (_) {}
 
+    if (_disposed) throw const RanchFailure(FailureKind.forbidden);
     onStage?.call('ble_connecting');
     await result.device.connect(
       timeout: const Duration(seconds: 15),
       license: License.nonprofit,
     );
+    if (_disposed) {
+      await result.device.disconnect();
+      throw const RanchFailure(FailureKind.forbidden);
+    }
     connectedDevice = result.device;
     connectionState = BluetoothConnectionState.connected;
     notifyListeners();
@@ -378,7 +426,6 @@ class CameraBleController extends ChangeNotifier {
 
     onStage?.call('gatt_discovering');
     await _discoverGatt(result.device);
-    _startKeepAliveIfNeeded();
 
     onStage?.call('status_syncing');
     try {
@@ -394,16 +441,33 @@ class CameraBleController extends ChangeNotifier {
           brief: true,
         );
       } catch (_) {
-        return Map<String, dynamic>.from(lastStatusData ?? <String, dynamic>{});
+        await disconnect(releaseSession: false);
+        rethrow;
       }
     }
   }
 
-  void _startKeepAliveIfNeeded() {
+  void startKeepAlive(
+    String expectedSn,
+    Future<void> Function() requireBinding,
+  ) {
     _keepAliveTimer?.cancel();
     if (!keepAliveEnabled) return;
     _keepAliveTimer = Timer.periodic(const Duration(seconds: 10), (_) async {
       if (!isConnected || _controlChar == null || _gattRecovering) return;
+      try {
+        await requireBinding();
+        if (connectedSn.isEmpty &&
+            _statusReadyCompleter?.isCompleted == false) {
+          return;
+        }
+        if (connectedSn != expectedSn) {
+          throw const RanchFailure(FailureKind.forbidden);
+        }
+      } catch (_) {
+        await disconnect(releaseSession: false);
+        return;
+      }
       try {
         await sendOp('get_status');
       } catch (_) {}
@@ -432,6 +496,8 @@ class CameraBleController extends ChangeNotifier {
     required String op,
     required Duration timeout,
   }) async {
+    // 不允许上次状态补齐本次缺失的序列号。
+    lastStatusData = null;
     _statusReadyCompleter = Completer<Map<String, dynamic>>();
     await sendOp(op);
     try {
@@ -447,9 +513,6 @@ class CameraBleController extends ChangeNotifier {
     } on TimeoutException {
       final ok = await _readStatusCharacteristicOnce();
       if (ok && lastStatusData != null) return lastStatusData!;
-      if (lastStatusData != null && lastStatusData!.isNotEmpty) {
-        return Map<String, dynamic>.from(lastStatusData!);
-      }
       rethrow;
     }
   }
@@ -474,7 +537,7 @@ class CameraBleController extends ChangeNotifier {
   }
 
   Future<void> sendOp(String op, {Map<String, dynamic>? extra}) async {
-    if (!isConnected || _controlChar == null) {
+    if (_disposed || !isConnected || _controlChar == null) {
       throw StateError('设备蓝牙未连接或控制特征不可用');
     }
     final payload = <String, dynamic>{'op': op, ...?extra};
@@ -683,10 +746,11 @@ class CameraBleController extends ChangeNotifier {
   }
 
   /// 主动断开连接：先发送 `release_session` 让设备重新恢复广播，再断开 BLE。
-  Future<void> disconnect() async {
+  Future<void> disconnect({bool releaseSession = true}) async {
     final device = connectedDevice;
+    stopKeepAlive();
     try {
-      if (isConnected && _controlChar != null) {
+      if (releaseSession && isConnected && _controlChar != null) {
         try {
           await sendOp('release_session');
         } catch (_) {}
@@ -1014,7 +1078,22 @@ class CameraBleController extends ChangeNotifier {
   }
 }
 
-/// 进程级共享 BLE 控制器：保证用户从数羊仪页面「返回首页」时不断开蓝牙，下次可秒连。
+/// 返回首页可保留蓝牙，切换账号、牧场或失去控制权限时销毁旧连接。
+final cameraControlScopeProvider = Provider<RanchScope?>((ref) {
+  final scope = ref.watch(activeRanchScopeProvider);
+  if (scope == null ||
+      ref.watch(activeRanchRoleProvider)?.canImport != true ||
+      !ref.watch(ranchCloudAuthorizedProvider) ||
+      ref.watch(ranchCloudPausedRanchesProvider).contains(scope) ||
+      ref.watch(ranchAccountsLeavingProvider).contains(scope.userId)) {
+    return null;
+  }
+  return scope;
+});
+
 final cameraBleControllerProvider = ChangeNotifierProvider<CameraBleController>(
-  (ref) => CameraBleController(),
+  (ref) {
+    ref.watch(cameraControlScopeProvider);
+    return CameraBleController();
+  },
 );

@@ -98,7 +98,7 @@ class _Cover extends StatelessWidget {
               ),
             Center(
               child: pending
-                  ? const CircularProgressIndicator()
+                  ? const MoxtonSpinner(size: 28)
                   : MoxtonCard(
                       backgroundColor: MoxtonColors.overlay,
                       borderRadius: MoxtonRadius.pill,
@@ -200,8 +200,11 @@ class _CameraAlbumTileState extends State<CameraAlbumTile> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _Cover(clip: clip, media: media, pending: pending),
-              if (widget.busy) LinearProgressIndicator(value: widget.progress),
+              MoxtonTopProgressBar(
+                visible: widget.busy,
+                value: widget.progress,
+                child: _Cover(clip: clip, media: media, pending: pending),
+              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   MoxtonSpacing.tight,

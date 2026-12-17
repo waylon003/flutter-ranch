@@ -266,10 +266,10 @@ Future<void> _quickScan(BuildContext context, WidgetRef ref) async {
       }
     case QuickScanWoolSync(:final rawCode):
       if (ref.read(activeRanchRoleProvider)?.canImport != true) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(RanchStrings.of(context).text('permissionDenied')),
-          ),
+        showMoxtonToast(
+          context,
+          RanchStrings.of(context).text('permissionDenied'),
+          type: MoxtonToastType.error,
         );
         return;
       }
@@ -300,8 +300,10 @@ Future<void> _quickScan(BuildContext context, WidgetRef ref) async {
       }
       if (existing != null) {
         final strings = RanchStrings.of(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.text('scanDeviceFound'))),
+        showMoxtonToast(
+          context,
+          strings.text('scanDeviceFound'),
+          type: MoxtonToastType.success,
         );
         if (existing.productType == DeviceProductType.aiCamera.wireValue) {
           await openCounter(context, ref, scope, existing);
@@ -419,8 +421,10 @@ Future<DeviceSession?> _connectOrScanAnalyzer(
     return null;
   }
   if (previous != null && previous.deviceSn == device.deviceSn) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(strings.text('homeDeviceConnecting'))),
+    showMoxtonToast(
+      context,
+      strings.text('homeDeviceConnecting'),
+      type: MoxtonToastType.info,
     );
     try {
       final resumed = await service.resume(
@@ -563,6 +567,7 @@ class _TabShell extends ConsumerWidget {
           : NavigationBar(
               selectedIndex: shell.currentIndex,
               onDestinationSelected: (index) {
+                if (index != shell.currentIndex) MoxtonHaptics.selection();
                 if (index != 0 && ref.read(ranchHomeEditingDevicesProvider)) {
                   ref.read(ranchHomeEditingDevicesProvider.notifier).state =
                       false;

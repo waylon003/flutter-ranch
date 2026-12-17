@@ -39,9 +39,7 @@ void main() {
       );
       await tester.enterText(find.byType(TextFormField).at(0), email);
       await tester.enterText(find.byType(TextFormField).at(1), password);
-      await tester.ensureVisible(find.byType(CheckboxListTile));
-      await tester.tap(find.byType(Checkbox));
-      await tester.pump();
+      expect(find.byType(CheckboxListTile), findsNothing);
       final signIn = find.widgetWithText(FilledButton, strings.text('signIn'));
       await until(() => tester.widget<FilledButton>(signIn).onPressed != null);
       await tester.ensureVisible(signIn);

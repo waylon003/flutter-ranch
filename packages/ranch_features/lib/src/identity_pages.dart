@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
@@ -11,6 +12,8 @@ import 'map_interaction.dart';
 import 'ranch_pages.dart';
 import 'system_pages.dart';
 
+part 'social_identity.dart';
+
 String identityText(
   BuildContext context,
   String key, [
@@ -18,9 +21,20 @@ String identityText(
 ]) => RanchStrings.of(context).text(key, args);
 String identityLocale(BuildContext context) =>
     Localizations.localeOf(context).languageCode == 'zh' ? 'zh-CN' : 'en-AU';
-String identityFailure(BuildContext context, Object error) {
-  if (error is! RanchFailure) return identityText(context, 'failureGeneric');
+MoxtonFailureNotice identityFailure(BuildContext context, Object error) {
+  if (error is! RanchFailure) {
+    return MoxtonFailureNotice(identityText(context, 'failureGeneric'));
+  }
   final key = switch (error.code) {
+    'ACCOUNT_EXISTS' => 'existingEmail',
+    'VERIFIED_EMAIL_REQUIRED' => 'socialNoMail',
+    'IDENTITY_IN_USE' => 'socialUsed',
+    'IDENTITY_VERIFICATION_FAILED' => 'identityVerificationFailed',
+    'LAST_LOGIN_METHOD' => 'socialLast',
+    'SOCIAL_FAILED' => 'socialFailed',
+    'REGISTRATION_REQUIRED' => 'registerFirst',
+    'LEGAL_VERSION_REQUIRED' => 'confirmUpdate',
+    'INVALID_CREDENTIALS' => 'invalidCredentials',
     'RECENT_LOGIN_REQUIRED' => 'reauthRequired',
     'RANCH_NOT_EMPTY' => 'ranchNotEmpty',
     _ => switch (error.kind) {
@@ -33,11 +47,24 @@ String identityFailure(BuildContext context, Object error) {
       _ => 'failureGeneric',
     },
   };
-  return '${identityText(context, key)}${error.requestId == null ? '' : '\n${identityText(context, 'requestId', {'id': error.requestId!})}'}';
+  final diagnostic =
+      error.kind == FailureKind.server || error.kind == FailureKind.unknown;
+  return MoxtonFailureNotice(
+    identityText(context, key),
+    code: error.code,
+    requestId: diagnostic ? error.requestId : null,
+    showDiagnostic: diagnostic && (error.requestId?.trim().isNotEmpty ?? false),
+    retryable: diagnostic || error.kind == FailureKind.network,
+  );
 }
 
-void identityMessage(BuildContext context, String text) =>
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+String identityFailureText(BuildContext context, Object error) =>
+    identityFailure(context, error).message;
+void identityMessage(
+  BuildContext context,
+  String text, {
+  MoxtonToastType type = MoxtonToastType.info,
+}) => showMoxtonToast(context, text, type: type);
 Future<void> identityReauthenticate(BuildContext context) async =>
     Navigator.of(context, rootNavigator: true).push<void>(
       MaterialPageRoute(
@@ -47,113 +74,53 @@ Future<void> identityReauthenticate(BuildContext context) async =>
 
 /// 首页日常切换牧场的底部选择器，覆盖底部 Tab；创建牧场与处理邀请进入完整页面。
 Future<void> showRanchSwitcherSheet(BuildContext context) async {
-  final openFull = await showMoxtonSheet<bool>(
+  final container = ProviderScope.containerOf(context, listen: false);
+  final ranches = container.read(ranchMembershipsProvider);
+  final active = container.read(activeRanchIdProvider);
+  final authorized = container.read(ranchCloudAuthorizedProvider);
+  final strings = RanchStrings.of(context);
+  var manage = false;
+  final selected = await showMoxtonPickerSheet<RanchMembership>(
     context,
-    (_) => const _RanchSwitcherSheet(),
+    title: strings.text('switchRanch'),
+    subtitle: strings.text(authorized ? 'switchRanchNotice' : 'sessionPaused'),
+    items: ranches,
+    selected: ranches.where((r) => r.id == active).firstOrNull,
+    label: (r) => r.name,
+    detail: (r) => strings.text(r.role.name),
+    searchable: ranches.length > 6,
+    footer: (sheet) => MoxtonButton(
+      variant: MoxtonButtonVariant.secondary,
+      icon: Icons.add,
+      label: strings.text('manageRanchesAndInvites'),
+      onPressed: () {
+        manage = true;
+        Navigator.pop(sheet);
+      },
+    ),
   );
-  if (openFull == true && context.mounted) {
-    await Navigator.of(context, rootNavigator: true).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const RanchSelectionPage()),
-    );
-  }
-}
-
-class _RanchSwitcherSheet extends ConsumerStatefulWidget {
-  const _RanchSwitcherSheet();
-
-  @override
-  ConsumerState<_RanchSwitcherSheet> createState() =>
-      _RanchSwitcherSheetState();
-}
-
-class _RanchSwitcherSheetState extends ConsumerState<_RanchSwitcherSheet> {
-  var _busy = false;
-  String? _error;
-
-  Future<void> _select(RanchMembership ranch, String? activeId) async {
-    if (_busy) return;
-    if (ranch.id == activeId) {
-      Navigator.pop(context, false);
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+  if (!context.mounted) return;
+  if (selected != null && selected.id != active) {
     try {
-      await ref.read(ranchIdentityControllerProvider).selectRanch(ranch.id);
-      if (mounted) Navigator.pop(context, false);
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = identityFailure(context, error);
-        });
+      await runWithMoxtonLoading(
+        context,
+        strings.text('switchingRanch'),
+        () => container
+            .read(ranchIdentityControllerProvider)
+            .selectRanch(selected.id),
+      );
+    } catch (error) {
+      if (context.mounted) {
+        identityMessage(
+          context,
+          identityFailureText(context, error),
+          type: MoxtonToastType.error,
+        );
       }
     }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ranches = ref.watch(ranchMembershipsProvider);
-    final activeId = ref.watch(activeRanchIdProvider);
-    final authorized = ref.watch(ranchCloudAuthorizedProvider);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        MoxtonSheetTitle(
-          identityText(context, 'switchRanch'),
-          subtitle: identityText(context, 'switchRanchNotice'),
-        ),
-        if (_busy) ...[
-          const SizedBox(height: MoxtonSpacing.tight),
-          const LinearProgressIndicator(),
-        ],
-        if (!authorized) ...[
-          const SizedBox(height: MoxtonSpacing.tight),
-          Text(
-            identityText(context, 'sessionPaused'),
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: MoxtonColors.warning),
-          ),
-        ],
-        if (_error != null) ...[
-          const SizedBox(height: MoxtonSpacing.tight),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              _error!,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: MoxtonColors.error),
-            ),
-          ),
-        ],
-        const SizedBox(height: MoxtonSpacing.tight),
-        for (final ranch in ranches)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(ranch.name),
-            subtitle: Text(identityText(context, ranch.role.name)),
-            trailing: activeId == ranch.id
-                ? const Icon(Icons.check, color: MoxtonColors.accentBright)
-                : null,
-            onTap: _busy ? null : () => _select(ranch, activeId),
-          ),
-        const Divider(),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.add),
-          title: Text(identityText(context, 'manageRanchesAndInvites')),
-          trailing: const Icon(
-            Icons.chevron_right,
-            color: MoxtonColors.textMuted,
-          ),
-          onTap: _busy ? null : () => Navigator.pop(context, true),
-        ),
-      ],
+  } else if (manage) {
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const RanchSelectionPage()),
     );
   }
 }
@@ -164,40 +131,35 @@ class IdentityScaffold extends StatelessWidget {
     required this.children,
     this.busy = false,
     this.error,
+    this.onDismiss,
     super.key,
   });
   final String title;
   final List<Widget> children;
   final bool busy;
-  final String? error;
+  final MoxtonFailureNotice? error;
+  final VoidCallback? onDismiss;
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       toolbarHeight: MediaQuery.textScalerOf(context).scale(56).clamp(56, 112),
       title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
     ),
-    body: Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 600),
-        child: SingleChildScrollView(
-          padding: MoxtonSpacing.pageInsets(context),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (busy) const LinearProgressIndicator(),
-              if (error != null) ...[
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    error!,
-                    style: const TextStyle(color: MoxtonColors.error),
-                  ),
-                ),
-                const SizedBox(height: MoxtonSpacing.regular),
+    body: MoxtonTopProgressBar(
+      visible: busy,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: SingleChildScrollView(
+            padding: MoxtonSpacing.pageInsets(context),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                MoxtonErrorBanner(notice: error, onDismiss: onDismiss),
+                ...children,
               ],
-              ...children,
-            ],
+            ),
           ),
         ),
       ),
@@ -205,26 +167,62 @@ class IdentityScaffold extends StatelessWidget {
   );
 }
 
-class RanchSplashPage extends StatelessWidget {
+class RanchSplashPage extends StatefulWidget {
   const RanchSplashPage({super.key});
+  @override
+  State<RanchSplashPage> createState() => _SplashState();
+}
+
+class _SplashState extends State<RanchSplashPage>
+    with SingleTickerProviderStateMixin {
+  late final _breath = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+    value: 1,
+  );
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _breath.stop();
+      _breath.value = 1;
+    } else if (!_breath.isAnimating) {
+      _breath.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _breath.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     body: SafeArea(
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const MoxtonBrandMark(),
-            const SizedBox(height: MoxtonSpacing.section),
-            const CircularProgressIndicator(),
-            const SizedBox(height: MoxtonSpacing.regular),
-            Text(identityText(context, 'restoreSession')),
-          ],
-        ),
+      child: Stack(
+        children: [
+          Center(
+            child: FadeTransition(
+              opacity: _breath
+                  .drive(CurveTween(curve: Curves.easeOutCubic))
+                  .drive(Tween(begin: .72, end: 1.0)),
+              child: const MoxtonBrandMark(),
+            ),
+          ),
+          const Positioned(
+            left: MoxtonSpacing.page,
+            right: MoxtonSpacing.page,
+            bottom: MoxtonSpacing.section,
+            child: MoxtonTopProgressBar(visible: true),
+          ),
+        ],
       ),
     ),
   );
 }
+
+const _smsAuth = bool.fromEnvironment('ENABLE_SMS_AUTH');
 
 class RanchSignInPage extends ConsumerStatefulWidget {
   const RanchSignInPage({this.reauthentication = false, super.key});
@@ -238,7 +236,53 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
   final _identifier = TextEditingController();
   final _secret = TextEditingController();
   final _newPassword = TextEditingController();
-  String? _error;
+  MoxtonFailureNotice? _error;
+  bool _legalFailed = false;
+  bool _register = false, _updated = false;
+  bool get _needsConsent => _register || _updated || _creatingSocial;
+  bool _socialEnabled = false, _creatingSocial = false, _linking = false;
+  Map<String, String>? _ticket;
+  bool get _socialPending => _ticket != null && !_linking;
+  int _legalLoad = 0;
+  final _identifierFocus = FocusNode(),
+      _secretFocus = FocusNode(),
+      _newPasswordFocus = FocusNode();
+  void _clearError() {
+    if (_error != null) setState(() => _error = null);
+  }
+
+  Widget _suffix(
+    TextEditingController field,
+    FocusNode focus, {
+    Widget? trailing,
+  }) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([field, focus]),
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (focus.hasFocus && field.text.isNotEmpty && !_busy)
+              IconButton(
+                tooltip: identityText(context, 'clearField'),
+                icon: const Icon(
+                  Icons.cancel_outlined,
+                  size: MoxtonIconSize.small,
+                ),
+                onPressed: () {
+                  field.clear();
+                  if (field == _identifier) _challengeId = null;
+                  _clearError();
+                  focus.requestFocus();
+                },
+              ),
+            ?trailing,
+          ],
+        );
+      },
+    );
+  }
+
   Map<String, dynamic>? _legal;
   String? _legalLocale;
   String? _challengeId;
@@ -263,6 +307,10 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
     }
     if (widget.reauthentication) {
       _expectedUserId = ref.read(ranchAuthSessionProvider)?.userId;
+    } else {
+      controller.socialAvailable().then((enabled) {
+        if (mounted && enabled) setState(() => _socialEnabled = true);
+      });
     }
   }
 
@@ -272,25 +320,38 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
     final locale = identityLocale(context);
     if (_legalLocale == locale) return;
     _legalLocale = locale;
+    _legal = null;
+    _legalFailed = false;
+    _accepted = false;
     _loadLegal(locale);
   }
 
   Future<void> _loadLegal(String locale) async {
+    final seq = ++_legalLoad;
     try {
-      final legal = await controller.legal(locale);
-      if (mounted) {
+      final legal = await controller
+          .legal(locale)
+          .timeout(const Duration(seconds: 8));
+      if (mounted && seq == _legalLoad && _legalLocale == locale) {
         setState(() {
           _legal = legal;
-          _error = null;
+          _legalFailed = false;
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _error = identityFailure(context, error));
+      if (mounted && seq == _legalLoad && _legalLocale == locale) {
+        setState(() {
+          _legalFailed = true;
+        });
+      }
     }
   }
 
   @override
   void dispose() {
+    _identifierFocus.dispose();
+    _secretFocus.dispose();
+    _newPasswordFocus.dispose();
     _legalTap.dispose();
     _timer?.cancel();
     _identifier.dispose();
@@ -300,6 +361,7 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
   }
 
   Future<void> _run(Future<void> Function() action) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -308,9 +370,16 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
       await action();
     } catch (error) {
       if (mounted) {
+        if (error is RanchFailure && error.code == 'LEGAL_VERSION_REQUIRED') {
+          _accepted = false;
+          _updated = true;
+          _legal = null;
+          unawaited(_loadLegal(identityLocale(context)));
+        }
         if (error is RanchFailure && error.retryAfter != null) {
           _startCountdown(error.retryAfter!.inSeconds);
         }
+        MoxtonHaptics.warning();
         setState(() => _error = identityFailure(context, error));
       }
     } finally {
@@ -333,6 +402,9 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
 
   Future<void> _requestCode() => _run(() async {
     final identifier = LoginIdentifier.parse(_identifier.text);
+    if (!_smsAuth && identifier.kind != 'email') {
+      throw const RanchFailure(FailureKind.validation);
+    }
     final challenge = await controller.challenge(
       _identifier.text,
       identityLocale(context),
@@ -345,8 +417,43 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
     });
     _startCountdown(challenge['retry_after'] as int);
   });
+  Future<void> _startProvider(String provider) => _run(() async {
+    final ticket = await _authorize(controller, provider);
+    if (!mounted) return;
+    setState(() {
+      _ticket = ticket;
+      _accepted = false;
+      _updated = false;
+    });
+    try {
+      await controller.socialLogin(ticket, identityLocale(context));
+    } on RanchFailure catch (e) {
+      if (e.code == 'IDENTITY_UNBOUND') return;
+      if (e.code != 'LEGAL_VERSION_REQUIRED') _ticket = null;
+      rethrow;
+    }
+  });
+  void _cancelSocial() => setState(() {
+    _ticket = null;
+    _linking = _creatingSocial = _accepted = _updated = false;
+    _error = null;
+    _secret.clear();
+    _challengeId = null;
+  });
   Future<void> _submit() => _run(() async {
-    if (!_form.currentState!.validate()) return;
+    if (_socialPending) {
+      await controller.socialLogin(
+        _ticket!,
+        identityLocale(context),
+        version: _legal!['version'] as String,
+        create: _creatingSocial,
+      );
+      return;
+    }
+    if (!_form.currentState!.validate()) {
+      MoxtonHaptics.warning();
+      return;
+    }
     if (_reset) {
       await controller.resetPassword(
         _challengeId!,
@@ -364,30 +471,64 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
       }
       return;
     }
-    if (!_accepted || _legal == null) {
+    if (_needsConsent && (!_accepted || _legal == null)) {
       throw const RanchFailure(FailureKind.validation);
+    }
+    if (_register) {
+      await controller.register(
+        input: _identifier.text,
+        code: _secret.text,
+        password: _newPassword.text,
+        challengeId: _challengeId!,
+        legalVersion: _legal!['version'] as String,
+      );
+      return;
+    }
+    if (_linking) {
+      await controller.bindAndSignIn(
+        _ticket!,
+        input: _identifier.text,
+        secret: _secret.text,
+        password: _password,
+        challengeId: _challengeId,
+        version: _updated ? _legal!['version'] as String : null,
+      );
+      return;
     }
     await controller.signIn(
       input: _identifier.text,
       secret: _secret.text,
-      legalVersion: _legal!['version'] as String,
+      legalVersion: _needsConsent ? _legal!['version'] as String : '',
       password: _password,
       challengeId: _challengeId,
       expectedUserId: _expectedUserId,
     );
     if (mounted && widget.reauthentication) Navigator.pop(context);
   });
-  void _mode({bool? password, bool? reset}) => setState(() {
-    _password = password ?? _password;
-    _reset = reset ?? _reset;
-    _challengeId = null;
-    _challengeIdentifier = null;
-    _secret.clear();
-    _error = null;
-  });
+  void _mode({bool? password, bool? reset, bool register = false}) =>
+      setState(() {
+        _register = register;
+        _accepted = false;
+        _newPassword.clear();
+        _password = password ?? _password;
+        _reset = reset ?? _reset;
+        _challengeId = null;
+        _challengeIdentifier = null;
+        _secret.clear();
+        _error = null;
+      });
+  void _retryLegal() {
+    if (!_legalFailed) return;
+    setState(() {
+      _legalFailed = false;
+      _error = null;
+    });
+    unawaited(_loadLegal(identityLocale(context)));
+  }
+
   void _openLegal() {
     if (_legal == null) {
-      unawaited(_loadLegal(identityLocale(context)));
+      _retryLegal();
       return;
     }
     Navigator.push(
@@ -407,6 +548,8 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
           ? 'forgotPassword'
           : widget.reauthentication
           ? 'reauth'
+          : _register
+          ? 'createAccount'
           : 'signInTitle',
     );
     final codeWidth = MediaQuery.textScalerOf(context).scale(116);
@@ -454,253 +597,383 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
                   ),
                   const SizedBox(height: MoxtonSpacing.tight),
                   Text(
-                    identityText(context, 'loginIntro'),
+                    identityText(
+                      context,
+                      _linking
+                          ? 'socialLink'
+                          : _socialPending && !_updated
+                          ? 'socialNew'
+                          : _register
+                          ? 'registerIntro'
+                          : 'loginIntro',
+                    ),
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
-                  const SizedBox(height: MoxtonSpacing.section),
+                  if (_ticket != null) ...[
+                    if (_socialPending && !_updated) ...[
+                      if (!_creatingSocial)
+                        FilledButton(
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() => _creatingSocial = true),
+                          child: Text(identityText(context, 'createAccount')),
+                        ),
+                      OutlinedButton(
+                        onPressed: _busy
+                            ? null
+                            : () => setState(() {
+                                _creatingSocial = false;
+                                _linking = true;
+                                _accepted = false;
+                              }),
+                        child: Text(identityText(context, 'socialLink')),
+                      ),
+                    ],
+                    TextButton(
+                      onPressed: _busy ? null : _cancelSocial,
+                      child: Text(identityText(context, 'socialCancel')),
+                    ),
+                  ] else
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _mode(
+                              password: _register,
+                              reset: false,
+                              register: !_register,
+                            ),
+                      child: Text(
+                        identityText(
+                          context,
+                          _register ? 'backSignIn' : 'createAccount',
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: MoxtonSpacing.tight),
                 ],
                 Form(
                   key: _form,
+                  autovalidateMode: AutovalidateMode.onUserInteractionIfError,
                   child: AutofillGroup(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        TextFormField(
-                          controller: _identifier,
-                          enabled: !_busy,
-                          autofillHints: const [AutofillHints.username],
-                          textInputAction: TextInputAction.next,
-                          keyboardType: TextInputType.emailAddress,
-                          style: Theme.of(context).textTheme.bodyLarge,
-                          decoration: InputDecoration(
-                            labelText: identityText(context, 'loginIdentifier'),
-                            helperText: identityText(context, 'identifierHint'),
-                            helperMaxLines: 2,
-                            prefixIcon: const Icon(Icons.person_outline),
-                          ),
-                          onChanged: (_) => _challengeId = null,
-                          validator: (value) {
-                            try {
-                              LoginIdentifier.parse(value ?? '');
-                              return null;
-                            } catch (_) {
-                              return identityText(context, 'failureValidation');
-                            }
-                          },
-                        ),
-                        const SizedBox(height: MoxtonSpacing.tight),
-                        TextFormField(
-                          controller: _secret,
-                          enabled: !_busy,
-                          obscureText: passwordMode && !_showPassword,
-                          autofillHints: passwordMode
-                              ? const [AutofillHints.password]
-                              : const [AutofillHints.oneTimeCode],
-                          textInputAction: _reset
-                              ? TextInputAction.next
-                              : TextInputAction.done,
-                          keyboardType: passwordMode
-                              ? TextInputType.visiblePassword
-                              : TextInputType.number,
-                          style: Theme.of(context).textTheme.bodyLarge,
-                          decoration: InputDecoration(
-                            labelText: identityText(
-                              context,
-                              passwordMode ? 'password' : 'code',
+                        if (!_socialPending) ...[
+                          TextFormField(
+                            controller: _identifier,
+                            focusNode: _identifierFocus,
+                            enabled: !_busy,
+                            autofillHints: const [
+                              AutofillHints.email,
+                              AutofillHints.username,
+                            ],
+                            textInputAction: TextInputAction.next,
+                            keyboardType: TextInputType.emailAddress,
+                            style: Theme.of(context).textTheme.bodyLarge,
+                            decoration: InputDecoration(
+                              labelText: identityText(
+                                context,
+                                _smsAuth ? 'loginIdentifier' : 'loginEmail',
+                              ),
+                              helperText: _smsAuth
+                                  ? identityText(context, 'identifierHint')
+                                  : null,
+                              helperMaxLines: 2,
+                              prefixIcon: const Icon(Icons.person_outline),
+                              suffixIcon: _suffix(
+                                _identifier,
+                                _identifierFocus,
+                              ),
                             ),
-                            prefixIcon: Icon(
-                              passwordMode
-                                  ? Icons.lock_outline
-                                  : Icons.pin_outlined,
-                            ),
-                            suffixIcon: passwordMode
-                                ? IconButton(
-                                    tooltip: identityText(
-                                      context,
-                                      _showPassword
-                                          ? 'hidePassword'
-                                          : 'showPassword',
-                                    ),
-                                    onPressed: () => setState(
-                                      () => _showPassword = !_showPassword,
-                                    ),
-                                    icon: Icon(
-                                      _showPassword
-                                          ? Icons.visibility_off_outlined
-                                          : Icons.visibility_outlined,
-                                    ),
-                                  )
-                                : codeBelow
-                                ? null
-                                : codeButton,
-                          ),
-                          validator: (value) {
-                            if (passwordMode) {
-                              return value?.isNotEmpty == true
-                                  ? null
-                                  : identityText(context, 'failureValidation');
-                            }
-                            if (!RegExp(r'^[0-9]{6}$').hasMatch(value ?? '') ||
-                                _challengeId == null) {
-                              return identityText(context, 'failureValidation');
-                            }
-                            try {
-                              if (LoginIdentifier.parse(
-                                    _identifier.text,
-                                  ).value !=
-                                  _challengeIdentifier) {
+                            onChanged: (_) {
+                              _challengeId = null;
+                              _clearError();
+                            },
+                            validator: (value) {
+                              try {
+                                final id = LoginIdentifier.parse(value ?? '');
+                                if (!_smsAuth && id.kind != 'email') {
+                                  return identityText(context, 'emailRequired');
+                                }
+                                return null;
+                              } catch (_) {
                                 return identityText(
                                   context,
                                   'failureValidation',
                                 );
                               }
-                            } catch (_) {
-                              return identityText(context, 'failureValidation');
-                            }
-                            return null;
-                          },
-                        ),
-                        if (!passwordMode && codeBelow) ...[
-                          const SizedBox(height: MoxtonSpacing.tight),
-                          Align(
-                            alignment: AlignmentDirectional.centerEnd,
-                            child: codeButton,
+                            },
                           ),
-                        ],
-                        if (_reset) ...[
                           const SizedBox(height: MoxtonSpacing.tight),
                           TextFormField(
-                            controller: _newPassword,
+                            controller: _secret,
+                            focusNode: _secretFocus,
+                            onChanged: (_) => _clearError(),
                             enabled: !_busy,
-                            obscureText: true,
+                            obscureText: passwordMode && !_showPassword,
+                            autofillHints: passwordMode
+                                ? const [AutofillHints.password]
+                                : const [AutofillHints.oneTimeCode],
+                            textInputAction: _reset || _register
+                                ? TextInputAction.next
+                                : TextInputAction.done,
+                            keyboardType: passwordMode
+                                ? TextInputType.visiblePassword
+                                : TextInputType.number,
+                            style: Theme.of(context).textTheme.bodyLarge,
                             decoration: InputDecoration(
-                              labelText: identityText(context, 'newPassword'),
-                              prefixIcon: const Icon(Icons.lock_reset_outlined),
-                            ),
-                            validator: (value) =>
-                                value != null &&
-                                    value.length >= 12 &&
-                                    value.length <= 128
-                                ? null
-                                : identityText(context, 'failureValidation'),
-                          ),
-                        ],
-                        const SizedBox(height: MoxtonSpacing.tight),
-                        if (!_reset)
-                          Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              TextButton(
-                                onPressed: _busy
+                              labelText: identityText(
+                                context,
+                                passwordMode ? 'password' : 'code',
+                              ),
+                              prefixIcon: Icon(
+                                passwordMode
+                                    ? Icons.lock_outline
+                                    : Icons.pin_outlined,
+                              ),
+                              suffixIcon: _suffix(
+                                _secret,
+                                _secretFocus,
+                                trailing: passwordMode
+                                    ? IconButton(
+                                        tooltip: identityText(
+                                          context,
+                                          _showPassword
+                                              ? 'hidePassword'
+                                              : 'showPassword',
+                                        ),
+                                        onPressed: () => setState(
+                                          () => _showPassword = !_showPassword,
+                                        ),
+                                        icon: Icon(
+                                          _showPassword
+                                              ? Icons.visibility_off_outlined
+                                              : Icons.visibility_outlined,
+                                        ),
+                                      )
+                                    : codeBelow
                                     ? null
-                                    : () => _mode(
-                                        password: !_password,
-                                        reset: false,
-                                      ),
-                                child: Text(
-                                  identityText(
+                                    : codeButton,
+                              ),
+                            ),
+                            validator: (value) {
+                              if (passwordMode) {
+                                return value?.isNotEmpty == true
+                                    ? null
+                                    : identityText(
+                                        context,
+                                        'failureValidation',
+                                      );
+                              }
+                              if (!RegExp(
+                                    r'^[0-9]{6}$',
+                                  ).hasMatch(value ?? '') ||
+                                  _challengeId == null) {
+                                return identityText(
+                                  context,
+                                  'failureValidation',
+                                );
+                              }
+                              try {
+                                if (LoginIdentifier.parse(
+                                      _identifier.text,
+                                    ).value !=
+                                    _challengeIdentifier) {
+                                  return identityText(
                                     context,
-                                    _password ? 'useCode' : 'usePassword',
-                                  ),
+                                    'failureValidation',
+                                  );
+                                }
+                              } catch (_) {
+                                return identityText(
+                                  context,
+                                  'failureValidation',
+                                );
+                              }
+                              return null;
+                            },
+                          ),
+                          if (!passwordMode && codeBelow) ...[
+                            const SizedBox(height: MoxtonSpacing.tight),
+                            Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: codeButton,
+                            ),
+                          ],
+                          if (_reset || _register) ...[
+                            const SizedBox(height: MoxtonSpacing.tight),
+                            TextFormField(
+                              controller: _newPassword,
+                              autofillHints: const [AutofillHints.newPassword],
+                              focusNode: _newPasswordFocus,
+                              onChanged: (_) => _clearError(),
+                              enabled: !_busy,
+                              obscureText: true,
+                              decoration: InputDecoration(
+                                labelText: identityText(context, 'password'),
+                                helperText: identityText(
+                                  context,
+                                  'passwordLength',
+                                ),
+                                helperMaxLines: 2,
+                                suffixIcon: _suffix(
+                                  _newPassword,
+                                  _newPasswordFocus,
+                                ),
+                                prefixIcon: const Icon(
+                                  Icons.lock_reset_outlined,
                                 ),
                               ),
-                              if (_password)
+                              validator: (value) =>
+                                  value != null &&
+                                      value.length >= 12 &&
+                                      value.length <= 128
+                                  ? null
+                                  : identityText(context, 'failureValidation'),
+                            ),
+                          ],
+                          const SizedBox(height: MoxtonSpacing.tight),
+                          if (!_reset && !_register)
+                            Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
                                 TextButton(
                                   onPressed: _busy
                                       ? null
-                                      : () =>
-                                            _mode(password: false, reset: true),
+                                      : () => _mode(
+                                          password: !_password,
+                                          reset: false,
+                                        ),
                                   child: Text(
-                                    identityText(context, 'forgotPassword'),
+                                    identityText(
+                                      context,
+                                      _password ? 'useCode' : 'usePassword',
+                                    ),
                                   ),
                                 ),
-                            ],
-                          ),
-                        if (_error != null)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: MoxtonSpacing.tight,
+                                if (_password && !_linking)
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _mode(
+                                            password: false,
+                                            reset: true,
+                                          ),
+                                    child: Text(
+                                      identityText(context, 'forgotPassword'),
+                                    ),
+                                  ),
+                              ],
                             ),
-                            child: Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                _error!,
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: MoxtonColors.error),
-                              ),
-                            ),
-                          ),
+                        ],
+                        MoxtonErrorBanner(
+                          notice: _error,
+                          onDismiss: () => setState(() => _error = null),
+                        ),
                         if (!_reset) ...[
                           const SizedBox(height: MoxtonSpacing.tight),
-                          CheckboxListTile(
-                            contentPadding: EdgeInsets.zero,
-                            controlAffinity: ListTileControlAffinity.leading,
-                            value: _accepted,
-                            onChanged: _busy
-                                ? null
-                                : (value) => setState(
-                                    () => _accepted = value ?? false,
-                                  ),
-                            title: Text.rich(
-                              TextSpan(
-                                style: Theme.of(context).textTheme.bodySmall,
-                                children: [
-                                  TextSpan(
-                                    text: identityText(
-                                      context,
-                                      'loginAgreementLead',
+                          if (!_needsConsent)
+                            TextButton(
+                              onPressed: _openLegal,
+                              child: Text(identityText(context, 'legal')),
+                            )
+                          else
+                            CheckboxListTile(
+                              contentPadding: EdgeInsets.zero,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              value: _accepted,
+                              onChanged: _busy || _legal == null
+                                  ? null
+                                  : (value) => setState(() {
+                                      _accepted = value ?? false;
+                                      _error = null;
+                                    }),
+                              title: Text.rich(
+                                TextSpan(
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                  children: [
+                                    TextSpan(
+                                      text: identityText(
+                                        context,
+                                        'loginAgreementLead',
+                                      ),
                                     ),
-                                  ),
-                                  TextSpan(
-                                    text: identityText(context, 'legal'),
-                                    style: const TextStyle(
-                                      color: MoxtonColors.accentBright,
+                                    TextSpan(
+                                      text: identityText(context, 'legal'),
+                                      style: const TextStyle(
+                                        color: MoxtonColors.accentBright,
+                                        decoration: TextDecoration.underline,
+                                        decorationColor:
+                                            MoxtonColors.accentBright,
+                                      ),
+                                      recognizer: _legalTap,
                                     ),
-                                    recognizer: _legalTap,
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
                           if (_legal == null)
                             Align(
                               alignment: AlignmentDirectional.centerStart,
-                              child: TextButton(
-                                onPressed: () =>
-                                    _loadLegal(identityLocale(context)),
-                                child: Text(
-                                  identityText(context, 'legalLoading'),
-                                ),
-                              ),
+                              child: _legalFailed
+                                  ? TextButton(
+                                      onPressed: _retryLegal,
+                                      child: Text(
+                                        identityText(context, 'reloadLegal'),
+                                      ),
+                                    )
+                                  : Text(
+                                      identityText(context, 'legalLoading'),
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
                             ),
                         ],
                         const SizedBox(height: MoxtonSpacing.regular),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 54),
-                          child: FilledButton(
-                            onPressed:
-                                _busy ||
-                                    (!_reset && (!_accepted || _legal == null))
-                                ? null
-                                : _submit,
-                            child: _busy
-                                ? const SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : Text(
-                                    identityText(
-                                      context,
-                                      _reset ? 'forgotPassword' : 'signIn',
-                                    ),
-                                  ),
+                        if (!_socialPending || _needsConsent)
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 54),
+                            child: MoxtonButton(
+                              loading: _busy,
+                              onPressed:
+                                  _busy ||
+                                      (!_reset &&
+                                          _needsConsent &&
+                                          (!_accepted || _legal == null))
+                                  ? null
+                                  : _submit,
+                              label: identityText(
+                                context,
+                                _creatingSocial
+                                    ? 'createAccount'
+                                    : _socialPending
+                                    ? 'socialContinue'
+                                    : _linking
+                                    ? 'socialConfirm'
+                                    : _reset
+                                    ? 'forgotPassword'
+                                    : _register
+                                    ? 'createAccount'
+                                    : 'signIn',
+                              ),
+                            ),
                           ),
-                        ),
+                        if (_socialEnabled &&
+                            !_register &&
+                            !_reset &&
+                            _ticket == null)
+                          for (final item in _providers.entries) ...[
+                            const SizedBox(height: MoxtonSpacing.tight),
+                            OutlinedButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _startProvider(item.key),
+                              child: Text(identityText(context, item.value)),
+                            ),
+                          ],
                         if (_reset)
                           TextButton(
                             onPressed: _busy
@@ -729,7 +1002,7 @@ class RanchSelectionPage extends ConsumerStatefulWidget {
 
 class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
   List<Map<String, dynamic>> _invitations = [];
-  String? _error;
+  MoxtonFailureNotice? _error;
   bool _busy = false;
   @override
   void initState() {
@@ -756,7 +1029,11 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
 
   Future<void> _select(RanchMembership ranch) async {
     try {
-      await ref.read(ranchIdentityControllerProvider).selectRanch(ranch.id);
+      await runWithMoxtonLoading(
+        context,
+        identityText(context, 'switchingRanch'),
+        () => ref.read(ranchIdentityControllerProvider).selectRanch(ranch.id),
+      );
       if (mounted && Navigator.canPop(context)) Navigator.pop(context);
     } catch (error) {
       if (mounted) setState(() => _error = identityFailure(context, error));
@@ -770,6 +1047,7 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
       title: identityText(context, 'selectRanch'),
       busy: _busy,
       error: _error,
+      onDismiss: () => setState(() => _error = null),
       children: [
         if (!ref.watch(ranchCloudAuthorizedProvider))
           Padding(
@@ -911,7 +1189,7 @@ class RanchEditPage extends ConsumerStatefulWidget {
   ConsumerState<RanchEditPage> createState() => _RanchEditPageState();
 }
 
-String _newPlacesSessionToken() {
+String newPlacesSessionToken() {
   final random = math.Random.secure();
   String hex(int count) =>
       List.generate(count, (_) => random.nextInt(16).toRadixString(16)).join();
@@ -922,7 +1200,8 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
   final _form = GlobalKey<FormState>();
   late final TextEditingController _name, _locality, _address;
   late String _state, _timeZone;
-  String? _selectedLocality, _error;
+  String? _selectedLocality;
+  MoxtonFailureNotice? _error;
   double? _latitude, _longitude;
   List<Map<String, dynamic>> _results = [];
   List<Map<String, dynamic>> _addressSuggestions = [];
@@ -930,7 +1209,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
   bool _searchingAddress = false;
   Timer? _searchDebounce;
   Timer? _addressDebounce;
-  String _placesSessionToken = _newPlacesSessionToken();
+  String _placesSessionToken = newPlacesSessionToken();
 
   @override
   void initState() {
@@ -1047,7 +1326,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
             language: identityLocale(context),
             sessionToken: _placesSessionToken,
           );
-      _placesSessionToken = _newPlacesSessionToken();
+      _placesSessionToken = newPlacesSessionToken();
       if (!mounted) return;
       final formatted = (details['formatted_address'] as String?)?.trim() ?? '';
       final line1 = (details['address_line1'] as String?)?.trim() ?? '';
@@ -1104,6 +1383,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
     ),
     busy: _busy,
     error: _error,
+    onDismiss: () => setState(() => _error = null),
     children: [
       Form(
         key: _form,
@@ -1113,6 +1393,10 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
             children: [
               TextFormField(
                 controller: _name,
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
+                enabled: !_busy,
                 maxLength: 120,
                 decoration: InputDecoration(
                   labelText: identityText(context, 'ranchName'),
@@ -1137,6 +1421,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                     ? null
                     : (value) => setState(() {
                         _state = value!;
+                        _error = null;
                         _timeZone = auStateTimeZones[value]!;
                         _selectedLocality = null;
                         _results = [];
@@ -1151,7 +1436,11 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                   labelText: identityText(context, 'locality'),
                   counterText: '',
                 ),
-                onChanged: _onLocalityChanged,
+                enabled: !_busy,
+                onChanged: (value) {
+                  if (_error != null) setState(() => _error = null);
+                  _onLocalityChanged(value);
+                },
                 validator: (_) => _selectedLocality == null
                     ? identityText(context, 'selectLocality')
                     : null,
@@ -1173,6 +1462,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                   title: Text('${result['name']} ${result['postcode']}'),
                   onTap: () => setState(() {
                     _selectedLocality = result['name'] as String;
+                    _error = null;
                     _locality.text = _selectedLocality!;
                     _results = [];
                   }),
@@ -1191,7 +1481,10 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                 ],
                 onChanged: _busy
                     ? null
-                    : (value) => setState(() => _timeZone = value!),
+                    : (value) => setState(() {
+                        _error = null;
+                        _timeZone = value!;
+                      }),
               ),
               const SizedBox(height: MoxtonSpacing.regular),
               TextFormField(
@@ -1208,12 +1501,16 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                           child: SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: MoxtonSpinner(),
                           ),
                         )
                       : null,
                 ),
-                onChanged: _onAddressChanged,
+                enabled: !_busy,
+                onChanged: (value) {
+                  if (_error != null) setState(() => _error = null);
+                  _onAddressChanged(value);
+                },
               ),
               if (_addressSuggestions.isNotEmpty)
                 Padding(
@@ -1307,11 +1604,15 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                   ),
                 ),
               const SizedBox(height: MoxtonSpacing.section),
-              FilledButton(
+              MoxtonButton(
+                loading: _busy,
                 onPressed: _busy
                     ? null
                     : () => _run(() async {
-                        if (!_form.currentState!.validate()) return;
+                        if (!_form.currentState!.validate()) {
+                          MoxtonHaptics.warning();
+                          return;
+                        }
                         await ref
                             .read(ranchIdentityControllerProvider)
                             .saveRanch({
@@ -1341,7 +1642,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                         }
                         if (context.mounted) Navigator.pop(context);
                       }),
-                child: Text(identityText(context, 'save')),
+                label: identityText(context, 'save'),
               ),
             ],
           ),
@@ -1359,7 +1660,7 @@ class RanchAccountPage extends ConsumerStatefulWidget {
 
 class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
   final _name = TextEditingController();
-  String? _error;
+  MoxtonFailureNotice? _error;
   bool _busy = false;
   @override
   void initState() {
@@ -1411,40 +1712,27 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
     if (!mounted) return;
     if (pending.records > 0 || pending.originals > 0) {
       setState(
-        () => _error = identityText(context, 'backupBlocked', {
-          'records': pending.records,
-          'originals': pending.originals,
-          'bytes': pending.bytes,
-        }),
+        () => _error = MoxtonFailureNotice(
+          identityText(context, 'backupBlocked', {
+            'records': pending.records,
+            'originals': pending.originals,
+            'bytes': pending.bytes,
+          }),
+        ),
       );
       return;
     }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          identityText(context, delete ? 'deleteAccount' : 'signOut'),
-        ),
-        content: Text(
-          identityText(context, delete ? 'deleteAccountNotice' : 'leaveNotice'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(identityText(context, 'cancel')),
-          ),
-          FilledButton(
-            style: delete
-                ? FilledButton.styleFrom(
-                    backgroundColor: MoxtonColors.error,
-                    foregroundColor: MoxtonColors.canvas,
-                  )
-                : null,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(identityText(context, 'confirm')),
-          ),
-        ],
+    final action = identityText(context, delete ? 'deleteAccount' : 'signOut');
+    final confirmed = await showMoxtonConfirmDialog(
+      context,
+      title: action,
+      message: identityText(
+        context,
+        delete ? 'deleteAccountNotice' : 'leaveNotice',
       ),
+      confirmLabel: action,
+      destructive: true,
+      barrierDismissible: false,
     );
     if (confirmed != true) return;
     await controller.signOut(deleteAccount: delete);
@@ -1459,6 +1747,7 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
       title: identityText(context, 'account'),
       busy: _busy,
       error: _error,
+      onDismiss: () => setState(() => _error = null),
       children: [
         if (!ref.watch(ranchCloudAuthorizedProvider)) ...[
           MoxtonCard(
@@ -1493,6 +1782,9 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
               const SizedBox(height: MoxtonSpacing.tight),
               TextField(
                 controller: _name,
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
                 enabled: !_busy,
                 maxLength: 80,
                 decoration: InputDecoration(
@@ -1502,7 +1794,8 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
                 ),
               ),
               const SizedBox(height: MoxtonSpacing.regular),
-              FilledButton(
+              MoxtonButton(
+                loading: _busy,
                 onPressed: _busy
                     ? null
                     : () => _run(() async {
@@ -1522,7 +1815,7 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
                           );
                         }
                       }),
-                child: Text(identityText(context, 'save')),
+                label: identityText(context, 'save'),
               ),
             ],
           ),
@@ -1563,37 +1856,41 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
                   ),
                 ),
               ),
-              const Divider(),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.phone_outlined),
-                title: Text(identityText(context, 'accountPhone')),
-                subtitle: Text(
-                  phone.isNotEmpty ? phone : identityText(context, 'unbound'),
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: phone.isNotEmpty
-                        ? MoxtonColors.textPrimary
-                        : MoxtonColors.textMuted,
+              if (_smsAuth) ...[
+                const Divider(),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.phone_outlined),
+                  title: Text(identityText(context, 'accountPhone')),
+                  subtitle: Text(
+                    phone.isNotEmpty ? phone : identityText(context, 'unbound'),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: phone.isNotEmpty
+                          ? MoxtonColors.textPrimary
+                          : MoxtonColors.textMuted,
+                    ),
                   ),
-                ),
-                trailing: TextButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _openChangeIdentifier(phone: true),
-                  child: Text(
-                    identityText(
-                      context,
-                      phone.isNotEmpty
-                          ? 'accountChangeAction'
-                          : 'accountBindAction',
+                  trailing: TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _openChangeIdentifier(phone: true),
+                    child: Text(
+                      identityText(
+                        context,
+                        phone.isNotEmpty
+                            ? 'accountChangeAction'
+                            : 'accountBindAction',
+                      ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
         const SizedBox(height: MoxtonSpacing.section),
+        if (email.isNotEmpty && ref.watch(ranchCloudAuthorizedProvider))
+          _SocialSettings(key: ValueKey(email), email: email),
         OutlinedButton(
           onPressed: _busy ? null : () => _leave(false),
           child: Text(identityText(context, 'signOut')),
@@ -1625,7 +1922,7 @@ class _ChangeIdentifierSheetState
   final _identifier = TextEditingController();
   final _code = TextEditingController();
   String? _challengeId;
-  String? _error;
+  MoxtonFailureNotice? _error;
   bool _busy = false;
   int _retrySeconds = 0;
   Timer? _timer;
@@ -1644,6 +1941,10 @@ class _ChangeIdentifierSheetState
       _error = null;
     });
     try {
+      if (LoginIdentifier.parse(_identifier.text).kind !=
+          (widget.phone ? 'phone' : 'email')) {
+        throw const RanchFailure(FailureKind.validation);
+      }
       final challenge = await ref
           .read(ranchIdentityControllerProvider)
           .identifierChallenge(_identifier.text);
@@ -1674,7 +1975,11 @@ class _ChangeIdentifierSheetState
 
   Future<void> _save() async {
     if (_challengeId == null || !RegExp(r'^[0-9]{6}$').hasMatch(_code.text)) {
-      setState(() => _error = identityText(context, 'failureValidation'));
+      setState(
+        () => _error = MoxtonFailureNotice(
+          identityText(context, 'failureValidation'),
+        ),
+      );
       return;
     }
     setState(() {
@@ -1706,11 +2011,15 @@ class _ChangeIdentifierSheetState
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        MoxtonSheetTitle(identityText(context, 'changeIdentifier')),
-        if (_busy) ...[
-          const SizedBox(height: MoxtonSpacing.tight),
-          const LinearProgressIndicator(),
-        ],
+        MoxtonTopProgressBar(
+          visible: _busy,
+          child: MoxtonSheetTitle(
+            identityText(
+              context,
+              widget.phone ? 'changeIdentifier' : 'changeEmailOnly',
+            ),
+          ),
+        ),
         const SizedBox(height: MoxtonSpacing.regular),
         TextField(
           controller: _identifier,
@@ -1718,9 +2027,15 @@ class _ChangeIdentifierSheetState
           keyboardType: widget.phone
               ? TextInputType.phone
               : TextInputType.emailAddress,
-          onChanged: (_) => _challengeId = null,
+          onChanged: (_) {
+            _challengeId = null;
+            if (_error != null) setState(() => _error = null);
+          },
           decoration: InputDecoration(
-            labelText: identityText(context, 'newIdentifier'),
+            labelText: identityText(
+              context,
+              widget.phone ? 'newIdentifier' : 'loginEmail',
+            ),
             prefixIcon: Icon(
               widget.phone ? Icons.phone_outlined : Icons.email_outlined,
             ),
@@ -1729,6 +2044,9 @@ class _ChangeIdentifierSheetState
         const SizedBox(height: MoxtonSpacing.tight),
         TextField(
           controller: _code,
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
           enabled: !_busy,
           keyboardType: TextInputType.number,
           decoration: InputDecoration(
@@ -1754,22 +2072,15 @@ class _ChangeIdentifierSheetState
             ),
           ),
         ),
-        if (_error != null) ...[
-          const SizedBox(height: MoxtonSpacing.tight),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              _error!,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: MoxtonColors.error),
-            ),
-          ),
-        ],
+        MoxtonErrorBanner(
+          notice: _error,
+          onDismiss: () => setState(() => _error = null),
+        ),
         const SizedBox(height: MoxtonSpacing.section),
-        FilledButton(
+        MoxtonButton(
+          loading: _busy,
           onPressed: _busy ? null : _save,
-          child: Text(identityText(context, 'save')),
+          label: identityText(context, 'save'),
         ),
       ],
     );
@@ -1886,32 +2197,23 @@ class RanchManagementPage extends ConsumerWidget {
               ),
             ),
             onPressed: () async {
-              final confirmed = await showDialog<bool>(
-                context: context,
-                builder: (context) => AlertDialog(
-                  title: Text(identityText(context, 'deleteRanch')),
-                  content: Text(identityText(context, 'deleteRanchNotice')),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: Text(identityText(context, 'cancel')),
-                    ),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: MoxtonColors.error,
-                        foregroundColor: MoxtonColors.canvas,
-                      ),
-                      onPressed: () => Navigator.pop(context, true),
-                      child: Text(identityText(context, 'confirm')),
-                    ),
-                  ],
-                ),
+              final confirmed = await showMoxtonConfirmDialog(
+                context,
+                title: identityText(context, 'deleteRanch'),
+                message: identityText(context, 'deleteRanchNotice'),
+                confirmLabel: identityText(context, 'deleteRanch'),
+                destructive: true,
+                barrierDismissible: false,
               );
-              if (confirmed != true) return;
+              if (!confirmed || !context.mounted) return;
               try {
-                await ref
-                    .read(ranchIdentityControllerProvider)
-                    .deleteRanch(scope);
+                await runWithMoxtonLoading(
+                  context,
+                  identityText(context, 'deletingRanch'),
+                  () => ref
+                      .read(ranchIdentityControllerProvider)
+                      .deleteRanch(scope),
+                );
                 if (context.mounted) Navigator.pop(context);
               } catch (error) {
                 if (context.mounted) {
@@ -1919,7 +2221,8 @@ class RanchManagementPage extends ConsumerWidget {
                     context,
                     error is RanchFailure && error.kind == FailureKind.conflict
                         ? identityText(context, 'ranchNotEmpty')
-                        : identityFailure(context, error),
+                        : identityFailureText(context, error),
+                    type: MoxtonToastType.error,
                   );
                 }
               }
@@ -1944,7 +2247,7 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
   List<Map<String, dynamic>> _members = [];
   RanchRole _role = RanchRole.operator;
   bool _busy = false;
-  String? _error;
+  MoxtonFailureNotice? _error;
   @override
   void initState() {
     super.initState();
@@ -2016,7 +2319,9 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
       title: identityText(context, 'members'),
       busy: _busy,
       error: _error,
+      onDismiss: () => setState(() => _error = null),
       children: [
+        if (_members.isEmpty && _busy) const MoxtonSkeletonList(count: 2),
         if (_members.isEmpty && !_busy)
           MoxtonCard(
             child: RanchEmptyState(
@@ -2124,46 +2429,19 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
                                   member,
                                   profile,
                                 );
-                                final confirmed = await showDialog<bool>(
-                                  context: context,
-                                  builder: (dialogContext) => AlertDialog(
-                                    title: Text(
-                                      identityText(
-                                        dialogContext,
-                                        'removeMember',
-                                      ),
-                                    ),
-                                    content: Text(
-                                      identityText(
-                                        dialogContext,
-                                        'removeMemberConfirm',
-                                        {'name': name},
-                                      ),
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () =>
-                                            Navigator.pop(dialogContext, false),
-                                        child: Text(
-                                          identityText(dialogContext, 'cancel'),
-                                        ),
-                                      ),
-                                      FilledButton(
-                                        style: FilledButton.styleFrom(
-                                          backgroundColor: MoxtonColors.error,
-                                          foregroundColor: MoxtonColors.canvas,
-                                        ),
-                                        onPressed: () =>
-                                            Navigator.pop(dialogContext, true),
-                                        child: Text(
-                                          identityText(
-                                            dialogContext,
-                                            'removeMember',
-                                          ),
-                                        ),
-                                      ),
-                                    ],
+                                final confirmed = await showMoxtonConfirmDialog(
+                                  context,
+                                  title: identityText(context, 'removeMember'),
+                                  message: identityText(
+                                    context,
+                                    'removeMemberConfirm',
+                                    {'name': name},
                                   ),
+                                  confirmLabel: identityText(
+                                    context,
+                                    'removeAccess',
+                                  ),
+                                  destructive: true,
                                 );
                                 if (confirmed != true || !mounted) return;
                                 await _run(() async {
@@ -2197,6 +2475,10 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
               const SizedBox(height: MoxtonSpacing.tight),
               TextField(
                 controller: _identifier,
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
+                enabled: !_busy,
                 decoration: InputDecoration(
                   labelText: identityText(context, 'identifier'),
                   prefixIcon: const Icon(Icons.person_add_alt_outlined),
@@ -2217,10 +2499,14 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
                 ],
                 onChanged: _busy
                     ? null
-                    : (value) => setState(() => _role = value!),
+                    : (value) => setState(() {
+                        _error = null;
+                        _role = value!;
+                      }),
               ),
               const SizedBox(height: MoxtonSpacing.regular),
-              FilledButton(
+              MoxtonButton(
+                loading: _busy,
                 onPressed: _busy
                     ? null
                     : () => _run(() async {
@@ -2234,7 +2520,7 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
                         _identifier.clear();
                         await _refresh();
                       }),
-                child: Text(identityText(context, 'inviteMember')),
+                label: identityText(context, 'inviteMember'),
               ),
             ],
           ),

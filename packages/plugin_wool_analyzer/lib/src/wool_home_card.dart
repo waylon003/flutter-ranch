@@ -134,7 +134,7 @@ class WoolHomeCard extends ConsumerWidget {
           : ref
                 .watch(_summaries(scope))
                 .when(
-                  loading: () => const LinearProgressIndicator(),
+                  loading: () => const MoxtonSkeletonBox(),
                   error: (_, _) => Text(strings.text('homeLocalSummaryError')),
                   data: (data) {
                     final summary = data[device.deviceSn];

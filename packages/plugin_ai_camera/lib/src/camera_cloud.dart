@@ -29,43 +29,78 @@ class CameraArchive {
   );
   void close() => _objects.close();
 
-  Future<void> remember(String ip, String name) async {
+  Stream<bool> watchBinding() =>
+      (db.select(db.contractCache)..where(
+            (row) =>
+                row.accountId.equals(scope.userId) &
+                row.ranchId.equals(scope.ranchId) &
+                row.cacheKey.equals('cloud:devices'),
+          ))
+          .watchSingleOrNull()
+          .map((row) => row?.json)
+          .distinct()
+          .asyncMap((_) async {
+            try {
+              await requireBinding();
+              return true;
+            } catch (_) {
+              return false;
+            }
+          })
+          .distinct();
+
+  /// 只有当前账号在当前牧场同步过的真实、有效绑定才能用于硬件控制。
+  Future<void> requireBinding() async {
+    db.checkAccountWriteEpoch(scope.userId, epoch);
+    await deviceId(forControl: true);
+    final device =
+        await (db.select(db.localDevices)..where(
+              (v) =>
+                  v.accountId.equals(scope.userId) &
+                  v.ranchId.equals(scope.ranchId) &
+                  v.deviceSn.equals(sn),
+            ))
+            .getSingleOrNull();
+    if (device?.productType != 'ai_camera' || device?.status != 'active') {
+      throw const RanchFailure(FailureKind.forbidden, code: 'CAMERA_UNCLAIMED');
+    }
+  }
+
+  /// 联网时先同步角色和归属。只有网络不可达时才允许沿用先前同步的绑定。
+  Future<void> authorizeConnection({
+    required Future<void> Function() refreshIdentity,
+    required bool Function() canControl,
+  }) async {
+    void checkRole() {
+      if (!canControl()) throw const RanchFailure(FailureKind.forbidden);
+    }
+
+    checkRole();
+    try {
+      await refreshIdentity();
+      checkRole();
+      await CloudWoolSyncEngine(
+        database: db,
+        client: cloud(),
+        isAuthorized: (_) => canControl(),
+      ).refreshDevices(scope);
+    } on RanchFailure catch (error) {
+      if (error.kind != FailureKind.network) rethrow;
+    }
+    await requireBinding();
+    checkRole();
+  }
+
+  Future<void> remember(String ip) async {
     await db.transaction(() async {
-      db.checkAccountWriteEpoch(scope.userId, epoch);
-      final device =
-          await (db.select(db.localDevices)..where(
-                (v) =>
-                    v.accountId.equals(scope.userId) &
-                    v.ranchId.equals(scope.ranchId) &
-                    v.deviceSn.equals(sn),
-              ))
-              .getSingleOrNull();
-      if (device == null) {
-        await db
-            .into(db.localDevices)
-            .insert(
-              LocalDevice(
-                accountId: scope.userId,
-                ranchId: scope.ranchId,
-                deviceSn: sn,
-                productType: 'ai_camera',
-                name: name,
-                zoneId: null,
-                status: 'active',
-                updatedAt: DateTime.now().toUtc(),
-              ),
-            );
-      } else if (device.productType != 'ai_camera' ||
-          device.status != 'active') {
-        throw const RanchFailure(FailureKind.conflict, code: 'CAMERA_IDENTITY');
-      }
+      await requireBinding();
       await db.putCloudCache(scope, '$_prefix.ip', ip);
     });
   }
 
   Future<String?> address() async =>
       await db.readCloudCache(scope, '$_prefix.ip') as String?;
-  Future<String> deviceId() async {
+  Future<String> deviceId({bool forControl = false}) async {
     final items = await db.readCloudCache(scope, 'cloud:devices');
     if (items is List) {
       for (final v in items.whereType<CameraJson>()) {
@@ -73,7 +108,17 @@ class CameraArchive {
             v['product_type'] == 'ai_camera' &&
             v['ranch_id'] == scope.ranchId &&
             v['id'] is String) {
-          return v['id'] as String;
+          final id = v['id'] as String;
+          if (forControl &&
+              (sn.trim().isEmpty ||
+                  sn != sn.trim() ||
+                  id.trim().isEmpty ||
+                  id.startsWith('mock-') ||
+                  v['status'] != 'active' ||
+                  v['unbound_at'] != null)) {
+            break;
+          }
+          return id;
         }
       }
     }
