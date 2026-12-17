@@ -16,6 +16,17 @@ const strokes: Record<string, string> = {
   publish: 'M12 16V3 M7 8l5-5 5 5 M4 14v6h16v-6',
   document: 'M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h6',
   settings: 'M4 6h6 M14 6h6 M4 12h10 M18 12h2 M4 18h2 M10 18h10 M10 4h4v4h-4z M14 10h4v4h-4z M6 16h4v4H6z',
+  search: 'M17 17l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
+  home: 'M3 12l9-9 9 9 M5 10v11h5v-7h4v7h5V10',
+  fit: 'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6 M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  fullscreen: 'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',
+  exitFullscreen: 'M9 3v6H3 M15 3v6h6 M15 21v-6h6 M9 21v-6H3',
+  layers: 'M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
+  undo: 'M9 4L3 10l6 6 M3 10h11q7 0 7 9',
+  redo: 'M15 4l6 6-6 6 M21 10H10q-7 0-7 9',
+  clearBoundary: 'M3 6h18 M6 6l1 15h10l1-15 M9 6V3h6v3 M10 10v7 M14 10v7',
+  collapse: 'M14 6l-6 6 6 6',
+  expand: 'M10 6l6 6-6 6',
   plus: 'M12 4v16 M4 12h16',
 }
 </script>

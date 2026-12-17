@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import Choice from '../Choice.vue'
 import {NInput,useMessage} from 'naive-ui'
-import { reactive, ref,watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSession } from '../session'
 import { useAction, type Ranch, type Membership } from './workspace'
+import { useDirty } from '../guard'
+import BoundaryMap from './BoundaryMap.vue'
+import type { Point, Zone } from './workspace'
 import PanelDialog from './PanelDialog.vue'
 
 const { t, locale } = useI18n()
-const props = defineProps<{ ranch?: Ranch }>()
+const props = defineProps<{ ranch?: Ranch; zones?: Zone[]; readonly?: boolean }>()
 const emit = defineEmits<{ cancel: []; saved: [id?: string] }>()
 const { busy, error, run } = useAction()
 const session = useSession()
@@ -23,7 +26,24 @@ const form = reactive({
 })
 const lat = ref(String(ranch?.latitude ?? ''))
 const lng = ref(String(ranch?.longitude ?? ''))
-const removing = ref(false)
+const map = ref<InstanceType<typeof BoundaryMap>>()
+const pin = computed<Point | undefined>(() => {
+  if (lat.value === '' || lng.value === '' || Math.abs(+lat.value)>90 || Math.abs(+lng.value)>180) return
+  return [+lng.value,+lat.value]
+})
+const home: Point = pin.value ?? [133.7751,-25.2744]
+function movePin([x,y]:Point){
+  lng.value=String(+x.toFixed(8))
+  lat.value=String(+y.toFixed(8))
+}
+function centre(){
+  if (pin.value) map.value?.navigate(pin.value,15)
+}
+const snapshot=()=>JSON.stringify([form,lat.value,lng.value])
+const initial=ref(snapshot())
+const dirty=computed(()=>snapshot()!==initial.value)
+if (ranch) useDirty(()=>dirty.value)
+watch(()=>props.zones,()=>map.value?.fit(),{flush:'post'})
 const suggest=ref(false)
 const localities=ref<{label:string;value:string}[]>([])
 interface AddressSuggestion {
@@ -52,6 +72,7 @@ function newSessionToken() {
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
 }
 watch(()=>[form.state_code,form.locality],([state,q],_,cleanup)=>{
+ if(props.readonly)return
  localities.value=[]
  const controller=new AbortController()
  const timer=setTimeout(async()=>{
@@ -132,6 +153,7 @@ async function pickAddress(item: AddressSuggestion) {
     if (typeof details.latitude === 'number' && typeof details.longitude === 'number') {
       lat.value = String(details.latitude)
       lng.value = String(details.longitude)
+      centre()
     }
   } catch {
     skipNextAddressQuery = true
@@ -139,12 +161,15 @@ async function pickAddress(item: AddressSuggestion) {
   }
 }
 function save() {
- if(!removing.value && !form.locality.trim()){error.value='invalid';return}
+ if(props.readonly)return
+ if(!form.name.trim() || !form.locality.trim()){error.value='invalid';return}
   void run(async () => {
     const body = { ...form, locality:form.locality.trim(), address:form.address.trim(), latitude: lat.value === '' ? null : Number(lat.value), longitude: lng.value === '' ? null : Number(lng.value) }
     if (ranch) {
-      await session.api('ranch', '/ranches/' + ranch.id, removing.value ? 'DELETE' : 'PUT', removing.value ? undefined : body)
-      toast.success(t('saved'));emit('saved', removing.value ? undefined : ranch.id)
+      await session.api('ranch', '/ranches/' + ranch.id, 'PUT', body)
+      initial.value=snapshot()
+      toast.success(t('saved'))
+      emit('saved', ranch.id)
     } else {
       const created = await session.api<Membership>('ranch', '/ranches', 'POST', body)
       toast.success(t('saved'));emit('saved', created.ranch.id)
@@ -154,10 +179,21 @@ function save() {
 </script>
 
 <template>
-  <PanelDialog :title="t(removing ? 'deleteRanch' : ranch ? 'editRanch' : 'newRanch')" :busy="busy" :error="error"
-    :action="removing ? 'remove' : 'save'" :danger="removing" @cancel="emit('cancel')" @submit="save">
-    <p v-if="removing">{{ t('confirmRemove', { name: ranch?.name }) }}</p>
-    <div v-else class="fields">
+  <component :is="ranch?'form':PanelDialog" v-bind="ranch?{}:{title:t('newRanch'),busy,error,wide:true,dirty,action:'save'}"
+    @cancel="emit('cancel')" @submit="(event?:Event)=>{event?.preventDefault();save()}">
+    <div v-if="ranch" class="split mb-4">
+      <h2>{{t('ranchProfile')}}</h2>
+      <small v-if="readonly">{{t('ownerOnly')}}</small>
+      <button v-else type="submit" class="btn primary" :disabled="busy || !dirty">{{t('save')}}</button>
+    </div>
+    <p v-if="ranch && error" class="alert" role="alert">{{t(error)}}</p>
+    <div class="profile-layout">
+      <dl v-if="readonly" class="profile-details">
+        <template v-for="[key,value] in [['ranchName',form.name],['stateCode',form.state_code],['locality',form.locality],['address',form.address],['timeZone',form.time_zone],['longitude',lng],['latitude',lat]]" :key="key">
+          <dt>{{t(key)}}</dt><dd>{{value||'—'}}</dd>
+        </template>
+      </dl>
+      <div v-else class="fields">
       <label class="span-all">{{ t('ranchName') }}<input v-model.trim="form.name" required maxlength="120"></label>
       <label>{{ t('stateCode') }}
         <Choice v-model="form.state_code" :items="Object.keys(states)" raw @change="form.time_zone='Australia/'+states[form.state_code];form.locality=''"/>
@@ -177,11 +213,23 @@ function save() {
           </button>
         </div>
       </div>
-      <label class="span-all">{{ t('timeZone') }}<Choice v-model="form.time_zone" :items="timezones" raw tag/></label>
-      <label>{{ t('longitude') }}<input v-model="lng" type="number" min="-180" max="180" step="any" :required="lat !== ''"></label>
-      <label>{{ t('latitude') }}<input v-model="lat" type="number" min="-90" max="90" step="any" :required="lng !== ''"></label>
-      <button v-if="ranch" type="button" class="text-btn danger" @click="removing = true">{{ t('deleteRanch') }}</button>
+      <label class="span-all">{{ t('timeZone') }}<Choice v-model="form.time_zone" :items="timezones" raw/></label>
+      <label>{{ t('longitude') }}<input v-model="lng" type="number" min="-180" max="180" step="any" @change="centre" :required="lat !== ''"></label>
+      <label>{{ t('latitude') }}<input v-model="lat" type="number" min="-90" max="90" step="any" @change="centre" :required="lng !== ''"></label>
+      </div>
+      <div class="profile-map">
+        <BoundaryMap ref="map" locator :home="home" :pin="pin" :movable="!readonly && !busy" :editing="false"
+          :others="zones??[]" :points="[]" :initial-zoom="pin?15:4" @pin="movePin"/>
+        <small v-if="!readonly">{{t('pinHint')}}</small>
+      </div>
     </div>
-  </PanelDialog>
+  </component>
 </template>
-<style scoped>.locality{position:relative;display:grid;gap:6px;min-width:0}.suggestions{position:absolute;z-index:5;top:100%;background:var(--bg-surface);box-shadow:0 6px 20px var(--chart-grid);max-height:150px;overflow:auto;width:100%;border:1px solid var(--line);border-radius:8px}.zone-choice{padding:9px}</style>
+<style scoped>
+.profile-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:20px}
+.profile-details{display:grid;grid-template-columns:auto 1fr;gap:14px;margin:0}
+.profile-details dt{color:var(--text-secondary)}
+.profile-details dd{margin:0;overflow-wrap:anywhere}
+.profile-map small{display:block;margin-top:8px;color:var(--text-secondary)}
+@media(max-width:940px){.profile-layout{grid-template-columns:minmax(0,1fr)}}
+.locality{position:relative;display:grid;gap:6px;min-width:0}.suggestions{position:absolute;z-index:5;top:100%;background:var(--bg-surface);box-shadow:0 6px 20px var(--chart-grid);max-height:150px;overflow:auto;width:100%;border:1px solid var(--line);border-radius:8px}.zone-choice{padding:9px}</style>

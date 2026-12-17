@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import {NDrawer} from 'naive-ui'
-import {allowExit} from '../guard'
+import IconGlyph from '../ranch/IconGlyph.vue'
+import WorkspaceNav from '../WorkspaceNav.vue'
 import {watch,watchEffect, computed, onMounted, provide, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { adminApi, staffKey, type Staff } from './admin'
 import { useAction } from '../ranch/workspace'
-import IconGlyph from '../ranch/IconGlyph.vue'
 import './admin.css'
 
 defineEmits<{ logout:[] }>()
@@ -15,7 +14,6 @@ const { t, locale } = useI18n()
 const { run,busy,error } = useAction()
 const api = adminApi()
 const me = ref<Staff>()
-const revision = ref(0)
 provide(staffKey, () => me.value!)
 const pending=ref(0)
 const links = [
@@ -39,8 +37,7 @@ const section = computed(() => route.path.split('/')[2])
 const nav=ref(false)
 watchEffect(()=>{document.title=t(section.value==='overview'?'opsOverview':'nav_'+section.value)+' · '+t('admin')+' · Moxton Ranch'})
 async function refresh() {
- if(!await allowExit())return
-  return run(async () => { me.value = await api('/me');void countOpen(); revision.value++ })
+  return run(async () => { me.value = await api('/me');void countOpen() })
 }
 onMounted(refresh)
 </script>
@@ -57,27 +54,22 @@ onMounted(refresh)
         <button class="link" @click="$emit('logout')">{{ t('logout') }}</button>
       </div>
     </header>
-    <aside class="work-nav ops-nav">
-      <nav><router-link v-for="[path,icon] in available" :key="path" :to="'/admin/'+path">
-        <IconGlyph :name="icon" />{{ t(path==='overview'?'opsOverview':'nav_'+path) }}<span v-if="path==='feedback'&&pending" class="ops-count">{{pending}}</span>
+    <WorkspaceNav v-model="nav" ops>
+      <nav><router-link v-for="[path,icon] in available" :key="path" :title="t(path==='overview'?'opsOverview':'nav_'+path)" :aria-label="t(path==='overview'?'opsOverview':'nav_'+path)" :to="'/admin/'+path">
+        <IconGlyph :name="icon" /><span class="nav-label">{{ t(path==='overview'?'opsOverview':'nav_'+path) }}</span><span v-if="path==='feedback'&&pending" class="ops-count">{{pending}}</span>
       </router-link></nav>
       <div v-if="me" class="role-summary"><b>{{ t('adminProfile') }}</b>{{ me.email }}</div>
-    </aside>
-<NDrawer v-model:show="nav" placement="left" :width="270"><aside class="mobile-nav work-nav ops-nav">
-      <nav @click="nav=false"><router-link v-for="[path,icon] in available" :key="path" :to="'/admin/'+path">
-        <IconGlyph :name="icon" />{{ t(path==='overview'?'opsOverview':'nav_'+path) }}<span v-if="path==='feedback'&&pending" class="ops-count">{{pending}}</span>
-      </router-link></nav>
-      <div v-if="me" class="role-summary"><b>{{ t('adminProfile') }}</b>{{ me.email }}</div>
-    </aside></NDrawer>
+    </WorkspaceNav>
     <main class="work-main">
       <div class="heading-row">
         <h1>{{ t(section==='overview'?'opsOverview':'nav_'+section) }}</h1>
-        <button class="btn" :disabled="busy" @click="refresh"><IconGlyph name="refresh" />{{ t('refresh') }}</button>
+        <div id="page-actions" class="cluster"/>
+        <button v-if="error" class="btn" :disabled="busy" @click="refresh()">{{t('retry')}}</button>
       </div>
       <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
       <p v-else-if="!me" class="empty">{{ t('loading') }}</p>
       <p v-else-if="!available.some(item=>item[0]===section)" class="alert" role="alert">{{ t('denied') }}</p>
-      <router-view v-else :key="(section==='feedback'?route.path:route.fullPath)+revision"  />
+      <router-view v-else :key="(section==='feedback'?route.path:route.fullPath)"  />
     </main>
   </div>
 </template>

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import PageActions from './PageActions.vue'
+import {area} from './ranch/geometry'
+import type {Zone} from './ranch/workspace'
 import {token} from './styles/theme'
 import {NSkeleton} from 'naive-ui'
 import {useRouter} from 'vue-router'
@@ -22,6 +25,8 @@ const { busy, error, run } = useAction()
 const router=useRouter()
 const openSession=(s:Dashboard['recent_camera_sessions'][number])=>router.push({path:'/ranch/camera',query:{device_id:s.device_id,session_id:s.id}})
 const total=computed(()=>Object.values(dash.value!.active_devices).reduce((a,b)=>a+b,0))
+const types=['wool_analyzer','ai_camera','rfid_printer'] as const
+const hectares=ref<number>()
 const dash = ref<Dashboard>()
 const metrics = computed(() => {
   const d = dash.value
@@ -53,7 +58,13 @@ const option = computed(() => {
 let timer: number
 function refreshDashboard() {
   if (document.hidden || busy.value) return
-  void run(async () => { dash.value = await api('/dashboard');updatedAt.value=Date.now() })
+  void run(async () => { dash.value = await api<Dashboard>('/dashboard')
+    updatedAt.value=Date.now()
+    hectares.value=undefined
+    if(dash.value.zone_count){
+      const zones=await api<Zone[]>('/zones').catch(()=>null)
+      hectares.value=zones?.reduce((sum,z)=>sum+area(z.boundary_geojson?.coordinates[0]??[])/10000,0)
+    } })
 }
 onMounted(() => {
   refreshDashboard()
@@ -67,6 +78,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <PageActions :busy="busy" @refresh="refreshDashboard"/>
   <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
   <NSkeleton v-else-if="busy && !dash" height="80px" :repeat="4"/>
   <template v-else-if="dash">
@@ -75,7 +87,8 @@ onUnmounted(() => {
     <div class="metrics">
       <router-link v-for="[key,route,value] in metrics" :key="key" class="card metric" :to="{path:'/ranch/'+route,query:key==='sheep'?{tab:'sheep'}:{}}">
         <div class="split"><span>{{ t(key) }}</span><IconGlyph :name="key" /></div>
-        <strong>{{ value.toLocaleString(locale) }}</strong><span v-if="key==='flocks'&&dash.attention_flock_count" class="badge attention">{{t('health_attention')}} · {{dash.attention_flock_count}}</span>
+        <strong>{{ value.toLocaleString(locale) }}</strong>
+        <small v-if="key==='zones'"><template v-if="hectares!=null">{{ hectares.toLocaleString(locale,{maximumFractionDigits:2}) }} ha · </template>{{t('manageZones')}} →</small><span v-if="key==='flocks'&&dash.attention_flock_count" class="badge attention">{{t('health_attention')}} · {{dash.attention_flock_count}}</span>
       </router-link>
     </div>
     <div class="overview-grid">
@@ -90,7 +103,7 @@ onUnmounted(() => {
       </section>
       <section class="card">
         <div class="split"><h2>{{ t('deviceMix') }}</h2><router-link to="/ranch/devices">{{ t('seeAll') }} →</router-link></div>
-        <div v-for="(count,type) in dash.active_devices" :key="type" class="row-line split"><span>{{ t(type) }}</span><b>{{ count }}</b><div class="meter"><i :style="{width:100*count/Math.max(1,total)+'%'}"/></div></div>
+        <div v-for="type in types" :key="type" class="row-line split"><span>{{ t(type) }}</span><b>{{ dash.active_devices[type]??0 }}</b><div class="meter"><i :style="{width:100*(dash.active_devices[type]??0)/Math.max(1,total)+'%'}"/></div></div>
         <div class="split"><span v-if="dash.inactive_device_count" class="badge attention">{{t('inactive')}} · {{dash.inactive_device_count}}</span><router-link v-if="role==='owner'||role==='admin'" to="/ranch/devices?add=1">＋ {{t('addDevice')}}</router-link></div>
       </section>
     </div>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RowActions from '../RowActions.vue'
+import PageActions from '../PageActions.vue'
 import MarkdownText from '../MarkdownText.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -40,6 +42,12 @@ let snapshot=''
 const dirty=computed(()=>editing.value&&JSON.stringify([version.value,docs.value])!==snapshot)
 useDirty(()=>dirty.value)
 const preview=ref(false)
+function options(item:DocumentPair){
+  const items=can('createLegal')?['cloneDoc']:[]
+  if(item.documents.length!==2 && can('createLegal'))items.push('completeLanguage')
+  if(item.documents.length===2&&!item.is_active&&can('activateLegal'))items.push(publishAction(item))
+  return items
+}
 function clone(item:DocumentPair){
  open('createLegal')
  docs.value=docs.value.map(d=>({...item.documents.find(x=>x.locale===d.locale)??d}))
@@ -63,11 +71,12 @@ function submit() {
 }
 </script>
 <template>
+  <PageActions :busy="busy||saving" @refresh="load(page)"><button v-if="can('createLegal')" class="btn primary" :disabled="busy" @click="open('createLegal')">{{ t('createLegal') }}</button></PageActions>
   <section class="card">
     <div class="ops-summary split">
       <div><small>{{ t('activeVersion') }}</small><div><b>{{ active?.version ?? t(busy?'loading':'fallbackVersion') }}</b></div></div>
       <button v-if="active&&can('createLegal')" class="btn push" @click="clone(active)">{{t('cloneDoc')}}</button>
-      <button v-if="can('createLegal')" class="btn primary" :disabled="busy" @click="open('createLegal')">{{ t('createLegal') }}</button>
+
     </div>
     <ListFrame :list="list" :busy="busy" :error="error" :notice="notice" @change="page=$event">
       <table>
@@ -77,9 +86,7 @@ function submit() {
           <td><span class="badge" :class="{active:item.is_active}">{{ t(publicationStatus(item)) }}</span></td>
           <td>{{ date(item.created_at) }}</td><td>{{ date(item.published_at) }}<div>{{item.published_by_name}}</div></td>
           <td><button class="text-btn" @click="open('inspectDraft',item)">{{ t('inspectDraft') }}</button>
-            <button v-if="can('createLegal')" class="text-btn" @click="clone(item)">{{t('cloneDoc')}}</button>
-            <button v-if="item.documents.length!==2 && can('createLegal')" class="text-btn" @click="open('completeLanguage',item)">{{ t('completeLanguage') }}</button>
-            <button v-else-if="!item.is_active && item.documents.length===2 && can('activateLegal')" class="text-btn" @click="open(publishAction(item),item)">{{ t(publishAction(item)) }}</button></td>
+            <RowActions v-if="options(item).length" :items="options(item)" :danger="['rollback']" @select="key=>key==='cloneDoc'?clone(item):open(key,item)"/></td>
         </tr></tbody>
       </table>
     </ListFrame>

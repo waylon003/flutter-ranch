@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PageActions from '../PageActions.vue'
+import RowActions from '../RowActions.vue'
 import Choice from "../Choice.vue"
 import EmptyState from '../EmptyState.vue'
 import {useMessage} from 'naive-ui'
@@ -24,7 +26,7 @@ const statusFilter = ref('')
 const filtered = computed(() => flocks.value.filter(f => (!zone.value || f.zone_id === zone.value)
   && (!statusFilter.value || f.status === statusFilter.value)
   && [f.number, f.name, f.breed].some(v => v.toLowerCase().includes(q.value.trim().toLowerCase()))))
-const { rows, page, next, busy: loading, error: listError, load, forward, back } = usePage<Sheep>(api)
+const { rows, page, next, busy: loading, error: listError, refresh:refreshRows, load, forward, back } = usePage<Sheep>(api)
 const types=['mixed','breeding','lambs','wethers','rams']
 const toast=useMessage()
 const selected=ref<string[]>([]),unassigned=ref(false),progress=ref('')
@@ -117,12 +119,15 @@ function save() {
 }
 const {busy:initial,run:read,error:readError}=useAction()
 watch(readError,v=>error.value=v)
-onMounted(() => read(async () => {
+const refresh=() => read(async () => {
   ;[flocks.value, zones.value] = await Promise.all([api<Flock[]>('/flocks'), api<Zone[]>('/zones')])
-}))
+  if (tab.value==='sheep')await refreshRows()
+})
+onMounted(refresh)
 </script>
 
 <template>
+  <PageActions :busy="initial||busy" @refresh="refresh"><button v-if="maintain && tab==='flocks'" class="btn primary" :disabled="busy" @click="open()"><IconGlyph name="plus" />{{ t('addFlock') }}</button></PageActions>
   <section class="card">
     <div class="tabs">
       <button :aria-pressed="tab === 'flocks'" @click="router.push({query:{tab:'flocks'}})">{{ t('flocks') }} · {{ flocks.length }}</button>
@@ -134,20 +139,19 @@ onMounted(() => read(async () => {
         <input v-model="q" class="field" type="search" :aria-label="t('flockName')" :placeholder="t('flockName') + ' / ' + t('number')">
         <Choice v-model="zone" :items="zones" empty="allZones" :aria-label="t('zones')" />
         <Choice v-model="statusFilter" :items="['active','inactive']" empty="allStatus" :aria-label="t('status')" />
-        <button v-if="maintain" class="btn primary push" :disabled="busy" @click="open()"><IconGlyph name="plus" />{{ t('addFlock') }}</button>
+
       </div>
       <div class="table-wrap" :aria-busy="initial||loading">
         <table>
-          <thead><tr><th :class="{num:key==='quantity'}" v-for="key in ['number','flockName','flockType','breed','zones','quantity','health','status','actions']" :key="key">{{ t(key) }}</th></tr></thead>
+          <thead><tr><th :class="{num:key==='quantity'}" v-for="key in ['flockName','typeBreed','zones','quantity','health','status','actions']" :key="key">{{ t(key) }}</th></tr></thead>
           <tbody><tr v-for="f in filtered" :key="f.id">
-            <td class="mono">{{ f.number }}</td><td><b>{{ f.name }}</b></td><td>{{types.includes(f.flock_type)?t(f.flock_type):f.flock_type}}</td><td>{{ f.breed }}</td>
+            <td><b>{{ f.name }}</b><div class="muted mono">{{ f.number }}</div></td>
+            <td>{{[types.includes(f.flock_type)?t(f.flock_type):f.flock_type,f.breed].filter(Boolean).join(' · ')}}</td>
             <td>{{ byId(zones,f.zone_id) }}</td><td class="num">{{ f.quantity }}</td><td><span class="badge" :class="f.health_status">{{ t('health_'+f.health_status) }}</span></td>
             <td><span class="badge" :class="f.status">{{ t(f.status) }}</span></td>
             <td><button class="text-btn" :disabled="loading" @click="showSheep(f.id)">{{ t('sheep') }}</button>
-              <template v-if="maintain">
-                <button class="text-btn" @click="open(f)">{{ t('edit') }}</button>
-                <button class="text-btn" @click="changeStatus(f)">{{ t(f.status === 'active' ? 'deactivateFlock' : 'restoreFlock') }}</button>
-              </template>
+              <RowActions v-if="maintain" :disabled="busy" :items="['edit',f.status==='active'?'deactivateFlock':'restoreFlock']"
+                :danger="['deactivateFlock']" @select="key=>key==='edit'?open(f):changeStatus(f)"/>
             </td>
           </tr></tbody>
         </table>
@@ -172,7 +176,7 @@ onMounted(() => read(async () => {
             <td v-if="maintain"><input v-model="selected" type="checkbox" :aria-label="s.animal_id" :value="s.id"></td>
             <td class="mono">{{ s.animal_id }}</td><td>{{ byId(flocks,s.flock_id) }}</td>
             <td>{{ date(s.first_seen_at) }}</td><td>{{ date(s.last_seen_at) }}</td>
-            <td><router-link class="text-btn" :to="{path:'/ranch/wool',query:{tab:'records',animal_id:s.animal_id}}">{{t('records')}}</router-link><button v-if="maintain" class="text-btn" :disabled="loading" @click="move(s)">{{ t('changeFlock') }}</button></td>
+            <td><router-link class="text-btn" :to="{path:'/ranch/wool',query:{tab:'records',animal_id:s.animal_id}}">{{t('records')}}</router-link><RowActions v-if="maintain" :items="['changeFlock']" :disabled="loading" @select="move(s)"/></td>
           </tr></tbody>
         </table>
       </div>

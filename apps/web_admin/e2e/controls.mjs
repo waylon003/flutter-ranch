@@ -32,3 +32,8 @@ export async function account(p,name){
  await p.locator('.account').click()
  await p.locator('.n-dropdown-option').filter({hasText:name}).click()
 }
+
+export async function moreAction(page,row,name){
+  await row.getByRole('button',{name:'更多操作'}).click()
+  await page.locator('.n-dropdown-option:visible').getByText(name,{exact:true}).last().click()
+}

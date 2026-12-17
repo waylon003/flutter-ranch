@@ -98,7 +98,8 @@ export function usePage<T>(api: Get, size = 25) {
   const load = (path: string) => fetchPage(path, [''])
   const forward = () => next.value && fetchPage(applied, [...cursors.value, next.value])
   const back = () => page.value > 1 && fetchPage(applied, cursors.value.slice(0, -1))
-  return { rows, page, next, busy, error, load, forward, back }
+  const refresh = () => applied && fetchPage(applied, cursors.value)
+  return { rows, page, next, busy, error, load, forward, back, refresh }
 }
 
 export async function* pages<T>(api: Get, path: string) {

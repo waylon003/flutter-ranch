@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageActions from '../PageActions.vue'
 import {useMessage} from 'naive-ui'
 import {useDirty} from '../guard'
 import PanelDialog from '../ranch/PanelDialog.vue'
@@ -81,6 +82,7 @@ function reset(){
 }
 </script>
 <template>
+  <PageActions :busy="busy||saving" @refresh="change()"></PageActions>
   <section class="card">
 
       <form class="toolbar" @submit.prevent="search">

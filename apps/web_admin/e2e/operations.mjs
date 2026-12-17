@@ -1,8 +1,8 @@
-import {capture,select,pickRanch,account} from './controls.mjs'
+import {moreAction,capture,select,pickRanch,account} from './controls.mjs'
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHash, generateKeyPairSync } from 'node:crypto'
+import { createHmac,createHash, generateKeyPairSync } from 'node:crypto'
 
 const origin='http://localhost:5173'
 const fixturePassword='integration-only-passphrase'
@@ -35,18 +35,60 @@ async function publicData(p,path) {
   assert.equal(res.status(),200)
   return res.json()
 }
-async function login(p,email,password=fixturePassword,admin=true) {
-  await p.goto(origin+(admin?'/admin/login':'/login'))
-  await p.locator('#account').fill(email)
-  await p.locator('#password').fill(password)
-  if (!admin) await p.locator('#accept').check()
-  await click(p,'登录')
-  await p.waitForURL(admin?'**/admin/device-registry':'**/ranch/overview')
-  await p.locator('nav').waitFor()
-}
-
 export async function checkOperations({browser,output,dir,dist,waitForFile}) {
   const errors=[],signed=[]
+  const rootSeed=(await waitForFile('factor')).split(' ')[1]
+  const seeds=new Map([['manager@example.com',rootSeed]])
+  const recovery=new Map()
+  async function login(p,email,password=fixturePassword,admin=true) {
+    await p.goto(origin+(admin?'/admin/login':'/login'))
+    await p.locator('#account').fill(email)
+    await p.locator('#password').fill(password)
+    const response=p.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/auth/sessions'))
+    await click(p,'登录')
+    const first=await (await response).json()
+    if(admin){
+      assert(!first.access_token)
+      assert.equal(await p.evaluate(()=>sessionStorage.getItem('moxton.admin.session')),null)
+      let challenge=first
+      const usedRecovery=recovery.has(email)
+      if(usedRecovery){
+        await click(p,'恢复码')
+        await p.locator('#factor').fill(recovery.get(email))
+        const next=p.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/auth/mfa/verify'))
+        await click(p,'验证身份')
+        challenge=await (await next).json()
+        assert(!challenge.access_token)
+      }
+      if(challenge.step==='enrol'){
+        await p.locator('form img').waitFor()
+        seeds.set(email,new URL(challenge.otpauth_uri).searchParams.get('secret'))
+      }
+      const [counter]= (await readFile(join(dir,'factor'),'utf8')).split(' ')
+      const bits=[...seeds.get(email)].map(c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('')
+      const key=Buffer.from(bits.match(/.{8}/g).map(x=>parseInt(x,2)))
+      const step=Buffer.alloc(8)
+      step.writeBigUInt64BE(BigInt(counter))
+      const mac=createHmac('sha1',key).update(step).digest()
+      const otp=((mac.readUInt32BE(mac[19]&15)&0x7fffffff)%1000000).toString().padStart(6,'0')
+      await p.locator('#factor').fill(otp)
+      const checked=p.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/auth/mfa/verify'))
+      await click(p,'验证身份')
+      const outcome=await (await checked).json()
+      if(outcome.recovery_codes){
+        assert.equal(outcome.recovery_codes.length,8)
+        recovery.set(email,outcome.recovery_codes[0])
+        await p.locator('.codes').waitFor()
+        assert.equal(await p.locator('.codes code').count(),8)
+        await click(p,'我已安全保存')
+      }
+    }else if(first.code==='LEGAL_VERSION_REQUIRED'){
+      await p.locator('#accept').check()
+      await click(p,'登录')
+    }
+    await p.waitForURL(admin?'**/admin/device-registry':'**/ranch/overview')
+    await p.locator('nav').waitFor()
+  }
   let last
   async function page() {
     const p=await browser.newPage({viewport:{width:1440,height:980},locale:'zh-CN'})
@@ -131,18 +173,22 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
     await visible(p,'vi***@example.test')
     await click(p,'设备与分区')
     await visible(row(p,'WOOL-001'),'South Paddock')
-    await click(p,'地图分区')
-    await d.locator('circle.vertex').nth(3).waitFor()
-    assert.equal(await d.locator('circle.draggable').count(),0)
-    await d.locator('.map-footer span').first().filter({hasNotText:'加载'}).waitFor({timeout:24000})
-    const coverage=await d.locator('polygon.boundary').evaluate(poly=>{
+    await p.getByRole('button',{name:/South Paddock/}).click()
+    assert.equal(await button(p,'地图分区').count(),0)
+    await click(p,'全屏查看')
+    const zoneMap=p.locator('.geo-view.fullscreen')
+    await zoneMap.locator('circle.vertex').nth(3).waitFor()
+    assert.equal(await zoneMap.locator('circle.handle').count(),0)
+    await zoneMap.locator('.map-footer span').first().filter({hasNotText:'加载'}).waitFor({timeout:24000})
+    await p.waitForFunction(()=>document.querySelector('.fullscreen .map-view')?.clientWidth===innerWidth)
+    const coverage=await zoneMap.locator('polygon.boundary').evaluate(poly=>{
      const b=poly.getBoundingClientRect(),v=poly.closest('svg').getBoundingClientRect()
      return Math.max(b.width/v.width,b.height/v.height)
     })
     console.log('首次打开边界占比',coverage)
-    assert(coverage>.55&&coverage<.82)
+    assert(coverage>.2&&coverage<.86)
     await shot(p,'zone')
-    await submit(p,'关闭')
+    await click(p,'退出全屏')
     await click(p,'测毛记录')
     await click(p,'下一页')
     await visible(p,'第 2 页')
@@ -150,7 +196,7 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
     await click(p,'搜索')
     await click(row(p,'000731'),'详情')
     await visible(p,'原图 1')
-    await visible(d,/Australia\/Sydney/)
+    await d.getByText(/Australia\/Sydney/).waitFor()
     assert.match(await d.locator('.stats').innerText(),/19\.80/)
     assert.match(await d.locator('.stats').innerText(),/3\.20/)
     await p.getByRole('img',{name:'31 档'}).locator('svg').waitFor()
@@ -235,7 +281,7 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
     await visible(app.locator('.summary'),'27')
     last=p
     await nav(p,'device-registry')
-    await click(row(p,'WOOL-001'),'售后解绑')
+    await moreAction(p,row(p,'WOOL-001'),'售后解绑')
     await d.locator('textarea').fill('   ')
     assert(await button(d,'售后解绑').isDisabled())
     await d.locator('textarea').fill('返厂更换，原牧场保留历史记录')
@@ -245,7 +291,7 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
     await row(app,'CAM-002').waitFor()
     assert.equal(await row(app,'WOOL-001').count(),0)
     await nav(app,'wool')
-    await visible(app.locator('tbody'),'27')
+    await visible(app.locator('tbody'),'27 / 27')
     await pickRanch(app,'Riverbend')
     await visible(app,'暂无数据')
     await nav(app,'devices')
@@ -272,7 +318,7 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
     await app.close()
     console.log('通过 售后解绑、保留历史、异场重绑、客户检索与强制下线')
     await nav(p,'settings')
-    await click(row(p,'manager@example.com'),'编辑')
+    await moreAction(p,row(p,'manager@example.com'),'编辑')
     await select(p,d,'状态','已禁用')
     await click(d,'保存')
     await p.locator('.n-dialog').getByText('保存',{exact:true}).click()
@@ -297,7 +343,7 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
       await visible(peer,'共 3 条')
       const ops=role==='ops_admin'
       assert.equal(await button(peer,'录入设备').count(),role==='support_viewer'?0:1)
-      assert.equal(await button(peer,'售后解绑').count(),ops?2:0)
+      assert.equal(await button(peer,'更多操作').count(),ops?2:0)
       assert.equal(await peer.locator('nav a').count(),ops?7:6)
       await nav(peer,'feedback')
       await click(row(peer,'East Gate'),ops?'处理':'详情')
@@ -319,13 +365,13 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
       }
       if(role==='support_viewer') {
         const target=row(p,'support_viewer@example.test')
-        await click(target,'编辑')
+        await moreAction(p,target,'编辑')
         await select(p,d,'状态','已禁用')
         await submit(p)
         await visible(target,'已禁用')
         await peer.reload()
         await peer.waitForURL('**/admin/login')
-        await click(target,'编辑')
+        await moreAction(p,target,'编辑')
         await select(p,d,'状态','启用')
         await select(p,d,'角色','工厂操作员')
         await d.getByLabel('新密码').fill('fixture-password-rotated')
@@ -370,7 +416,7 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
       await visible(row(p,ver),'待激活')
     }
     const publish=async(ver,action='激活')=>{
-      await click(row(p,ver),action)
+      await moreAction(p,row(p,ver),action)
       if(ver==='1.2.0'){
        assert(await button(d,action).isDisabled())
        await d.getByLabel('目标版本').fill('1.0')
@@ -406,7 +452,7 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
     await nav(p,'legal')
     await visible(p,'fixture-1')
     assert.equal(await button(row(p,'fixture-1'),'激活').count(),0)
-    await click(row(p,'fixture-1'),'补全文稿')
+    await moreAction(p,row(p,'fixture-1'),'补全文稿')
     await d.getByLabel('服务条款 · zh-CN').fill('服务条款一')
     await d.getByLabel('隐私政策 · zh-CN').fill('隐私政策一')
     await submit(p,'补全文稿')
@@ -424,9 +470,9 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
     await customer.goto(origin+'/login')
     await customer.locator('#account').fill('viewer@example.test')
     await customer.locator('#password').fill(appPassword)
-    await customer.locator('#accept').check()
+    assert.equal(await customer.locator('#accept').count(),0)
     last=p
-    await click(row(p,'fixture-1'),'复制新建')
+    await moreAction(p,row(p,'fixture-1'),'复制新建')
     assert.equal(await d.getByLabel('服务条款 · zh-CN').inputValue(),'服务条款一')
     await d.getByLabel('服务条款 · zh-CN').fill('# 标题\n**正文** <script>invalid</script> <img src="invalid" onerror="invalid">')
     await click(d,'预览')
@@ -486,6 +532,26 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
     await click(p,'刷新')
     assert.equal((await refresh).status(),200)
     await visible(p,'管理员账号')
+    assert.equal(await p.locator('.badge.revoked').count(),0)
+    for (const [name,width,height] of [['desktop',1440,900],['ipad-landscape',1024,768],['ipad-air-landscape',1180,820],['ipad-portrait',820,1180],['mobile',390,844]]) {
+      await p.setViewportSize({width,height})
+      for (const [label,path] of [
+        ['overview','overview'],['registry','device-registry'],['ranches','ranches'],
+        ['feedback','feedback'],['releases','releases'],['legal','legal'],['settings','settings'],
+      ]) {
+        await p.goto(origin+'/admin/'+path)
+        await p.locator('.work-main').waitFor()
+        await p.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth)
+        if(label==='registry'||label==='ranches'||label==='feedback'||label==='releases'||label==='legal'||label==='settings')
+          await p.locator('.table-wrap').first().waitFor()
+        if(width>=768){
+          assert.equal(Math.round(await p.locator('.work-nav').evaluate(e=>e.getBoundingClientRect().width)),width<1200?68:210)
+          assert.equal(await p.locator('.menu-toggle').evaluate(e=>getComputedStyle(e).display),'none')
+        }
+        await p.screenshot({path:join(output,'round11-admin-'+name+'-'+label+'.png'),fullPage:false,animations:'disabled'})
+      }
+    }
+    await p.setViewportSize({width:1440,height:980})
     await login(p,'operator@example.test',appPassword,false)
     await visible(p.locator('.summary'),'27')
     await p.goto(origin+'/admin/device-registry')

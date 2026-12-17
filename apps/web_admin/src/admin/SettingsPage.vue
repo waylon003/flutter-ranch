@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageActions from '../PageActions.vue'
 import {useRoute} from 'vue-router'
 import {useMessage} from 'naive-ui'
 import TimeRange from '../TimeRange.vue'
@@ -44,6 +45,7 @@ function apply(){
 const label=(op:string)=>operations.includes(op)?t('action_'+op):op
 </script>
 <template>
+  <PageActions v-if="tab==='audit'" :busy="busy" @refresh="change()"></PageActions>
   <section class="card">
     <div class="tabs">
       <button v-if="can('listAdmins')" :aria-pressed="tab==='admins'" @click="tab='admins'">{{ t('admins') }}</button>

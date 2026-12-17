@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageActions from '../PageActions.vue'
 import {useMessage} from 'naive-ui'
 import CopyValue from '../CopyValue.vue'
 import { ref } from 'vue'
@@ -41,6 +42,7 @@ function terminate() {
 if (userId) inspect(userId)
 </script>
 <template>
+  <PageActions v-if="!ranchId" :busy="busy||saving" @refresh="userId?inspect(userId):change()"></PageActions>
   <RanchInspection v-if="ranchId" :id="ranchId" />
   <section v-else class="card">
     <template v-if="customer">

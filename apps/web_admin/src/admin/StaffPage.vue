@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RowActions from '../RowActions.vue'
+import PageActions from '../PageActions.vue'
 import Choice from "../Choice.vue"
 import {NInput,useDialog} from 'naive-ui'
 import { ref } from 'vue'
@@ -60,11 +62,12 @@ function save() {
 }
 </script>
 <template>
+  <PageActions :busy="busy||saving" @refresh="change()"><button v-if="can('createAdmin')" type="button" class="btn primary" :disabled="busy" @click="open()">{{ t('addStaff') }}</button></PageActions>
   <form class="toolbar" @submit.prevent="search">
     <input v-model="q" type="search" class="field" :placeholder="t('staffSearch')" :aria-label="t('staffSearch')" maxlength="128">
     <Choice v-model="role" :items="roles" prefix="role_" empty="allRoles" :aria-label="t('role')" />
     <button class="btn" :disabled="busy">{{ t('search') }}</button>
-    <button v-if="can('createAdmin')" type="button" class="btn primary push" :disabled="busy" @click="open()">{{ t('addStaff') }}</button>
+
   </form>
   <ListFrame :filtered="!!(role||q)" @clear="role=q='';search()" :list="list" :busy="busy" :error="error" :notice="notice" @change="change">
     <table>
@@ -72,8 +75,8 @@ function save() {
       <tbody><tr v-for="s in list.items" :key="s.id">
         <td><b>{{ s.display_name }}</b> <span v-if="s.id===staff().id" class="badge selected">{{t('you')}}</span></td><td>{{ s.email }}</td><td>{{ t('role_'+s.role) }}</td>
         <td><span class="badge" :class="s.status">{{ t(s.status) }}</span></td><td>{{ date(s.last_login_at) }}</td>
-        <td><button v-if="can('updateAdmin')" class="text-btn" @click="open(s)">{{ t('edit') }}</button>
-          <button class="text-btn" @click="$emit('audit',s.id)">{{ t('audit') }}</button></td>
+        <td><button class="text-btn" @click="$emit('audit',s.id)">{{ t('audit') }}</button>
+          <RowActions v-if="can('updateAdmin')" :items="['edit']" @select="open(s)"/></td>
       </tr></tbody>
     </table>
   </ListFrame>

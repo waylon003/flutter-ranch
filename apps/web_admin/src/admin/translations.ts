@@ -191,6 +191,8 @@ const labels: Record<string, [string, string]> = {
   "auditDetail": ["审计详情","Audit entry"],
   "allActions": ["全部操作","All actions"],
   "action_bootstrap": ["初始化管理员","Bootstrap admin"],
+  "action_adminMfaVerify":["管理员二次验证","Admin verification"],
+  "action_adminMfaEmail":["发送应急邮件","Send recovery email"],
   "action_adminLogin": ["管理员登录","Admin sign-in"],
   "action_adminLogout": ["管理员退出","Admin sign-out"],
   "action_adminRefresh": ["刷新会话","Refresh session"],

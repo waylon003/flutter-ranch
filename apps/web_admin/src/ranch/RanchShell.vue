@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import {NPopover,NDrawer,NSkeleton} from 'naive-ui'
+import {NPopover,NSkeleton} from 'naive-ui'
 import {allowExit} from '../guard'
+import WorkspaceNav from '../WorkspaceNav.vue'
 import AccountMenu,{type Profile} from './AccountMenu.vue'
 import { watchEffect,computed, onMounted, provide, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -24,15 +25,16 @@ const matches=computed(()=>members.value.filter(m=>m.ranch.name.toLowerCase().in
 const activeId = ref('')
 const updatedAt=ref<number>()
 const ready = ref(false)
-const revision = ref(0)
 const invitations = ref<Invitation[]>([])
-const modal = ref<'inbox' | 'new' | 'edit' | ''>('')
+const modal = ref<'inbox' | 'new' | ''>('')
 const current = computed(() => members.value.find(m => m.ranch.id === activeId.value))
 provide(membershipKey, current)
 const canManage = computed(() => ['admin', 'owner'].includes(current.value?.role ?? ''))
-const links = computed(() => ['overview', 'zones', 'devices', 'wool', 'camera', 'livestock', ...(canManage.value ? ['members'] : [])])
+const links = computed(() => ['overview', 'zones', 'devices', 'wool', 'camera', 'livestock', ...(canManage.value ? ['members'] : []), 'settings'])
 const section = computed(() => route.path.split('/').at(-1)!)
-const title = computed(() => t('nav_' + section.value))
+const canvas = computed(() => !!current.value && section.value === 'zones')
+const label = (item:string) => t(item === 'settings' ? 'ranchSettings' : 'nav_' + item)
+const title = computed(() => label(section.value))
 
 watchEffect(()=>{document.title=[title.value,current.value?.ranch.name,'Moxton Ranch'].filter(Boolean).join(' · ')})
 async function select(id: string) {
@@ -53,19 +55,18 @@ async function reload(preferred?: string) {
   const id = preferred ?? activeId.value
   await select(list.find(m => m.ranch.id === id)?.ranch.id ?? list[0]?.ranch.id ?? '')
   ready.value = true
-  revision.value++
 }
-async function refresh() { if(await allowExit())await run(() => reload()) }
+async function refresh() { await run(() => reload()) }
 async function change(id?:string){
  picker.value=false;term.value=''
  if(!await allowExit())return
  if(!id){modal.value='new';return}
  if(id!==activeId.value)void run(async()=>{await select(id);await router.replace({path:route.path,query:{}})})
 }
-async function editRanch(){
+function manage(){
   picker.value=false
   term.value=''
-  if(await allowExit())modal.value='edit'
+  void router.push('/ranch/settings')
 }
 function inbox() {
   modal.value = 'inbox'
@@ -95,7 +96,7 @@ onMounted(() => refresh())
         <input v-model="term" class="field" type="search" :placeholder="t('ranchName')">
         <div class="choice-list"><button v-for="m in matches" :key="m.ranch.id" class="zone-choice" :aria-pressed="activeId===m.ranch.id" @click="change(m.ranch.id)">
         <b>{{activeId===m.ranch.id?'✓ ':''}}{{m.ranch.name}}</b><small>{{m.ranch.state_code}} · {{t('role_'+m.role)}}</small></button></div>
-        <button v-if="current.role==='owner'" class="zone-choice" @click="editRanch">{{t('editRanch')}}</button>
+        <button class="zone-choice" @click="manage">{{t('manageRanches')}} →</button>
         <button class="zone-choice" @click="change()">＋ {{t('newRanch')}}</button>
        </div>
       </NPopover>
@@ -107,11 +108,11 @@ onMounted(() => refresh())
         <AccountMenu v-if="profile" :user="profile" @updated="profile=$event" @logout="emit('logout')"/>
       </div>
     </header>
-    <aside v-if="current" class="work-nav">
+    <WorkspaceNav v-if="current" v-model="nav">
       <small>{{ t('ranch') }}</small>
       <nav>
-        <router-link v-for="item in links" :key="item" :to="'/ranch/' + item">
-          <IconGlyph :name="item" />{{ t('nav_' + item) }}
+        <router-link v-for="item in links" :key="item" :title="label(item)" :aria-label="label(item)" :to="'/ranch/' + item">
+          <IconGlyph :name="item" /><span class="nav-label">{{ label(item) }}</span>
         </router-link>
       </nav>
       <div class="role-summary">
@@ -119,31 +120,19 @@ onMounted(() => refresh())
         <div>{{ current.ranch.locality }}, {{ current.ranch.state_code }}</div>
         <div>{{ current.ranch.time_zone }}</div>
       </div>
-    </aside>
-<NDrawer v-model:show="nav" placement="left" :width="270"><aside v-if="current" class="mobile-nav work-nav">
-      <small>{{ t('ranch') }}</small>
-      <nav @click="nav=false">
-        <router-link v-for="item in links" :key="item" :to="'/ranch/' + item">
-          <IconGlyph :name="item" />{{ t('nav_' + item) }}
-        </router-link>
-      </nav>
-      <div class="role-summary">
-        <b>{{ t('role_' + current.role) }}</b>
-        <div>{{ current.ranch.locality }}, {{ current.ranch.state_code }}</div>
-        <div>{{ current.ranch.time_zone }}</div>
-      </div>
-    </aside></NDrawer>
-    <main class="work-main" :class="{ 'no-nav': !current }">
-      <div class="heading-row">
+    </WorkspaceNav>
+    <main class="work-main" :class="{ 'no-nav': !current, 'full-bleed': canvas }">
+      <div v-if="!canvas" class="heading-row">
         <h1>{{ current ? title : t('ranch') }}</h1>
         <small v-if="updatedAt&&section==='overview'" class="push">{{t('stamp')}} {{new Date(updatedAt).toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit'})}}</small>
-        <button class="btn" :disabled="busy" @click="refresh()"><IconGlyph name="refresh" />{{ t('refresh') }}</button>
+        <div id="page-actions" class="cluster"/>
+        <button v-if="error" class="btn" :disabled="busy" @click="refresh()">{{t('retry')}}</button>
       </div>
       <p v-if="error && modal !== 'inbox'" class="alert" role="alert">{{ t(error) }}</p>
       <NSkeleton v-if="!ready && busy" :repeat="4" height="52px"/>
       <template v-else-if="current">
         <p v-if="!links.includes(section)" class="empty">{{ t('denied') }}</p>
-        <router-view v-else v-slot="{Component}"><component :is="Component" :key="[activeId,current.role,route.path,revision].join(':')" v-bind="section==='overview'?{modelValue:updatedAt,'onUpdate:modelValue':(v:number)=>updatedAt=v}:{}"/></router-view>
+        <router-view v-else v-slot="{Component}"><component :is="Component" :key="[activeId,current.role,route.path].join(':')" v-bind="section==='overview'?{modelValue:updatedAt,'onUpdate:modelValue':(v:number)=>updatedAt=v}:section==='settings'?{members,invitations,busy,current,onChange:change,onAccept:accept,onReload:refresh}:{}"/></router-view>
       </template>
       <section v-else-if="ready" class="card empty">
         <h2>{{ t('joinRanch') }}</h2>
@@ -162,7 +151,7 @@ onMounted(() => refresh())
         <button type="button" class="btn primary" :disabled="busy" @click="accept(invite)">{{ t('acceptInvite') }}</button>
       </div>
     </PanelDialog>
-    <RanchEditor v-if="modal === 'new' || modal === 'edit'" :ranch="modal === 'edit' ? current?.ranch : undefined"
+    <RanchEditor v-if="modal === 'new'"
       @cancel="modal = ''" @saved="id => { modal = ''; run(()=>reload(id)) }" />
   </div>
 </template>

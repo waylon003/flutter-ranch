@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RowActions from './RowActions.vue'
+import PageActions from './PageActions.vue'
 import Choice from "./Choice.vue"
 import CopyValue from './CopyValue.vue'
 import DropFile from './DropFile.vue'
@@ -86,6 +88,7 @@ function unbound() {
 }
 </script>
 <template>
+  <PageActions :busy="busy" @refresh="change()"><button v-if="can('importRegistry')" type="button" class="btn primary" :disabled="busy" @click="open('registryCreate')">{{ t('registryCreate') }}</button></PageActions>
   <section class="card">
     <form class="toolbar" @submit.prevent="search">
       <input v-model="q" class="field" type="search" :aria-label="t('searchHint')" :placeholder="t('searchHint')" maxlength="128">
@@ -96,7 +99,7 @@ function unbound() {
       <button class="btn" :disabled="busy">{{ t('search') }}</button>
       <div v-if="can('importRegistry')" class="cluster push">
         <button type="button" class="btn" :disabled="busy" @click="open('csvImport')">{{ t('csvImport') }}</button>
-        <button type="button" class="btn primary" :disabled="busy" @click="open('registryCreate')">{{ t('registryCreate') }}</button>
+
       </div>
     </form>
     <p class="hint">{{t('lifecycle')}}</p>
@@ -110,8 +113,8 @@ function unbound() {
           <td><router-link v-if="d.ranch_id" :to="{path:'/admin/ranches',query:{ranch:d.ranch_id}}">{{ d.ranch_name }}</router-link><small v-else>{{ t('free') }}</small></td>
           <td>
             <button class="text-btn" @click="open(can('updateRegistry')?'registryEdit':'details',d)">{{ t(can('updateRegistry')?'registryEdit':'details') }}</button>
-            <button v-if="d.device_id && can('unbindDevice')" class="text-btn danger"
-              @click="binding={device_sn:d.device_sn,device_id:d.device_id,ranch_name:d.ranch_name!}">{{ t('unbind') }}</button>
+            <RowActions v-if="d.device_id && can('unbindDevice')" :items="['unbind']" :danger="['unbind']"
+              @select="binding={device_sn:d.device_sn,device_id:d.device_id!,ranch_name:d.ranch_name!}"/>
           </td>
         </tr></tbody>
       </table>

@@ -1,9 +1,18 @@
-import {capture,select,pickRanch,account} from './controls.mjs'
+import {moreAction,capture,select,pickRanch,account} from './controls.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const origin = 'http://localhost:5173'
+const gridOnly = process.env.MOXTON_E2E_GRID === '1'
+// 地图容器先于 Google 地图和点击监听器挂载。默认验收必须看到卫星图加载完成。
+async function waitForMap(page) {
+  const map = page.locator('.map-view[aria-busy="false"]')
+  await map.waitFor({timeout:24000})
+  const failure = await map.getAttribute('data-map-error')
+  assert.equal(failure,null,'地图加载失败 ' + failure)
+  assert.equal(await map.getAttribute('data-source'),gridOnly ? 'grid' : 'satellite')
+}
 const button = (el, name) => el.getByRole('button', {name, exact:true})
 const click = (el, name) => button(el,name).click()
 const row = (el, hasText) => el.locator('tbody tr').filter({hasText})
@@ -30,14 +39,63 @@ const checkPdf = (file, count) => {
   assert.equal(file.toString('ascii',0,4),'%PDF')
   assert.equal(file.toString('latin1').match(/\/Type \/Page\b/g)?.length, count)
 }
+async function checkSocialLogin(browser,output){
+  const page=await browser.newPage({viewport:{width:390,height:844},locale:'zh-CN'})
+  page.setDefaultTimeout(9000)
+  const proof='p'.repeat(43),ticket='t'.repeat(43)
+  const endpoints={apple:'https://appleid.apple.com/auth/authorize',google:'https://accounts.google.com/o/oauth2/v2/auth'}
+  try{
+    await page.route('**/auth/social',r=>r.fulfill({json:{enabled:true}}))
+    await page.route('**/auth/social/start',r=>r.fulfill({json:{proof,url:endpoints[r.request().postDataJSON().provider]}}))
+    for(const url of Object.values(endpoints)){
+      await page.context().route(url,r=>r.fulfill({status:303,headers:{location:origin+'/social-return.html#ticket='+ticket}}))
+    }
+    await page.route('**/auth/social/sessions',r=>{
+      const data=r.request().postDataJSON()
+      assert.deepEqual(data.identity,{ticket,proof})
+      return r.fulfill({status:409,json:{code:data.action==='login'?'IDENTITY_UNBOUND':'ACCOUNT_EXISTS'}})
+    })
+    await page.goto(origin+'/login')
+    await button(page,'使用 Apple 登录').waitFor()
+    await capture(page,join(output,'social-login.png'))
+    await click(page,'使用 Google 登录')
+    await click(page,'创建账号')
+    await page.locator('#accept').check()
+    await click(page,'创建账号')
+    await visible(page,'该邮箱已有账号，请直接登录。')
+    await click(page,'取消')
+    await click(page,'使用 Apple 登录')
+    await click(page,'绑定已有账号')
+    await page.locator('#account').fill('example@example.test')
+    await page.locator('#password').fill('test-only')
+    await page.route('**/auth/sessions',r=>r.fulfill({status:401,json:{code:'UNAUTHORIZED'}}))
+    const request=page.waitForRequest('**/auth/sessions')
+    await click(page,'验证并绑定')
+    assert.deepEqual((await request).postDataJSON().link_identity,{ticket,proof})
+    console.log('通过 Google / Apple 配对展示、模拟弹窗回调、同名冲突和显式绑定')
+  }finally{await page.close()}
+}
 export async function checkWorkspace({browser, output, dir, waitForFile}) {
+  await checkSocialLogin(browser,output)
   const errors = []
   let last
   const shot = (el,name) => capture(el,join(output,'prod-'+name+'.png'))
-  const login = async account => {
+  const login = async (account,resetOwner=true) => {
     const p = await browser.newPage({viewport:{width:1440,height:1000},locale:'zh-CN',acceptDownloads:true})
     last = p
     p.setDefaultTimeout(10000)
+    // 仅记录错误码和主机名，地图脚本 URL 含有浏览器密钥。
+    p.on('requestfailed', req => {
+      const {hostname}=new URL(req.url())
+      const code=req.failure()?.errorText.match(/net::ERR_\w+/)?.[0]
+      if (['maps.googleapis.com','maps.gstatic.com'].includes(hostname) && code && code!=='net::ERR_ABORTED') {
+        console.warn('地图请求失败',hostname,code)
+      }
+    })
+    p.on('console', msg => {
+      const code=msg.text().match(/Google Maps JavaScript API error:\s*(\w+)/)?.[1]
+      if(code) console.warn('Google 地图错误',code)
+    })
     p.on('pageerror', error => {
       const context = account + ' ' + new URL(p.url()).pathname
       errors.push(context + ' ' + error.name)
@@ -49,15 +107,18 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       if (url.hostname === '127.0.0.1' && req.headers().authorization) errors.push('对象存储不应携带登录信息')
     })
     await p.goto(origin + '/login')
+    assert.equal(await button(p,'使用 Google 登录').count(),0)
+    assert.equal(await button(p,'使用 Apple 登录').count(),0)
     await p.locator('#account').fill(account+'@example.test')
     if (account === 'onboarding') {
-      await click(p,'验证码登录')
+      await click(p,'创建账号')
+      await p.locator('#new-password').fill('workspace-fixture-2026')
       await click(p,'发送验证码')
       await p.locator('#code').fill(await waitForFile('onboarding.code'))
     } else {
       await p.locator('#password').fill('workspace-fixture-2026')
     }
-    if (account === 'owner') {
+    if (account === 'owner' && resetOwner) {
       await p.locator('#password').blur()
       await shot(p,'login')
       await p.setViewportSize({width:390,height:844})
@@ -73,10 +134,10 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       await click(p,'服务条款')
       await p.locator('.markdown').waitFor()
       await click(p,'关闭')
-      assert(await button(p,'登录').isDisabled())
+      assert(await button(p,'登录').isEnabled())
     }
-    await p.locator('#accept').check()
-    await click(p,'登录')
+    if(account==='onboarding')await p.locator('#accept').check()
+    await click(p,account==='onboarding'?'创建账号':'登录')
     await p.waitForURL('**/ranch/overview')
     return p
   }
@@ -140,10 +201,16 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await visible(p.locator('.summary'),'27')
     console.log('通过 登录、工作台、双语、牧场切换与刷新')
     await nav(p,'zones')
-    const gridOnly = process.env.MOXTON_E2E_GRID === '1'
-    if (!gridOnly) await p.locator('.map-footer').getByText('卫星地图',{exact:true}).waitFor({timeout:24000})
+    await waitForMap(p)
+    await click(p,'全屏查看')
+    await p.locator('.geo-view.fullscreen').waitFor()
+    assert.equal((await p.locator('.map-view').boundingBox()).width,1440)
+    await click(p,'退出全屏')
     await click(p,'新增分区')
-    if (gridOnly && await button(p,'坐标网格').count()) await click(p,'坐标网格')
+    await click(p,'图层')
+    await button(p,'坐标网格').waitFor()
+    if(gridOnly)await click(p,'坐标网格')
+    else await p.keyboard.press('Escape')
     await p.getByLabel('分区名称').fill('South')
     const map = p.locator('.map-view')
     const vertices = p.locator('circle.vertex')
@@ -164,7 +231,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await click(p,'清除边界')
     await draw([[.24,.35],[.63,.24],[.72,.68],[.42,.77]])
     const point = await vertices.first().boundingBox()
-    const area = p.locator('.map-card .row-line b')
+    const area = p.locator('.area-pill b')
     const before = await area.innerText()
     await p.mouse.move(point.x+6,point.y+6)
     await p.mouse.down()
@@ -173,15 +240,18 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     assert.notEqual(await area.innerText(),before)
     await click(p,'撤销')
     assert.equal(await area.innerText(),before)
-    await p.locator('circle.midpoint').first().click()
+    await p.locator('circle.insert[r="20"]').first().click()
     assert.equal(await vertices.count(),5)
-    await vertices.nth(1).click({button:'right'})
+    await p.locator('circle.handle[r="20"]').nth(1).click()
+    await click(p,'删除此顶点')
     assert.equal(await vertices.count(),4)
-    assert.match(await p.locator('.map-card .row-line').innerText(),/ha[\s\S]*亩[\s\S]*m²/)
+    assert.match(await p.locator('.area-pill').innerText(),/ha[\s\S]*亩[\s\S]*m²/)
     await shot(p,'zones')
     await click(p,'English')
-    assert.match(await p.locator('.map-card .row-line').innerText(),/acres/)
-    assert.doesNotMatch(await p.locator('.map-card .row-line').innerText(),/亩|\bmu\b/)
+    const englishArea = await p.locator('.area-pill').innerText()
+    assert.match(englishArea,/ha[\s\S]*\bac\b[\s\S]*m²/)
+    assert.deepEqual(englishArea.match(/\b(?:ac|acres?)\b/g),['ac'])
+    assert.doesNotMatch(englishArea,/亩|\bmu\b/)
     await p.setViewportSize({width:390,height:844})
     await p.waitForFunction(()=>{
       const frame=document.querySelector('.map-view').getBoundingClientRect()
@@ -191,9 +261,11 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       })
     })
     await shot(p,'zones-mobile')
+    assert.match(await p.locator('.area-pill').innerText(),/ha.*\bac\b/)
+    await click(p,'中文')
+    assert.match(await p.locator('.area-pill').innerText(),/ha.*亩/)
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
     await p.setViewportSize({width:1440,height:1000})
-    await click(p,'中文')
     const created = api(p,'POST','/zones')
     await click(p,'保存')
     const zone = await (await created).json()
@@ -222,7 +294,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     }
     assert.equal(await bind('Ear-001','Tagger'),201)
     const printer = row(p,/ear-001/i)
-    await click(printer,'编辑')
+    await moreAction(p,printer,'编辑')
     await form.getByLabel('设备名称').fill('South reader')
     await select(p,form,'分区','South Creek')
     await select(p,form,'状态','停用')
@@ -235,15 +307,15 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await p.setViewportSize({width:390,height:844})
     await shot(p,'devices-mobile')
     await p.setViewportSize({width:1440,height:1000})
-    await click(printer,'编辑')
+    await moreAction(p,printer,'编辑')
     await select(p,form,'状态','启用')
     await submit(p)
     await visible(printer,'启用')
-    await click(printer,'删除')
+    await moreAction(p,printer,'删除')
     await submit(p,'删除')
     assert.equal(await printer.count(),0)
     for (const sn of ['WOOL-001','CAM-002']) {
-      await click(row(p,sn),'删除')
+      await moreAction(p,row(p,sn),'删除')
       await click(form,'删除')
       await form.getByRole('alert').filter({hasText:'不能删除'}).waitFor()
       await submit(p,'取消')
@@ -257,7 +329,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await form.getByLabel('人工存栏').fill('46')
     await select(p,form,'分区','South Creek')
     await submit(p)
-    await click(row(p,'Merinos'),'编辑')
+    await moreAction(p,row(p,'Merinos'),'编辑')
     await form.getByLabel('人工存栏').fill('47')
     await select(p,form,'健康状态','健康')
     await submit(p)
@@ -265,7 +337,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await click(p.locator('.tabs'),'羊只')
     await p.getByLabel('完整耳标号（精确匹配）').fill('000731')
     await click(p,'搜索')
-    await click(row(p,'000731'),'调群')
+    await moreAction(p,row(p,'000731'),'调群')
     await select(p,form,'','Merinos · F-01')
     await submit(p)
     await visible(row(p,'000731'),'Merinos')
@@ -285,17 +357,17 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await submit(p)
     await visible(p,'已处理 2/2，成功 2，失败 0')
     await p.locator('.tabs button').first().click()
-    await click(row(p,'Merinos'),'编辑')
+    await moreAction(p,row(p,'Merinos'),'编辑')
     await select(p,form,'状态','停用')
     await submit(p)
     await visible(row(p,'Merinos'),'停用')
     await select(p,p,'状态','停用')
-    await click(row(p,'Merinos'),'恢复羊群')
+    await moreAction(p,row(p,'Merinos'),'恢复羊群')
     await submit(p,'恢复羊群')
     await visible(p,'当前筛选条件下没有匹配记录')
     await click(p,'清空筛选')
     await visible(row(p,'Merinos'),'启用')
-    await click(row(p,'Merinos'),'停用羊群')
+    await moreAction(p,row(p,'Merinos'),'停用羊群')
     await submit(p,'停用羊群')
     await visible(row(p,'Merinos'),'停用')
     await nav(p,'zones')
@@ -305,11 +377,18 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await submit(p,'取消')
     console.log('通过 羊群新建、更新、停用，耳标筛选、调群、刷新回读和分区引用保护')
     await nav(p,'wool')
-    await click(p,'重命名')
+    await moreAction(p,p.locator('tbody tr').first(),'重命名')
     await form.getByLabel('批次名称').fill('Autumn 2026')
     await submit(p)
     await click(row(p,'Autumn 2026'),'查看记录')
     await visible(p,'第 1 页')
+    const moreFilters = p.getByRole('button',{name:/更多筛选/})
+    const deviceFilter = p.locator('form.toolbar .n-select[aria-label="设备管理"]')
+    assert.equal(await deviceFilter.count(),0)
+    await moreFilters.click()
+    await deviceFilter.waitFor()
+    await moreFilters.click()
+    await deviceFilter.waitFor({state:'hidden'})
     await click(p,'下一页')
     await visible(p,'第 2 页')
     assert.equal(await p.locator('tbody tr').count(),2)
@@ -321,10 +400,8 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await click(p,'上一页')
     await visible(p,'第 1 页')
     await p.getByLabel('完整耳标号（精确匹配）').fill('000731')
-    await click(p,'今天')
-    assert(await button(p,'导出 CSV').isEnabled())
     const filtered = api(p,'GET','/wool-records')
-    await click(p.locator('form.toolbar'),'筛选')
+    await click(p,'今天')
     const response=await filtered
     const params=new URL(response.url()).searchParams
     assert.equal(params.get('order'),'desc')
@@ -332,6 +409,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     const match=(await response.json()).items[0]
     assert.equal(match.record.animal_id,'000731')
     await p.waitForFunction(() => document.querySelectorAll('tbody tr').length === 1)
+    assert.match(await p.locator('.record-summary').innerText(),/19\.80[\s\S]*16\.16%[\s\S]*19\.80–19\.80/)
     assert.equal((await download(p,p,'导出 CSV')).toString('utf8').trim().split('\r\n').length,2)
     await click(row(p,'000731'),'检测详情')
     await form.getByRole('img',{name:'31 档'}).locator('svg').waitFor()
@@ -381,6 +459,11 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     console.log('通过 浏览器 SHA-256、预签名 PUT、完成确认及回读校验')
     await p.keyboard.press('Escape')
     await form.waitFor({state:'hidden'})
+    await click(row(p,'000731'),'检测详情')
+    await form.getByRole('button',{name:/查看该耳标全部检测记录/}).click()
+    await p.waitForURL(/animal_id=000731/)
+    await p.waitForFunction(()=>document.querySelectorAll('tbody tr').length===1)
+    assert.match(await p.locator('tbody').innerText(),/000731/)
     console.log('通过 批次改名、单羊筛选、跨页 CSV / PDF、31 与 256 档、签名照片和单次报告')
     await nav(p,'camera')
     await visible(row(p,'#27'),'18')
@@ -405,7 +488,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       await visible(guestRow,'待接受')
     }
     await invite()
-    await click(guestRow,'取消邀请')
+    await moreAction(p,guestRow,'取消邀请')
     await submit(p,'取消邀请')
     assert.equal(await guestRow.count(),0)
     await invite()
@@ -425,7 +508,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await guest.reload()
     await visible(guest.locator('.role-summary'),'操作员')
     await shot(p,'members')
-    await click(guestRow,'移除成员')
+    await moreAction(p,guestRow,'移除成员')
     await submit(p,'移除成员')
     await guest.reload()
     await visible(guest,'创建牧场，或接受已有邀请')
@@ -450,16 +533,19 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await click(manager,'新增分区')
     await manager.getByLabel('分区名称').fill('Temporary')
     await click(manager,'保存')
-    await visible(manager.locator('.map-card'),'Temporary')
+    await visible(manager.locator('.zone-list'),'Temporary')
     await click(manager,'删除')
     await submit(manager,'删除')
-    await visible(manager.locator('.map-card'),'South Creek')
+    await visible(manager.locator('.zone-list'),'South Creek')
     await manager.close()
     for (const account of ['operator','viewer']) {
       const member = await login(account)
       const canImport = account === 'operator' ? 1 : 0
       await visible(member.locator('.summary'),'27')
-      assert.equal(await member.locator('nav a').count(),6)
+      assert.equal(await member.locator('nav a').count(),7)
+      await nav(member,'settings')
+      await visible(member,'仅牧场主可修改牧场资料')
+      assert.equal(await button(member,'删除空牧场').count(),0)
       await nav(member,'devices')
       await row(member,'WOOL-001').waitFor()
       assert.equal(await button(member,'新增设备').count(),0)
@@ -470,7 +556,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       assert.equal(await button(member,'播放').count(),canImport)
       await nav(member,'wool')
       await visible(member,'Autumn 2026')
-      assert.equal(await button(member,'重命名').count(),canImport)
+      assert.equal(await button(member,'更多操作').count(),canImport)
       await member.goto(origin+'/ranch/members')
       await member.waitForURL('**/ranch/overview')
       await member.close()
@@ -490,16 +576,63 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     assert.equal(await locality.inputValue(),'Orange')
     await submit(newUser)
     await visible(newUser,'近 30 天暂无检测记录')
-    await pickRanch(newUser,'编辑牧场')
-    assert.equal(await locality.inputValue(),'Orange')
-    await editor.getByLabel('牧场名称').fill('Western Hills')
-    await submit(newUser)
-    await newUser.locator('.ranch-picker').filter({hasText:'Western Hills'}).waitFor({state:'attached'})
-    await pickRanch(newUser,'编辑牧场')
-    await click(editor,'删除空牧场')
+    await pickRanch(newUser,'管理全部牧场与设置')
+    await newUser.waitForURL('**/ranch/settings')
+    assert.equal(await newUser.getByLabel('城镇').inputValue(),'Orange')
+    await newUser.getByLabel('牧场名称').fill('Western Hills')
+    await waitForMap(newUser)
+    await newUser.locator('.map-view').click({position:{x:180,y:110}})
+    await newUser.locator('.centre-pin').waitFor()
+    const lng=newUser.getByLabel('经度',{exact:true})
+    const first=await lng.inputValue()
+    await newUser.locator('.centre-pin .hit').dragTo(newUser.locator('.map-view'),{targetPosition:{x:205,y:120}})
+    assert.notEqual(await lng.inputValue(),first)
+    await newUser.locator('nav a[href="/ranch/zones"]').click()
+    await click(newUser.locator('.n-dialog'),'取消')
+    const centre=await lng.inputValue()
+    await click(newUser,'保存')
+    await newUser.locator('.ranch-picker').filter({hasText:'Western Hills'}).waitFor()
+    await newUser.reload()
+    assert.equal(await lng.inputValue(),centre)
+    await click(newUser,'删除空牧场')
+    assert(await button(editor,'删除').isDisabled())
+    await editor.getByLabel('输入牧场名称以确认删除').fill('Western Hills')
     await submit(newUser,'删除')
     await visible(newUser,'创建牧场，或接受已有邀请')
-    console.log('通过 验证码登录、创建牧场、编辑与空牧场删除')
+    console.log('通过 邮箱验证码注册及设密、创建牧场、地图定位、编辑与名称确认删除')
+    const viewportPage=await login('owner',false)
+    await pickRanch(viewportPage,'Glenwood Station')
+    for (const [name,width,height] of [['desktop',1440,900],['ipad-landscape',1024,768],['ipad-air-landscape',1180,820],['ipad-portrait',820,1180],['mobile',390,844]]) {
+      await viewportPage.setViewportSize({width,height})
+      for (const [label,path,selector] of [
+        ['zones','zones','.map-view'],['settings','settings','.profile-map .map-view'],
+        ['devices','devices','.table-wrap'],['wool','wool','.table-wrap'],
+        ['camera','camera','.table-wrap'],['livestock','livestock','.table-wrap'],['members','members','.table-wrap'],
+      ]) {
+        await viewportPage.goto(origin+'/ranch/'+path)
+        await viewportPage.locator(selector).first().waitFor()
+        if (label==='zones'||label==='settings') await waitForMap(viewportPage)
+        if(label==='zones'){
+          await viewportPage.locator('circle.vertex').first().waitFor()
+          assert.equal(await viewportPage.locator('.zone-pill').count(),width<680?1:0)
+          assert.equal(await viewportPage.locator('.zone-list').count(),width<680?0:1)
+          await viewportPage.waitForFunction(()=>document.querySelector('.map-view')?.getBoundingClientRect().height>500)
+          if(width>=768)assert.equal(await viewportPage.locator('.work-nav').evaluate(e=>Math.round(e.getBoundingClientRect().width)),width<1200?68:210)
+          await viewportPage.waitForFunction(()=>document.documentElement.scrollHeight<=innerHeight+1)
+        }
+        if(label==='wool' && width>=768){
+          const tops=await viewportPage.locator('form.toolbar').evaluate(form=>
+            [...form.querySelectorAll('input[type=search], .n-select')].map(el=>Math.round(el.getBoundingClientRect().top)))
+          assert.equal(tops.length,4)
+          assert.equal(new Set(tops).size,1,'批次筛选应在同一行，视口宽度 '+width)
+        }
+        if(width>=768)assert.equal(await viewportPage.locator('.menu-toggle').evaluate(e=>getComputedStyle(e).display), 'none')
+        assert(await viewportPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+        await viewportPage.screenshot({path:join(output,'round11-'+name+'-'+label+'.png'),fullPage:false,animations:'disabled'})
+      }
+    }
+    await viewportPage.close()
+    console.log('通过 5 档真实浏览器视口地图、牧场管理和 7 个业务页截图矩阵')
     assert.deepEqual(errors,[])
   } catch (error) {
     if (last && !last.isClosed()) await shot(last,'failure').catch(() => {})

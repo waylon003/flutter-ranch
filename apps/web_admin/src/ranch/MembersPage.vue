@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PageActions from '../PageActions.vue'
+import RowActions from '../RowActions.vue'
 import Choice from "../Choice.vue"
 import EmptyState from '../EmptyState.vue'
 import {useSession} from '../session'
@@ -53,15 +55,17 @@ function submit() {
   })
 }
 const {busy:initial,run:read,error:readError}=useAction()
-onMounted(()=>read(async()=>{me.value=(await session.api<{id:string}>('ranch','/me')).id;list.value=await api('/members')}))
+const refresh=()=>read(async()=>{me.value=(await session.api<{id:string}>('ranch','/me')).id;list.value=await api('/members')})
+onMounted(refresh)
 </script>
 
 <template>
+  <PageActions :busy="initial||busy" @refresh="refresh"><button class="btn primary" :disabled="busy" @click="open('invite')"><IconGlyph name="plus" />{{ t('invite') }}</button></PageActions>
   <section class="card">
     <p class="hint">{{t('roleGuide')}}</p><p v-if="readError" class="alert">{{t(readError)}}</p>
     <div class="toolbar">
       <input v-model="q" type="search" class="field" :placeholder="t('member')" :aria-label="t('member')">
-      <button class="btn primary push" :disabled="busy" @click="open('invite')"><IconGlyph name="plus" />{{ t('invite') }}</button>
+
     </div>
     <p v-if="error && !modal" class="alert" role="alert">{{ t(error) }}</p>
     <div class="table-wrap" :aria-busy="initial">
@@ -78,9 +82,7 @@ onMounted(()=>read(async()=>{me.value=(await session.api<{id:string}>('ranch','/
             <template v-if="roles.includes(m.role)">
               <button v-if="state(m)==='expired'" class="text-btn" @click="open('inviteAgain',m)">{{t('inviteAgain')}}</button>
               <button v-else class="text-btn" @click="open('roleChange',m)">{{ t('roleChange') }}</button>
-              <button class="text-btn danger" @click="open(m.status === 'active' ? 'removeMember' : 'cancelInvite',m)">
-                {{ t(m.status === 'active' ? 'removeMember' : 'cancelInvite') }}
-              </button>
+              <RowActions :items="[m.status==='active'?'removeMember':'cancelInvite']" :danger="['removeMember','cancelInvite']" :disabled="busy" @select="key=>open(key,m)"/>
             </template>
           </td>
         </tr></tbody>

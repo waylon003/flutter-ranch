@@ -75,10 +75,8 @@
 .badge.active { color: var(--success); background: var(--success-bg) }
 .pager { justify-content: flex-end; margin-top: 16px }
 .workbench .tabs { margin: -8px 0 18px }
-.zone-layout { display: grid; grid-template-columns: minmax(230px, .33fr) 1fr; gap: 18px; align-items: start }
-.zone-list { padding: 15px; max-height: 77dvh; overflow-y: auto }
-.zone-list .split { margin-bottom: 14px }
-.zone-list .btn { padding-inline: 10px }
+.work-main.full-bleed { padding:0; margin:0; max-width:none; height:calc(100dvh - 72px); position:relative }
+.full-bleed > .alert { position:absolute; top:60px; left:50%; transform:translateX(-50%); z-index:3 }
 .zone-choice { text-align: left; border: 1px solid transparent; border-top-color: var(--line); display: grid; gap: 4px; width: 100%; padding: 14px; background: transparent; overflow-wrap: anywhere }
 .zone-choice[aria-pressed=true], .zone-choice:hover:not(:disabled) { background: var(--brand-accent-soft); border: 1px solid var(--border-default); border-radius: 8px }
 .map-view { position: relative; height: clamp(320px, 48vh, 650px); border-radius: 10px; overflow: hidden; background: var(--bg-subtle) }
@@ -86,12 +84,6 @@
 .gridpad { background: linear-gradient(rgba(0,0,0,.09) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.09) 1px,transparent 1px),var(--grid-map); background-size: 40px 40px; cursor: crosshair }
 .map-paths { pointer-events: none }
 .vertex { stroke: var(--ink); stroke-width: 2; fill: white }
-.vertex.draggable, .midpoint { pointer-events: all; touch-action: none; cursor: grab }
-.midpoint { fill: var(--brand-accent-soft); stroke: var(--text-secondary); cursor: copy }
-.map-controls { position: absolute; inset: 12px auto auto 12px; display: flex; flex-wrap: wrap; gap: 5px }
-.map-controls .btn { padding: 5px 10px; min-height: 32px; font-size: 13px; border: none; box-shadow: 0 1px 6px var(--text-secondary) }
-.map-footer { color: var(--text-secondary); font-size: 12px; margin-top: 9px }
-.coordinate input { max-width: 145px }
 .overview-meta { color: var(--text-secondary); margin: -10px 0 20px; font-size: 13px }
 .overview-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(255px,.45fr); gap: 18px; margin-bottom: 18px }
 .metric { color: var(--text-secondary); font-weight: 500 }
@@ -105,35 +97,43 @@
 .recording, .micrograph { display: block; width: 100%; max-height: 58dvh; object-fit: contain; background: var(--ops); border-radius: 9px }
 .micrograph { margin-top: 14px; object-fit: scale-down; background: var(--bg-subtle) }
 .dialog-content p:first-child { margin-top: 0 }
-@media(max-width: 1040px) {
- .workbench { grid-template: auto 1fr / minmax(0,1fr) }
- .work-nav { position: static; padding: 8px 12px; height: auto; border: 0; border-bottom: 1px solid var(--line) }
- .work-nav:not(.mobile-nav){display:none}
- .work-nav nav { display:grid }
- .work-nav a { padding: 10px 13px; gap: 7px }
- .workbench .worktop { padding: 16px 20px; gap: 12px }
- .wordmark { width: 130px; margin-right: 0 }
+.workbench:has(> .work-nav.compact){grid-template-columns:68px minmax(0,1fr)}
+.work-nav.compact{padding:14px 9px}
+.compact :is(.nav-label,small,.role-summary){display:none}
+.compact nav a{position:relative;justify-content:center;padding:14px 0}
+.compact .ops-count{position:absolute;right:0;top:0}
+.compact nav svg{width:21px;height:21px}
+.work-nav .rail-toggle{margin-top:14px;min-height:44px;border:1px solid var(--line)}
+.compact .rail-toggle{margin-top:auto}
+.ops-nav .rail-toggle{color:white;border-color:var(--chart-slate)}
+.ops-nav .rail-toggle:hover:not(:disabled){background:var(--ops-current)}
+@media(max-width:1199px){
+ .workbench .worktop{padding:0 16px;gap:12px}
+ .worktop .top-actions{gap:12px}
+ .wordmark{width:130px;margin-right:0}
+ .work-main{padding:22px 18px}
+ .workbench .card{padding:16px}
 }
-@media(max-width: 760px) {
+@media(max-width:930px){
+ .worktop .account span,.worktop .staff-name{display:none}
+}
+@media(max-width:767px){
+ .workbench:has(> .work-nav.compact),.workbench{grid-template-columns:minmax(0,1fr)}
+ .work-nav:not(.mobile-nav){display:none}
  .work-main { padding: 20px 14px }
  .work-main h1 { font-size: 23px }
  .heading-row { margin-bottom: 16px }
- .workbench .worktop { flex-wrap: wrap; padding: 12px 16px }
- .worktop .top-actions { gap: 12px }
- .wordmark { width: clamp(100px, 30vw, 126px) }
- .ranch-picker { order: 3; width: 100%; max-width: none }
- .zone-layout { grid-template-columns: minmax(0, 1fr); gap: 12px }
- .zone-list { max-height: 255px }
+ .workbench .worktop{flex-wrap:nowrap;padding:0 10px;gap:6px}
+ .worktop .top-actions{gap:3px;flex:none}.worktop .account{flex-wrap:nowrap}
+ .worktop:has(.ranch-picker) .wordmark{display:none}
+ .wordmark{width:98px}
+ .worktop .ranch-picker{flex:1;width:0;min-width:0;max-width:300px;flex-wrap:nowrap}
  .overview-grid { grid-template-columns: minmax(0,1fr); gap: 12px }
  .overview-meta { margin: 0 0 14px }
  .card { padding: 15px }
  .toolbar .field { flex: 1 1 124px; max-width: 100% }
  .toolbar .push { margin-left: 0 }
  .toolbar>input[type=search], .geo-view .field {flex:1 1 100%;width:100%}
- .map-card,.geo-view {min-width:0}
- .map-card .cluster.coordinate {display:grid;grid-template-columns:1fr 1fr}
- .map-card .coordinate input {max-width:100%;width:100%}
- .map-card .coordinate button {grid-column:span 2}
  .dialog-content, .dialog-foot, .dialog-head { padding: 16px }
  .fields { grid-template-columns: minmax(0,1fr) }
  .map-view { height: 350px }
@@ -185,16 +185,15 @@ input[type=checkbox]{accent-color:var(--action-primary)}
 [aria-busy=true]:is(.card,.table-wrap,.load-area)::after{content:'';position:absolute;inset:0;background:rgba(255,255,255,.68);z-index:2;pointer-events:none}
 [aria-busy=true]:is(.card,.table-wrap,.load-area)::before{content:'';position:absolute;top:50%;left:50%;border:3px solid var(--line);border-top-color:var(--brand-accent);width:24px;height:24px;border-radius:50%;animation:turn 1s linear infinite;z-index:3}
 @keyframes turn{to{transform:rotate(360deg)}}
-@media(max-width:1040px){.menu-toggle{display:flex}.overview-meta{display:flex}.work-nav.mobile-nav{position:static;height:100%;padding:24px 16px}.role-summary{display:block}}
-@media(max-width:760px){
+@media(max-width:767px){.menu-toggle{display:flex}.overview-meta{display:flex}.work-nav.mobile-nav{position:static;height:100%;padding:24px 16px}.role-summary{display:block}}
+@media(max-width:1180px){
+.table-wrap table:has(td:last-child :is(button,a)) :is(th,td):last-child{position:sticky;right:0;background:var(--nav);box-shadow:-4px 0 10px var(--chart-grid);padding:8px 10px;z-index:1}
+.table-wrap :is(td,th){padding:10px}
+}
+@media(max-width:767px){
 .toolbar>.n-select{flex:1 1 140px}
-.table-wrap table:has(td:last-child :is(button,a)) :is(th,td):last-child{position:sticky;right:0;background:var(--nav);box-shadow:-4px 0 10px var(--chart-grid);max-width:132px;white-space:normal;padding:9px;z-index:1}
-.table-wrap td:last-child .text-btn{display:block;margin-left:0}
-.table-wrap table:has(td:last-child :is(button,a)) :is(th,td):last-child{min-width:102px}
 .table-wrap td:not(:last-child){min-width:108px}
 .table-wrap td:not(:last-child):has(>input[type=checkbox]){min-width:44px}
-.map-view .map-controls{gap:2px;left:6px;top:6px;max-width:calc(100% - 12px)}
-.map-view .map-controls .btn{padding-inline:6px;font-size:12px}
 .btn {white-space:normal}
 .cluster,.split,.toolbar,.cluster>* {min-width:0;max-width:100%}
 .n-date-panel.n-date-panel--datetimerange{max-width:97vw;overflow:auto}
@@ -212,3 +211,23 @@ input[type=checkbox]{accent-color:var(--action-primary)}
 .meter i{display:block;background:var(--chart-slate);height:100%}
 .clickable{cursor:pointer}
 .btn[aria-pressed=true]:not(.primary,.map-controls .btn){background:var(--brand-accent-soft);border-color:var(--brand-accent);color:var(--accent-text)}
+
+.table-wrap .text-btn{vertical-align:middle}
+.table-wrap td:last-child .text-btn{white-space:nowrap}
+.row-more{width:44px;height:44px;vertical-align:middle;margin-left:3px;font-size:20px;letter-spacing:2px}
+@media(pointer:coarse),(max-width:1199px){
+ .btn,.text-btn,.field,.fields label>input:not([type=checkbox]),.tabs button,.ranch-picker,.n-select,.n-base-selection .n-base-selection-label,.n-input:not(.n-input--textarea),.worktop .link,.n-dropdown-option .n-dropdown-option-body,.n-base-select-menu .n-base-select-option,.n-button{min-height:44px}
+ .n-base-selection,.n-input{--n-height:44px!important}
+ .icon-btn,.worktop .account,.worktop .link{min-width:44px;min-height:44px;justify-content:center}
+ .table-wrap input[type=checkbox]{width:20px;height:20px;cursor:pointer;margin:10px}
+ .table-wrap td:first-child:has(input[type=checkbox]){min-width:44px;padding:2px}
+}
+
+#page-actions{margin-left:auto;gap:8px}
+#page-actions .icon-btn{width:44px;height:44px}
+@media(pointer:coarse),(max-width:1199px){
+ .time-range .chip,.table-wrap td:last-child>a{min-height:44px;display:inline-flex;align-items:center}
+}
+
+.workbench:has(.geo-view.fullscreen){grid-template-columns:0 minmax(0,1fr)}
+.workbench:has(.geo-view.fullscreen)>.work-nav:not(.mobile-nav){display:none}

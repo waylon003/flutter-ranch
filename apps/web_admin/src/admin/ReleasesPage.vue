@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RowActions from '../RowActions.vue'
+import PageActions from '../PageActions.vue'
 import CopyValue from '../CopyValue.vue'
 import DropFile from '../DropFile.vue'
 import Choice from '../Choice.vue'
@@ -85,13 +87,14 @@ function download() {
 }
 </script>
 <template>
+  <PageActions :busy="busy||saving" @refresh="load(page)"><button v-if="can('createRelease')" class="btn primary" :disabled="busy || saving" @click="open('createRelease')">{{ t('createRelease') }}</button></PageActions>
   <section class="card">
     <div class="ops-summary split">
       <div><small>{{ t('activeVersion') }}</small><div><b>{{ active?.version ?? t(busy?'loading':'fallbackVersion') }}</b>
         <span v-if="active" class="tagged ml-3">{{ t(active.force_update?'forceUpdate':'optionalUpdate') }}</span></div></div>
       <div class="cluster">
         <button v-if="active" class="btn" :disabled="saving || busy" @click="download">{{ t('downloadApk') }}</button>
-        <button v-if="can('createRelease')" class="btn primary" :disabled="busy || saving" @click="open('createRelease')">{{ t('createRelease') }}</button>
+
       </div>
     </div>
     <p v-if="problem && !mode" class="alert" role="alert">{{ t(problem) }}</p>
@@ -103,7 +106,7 @@ function download() {
           <td>{{ t(r.has_private_apk?'releaseFile':'releaseLink') }}</td><td>{{ t(r.force_update?'forceUpdate':'optionalUpdate') }}</td>
           <td>{{ date(r.published_at) }}</td>
           <td><button class="text-btn" @click="open('details',r)">{{ t('details') }}</button>
-            <button v-if="can('activateRelease') && !r.is_active" class="text-btn" :disabled="saving || busy" @click="open(publishAction(r),r)">{{ t(publishAction(r)) }}</button></td>
+            <RowActions v-if="can('activateRelease') && !r.is_active" :items="[publishAction(r)]" :danger="['rollback']" :disabled="saving||busy" @select="open(publishAction(r),r)"/></td>
         </tr></tbody>
       </table>
     </ListFrame>

@@ -32,7 +32,7 @@ const name = ref('')
 const points = ref<Point[]>([])
 const history = ref<Point[][]>([])
 const map = ref<InstanceType<typeof BoundaryMap>>()
-const x = ref<number | ''>(''), y = ref<number | ''>('')
+const drawer = ref(matchMedia('(min-width: 680px)').matches)
 const others = computed(() => zones.value.filter(z => z.id !== selected.value?.id))
 const zoneColors = computed(() => zoneColorMap(zones.value))
 const deviceCounts = computed(() => {
@@ -50,26 +50,20 @@ const original = () => selected.value?.boundary_geojson?.coordinates[0].slice(0,
 
 const check=useDirty(()=>editing.value&&(name.value!==(selected.value?.name??'')||JSON.stringify(points.value)!==JSON.stringify(original())))
 async function cancel(){if(await check())choose(selected.value??zones.value[0])}
-function choose(zone?: Zone, edit = false) {
+function choose(zone?: Zone, edit = false, showDrawer = !edit) {
   error.value = ''
   selected.value = zone
   editing.value = edit
   name.value = zone?.name ?? ''
   points.value = original()
   redo.value=[];history.value = []
-  x.value = y.value = ''
+  drawer.value = showDrawer
   void nextTick(() => map.value?.fit())
 }
 function change(next: Point[], continuing = false) {
   if (busy.value) return
   if(!continuing){history.value.push(points.value);redo.value=[]}
   points.value = next
-}
-function append() {
-  if (x.value === '' || y.value === '' || points.value.length >= 999) return
-  change([...points.value, [x.value, y.value]])
-  x.value = y.value = ''
-  void nextTick(() => map.value?.fit())
 }
 function save() {
   if (!name.value.trim() || issue.value) return
@@ -95,69 +89,104 @@ function remove() {
 }
 onMounted(() => run(async () => {
   ;[zones.value,devices.value,flocks.value]=await Promise.all([api<Zone[]>('/zones'),api<Device[]>('/devices'),api<Flock[]>('/flocks')])
-  choose(zones.value[0])
+  choose(zones.value[0], false, drawer.value)
 }))
 </script>
 
 <template>
-  <div class="zone-layout">
-    <section class="card zone-list">
-      <div class="split"><h2>{{ t('zones') }} · {{ zones.length }}</h2>
-        <button v-if="maintain&&!editing" class="btn primary" :disabled="editing || busy" @click="choose(undefined,true)"><IconGlyph name="plus" />{{ t('addZone') }}</button>
-      </div>
-      <p v-if="!zones.length" class="empty">{{ t(busy ? 'loading' : 'noZones') }}</p>
-      <input v-if="zones.length>8" class="field" type="search" v-model="filter" :placeholder="t('zoneName')">
-      <button v-for="z in zones.filter(v=>v.name.toLowerCase().includes(filter.toLowerCase()))" :key="z.id" class="zone-choice" :disabled="busy || editing" :aria-pressed="z.id === selected?.id"
-        @click="choose(z)">
-        <span class="cluster"><span class="zone-dot" :style="{ background: zoneColors[z.id] }"></span><b>{{ z.name }}</b></span>
-        <small>{{ z.boundary_geojson ? number(area(z.boundary_geojson.coordinates[0]) / 10000) + ' ha' : t('noBoundary') }}<template v-if="deviceCounts[z.id]"> · {{ t('zoneDeviceBadge', { n: deviceCounts[z.id] }) }}</template></small>
-      </button>
-    </section>
-    <section class="card map-card">
-      <div class="split mb-4">
-        <input v-if="editing" v-model="name" class="field" maxlength="100" :aria-label="t('zoneName')" :placeholder="t('zoneName')">
-        <h2 v-else class="cluster"><span v-if="selected" class="zone-dot" :style="{ background: zoneColors[selected.id] }"></span><span>{{ selected?.name ?? t('zones') }}</span></h2>
-        <div v-if="maintain && !editing && selected" class="cluster">
-          <button class="text-btn danger" :disabled="busy" @click="error=''; removing=true">{{ t('remove') }}</button>
-          <button class="btn" :disabled="busy" @click="choose(selected,true)">{{ t('editZone') }}</button>
-        </div>
-        <div v-if="editing" class="cluster">
-          <button class="btn" :disabled="busy" @click="cancel">{{ t('cancel') }}</button>
-          <button class="btn primary" :disabled="busy || !name.trim() || !!issue" @click="save">{{ t('save') }}</button>
-        </div>
-      </div>
-      <p v-if="error && !removing" role="alert" class="alert">{{ t(error) }}</p>
-      <BoundaryMap ref="map" :selected-zone="selected" :zone-colors="zoneColors" :device-counts="deviceCounts" :points="points" :others="others" :home="home" :initial-zoom="ranch.longitude != null && ranch.latitude != null ? 15 : 4" :editing="editing && !busy" @change="change" @choose="choose" />
-      <div class="split row-line">
-        <div class="cluster">
-          <b>{{ issue ? '—' : number(sqm / 10000) }} {{t('areaHa')}}</b>
-          <span>{{ issue ? '—' : number(sqm / 10000 * (locale==='zh-CN'?15:2.471054)) }} {{ t('areaOther') }}</span>
-          <span>{{ issue ? '—' : number(sqm) }} m²</span>
-        </div>
-        <small>{{ t('vertices', { n: points.length }) }}</small>
-      </div>
-      <div v-if="selected&&!editing" class="cluster"><router-link :to="{path:'/ranch/devices',query:{zone_id:selected.id}}">{{t('nav_devices')}} · {{devices.filter(d=>d.zone_id===selected?.id).length}} ↗</router-link>
-      <router-link :to="{path:'/ranch/livestock',query:{zone_id:selected.id}}">{{t('flocks')}} · {{flocks.filter(d=>d.zone_id===selected?.id).length}} ↗</router-link></div>
-      <template v-if="editing">
+  <BoundaryMap ref="map" canvas :drawer="drawer" :selected-zone="selected" :zone-colors="zoneColors"
+    :device-counts="deviceCounts" :points="points" :others="others" :home="home"
+    :initial-zoom="ranch.longitude != null && ranch.latitude != null ? 15 : 4" :editing="editing && !busy"
+    @change="change" @choose="!busy && !editing && choose($event)">
+    <template #drawer>
+      <button v-if="!drawer && !editing" class="btn float-panel zone-pill" @click="drawer=true">{{ t('zones') }} ({{ zones.length }}) ▾</button>
+      <section v-if="drawer" class="float-panel zone-list">
         <div class="split">
-          <small>{{ t('drawTip') }}</small>
-          <div class="cluster">
-            <button class="text-btn" :disabled="!history.length || busy" @click="undoChange()">{{ t('undo') }}</button>
-            <button class="text-btn" :disabled="!redo.length||busy" @click="undoChange(true)">{{t('redo')}}</button>
-            <button class="text-btn danger" :disabled="!points.length || busy" @click="change([])">{{ t('clearBoundary') }}</button>
+          <h2>{{ t('zones') }} · {{ zones.length }}</h2>
+          <button v-if="maintain" class="btn primary push" :disabled="busy" @click="choose(undefined,true)"><IconGlyph name="plus"/>{{ t('addZone') }}</button>
+          <button class="icon-btn" :aria-label="t('collapse')" @click="drawer=false"><IconGlyph name="collapse"/></button>
+        </div>
+        <input v-if="zones.length>8" class="field" type="search" v-model="filter" :placeholder="t('zoneName')">
+        <div class="zone-scroll">
+          <p v-if="!zones.length" class="muted">{{ t(busy ? 'loading' : 'noZones') }}</p>
+          <button v-for="z in zones.filter(v=>v.name.toLowerCase().includes(filter.toLowerCase()))" :key="z.id"
+            class="zone-choice" :disabled="busy" :aria-pressed="z.id === selected?.id" @click="choose(z)">
+            <span class="cluster"><span class="zone-dot" :style="{ background: zoneColors[z.id] }"></span><b>{{ z.name }}</b></span>
+            <small class="split">{{ z.boundary_geojson ? number(area(z.boundary_geojson.coordinates[0]) / 10000) + ' ha' : t('noBoundary') }}
+              <span class="badge">{{ t('zoneDeviceBadge', { n: deviceCounts[z.id] ?? 0 }) }}</span>
+            </small>
+          </button>
+        </div>
+        <div v-if="selected" class="zone-actions">
+          <router-link :to="{path:'/ranch/devices',query:{zone_id:selected.id}}">{{t('nav_devices')}} · {{deviceCounts[selected.id]??0}} ↗</router-link>
+          <router-link :to="{path:'/ranch/livestock',query:{zone_id:selected.id}}">{{t('flocks')}} · {{flocks.filter(d=>d.zone_id===selected?.id).length}} ↗</router-link>
+          <template v-if="maintain">
+            <button class="btn" :disabled="busy" @click="choose(selected,true)">{{ t('editZone') }}</button>
+            <button class="btn danger" :disabled="busy" @click="error=''; removing=true">{{ t('remove') }}</button>
+          </template>
+        </div>
+      </section>
+    </template>
+    <template #default="{toggleCoordinate,adding}">
+      <p v-if="error && !removing" role="alert" class="alert">{{ t(error) }}</p>
+      <section v-if="editing" class="float-panel edit-dock">
+        <div class="dock-info">
+          <input v-model="name" class="field" maxlength="100" :disabled="busy" :aria-label="t('zoneName')" :placeholder="t('zoneName')">
+          <div class="area-pill" :class="{risk:issue}">
+            <span v-if="issue" role="alert">{{t(issue)}}</span>
+            <template v-else>
+              <b>{{ number(sqm/10000) }} ha</b> · {{ number(sqm/10000*(locale==='zh-CN'?15:2.471054)) }} {{ t('areaOther') }}
+              <span class="extra-area"> · {{ number(sqm) }} m²</span>
+            </template>
+            · {{ t('vertices', {n:points.length}) }}
           </div>
         </div>
-        <p v-if="issue" class="alert" role="alert">{{ t(issue) }}</p>
-        <form class="cluster coordinate mt-3" @submit.prevent="append">
-          <input v-model.number="x" :placeholder="t('longitude')" :aria-label="t('longitude')" class="field" type="number" min="-180" max="180" step="any" required>
-          <input v-model.number="y" :placeholder="t('latitude')" :aria-label="t('latitude')" class="field" type="number" min="-90" max="90" step="any" required>
-          <button class="btn" :disabled="points.length >= 999 || busy">{{ t('addPoint') }}</button>
-        </form>
-      </template>
-    </section>
-  </div>
+        <div class="dock-buttons">
+          <button v-for="action in ['undo','redo','clearBoundary']" :key="action" class="icon-btn" :class="{danger:action==='clearBoundary'}"
+            :aria-label="t(action)" :title="t(action)" :disabled="busy || !(action==='undo'?history:action==='redo'?redo:points).length"
+            @click="action==='clearBoundary'?change([]):undoChange(action==='redo')">
+            <IconGlyph :name="action"/><span>{{t(action)}}</span>
+          </button>
+          <button class="btn" :disabled="points.length>=999||busy" :aria-pressed="adding" @click="toggleCoordinate">＋ {{t('coordinate')}}</button>
+          <button class="btn push" :disabled="busy" @click="cancel">{{ t('cancel') }}</button>
+          <button class="btn primary" :disabled="busy || !name.trim() || !!issue" @click="save">{{ t('save') }}</button>
+        </div>
+        <small>{{ t('drawTip') }}</small>
+      </section>
+    </template>
+  </BoundaryMap>
   <PanelDialog v-if="removing" :title="t('deleteZone')" :error="error" :busy="busy" danger action="remove"
     @submit="remove" @cancel="removing = false; error = ''">
     {{ t('confirmRemove', { name: selected?.name }) }}
   </PanelDialog>
 </template>
+<style scoped>
+.zone-list,.zone-pill{position:absolute;z-index:1;top:12px;left:12px}
+.zone-list{display:flex;flex-direction:column;gap:10px;width:min(280px,100% - 82px);padding:12px;max-height:calc(100% - 24px)}
+.zone-list .split{gap:5px}
+.zone-list .btn{padding-inline:9px}
+.zone-list h2{font-size:15px}
+.zone-list .icon-btn,.zone-pill,.zone-list .btn,.edit-dock :is(button,input){min-height:44px}
+.zone-list .icon-btn{width:44px}
+.zone-scroll{overflow:auto;overscroll-behavior:contain}
+.zone-actions{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;border-top:1px solid var(--line)}
+.zone-actions a{display:grid;place-items:center;min-height:44px;font-size:13px}
+.edit-dock{padding:10px 14px;display:grid;gap:7px;width:min(756px,100%)}
+.dock-buttons,.dock-info{display:flex;align-items:center;gap:7px}
+.dock-info .field{flex:1;min-width:100px;width:100%}
+.area-pill{font-size:13px;padding:6px 10px;border-radius:14px;background:var(--brand-accent-soft);color:var(--accent-text)}
+.area-pill.risk{color:var(--danger);background:var(--danger-bg)}
+.extra-area{font-size:12px}
+.edit-dock .icon-btn{font-size:13px;min-width:44px}
+@container (width < 780px){
+ .edit-dock .icon-btn span,.extra-area{display:none}
+}
+@container (width < 680px){
+ .zone-list,.zone-pill{top:72px;max-height:calc(100% - 100px)}
+ .edit-dock{padding:8px}
+ .dock-info{flex-direction:column}
+ .dock-buttons{gap:3px;flex-wrap:wrap}
+ .dock-buttons .btn{padding-inline:7px;font-size:13px}
+ .edit-dock small{font-size:12px}
+}
+</style>

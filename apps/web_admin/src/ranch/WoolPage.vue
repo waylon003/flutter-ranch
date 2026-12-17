@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PageActions from '../PageActions.vue'
+import RowActions from '../RowActions.vue'
 import {useRoute,useRouter} from 'vue-router'
 import EmptyState from '../EmptyState.vue'
 import Choice from '../Choice.vue'
@@ -19,20 +21,22 @@ const { t, locale } = useI18n()
 const { ranch, api, date, canImport } = useRanch()
 const { run, busy, error } = useAction()
 const {run:readContext,busy:initial,error:contextError}=useRead()
-const { rows, page, next, busy: loading, error: listError, load, forward, back } = usePage<Measurement>(api)
+const { rows, page, next, busy: loading, error: listError, load, forward, back, refresh:refreshRows } = usePage<Measurement>(api)
 const devices = ref<Device[]>([]), zones = ref<Zone[]>([]), flocks = ref<Flock[]>([])
+const deviceOptions = computed(() => devices.value.map(d => ({id:d.id,name:d.name+' · '+d.device_sn})))
 const batches = ref<Batch[]>([])
 const tab = ref('batchList'), zone = ref(''), batchSearch = ref('')
 const batch = ref(''), device = ref(''), flock = ref(''), animal = ref('')
 const basis = ref('received_at'), range=ref<WallRange>(null)
 const route=useRoute(),router=useRouter()
 const more=ref(false),cursor=ref<string|null>(null),fetching=ref(false)
-async function moreBatches(){
+async function moreBatches(reset=false){
  if(fetching.value)return
  fetching.value=true
  try{
- const result=await api<Page<Batch>>(query('/wool-batches',{order:'desc',limit:'50',cursor:cursor.value||''}))
- batches.value.push(...result.items)
+ const result=await api<Page<Batch>>(query('/wool-batches',{order:'desc',limit:'50',cursor:reset?'':cursor.value||''}))
+ if(reset)batches.value=result.items
+ else batches.value.push(...result.items)
  cursor.value=result.next_cursor
  }catch{error.value='loadError'}finally{fetching.value=false}
 }
@@ -59,24 +63,41 @@ const recordPath = computed(() => query('/wool-records', {
   order:'desc',...interval(range.value,ranch.time_zone),
 }))
 const dirty = computed(() => !!applied.value && applied.value !== recordPath.value)
+const summary=computed(()=>{
+  const stats=rows.value.map(row=>row.record.stats)
+  if(!stats.length)return
+  const means=stats.map(s=>s.mean)
+  return {
+    mean:(means.reduce((sum,n)=>sum+n,0)/stats.length).toFixed(2),
+    cv:(stats.reduce((sum,s)=>sum+s.cv,0)/stats.length).toFixed(2),
+    range:Math.min(...means).toFixed(2)+'–'+Math.max(...means).toFixed(2),
+  }
+})
+let debounce=0
+function schedule(){
+  window.clearTimeout(debounce)
+  debounce=window.setTimeout(()=>fetchRecords(),300)
+}
 function restore(){
+ window.clearTimeout(debounce)
  const q=route.query
  tab.value=q.tab==='records'||q.animal_id||q.device_id||q.batch_id?'recordsList':'batchList'
  batch.value=String(q.batch_id||'');animal.value=String(q.animal_id||'');device.value=String(q.device_id||'')
  flock.value=String(q.flock_id||'');basis.value=q.time_basis==='measured_at'?'measured_at':'received_at'
- more.value=!!(device.value||flock.value||q.time_basis)
+ more.value=more.value||!!(device.value||flock.value||q.time_basis)
  range.value=q.start&&q.end?[String(q.start),String(q.end)]:null
  if(tab.value==='recordsList')void fetchRecords(false)
 }
 watch(()=>route.query,restore)
 async function fetchRecords(sync=true) {
+ window.clearTimeout(debounce)
  error.value=''
  if(!interval(range.value,ranch.time_zone)){error.value='invalidClock';return}
  if(sync){
  const q={tab:'records',animal_id:animal.value.trim()||undefined,batch_id:batch.value||undefined,
   device_id:device.value||undefined,flock_id:flock.value||undefined,time_basis:basis.value==='received_at'?undefined:basis.value,
   start:range.value?.[0],end:range.value?.[1]}
- if(!await router.push({query:q}))return
+ if(!await router.replace({query:q}))return
  }
  const path=recordPath.value
  const current=++searchVersion
@@ -86,6 +107,10 @@ async function fetchRecords(sync=true) {
 async function records(id=''){
  const result=await router.push({query:{tab:'records',batch_id:id||undefined}})
  if(result)restore()
+}
+async function historyFor(animal_id:string){
+ closeDetail()
+ if(await router.push({query:{tab:'records',animal_id}}))restore()
 }
 function resetBatches(){
  zone.value=flock.value=device.value=batchSearch.value=''
@@ -146,10 +171,14 @@ function download(format: 'pdf' | 'csv', single?: Measurement) {
     } finally { exporting.value = false }
   })
 }
-onUnmounted(() => { disposed = true; clearPhoto() })
-onMounted(() => {
-  restore()
-  void moreBatches()
+onUnmounted(() => { window.clearTimeout(debounce); disposed = true; clearPhoto() })
+onMounted(()=>{restore();refresh(true)})
+function refresh(first=false){
+  if (first || tab.value==='batchList')void moreBatches(true)
+  if (!first && tab.value==='recordsList') {
+    if (dirty.value || !applied.value)void fetchRecords()
+    else void refreshRows()
+  }
   void readContext(async signal => {
     const [all, zoneList, flockList] = await Promise.all([
       api<Device[]>('/devices','GET',undefined,signal),
@@ -161,69 +190,82 @@ onMounted(() => {
     zones.value = zoneList
     flocks.value = flockList
   })
-})
+}
 </script>
 
 <template>
+  <PageActions :busy="blocked||fetching" @refresh="refresh()">
+    <template v-if="tab==='recordsList'">
+      <span v-if="exporting">{{ t('exporting') }}</span>
+      <button v-for="fmt in (['csv','pdf'] as const)" :key="fmt" class="btn" :disabled="blocked||dirty||!rows.length||!!listError" @click="download(fmt)">{{ t(fmt==='csv'?'exportCsv':'exportPdf') }}</button>
+    </template>
+  </PageActions>
   <section class="card">
     <div class="tabs">
       <button v-for="key in ['batchList','recordsList']" :key="key" :aria-pressed="tab === key" :disabled="blocked"
         @click="key === 'recordsList' ? records() : router.push({query:{tab:'batches'}})">{{ t(key) }}</button>
     </div>
-    <form class="toolbar" @submit.prevent="tab === 'recordsList' && fetchRecords()">
+    <form class="toolbar" :class="{'batch-filters':tab==='batchList'}" @submit.prevent="tab === 'recordsList' && fetchRecords()">
       <template v-if="tab === 'batchList'">
         <input v-model="batchSearch" type="search" class="field" :aria-label="t('batchName')" :placeholder="t('batchName')">
         <Choice v-model="zone" :items="zones" empty="allZones" :aria-label="t('zones')"/>
+        <Choice v-model="device" :items="deviceOptions" empty="allDevices" :aria-label="t('nav_devices')"/>
+        <Choice v-model="flock" :items="flocks" empty="allFlocks" :aria-label="t('flocks')"/>
       </template>
       <template v-else>
-        <input v-model="animal" class="field" type="search" :aria-label="t('tagExact')" :placeholder="t('tagExact')" maxlength="64">
-        <Choice v-model="batch" :items="batches.map(b=>({id:b.id,name:b.name+' · #'+b.source_batch_id}))" empty="allBatches" :aria-label="t('batch')"/>
-        <TimeRange v-model="range" :zone="ranch.time_zone"/>
-        <button class="btn">{{ t('filter') }}</button>
+        <input v-model="animal" @input="schedule" class="field" type="search" :aria-label="t('tagExact')" :placeholder="t('tagExact')" maxlength="64">
+        <Choice v-model="batch" @change="tab==='recordsList' && fetchRecords()" :items="batches.map(b=>({id:b.id,name:b.name+' · #'+b.source_batch_id}))" empty="allBatches" :aria-label="t('batch')"/>
+        <TimeRange v-model="range" @update:model-value="fetchRecords()" :zone="ranch.time_zone"/>
         <button type="button" class="text-btn" @click="records()">{{t('reset')}}</button>
         <button type="button" class="text-btn" :aria-expanded="more" @click="more=!more">{{t('moreFilters')}} ⌄</button>
+        <div v-if="more" class="toolbar mb-0 w-full">
+          <Choice v-model="device" @change="fetchRecords()" :items="deviceOptions" empty="allDevices" :aria-label="t('nav_devices')"/>
+          <Choice v-model="flock" @change="fetchRecords()" :items="flocks" empty="allFlocks" :aria-label="t('flocks')"/>
+          <Choice v-model="basis" @change="fetchRecords()" :items="[{id:'received_at',name:t('receivedAt')},{id:'measured_at',name:t('measuredAt')}]"/>
+          <small v-if="basis==='measured_at'">{{t('unknownZone')}}</small>
+        </div>
       </template>
-      <div v-if="more||tab==='batchList'" class="toolbar mb-0" style="width:100%">
-       <Choice v-model="device" :items="devices.map(d=>({id:d.id,name:d.name+' · '+d.device_sn}))" empty="allDevices" :aria-label="t('nav_devices')"/>
-       <Choice v-model="flock" :items="flocks" empty="allFlocks" :aria-label="t('flocks')"/>
-       <Choice v-if="tab==='recordsList'" v-model="basis" :items="[{id:'received_at',name:t('receivedAt')},{id:'measured_at',name:t('measuredAt')}]"/>
-       <small v-if="basis==='measured_at'">{{t('unknownZone')}}</small>
-      </div>
-      <button v-if="cursor" type="button" class="text-btn" :disabled="fetching" @click="moreBatches">{{t('loadMore')}}</button>
     </form>
     <p v-if="contextError" class="alert" role="alert">{{ t(contextError) }}</p>
     <p v-if="error && !detail && !naming" class="alert" role="alert">{{ t(error) }}</p>
     <template v-if="tab === 'batchList'">
       <div class="table-wrap" :aria-busy="loading||fetching">
         <table>
-          <thead><tr><th :class="{num:['cv','records','animalCount','meanLabel'].includes(key)}" v-for="key in ['batch','deviceName','zones','flocks','records','animalCount','meanLabel','receivedAt','actions']" :key="key">{{ t(key) }}</th></tr></thead>
-          <tbody><tr v-for="b in initial ? [] : filtered" :key="b.id">
+          <thead><tr><th :class="{num:['cv','recordAnimals','meanLabel'].includes(key)}" v-for="key in ['batch','deviceZone','flocks','recordAnimals','meanLabel','receivedAt','actions']" :key="key">{{ t(key) }}</th></tr></thead>
+          <tbody><tr v-for="b in filtered" :key="b.id">
             <td><b>{{ b.name }}</b><div class="muted">#{{ b.source_batch_id }}</div></td>
-            <td>{{ deviceName(b.device_id) }}</td><td>{{ byId(zones,b.zone_id) }}</td><td>{{ byId(flocks,b.flock_id) }}</td>
-            <td class="num">{{ b.record_count }}</td><td class="num">{{ b.animal_count }}</td><td class="num">{{b.mean_um?.toFixed(2)??'—'}}</td><td>{{date(b.latest_received_at)}}</td>
+            <td>{{ deviceName(b.device_id) }}<div class="muted">{{ byId(zones,b.zone_id) }}</div></td><td>{{ byId(flocks,b.flock_id) }}</td>
+            <td class="num">{{ b.record_count }} / {{ b.animal_count }}</td><td class="num">{{b.mean_um?.toFixed(2)??'—'}}</td><td>{{date(b.latest_received_at)}}</td>
             <td><button class="text-btn" :disabled="blocked" @click="records(b.id)">{{ t('viewRecords') }}</button>
-              <button v-if="canImport && devices.some(d => d.id === b.device_id)" class="text-btn" @click="naming = b; name = b.name; error = ''">{{ t('rename') }}</button>
+              <RowActions v-if="canImport && devices.some(d=>d.id===b.device_id)" :items="['rename']" :disabled="blocked" @select="naming=b;name=b.name;error=''"/>
             </td>
           </tr></tbody>
         </table>
       </div>
-      <EmptyState v-if="initial || (!filtered.length && !error)" :busy="initial || fetching"
+      <div class="cluster pager"><small>{{t('loadedBatches',{n:batches.length})}}</small>
+        <button v-if="cursor" class="btn" :disabled="fetching" @click="moreBatches()">{{t('loadMore')}}</button>
+      </div>
+      <EmptyState v-if="!filtered.length && !error" :busy="initial || fetching"
         :filtered="!!(batchSearch || zone || device || flock)" @clear="resetBatches"/>
     </template>
     <template v-else>
-      <p v-if="dirty && !loading" class="muted">{{ t('pendingFilter') }} <button class="text-btn" @click="fetchRecords()">{{t('filter')}}</button></p>
-      <div class="split mb-4">
-        <small>{{ t('timeZone') }} · {{ ranch.time_zone }}</small>
-        <div class="cluster">
-          <span v-if="exporting">{{ t('exporting') }}</span>
-          <button class="btn" :disabled="blocked || !rows.length || !!listError" @click="download('csv')">{{ t('exportCsv') }}</button>
-          <button class="btn" :disabled="blocked || !rows.length || !!listError" @click="download('pdf')">{{ t('exportPdf') }}</button>
-        </div>
+      <div v-if="dirty" class="cluster hint mb-4 record-summary pending">
+        <span>{{t('pendingFilter')}}</span>
+        <button class="btn" :disabled="blocked" @click="fetchRecords()">{{t('filter')}}</button>
+      </div>
+      <div v-if="!listError && !loading" class="cluster hint mb-4 record-summary">
+        <span class="badge selected">{{t('summaryPage')}}</span>
+        <span>{{t('records')}} <b>{{rows.length}}</b></span>
+        <template v-if="summary">
+          <span>{{t('mean')}} <b>{{summary.mean}} μm</b></span>
+          <span>{{t('avgCv')}} <b>{{summary.cv}}%</b></span>
+          <span>{{t('meanRange')}} <b>{{summary.range}} μm</b></span>
+        </template>
       </div>
       <p v-if="listError" class="alert" role="alert">{{ t(listError) }}</p>
       <div class="table-wrap" :aria-busy="loading||fetching">
         <table>
-          <thead><tr><th :class="{num:['cv','records','animalCount','meanLabel'].includes(key)}" v-for="key in ['animal','batch','measuredAt','receivedAt','meanLabel','cv','actions']" :key="key">{{ t(key) }}</th></tr></thead>
+          <thead><tr><th :class="{num:['cv','recordAnimals','meanLabel'].includes(key)}" v-for="key in ['animal','batch','measuredAt','receivedAt','meanLabel','cv','actions']" :key="key">{{ t(key) }}</th></tr></thead>
           <tbody><tr v-for="row in rows" :key="row.record_id">
             <td class="mono">{{ row.record.animal_id }}</td><td>{{ row.batch_name||batchName(row.batch_id) }}</td>
             <td>{{ date(row.record.measured_at) }}</td><td>{{ date(row.received_at) }}</td>
@@ -244,6 +286,7 @@ onMounted(() => {
   <PanelDialog v-if="detail" :title="t('detail')+' · '+ detail.record.animal_id" :busy="busy" :error="error" drawer @cancel="closeDetail">
     <div class="split"><b>{{ detail.batch_name||batchName(detail.batch_id) }} · {{ deviceName(detail.device_id) }}</b><small>{{ t('boardTime') }} {{ detail.record.time }}</small></div>
     <router-link :to="{path:'/ranch/livestock',query:{tab:'sheep',animal_id:detail.record.animal_id}}">{{t('sheep')}} · {{detail.record.animal_id}} ↗</router-link>
+    <button class="text-btn ml-4" type="button" :disabled="busy" @click="historyFor(detail.record.animal_id)">{{t('tagHistory')}} →</button>
     <Statistics :detail="detail"/>
     <WoolHistogram :detail="detail" />
     <h2>{{ t('photo') }}</h2>
@@ -263,3 +306,9 @@ onMounted(() => {
     </template>
   </PanelDialog>
 </template>
+
+<style scoped>
+@media (min-width: 768px) {
+  .batch-filters > :is(.field, .n-select) { flex: 1 1 140px; min-width: 0; max-width: 175px }
+}
+</style>

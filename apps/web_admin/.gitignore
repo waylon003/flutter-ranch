@@ -4,3 +4,4 @@ dist/
 *.tsbuildinfo
 .playwright-cli/
 output/playwright/
+output/credential-fixture/

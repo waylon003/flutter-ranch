@@ -4,6 +4,8 @@ import {NDropdown,useMessage} from 'naive-ui'
 import {useI18n} from 'vue-i18n'
 import {useSession} from '../session'
 import PanelDialog from './PanelDialog.vue'
+import LinkedAccounts from './LinkedAccounts.vue'
+import {useSocial} from '../social'
 import Choice from '../Choice.vue'
 import DropFile from '../DropFile.vue'
 import {useAction} from './workspace'
@@ -15,7 +17,8 @@ const session=useSession(),{t,locale}=useI18n(),toast=useMessage()
 const {busy,error,run}=useAction()
 const mode=ref(''), name=ref(''),category=ref('other'),description=ref(''),files=ref<File[]>([])
 const hint=computed(()=>props.user.email?.replace(/^(.{1,2})[^@]*@/,'$1***@')||props.user.phone_e164?.replace(/^(.{3}).*(.{4})$/,'$1****$2')||'—')
-const options=computed(()=>['profile','feedbackForm','logout'].map(key=>({label:t(key),key})))
+const social=useSocial()
+const options=computed(()=>['profile',...(social.value&&props.user.email?['socialSettings']:[]),'feedbackForm','logout'].map(key=>({label:t(key),key})))
 function open(key:string){
  if(key==='logout'){emit('logout');return}
  name.value=props.user.display_name;mode.value=key;description.value=error.value='';category.value='other';files.value=[]
@@ -41,7 +44,8 @@ function submit(){
  <button class="account cluster link" :aria-label="t('profile')" :title="hint">
  <b>{{ (user.display_name||hint).slice(0,1).toUpperCase() }}</b><span>{{user.display_name||hint}}<small v-if="user.display_name">{{hint}}</small></span>⌄</button>
  </NDropdown>
- <PanelDialog v-if="mode" :title="t(mode)" action="save" :error="error" :busy="busy" :disabled="mode==='profile'?!name.trim()||name===user.display_name:!description.trim()||invalid"
+ <LinkedAccounts v-if="mode==='socialSettings'&&user.email" :email="user.email" @close="mode=''"/>
+ <PanelDialog v-else-if="mode" :title="t(mode)" action="save" :error="error" :busy="busy" :disabled="mode==='profile'?!name.trim()||name===user.display_name:!description.trim()||invalid"
  :dirty="mode==='profile'?name!==user.display_name:!!description||files.length>0||category!=='other'" @cancel="mode=''" @submit="submit">
  <div class="fields">
  <template v-if="mode==='profile'">

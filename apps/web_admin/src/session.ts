@@ -43,8 +43,8 @@ async function request<T>(scope: Scope, path: string, method: string, body?: unk
   return data
 }
 
-export function publicApi<T>(scope: Scope, path: string, body?: unknown) {
-  return request<T>(scope, path, body ? 'POST' : 'GET', body)
+export function publicApi<T>(scope: Scope, path: string, body?: unknown, signal?:AbortSignal) {
+  return request<T>(scope, path, body ? 'POST' : 'GET', body,undefined,signal)
 }
 
 export const useSession = defineStore('sessions', () => {

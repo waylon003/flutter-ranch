@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageActions from '../PageActions.vue'
 import Choice from '../Choice.vue'
 import {useRoute,useRouter} from 'vue-router'
 import { nextTick,watch,computed, onMounted, onUnmounted, ref } from 'vue'
@@ -15,7 +16,7 @@ const { t } = useI18n()
 const { api, date, canImport, ranch } = useRanch()
 const { busy, error, run } = useAction()
 const {busy:initial,error:deviceError,run:readDevices}=useAction()
-const { rows, page, next, busy: loading, error: pageError, load, back, forward } = usePage<Session>(api)
+const { rows, page, next, busy: loading, error: pageError, load, back, forward, refresh:refreshRows } = usePage<Session>(api)
 const devices = ref<{ id:string; name:string }[]>([])
 const route=useRoute(),router=useRouter()
 const device = ref('')
@@ -76,17 +77,21 @@ function download(s: Session, v: Video) {
   })
 }
 onUnmounted(() => { controller.abort(); close() })
-onMounted(() => readDevices(async () => {
+const refresh=()=>readDevices(async () => {
   const [all, dash] = await Promise.all([api<Device[]>('/devices'), api<{recent_camera_sessions: CameraRef[]; camera_archives?: CameraRef[]}>('/dashboard')])
   devices.value = all.filter(d => d.product_type === 'ai_camera').map(d => ({id:d.id,name:d.name+' · '+d.device_sn}))
   for (const s of dash.camera_archives ?? dash.recent_camera_sessions) {
     if (!devices.value.some(d => d.id === s.device_id)) devices.value.push({id:s.device_id, name:s.device_name+' · '+t('historical')})
   }
-  if (devices.value.length) await restore()
-}))
+  if (device.value && devices.value.some(d=>d.id===device.value)) await refreshRows()
+  else if (devices.value.length) await restore()
+  else {device.value='';rows.value=[];next.value=null}
+})
+onMounted(refresh)
 </script>
 
 <template>
+  <PageActions :busy="initial||busy" @refresh="refresh"></PageActions>
   <section class="card">
     <div class="toolbar">
       <Choice v-if="devices.length" :model-value="device" :items="devices" :aria-label="t('selectCamera')" :disabled="busy||loading" @change="id=>router.push({query:{device_id:id}})"/>
@@ -98,7 +103,7 @@ onMounted(() => readDevices(async () => {
     <div v-if="rows.length" class="cluster summary">
       <div>{{ t('cameraCount') }}<strong>{{ rows.length }}</strong></div>
       <div>{{ t('pageTotal') }}<strong>{{ counted.length ? total : '—' }}</strong></div>
-      <div>{{ t('missingCount') }}<strong>{{ rows.length - counted.length }}</strong></div>
+      <div v-if="rows.length>counted.length">{{ t('missingCount') }}<strong>{{ rows.length - counted.length }}</strong></div>
     </div>
     <div class="table-wrap" :aria-busy="loading">
       <table ref="table">
