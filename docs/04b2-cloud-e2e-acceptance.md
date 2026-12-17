@@ -49,7 +49,7 @@ flutter pub get
 python -m pip install -r tools/board_simulator/requirements.txt -r tools/requirements-contract.txt
 pwsh -File tools/start_cloud_lab.ps1 -DatabaseUrl 'postgres://测试用户@127.0.0.1:15432/独立测试库?sslmode=disable'
 $labRoot = Join-Path (Get-Location) '.local/4b2'
-python -m tools.cloud_e2e --code-log "$labRoot/cloud-api.out.log" --board-codes "$labRoot/board/connection-codes.json" --claim-key "$labRoot/device.claim.key" --output "$labRoot/e2e"
+python -m tools.cloud_e2e --inbox "$labRoot/inbox" --board-codes "$labRoot/board/connection-codes.json" --claim-key "$labRoot/device.claim.key" --output "$labRoot/e2e"
 ```
 
 该 HTTP 验证创建独立测试账号/牧场并保存本机测试配置。重新执行会轮换已有测试会话，设备仍属于同一测试牧场；不要把固定仿真设备迁到另一个牧场。测试 S3 重启后对象会消失，重新执行图片上传即可恢复测试内容。

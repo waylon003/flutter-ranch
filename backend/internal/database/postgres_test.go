@@ -144,12 +144,12 @@ func TestMigrationsKeepNineCoreAndSixPlatformTablesAndEnforceTenantConstraints(t
 		tableNames = append(tableNames, tableName)
 	}
 	rows.Close()
-	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "device_registry", "devices", "feedback_tickets", "flocks", "legal_documents", "ranch_members", "ranches", "sheep", "users", "wool_batches", "wool_records", "zones"}
+	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "device_registry", "devices", "feedback_tickets", "flocks", "legal_documents", "ranch_members", "ranches", "sheep", "user_identities", "users", "wool_batches", "wool_records", "zones"}
 	if err := rows.Err(); err != nil {
 		t.Fatal("read migrated tables", err)
 	}
 	if fmt.Sprint(tableNames) != fmt.Sprint(wantTables) {
-		t.Fatalf("migration created tables %v, want exactly the fifteen contract tables %v", tableNames, wantTables)
+		t.Fatalf("migration created tables %v, want contract tables %v", tableNames, wantTables)
 	}
 
 	ranchOne := createOwnedRanch(t, ctx, testPool, "one")

@@ -111,8 +111,7 @@ func (s *service) login(r *p.Request) (any, error) {
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(p.Digest(p.S(r.Body, "password")))) != nil || err != nil {
 		return nil, p.Unauthorized()
 	}
-	r.Identity.SessionID = p.ID()
-	return rotate(r, true)
+	return s.beginMFA(r, false)
 }
 
 func refresh(r *p.Request) (any, error) {
@@ -150,7 +149,7 @@ func logout(r *p.Request) (any, error) {
 	return nil, err
 }
 
-const publicAdmin = `(to_jsonb(a)-'password_hash'-'auth_sessions')`
+const publicAdmin = `(to_jsonb(a)-'password_hash'-'auth_sessions'-'totp_secret'-'totp_step'-'recovery_digests'-'mfa_version')`
 
 func permissions(r *p.Request, row map[string]any) {
 	list := []string{}

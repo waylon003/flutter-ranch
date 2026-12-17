@@ -146,7 +146,7 @@ func updateAdmin(r *p.Request) (any, error) {
 		return nil, err
 	}
 	id := r.C.Param("adminId")
-	tag, err := r.DB.Exec(r.Context(), `UPDATE admin_users SET display_name=coalesce($2,display_name),role=coalesce($3,role),
+	tag, err := r.DB.Exec(r.Context(), `UPDATE admin_users SET mfa_version=mfa_version+1,display_name=coalesce($2,display_name),role=coalesce($3,role),
  status=coalesce($4,status),password_hash=coalesce($5,password_hash),updated_at=now(),
  auth_sessions=CASE WHEN $5::text IS NOT NULL OR coalesce($3,role)<>role OR coalesce($4,status)<>status THEN '{}'::jsonb ELSE auth_sessions END WHERE id=$1`,
 		id, r.Body["display_name"], r.Body["role"], r.Body["status"], password)

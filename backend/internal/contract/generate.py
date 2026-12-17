@@ -27,7 +27,8 @@ def generate():
                 continue
             name = op["operationId"]
             if "requestBody" in op:
-                body = op["requestBody"]["content"]["application/json"]
+                content = op["requestBody"]["content"]
+                body = content["application/x-www-form-urlencoded" if name == "appleCallback" else "application/json"]
                 result["operations"][name] = body["schema"]
             statuses = {}
             for status, response in op["responses"].items():
@@ -47,7 +48,7 @@ def generate():
                     assert op["security"] == [{"AdminBearer": []}] and op["x-admin-roles"]
                     route["admin_roles"] = op["x-admin-roles"]
                 else:
-                    assert name in {"adminLogin", "adminRefresh"}
+                    assert name in {"adminLogin", "adminRefresh", "adminMfaEmail", "adminMfaVerify"}
             result["routes"].append(route)
     data = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     here.joinpath("schemas.json").write_bytes(data.encode("utf-8") + b"\n")

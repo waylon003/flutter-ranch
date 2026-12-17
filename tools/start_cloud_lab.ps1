@@ -54,6 +54,8 @@ try {
     $env:DATABASE_URL = $DatabaseUrl
     $env:HTTP_ADDR = "127.0.0.1:$CloudPort"
     $env:API_SIGNING_KEY = Get-Content -LiteralPath $signingFile -Raw
+    $env:APP_ENV = 'development'
+    $env:AUTH_DEV_INBOX = "$labRoot/inbox"
     $env:AUTH_CODE_SENDER = 'development'
     $env:S3_ENDPOINT = "127.0.0.1:$S3Port"
     $env:S3_ACCESS_KEY_ID = 'moxton-local-test'

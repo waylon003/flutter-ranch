@@ -2,6 +2,7 @@
 package admin
 
 import (
+	"moxton-ranch/backend/internal/auth_system"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 )
 
 type service struct {
+	sender  auth_system.CodeSender
 	state   *p.ExpiringState
 	uploads *p.UploadService
 }
@@ -28,10 +30,12 @@ type operation struct {
 var pathParam = regexp.MustCompile(`\{(\w+)\}`)
 
 // 路径、权限矩阵与请求体校验均来自内置 OpenAPI；缺少实现或鉴权声明时启动失败。
-func Register(router *gin.Engine, app *p.App, state *p.ExpiringState, uploads *p.UploadService) {
-	s := &service{state: state, uploads: uploads}
+func Register(router *gin.Engine, app *p.App, state *p.ExpiringState, uploads *p.UploadService, sender auth_system.CodeSender) {
+	s := &service{sender: sender, state: state, uploads: uploads}
 	operations := map[string]operation{
 		"adminLogin":              {s.login, "session", ""},
+		"adminMfaEmail":           {s.email, "session", ""},
+		"adminMfaVerify":          {s.verify, "session", ""},
 		"adminRefresh":            {refresh, "session", ""},
 		"adminLogout":             {logout, "session", ""},
 		"adminMe":                 {handle: me},
@@ -72,7 +76,7 @@ func Register(router *gin.Engine, app *p.App, state *p.ExpiringState, uploads *p
 		if op.handle == nil || (route.Method != "GET" && op.target == "") {
 			panic("incomplete admin operation " + route.Operation)
 		}
-		if len(route.AdminRoles) == 0 && route.Operation != "adminLogin" && route.Operation != "adminRefresh" {
+		if len(route.AdminRoles) == 0 && route.Operation != "adminLogin" && route.Operation != "adminRefresh" && route.Operation != "adminMfaVerify" && route.Operation != "adminMfaEmail" {
 			panic("missing admin role policy")
 		}
 		var body string

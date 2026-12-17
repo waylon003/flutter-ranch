@@ -8,7 +8,11 @@
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL 连接串。测试单独使用 `TEST_DATABASE_URL`，仅指向可丢弃的测试库。 |
 | `API_SIGNING_KEY` | 至少 32 字节，重启和多实例间保持一致。 |
-| `AUTH_CODE_SENDER` | 本地可使用 `development`，验证码记录到进程终端。`webhook` 需另配 HTTPS 的 `AUTH_DELIVERY_URL` 与 `AUTH_DELIVERY_BEARER`。 |
+| `AUTH_CODE_SENDER` | 生产可选 `resend` 或 `webhook`。本地 `development` 需同时设置 `APP_ENV=development`、非 release 模式和私有目录 `AUTH_DEV_INBOX`。 |
+| `RESEND_FROM` 与 `RESEND_API_KEY` | 直连模式使用已验证域名的发件地址和仅限该域的发送密钥。通过部署平台密钥管理注入后端，禁止入库、提交或下发前端。 |
+| `AUTH_DELIVERY_URL` 与 `AUTH_DELIVERY_BEARER` | Webhook 模式使用受控 HTTPS 网关，10 秒超时，禁重定向，仅接受 2xx。POST JSON 包含 event、kind、identifier、locale、subject、text，验证码另有 purpose，邀请另有 invitation_id。禁止网关记录请求正文和凭据。 |
+| `AUTH_REFRESH_DAYS` | 默认为 90，允许 90～180。每次成功刷新从当前时间重新计算。 |
+| `ENABLE_OBJECT_STORAGE` | 默认 `true`，缺 S3 配置仍会阻止启动。新站仅联调登录可显式设为 `false`，禁用反馈提交、私有附件、照片、视频、APK 等对象存储操作。开通存储后填齐下列配置并改回 `true`。 |
 | `S3_ENDPOINT`、`S3_BUCKET`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` | 默认区域 `ap-southeast-2`，可用 `S3_REGION` 修改。开发服务地址 `127.0.0.1:19000`，本机使用 `S3_USE_TLS=false` 和 `S3_PATH_STYLE=true`。 |
 | `CORS_ALLOWED_ORIGINS` | API 与 dev-s3 进程分别读取。按需配置逗号分隔的完整来源，例如 `http://localhost:5173,http://127.0.0.1:5173`。不带路径和结尾斜杠，禁止通配符，默认不允许跨源。 |
 | `ENABLE_ADMIN_API` | 默认 `false`，显式设为 `true` 后注册 `/api/admin/v1`。 |
@@ -24,6 +28,42 @@ FROM devices GROUP BY upper(device_sn) HAVING count(*) > 1;
 ```
 
 有碰撞时迁移会回滚，需根据实际设备归属核对重复数据。停用仍占用 SN。售后解绑须填写原因，解绑和审计同事务提交，原牧场保留历史。直绑只验证台账和占用关系，不提供硬件签名持有证明。
+
+## Resend 直连
+
+在 Resend 的 Domains 验证 `service.moxton.ai`，按控制台配置 SPF、DKIM 并检查 DMARC。发信无需添加 Webhooks 回调。生产使用部署平台的密钥管理。邮件配置测试运行 `pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\test_resend.ps1`，只需 API Key 和一个测试收件地址，无需数据库。
+
+```powershell
+$env:AUTH_CODE_SENDER = 'resend'
+$env:RESEND_FROM = 'Moxton Ranch <ranch@service.moxton.ai>'
+$env:RESEND_API_KEY = Read-Host 'Resend 密钥' -MaskInput
+Set-Location E:/moxton-Ranch-rebuild/backend
+go run ./cmd/api
+```
+
+本地该设置仅在当前进程及其子进程生效。不要将密钥放进仓库、业务库或前端。测试脚本 `tools/start_cloud_lab.ps1` 使用本地收件箱。生产发信还需检查真实收件与退信。
+
+迁移 000006 会撤销原单因素管理员会话。管理员首次登录扫码绑定验证器，离线保管一次性恢复码。恢复码或应急邮箱验证通过后需重新绑定。TOTP 种子加密依赖稳定的 `API_SIGNING_KEY`，轮换前须迁移密文或准备恢复流程。挑战仅保存在进程内，多实例需保证同一流程路由到同一实例。
+
+## Google 与 Apple 成对登录
+
+迁移 `000007_user_identities.sql` 用提供商和 `sub` 关联用户，每个用户最多绑定一个 Google 和一个 Apple 身份。首次授权需明确选择建号或用原账号凭据绑定。Apple 隐藏邮箱可作为验证邮箱，请在 Apple 私密邮件转发服务登记实际发件域名或发件人。第三方建号若只剩一个登录方式，须先设密码或关联另一身份才可解绑。解绑撤销其他会话。
+
+两端都通过系统浏览器或弹窗使用授权码流程，共用服务器端的客户端配置。缺任一项时两个登录入口一起隐藏，邮箱功能独立可用。
+
+| 后端环境变量 | 用途 |
+| --- | --- |
+| `SOCIAL_API_ORIGIN` | 公网 API 的 HTTPS 源，不含路径和尾斜线 |
+| `SOCIAL_WEB_ORIGIN` | 牧场工作台的 HTTPS 源，不含路径和尾斜线，须与发起登录的 Web 来源一致 |
+| `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | Google Web 应用 OAuth 客户端 ID 和密钥 |
+| `APPLE_CLIENT_ID` | 关联主 App ID 的 Apple Services ID。 |
+| `APPLE_TEAM_ID`、`APPLE_KEY_ID`、`APPLE_PRIVATE_KEY_PATH` | Apple Team ID、Sign in with Apple Key ID 和 Go API 里挂载的 `.p8` 文件路径。后端每次换取令牌时生成一天有效的 Apple client-secret JWT。私钥只保存在后端 Secret File 中。 |
+
+两家均登记 `${SOCIAL_API_ORIGIN}/api/v1/auth/social/callback`。Google 使用 GET，Apple 使用 POST 表单。Apple 开发者后台同时验证域名。反向代理须隐藏授权码查询串、请求体和跳转响应头。Web 的 `/social-return.html` 和 `/social-return.js` 应按静态资源发布，弹窗需要保留 opener。App 回到 `com.moxton.ranch.auth://callback`。票据和发起端凭据同时验证，五分钟内一次有效。登录开始、回调、兑换需访问同一实例的短时状态。
+
+Web 构建环境同时提供 `APPLE_TEAM_ID` 和 `ANDROID_CERT_SHA256`（正式应用签名证书的大写冒号分隔指纹），生成 `dist/.well-known/apple-app-site-association` 和 `dist/.well-known/assetlinks.json`。以 JSON 类型在工作台域名下直接提供，不经 SPA 重写或跳转。Android 构建环境和 iOS Xcode 构建设置中的 `RANCH_LOGIN_HOST` 取工作台主机名。iOS 签名需启用 Associated Domains。邮件域名与登录域名独立。
+
+上线前以真实客户端验证 Google 与 Apple 在同一账号的跨端登录、Apple 隐藏邮箱首次授权及后续免重复授权、邮箱投递和系统密码自动填充。App 仅在编译时显式传入 `--dart-define=ENABLE_SMS_AUTH=true`、Web 仅在构建环境设置 `ENABLE_SMS_AUTH=true` 时开放手机号入口。本阶段均保持关闭。
 
 ## 发布与私有媒体
 

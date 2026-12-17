@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/hex"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -146,6 +148,12 @@ func TestWebWorkspace(t *testing.T) {
 		h.call("POST", "/auth/password-reset", "", gin.H{"challenge_id": ch["challenge_id"], "code": h.sender.code(a.email), "new_password": "workspace-fixture-2026"}, 204)
 	}
 	h.clock.Add(int64(61 * time.Second))
+	if operations {
+		// 浏览器套件在临时目录中模拟验证器，时间与测试时钟保持一致。
+		if err := os.WriteFile(filepath.Join(dir, "factor"), []byte(fmt.Sprintf("%d %s", time.Unix(0, h.clock.Load()).Unix()/30, base32.StdEncoding.EncodeToString(h.seeds["manager@example.com"]))), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	web := httptest.NewServer(h.router)
 	defer web.Close()
 	if err := os.WriteFile(filepath.Join(dir, "server.url"), []byte(web.URL), 0600); err != nil {
@@ -159,6 +167,12 @@ func TestWebWorkspace(t *testing.T) {
 		if operations && !advanced {
 			if _, err := os.Stat(filepath.Join(dir, "advance-clock")); err == nil {
 				h.clock.Add(int64(16 * time.Minute))
+				if operations {
+					raw := fmt.Sprintf("%d %s", time.Unix(0, h.clock.Load()).Unix()/30, base32.StdEncoding.EncodeToString(h.seeds["manager@example.com"]))
+					if err := os.WriteFile(filepath.Join(dir, "factor"), []byte(raw), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
 				advanced = true
 				if err := os.WriteFile(filepath.Join(dir, "clock-ready"), []byte("ok"), 0600); err != nil {
 					t.Fatal(err)

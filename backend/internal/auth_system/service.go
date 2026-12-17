@@ -25,13 +25,15 @@ const LegalVersion = "2026-12-10"
 
 // CodeSender 由部署方注入；生产实现不得将验证码写普通访问日志。
 type CodeSender interface {
-	SendCode(context.Context, string, string, string, string) error
-	SendInvitation(context.Context, string, string, string) error
+	SendCode(context.Context, string, string, string, string, string) error
+	SendInvitation(context.Context, string, string, string, string) error
 }
 type Service struct {
-	App    *p.App
-	State  *p.ExpiringState
-	Sender CodeSender
+	Social      *Social
+	App         *p.App
+	State       *p.ExpiringState
+	Sender      CodeSender
+	RefreshDays int
 }
 type challenge struct {
 	Identifier, Kind, Purpose, UserID, SubjectID, Locale, Digest string
@@ -58,6 +60,7 @@ func (s *Service) Register(router *gin.Engine) {
 	public.POST("/auth/password-reset", a.Handle("resetPassword", 204, nil, s.resetPassword))
 	g := router.Group("/api/v1")
 	g.Use(s.Authenticate())
+	s.registerSocial(public, g)
 	g.DELETE("/auth/sessions/current", a.Handle("", 204, nil, s.logout))
 	g.GET("/me", a.Handle("", 200, nil, s.me))
 	g.PATCH("/me", a.Handle("updateMe", 200, nil, s.updateMe))
@@ -146,7 +149,7 @@ func (s *Service) issueChallenge(r *p.Request, kind, value, purpose, uid, locale
 		k string
 		n int
 		d time.Duration
-	}{{"identifier:" + value, 1, time.Minute}, {"ip:" + r.C.ClientIP(), 30, time.Minute}, {"device:" + r.C.GetHeader("X-Client-ID"), 60, time.Minute}} {
+	}{{"ip:" + r.C.ClientIP(), 30, time.Minute}, {"device:" + r.C.GetHeader("X-Client-ID"), 60, time.Minute}} {
 		if err := s.State.Rate(v.k, v.n, v.d); err != nil {
 			r.C.Header("Retry-After", "60")
 			return nil, err
@@ -164,7 +167,7 @@ func (s *Service) issueChallenge(r *p.Request, kind, value, purpose, uid, locale
 	id := p.ID()
 	expiry := s.App.Now().Add(5 * time.Minute)
 	state := challenge{Identifier: value, Kind: kind, Purpose: purpose, UserID: uid, Locale: locale, Digest: s.codeDigest(id, code)}
-	if purpose == "reset_password" {
+	if purpose == "reset_password" || purpose == "manage_identity" {
 		subject, err := lookup(r, kind, value)
 		if err == nil {
 			state.SubjectID = subject
@@ -182,10 +185,30 @@ func (s *Service) issueChallenge(r *p.Request, kind, value, purpose, uid, locale
 			expiry = recent
 		}
 	}
-	if err := s.State.Update("challenge:"+id, func(*p.Entry) (*p.Entry, error) { return &p.Entry{Value: state, Expires: expiry}, nil }); err != nil {
+	lock := "delivery:" + p.Digest(value)
+	if err := s.State.Update(lock, func(old *p.Entry) (*p.Entry, error) {
+		if old != nil {
+			return old, apierror.New(429, "RATE_LIMITED", "请稍后重试。")
+		}
+		return &p.Entry{Value: id, Expires: s.App.Now().Add(time.Minute)}, nil
+	}); err != nil {
+		r.C.Header("Retry-After", "60")
 		return nil, err
 	}
-	if err := s.Sender.SendCode(r.Context(), kind, value, code, locale); err != nil {
+	release := func() {
+		_ = s.State.Update(lock, func(e *p.Entry) (*p.Entry, error) {
+			if e != nil && e.Value == id {
+				return nil, nil
+			}
+			return e, nil
+		})
+	}
+	if err := s.State.Update("challenge:"+id, func(*p.Entry) (*p.Entry, error) { return &p.Entry{Value: state, Expires: expiry}, nil }); err != nil {
+		release()
+		return nil, err
+	}
+	if err := s.Sender.SendCode(r.Context(), kind, value, code, locale, purpose); err != nil {
+		release()
 		_ = s.State.Update("challenge:"+id, func(*p.Entry) (*p.Entry, error) { return nil, nil })
 		return nil, apierror.New(503, "CHALLENGE_DELIVERY_UNAVAILABLE", "暂时无法发送验证码。")
 	}
@@ -196,6 +219,9 @@ func (s *Service) issueChallenge(r *p.Request, kind, value, purpose, uid, locale
 	return gin.H{"challenge_id": id, "expires_in": expiresIn, "retry_after": 60}, nil
 }
 func (s *Service) consume(id, code, purpose, uid string) (challenge, error) {
+	return s.checkCode(id, code, purpose, uid, true)
+}
+func (s *Service) checkCode(id, code, purpose, uid string, consume bool) (challenge, error) {
 	var result challenge
 	err := s.State.Update("challenge:"+id, func(old *p.Entry) (*p.Entry, error) {
 		if old == nil {
@@ -213,6 +239,9 @@ func (s *Service) consume(id, code, purpose, uid string) (challenge, error) {
 			return &p.Entry{Value: v, Expires: old.Expires}, p.Unauthorized()
 		}
 		result = v
+		if !consume {
+			return old, nil
+		}
 		return nil, nil
 	})
 	return result, err
@@ -221,20 +250,43 @@ func (s *Service) createChallenge(r *p.Request) (any, error) {
 	kind, value := identifier(r.Body)
 	return s.issueChallenge(r, kind, value, p.S(r.Body, "purpose"), "", p.S(r.Body, "locale"))
 }
+func acceptLegal(r *p.Request, uid string) error {
+	var version, accepted string
+	if err := r.DB.QueryRow(r.Context(), "SELECT COALESCE((SELECT version FROM legal_documents WHERE locale='en-AU' AND is_active),$1),COALESCE(accepted_legal_version,'') FROM users WHERE id=$2 AND deleted_at IS NULL FOR UPDATE", LegalVersion, uid).Scan(&version, &accepted); err != nil {
+		return err
+	}
+	supplied := p.S(r.Body, "accepted_legal_version")
+	if supplied == "" && accepted == version {
+		return nil
+	}
+	if supplied != version {
+		return apierror.New(400, "LEGAL_VERSION_REQUIRED", "请确认当前协议版本。")
+	}
+	_, err := r.DB.Exec(r.Context(), "UPDATE users SET accepted_legal_version=$1 WHERE id=$2", version, uid)
+	return err
+}
 func (s *Service) login(r *p.Request) (any, error) {
-	var version string
-	if err := r.DB.QueryRow(r.Context(), "SELECT COALESCE((SELECT version FROM legal_documents WHERE locale='en-AU' AND is_active),$1)", LegalVersion).Scan(&version); err != nil {
-		return nil, err
-	}
-	if p.S(r.Body, "accepted_legal_version") != version {
-		return nil, apierror.New(400, "LEGAL_VERSION_REQUIRED", "请确认当前协议版本。")
-	}
 	if err := s.State.Rate("login:"+r.C.ClientIP(), 60, time.Minute); err != nil {
 		return nil, err
 	}
 	var uid string
-	if p.S(r.Body, "method") == "code" {
-		ch, err := s.consume(p.S(r.Body, "challenge_id"), p.S(r.Body, "code"), "login", "")
+	method := p.S(r.Body, "method")
+	link, linking := r.Body["link_identity"].(map[string]any)
+	if linking && method == "register" {
+		return nil, p.Validation()
+	}
+	if method == "register" {
+		var current string
+		if err := r.DB.QueryRow(r.Context(), "SELECT COALESCE((SELECT version FROM legal_documents WHERE locale='en-AU' AND is_active),$1)", LegalVersion).Scan(&current); err != nil {
+			return nil, err
+		}
+		if p.S(r.Body, "accepted_legal_version") != current {
+			return nil, apierror.New(400, "LEGAL_VERSION_REQUIRED", "请确认当前协议版本。")
+		}
+	}
+	if method != "password" {
+		id, code := p.S(r.Body, "challenge_id"), p.S(r.Body, "code")
+		ch, err := s.checkCode(id, code, "login", "", false)
 		if err != nil {
 			return nil, err
 		}
@@ -242,15 +294,37 @@ func (s *Service) login(r *p.Request) (any, error) {
 		if ch.Kind == "phone" {
 			col = "phone_e164"
 		}
-		err = r.DB.QueryRow(r.Context(), "INSERT INTO users ("+col+",locale) VALUES ($1,$2) ON CONFLICT ("+func() string {
-			if col == "email" {
-				return "lower(email)) WHERE email IS NOT NULL"
+		uid, err = lookup(r, ch.Kind, ch.Identifier)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if linking || r.Body["sign_in_only"] == true {
+				return nil, p.Conflict("REGISTRATION_REQUIRED")
 			}
-			return "phone_e164) WHERE phone_e164 IS NOT NULL"
-		}()+" DO UPDATE SET "+col+"=EXCLUDED."+col+" RETURNING id", ch.Identifier, ch.Locale).Scan(&uid)
+			var hash *string
+			if method == "register" {
+				b, err := bcrypt.GenerateFromPassword(passwordInput(p.S(r.Body, "password")), 12)
+				if err != nil {
+					return nil, err
+				}
+				v := "$moxton-sha256$" + string(b)
+				hash = &v
+			}
+			err = r.DB.QueryRow(r.Context(), "INSERT INTO users ("+col+",locale,password_hash) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id", ch.Identifier, ch.Locale, hash).Scan(&uid)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, p.Conflict("ACCOUNT_EXISTS")
+			}
+		} else if err == nil && method == "register" {
+			return nil, p.Conflict("ACCOUNT_EXISTS")
+		}
 		if err != nil {
 			return nil, err
 		}
+		if err = acceptLegal(r, uid); err != nil {
+			return nil, err
+		}
+		if _, err = s.consume(id, code, "login", ""); err != nil {
+			return nil, err
+		}
+
 	} else {
 		kind, value := identifier(r.Body)
 		var err error
@@ -271,7 +345,18 @@ func (s *Service) login(r *p.Request) (any, error) {
 		if u.Password == nil || passwordErr != nil {
 			return nil, p.Unauthorized()
 		}
+		if err = acceptLegal(r, uid); err != nil {
+			return nil, err
+		}
 	}
+	if linking {
+		if _, err := s.attach(r, uid, link); err != nil {
+			return nil, err
+		}
+	}
+	return s.newSession(r, uid)
+}
+func (s *Service) newSession(r *p.Request, uid string) (any, error) {
 	u, err := loadUser(r, uid, true)
 	if err != nil {
 		return nil, err
@@ -286,7 +371,7 @@ func (s *Service) login(r *p.Request) (any, error) {
 		return nil, apierror.New(429, "SESSION_LIMIT", "有效会话数量已达上限。")
 	}
 	sid := p.ID()
-	state := session{ClientID: p.S(r.Body, "client_id"), AccessExpires: now.Add(15 * time.Minute), RefreshExpires: now.Add(30 * 24 * time.Hour), RecentExpires: now.Add(5 * time.Minute)}
+	state := session{ClientID: p.S(r.Body, "client_id"), RecentExpires: now.Add(5 * time.Minute)}
 	return s.rotate(r, uid, sid, state, u)
 }
 
@@ -294,7 +379,14 @@ const dummyHash = "$2a$12$RbP2Ld0AM9V5IGU16RnGsOUPRQ3N5z2qkbjsaM1fv38uJQqPQZgsK"
 
 func (s *Service) rotate(r *p.Request, uid, sid string, state session, u user) (any, error) {
 	access := uid + "." + sid + "." + p.Secret()
-	refresh := uid + "." + sid + "." + p.Secret()
+	// 新令牌携带与用户和会话绑定的 MAC。只保留旧版摘要即可检测任意历史重放。
+	prefix := uid + "." + sid + "." + p.Secret()
+	refresh := prefix + "~" + s.codeDigest("refresh", prefix)
+	days := s.RefreshDays
+	if days == 0 {
+		days = 90
+	}
+	state.RefreshExpires = s.App.Now().Add(time.Duration(days) * 24 * time.Hour)
 	state.AccessDigest = p.Digest(access)
 	state.RefreshDigest = p.Digest(refresh)
 	state.AccessExpires = s.App.Now().Add(15 * time.Minute)
@@ -335,27 +427,26 @@ func (s *Service) refresh(r *p.Request) (any, error) {
 	}
 	digest := p.Digest(token)
 	if !hmac.Equal([]byte(state.RefreshDigest), []byte(digest)) {
+		prefix, mac, signed := strings.Cut(token, "~")
+		replay := signed && hmac.Equal([]byte(mac), []byte(s.codeDigest("refresh", prefix)))
 		for _, used := range state.UsedRefresh {
 			if hmac.Equal([]byte(used), []byte(digest)) {
-				delete(u.Sessions, parts[1])
-				if err := saveSessions(r, parts[0], u.Sessions); err != nil {
-					return nil, err
-				}
-				r.CommitOnError = true
+				replay = true
 				break
 			}
 		}
-		return nil, p.Unauthorized()
-	}
-	if len(state.UsedRefresh) >= 512 {
-		delete(u.Sessions, parts[1])
-		if err := saveSessions(r, parts[0], u.Sessions); err != nil {
-			return nil, err
+		if replay {
+			delete(u.Sessions, parts[1])
+			if err := saveSessions(r, parts[0], u.Sessions); err != nil {
+				return nil, err
+			}
+			r.CommitOnError = true
 		}
-		r.CommitOnError = true
 		return nil, p.Unauthorized()
 	}
-	state.UsedRefresh = append(state.UsedRefresh, digest)
+	if !strings.Contains(token, "~") {
+		state.UsedRefresh = append(state.UsedRefresh, digest)
+	}
 	return s.rotate(r, parts[0], parts[1], state, u)
 }
 func (s *Service) resetPassword(r *p.Request) (any, error) {
@@ -436,6 +527,9 @@ func (s *Service) deleteAccount(r *p.Request) (any, error) {
 	}
 	if owned {
 		return nil, p.Conflict("ACCOUNT_OWNS_RANCHES")
+	}
+	if _, err := r.DB.Exec(r.Context(), "DELETE FROM user_identities WHERE user_id=$1", r.Identity.UserID); err != nil {
+		return nil, err
 	}
 	if _, err := r.DB.Exec(r.Context(), "DELETE FROM ranch_members WHERE user_id=$1", r.Identity.UserID); err != nil {
 		return nil, err

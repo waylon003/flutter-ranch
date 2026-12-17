@@ -6,7 +6,7 @@ info:
   description: |
     定稿日期 2026-12-10。PC 牧小童管理系统与 Flutter App 共用 Go + Gin 模块化单体、PostgreSQL 和对象存储。
     默认云端前缀 /api/v1。/api/admin/v1 路径覆盖为云端根地址，其余 /api/ 路径使用板端 HTTP 8080。
-    云端以 ranch_id 隔离租户，角色为 owner/admin/operator/viewer。保留 9 张核心表，另设 6 张平台运营表。
+    云端以 ranch_id 隔离租户，角色为 owner/admin/operator/viewer。保留 9 张核心表，另设 6 张平台运营表及第三方身份关联表。
     本文中的本地协议是基于用户提供的真实字段制定的新增固件契约，不能据此声称旧固件已经支持新增路径。
     结构化记录、31 档 stats.bins、256 档 distribution 在手机 SQLite 事务成功后立即 ACK；图片绝不阻塞 ACK。
     ACK 仅使板端进入 MC_SYNC_DELIVERED，不表示云端备份、不立即清理。图片按需取图和独立备份。
@@ -49,8 +49,12 @@ x-data-model:
   tables:
     users:
       key: id UUID
-      fields: [email, phone_e164, display_name, locale, active_ranch_id, password_hash, auth_sessions, deleted_at]
+      fields: [email, phone_e164, display_name, locale, active_ranch_id, password_hash, accepted_legal_version, auth_sessions, deleted_at]
       constraints: 邮箱大小写规范化后唯一；E.164 手机唯一；至少一种已验证登录标识；密码使用自适应单向散列
+    user_identities:
+      key: id UUID
+      fields: [provider, provider_subject, user_id, provider_email, email_verified, provider_name, created_at]
+      constraints: 提供商和稳定 sub 联合唯一，每用户每提供商至多一个身份，禁止同邮箱自动关联
     ranches:
       key: id UUID
       fields: [name, state_code, locality, address, longitude, latitude, time_zone, created_at, updated_at]
@@ -71,7 +75,7 @@ x-data-model:
       key: id UUID
       fields: [ranch_id, device_sn, product_type, name, zone_id, status, created_at, camera_sessions, unbound_at]
       constraints: 仅未解绑的 SN 按 upper(device_sn) 唯一，停用仍占用。解绑后只保留历史，App 不返回 unbound_at
-    admin_users: {key: id UUID, constraints: 邮箱唯一，独立会话与角色}
+    admin_users: {key: id UUID, constraints: 邮箱唯一，独立会话与角色，加密存放 TOTP 种子及单独保存恢复码摘要}
     admin_audit_logs: {key: id UUID, constraints: 只增不改}
     device_registry: {key: device_sn, constraints: SN 忽略大小写唯一，台账优先于环境公钥}
     feedback_tickets: {key: id UUID, constraints: 关联用户提交时的活动牧场，附件仅存验真元数据}
@@ -167,13 +171,145 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AppVersionResponse'}
         default: {$ref: '#/components/responses/Error'}
+  /auth/social:
+    get:
+      tags: [身份与系统]
+      operationId: socialAvailability
+      summary: 仅 Google 和 Apple 同时可用时启用
+      security: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}
+        default: {$ref: '#/components/responses/Error'}
+  /auth/social/start:
+    post:
+      tags: [身份与系统]
+      operationId: startSocial
+      summary: 创建五分钟一次性授权流程，proof 只交给发起客户端
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SocialStart'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {type: object, required: [url, proof], properties: {url: {type: string, format: uri}, proof: {type: string, minLength: 32}}}
+        default: {$ref: '#/components/responses/Error'}
+  /auth/social/callback:
+    get:
+      tags: [身份与系统]
+      operationId: googleCallback
+      summary: Google 授权码回调，仅重定向至固定客户端，片段传递一次性票据
+      security: []
+      parameters:
+        - {in: query, name: state, required: true, schema: {type: string}}
+        - {in: query, name: code, schema: {type: string}}
+        - {in: query, name: error, schema: {type: string}}
+      responses:
+        '303': {description: 返回发起端}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [身份与系统]
+      operationId: appleCallback
+      summary: Apple form_post 回调，使用授权码换取并验签 id_token，首次保存姓名
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [state]
+              properties:
+                state: {type: string}
+                code: {type: string}
+                user: {type: string}
+                error: {type: string}
+      responses:
+        '303': {description: 返回发起端}
+        default: {$ref: '#/components/responses/Error'}
+  /auth/social/sessions:
+    post:
+      tags: [身份与系统]
+      operationId: socialSession
+      summary: 登录或显式创建，未关联返回 IDENTITY_UNBOUND，邮箱已占用返回 ACCOUNT_EXISTS，只允许通过原账号凭据手动绑定
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SocialLogin'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Session'}
+        default: {$ref: '#/components/responses/Error'}
+  /me/identities:
+    get:
+      tags: [身份与系统]
+      operationId: listIdentities
+      summary: 当前账号关联的第三方身份及解绑条件
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/LinkedIdentity'}}
+        default: {$ref: '#/components/responses/Error'}
+  /me/identities/link:
+    post:
+      tags: [身份与系统]
+      operationId: linkIdentity
+      description: 验证码错误或票据失效返回 422 IDENTITY_VERIFICATION_FAILED，保留登录会话。401 仅代表会话失效。
+      summary: 用原邮箱的身份管理验证码绑定，禁止跨账号转移
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IdentityLink'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LinkedIdentity'}
+        default: {$ref: '#/components/responses/Error'}
+  /me/identities/{identityId}/unlink:
+    parameters:
+      - {in: path, name: identityId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    post:
+      tags: [身份与系统]
+      operationId: unlinkIdentity
+      description: 验证码错误返回 422 IDENTITY_VERIFICATION_FAILED，成功后撤销其他会话。401 仅代表会话失效。
+      summary: 验证原邮箱后解绑，保留密码或另一个身份，否则返回 LAST_LOGIN_METHOD
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IdentityProof'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {type: object, required: [removed], properties: {removed: {const: true}}}
+        default: {$ref: '#/components/responses/Error'}
   /auth/challenges:
     post:
       tags: [身份与系统]
       operationId: createLoginChallenge
       summary: 向邮箱或国际手机发送一次性验证码
       security: []
-      description: 按标识/IP/设备限流；验证码摘要存储且短时有效，重放或超次数拒绝；响应不暴露账号是否存在。
+      description: 按标识/IP/设备限流，60 秒重发；双语邮件六位验证码摘要存储，5 分钟有效，错 5 次锁定，重放或超次数拒绝；响应不暴露账号是否存在。
       requestBody:
         required: true
         content:
@@ -190,7 +326,8 @@ paths:
     post:
       tags: [身份与系统]
       operationId: createSession
-      summary: 验证码或密码登录；验证码首次登录可创建账号
+      summary: 验证码或密码登录；register 用邮箱登录码创建账号并设置密码
+      description: register 遇已有账号返回 409，不修改原密码。code 配合 sign_in_only=true 仅登录已有账号，兼容旧客户端首次建号。首次注册或协议升级须显式提交当前 accepted_legal_version，否则返回 LEGAL_VERSION_REQUIRED 并保留有效验证码。
       security: []
       requestBody:
         required: true
@@ -208,7 +345,7 @@ paths:
     post:
       tags: [身份与系统]
       operationId: refreshSession
-      summary: 一次性轮换刷新凭据
+      summary: 一次性轮换刷新凭据，成功后从当前时间顺延 90 天（AUTH_REFRESH_DAYS 可设 90～180），不延长近期登录权限
       security: []
       requestBody:
         required: true
@@ -1423,7 +1560,7 @@ paths:
     post:
       tags: [平台运营]
       operationId: adminLogin
-      summary: 内部管理员邮箱密码登录
+      summary: 管理员密码校验，仅返回五分钟二次验证挑战，首次绑定返回扫码 URI
       security: []
       requestBody:
         required: true
@@ -1435,7 +1572,49 @@ paths:
           description: 成功
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/AdminSession'}
+              schema: {$ref: '#/components/schemas/AdminChallenge'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/auth/mfa/email:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    post:
+      tags: [平台运营]
+      operationId: adminMfaEmail
+      summary: 已绑定账号可按挑战发送应急邮箱验证码，60 秒限发
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminEmailInput'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {type: object, required: [retry_after], properties: {retry_after: {type: integer}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/v1/auth/mfa/verify:
+    servers:
+      - url: https://{host}
+        variables: {host: {default: api.moxton.invalid}}
+    post:
+      tags: [平台运营]
+      operationId: adminMfaVerify
+      summary: 六位 TOTP 校验后签发会话，绑定时仅展示一次恢复码。恢复码或邮箱验证成功仅进入重新绑定，五次失败作废。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminVerifyInput'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {oneOf: [{$ref: '#/components/schemas/AdminSession'}, {$ref: '#/components/schemas/AdminChallenge'}]}
         default: {$ref: '#/components/responses/Error'}
   /api/admin/v1/auth/sessions/refresh:
     servers:
@@ -2454,7 +2633,7 @@ components:
       required: [identifier, purpose, locale]
       properties:
         identifier: {$ref: '#/components/schemas/Identifier'}
-        purpose: {type: string, enum: [login, reset_password]}
+        purpose: {type: string, enum: [login, reset_password, manage_identity]}
         locale: {type: string, enum: [zh-CN, en-AU]}
     Challenge:
       type: object
@@ -2463,19 +2642,75 @@ components:
         challenge_id: {$ref: '#/components/schemas/UUID'}
         expires_in: {type: integer, minimum: 1}
         retry_after: {type: integer, minimum: 1}
+    SocialStart:
+      type: object
+      additionalProperties: false
+      required: [provider, platform]
+      properties:
+        provider: {enum: [google, apple]}
+        platform: {enum: [app, web]}
+    SocialTicket:
+      type: object
+      additionalProperties: false
+      description: 回调票据与发起凭据同时验证，五分钟内一次性消费
+      required: [ticket, proof]
+      properties:
+        ticket: {type: string, minLength: 32, maxLength: 128, writeOnly: true}
+        proof: {type: string, minLength: 32, maxLength: 128, writeOnly: true}
+    SocialLogin:
+      type: object
+      additionalProperties: false
+      required: [identity, client_id, action, locale]
+      properties:
+        identity: {$ref: '#/components/schemas/SocialTicket'}
+        client_id: {$ref: '#/components/schemas/UUID'}
+        action: {enum: [login, create]}
+        locale: {enum: [en-AU, zh-CN]}
+        accepted_legal_version: {type: string, minLength: 1, maxLength: 64}
+    IdentityProof:
+      type: object
+      additionalProperties: false
+      required: [challenge_id, code]
+      properties:
+        challenge_id: {$ref: '#/components/schemas/UUID'}
+        code: {type: string, pattern: '^[0-9]{6}$', writeOnly: true}
+    IdentityLink:
+      type: object
+      additionalProperties: false
+      required: [identity, verification]
+      properties:
+        identity: {$ref: '#/components/schemas/SocialTicket'}
+        verification: {$ref: '#/components/schemas/IdentityProof'}
+    LinkedIdentity:
+      type: object
+      additionalProperties: false
+      required: [id, provider, provider_email, can_unlink]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        provider: {enum: [google, apple]}
+        provider_email: {type: [string, 'null']}
+        can_unlink: {type: boolean}
     LoginInput:
       type: object
       additionalProperties: false
-      required: [method, client_id, accepted_legal_version]
+      required: [method, client_id]
       properties:
-        method: {type: string, enum: [code, password]}
+        method: {type: string, enum: [code, password, register]}
         client_id: {$ref: '#/components/schemas/UUID'}
+        sign_in_only: {type: boolean}
+        link_identity:
+          description: 仅在用户明确选择绑定后与已有账号密码或登录验证码同时提交，禁止创建账号
+          $ref: '#/components/schemas/SocialTicket'
         accepted_legal_version: {type: string, minLength: 1, maxLength: 64}
         challenge_id: {$ref: '#/components/schemas/UUID'}
         code: {type: string, pattern: '^[0-9]{6}$', writeOnly: true}
         identifier: {$ref: '#/components/schemas/Identifier'}
         password: {type: string, minLength: 1, maxLength: 128, writeOnly: true}
       oneOf:
+        - properties:
+            method: {const: register}
+            password: {minLength: 12}
+          required: [challenge_id, code, password, accepted_legal_version]
         - properties:
             method: {const: code}
           required: [challenge_id, code]
@@ -3124,6 +3359,30 @@ components:
       properties:
         email: {type: string, format: email, maxLength: 254}
         password: {type: string, minLength: 1, maxLength: 128, writeOnly: true}
+    AdminChallenge:
+      type: object
+      additionalProperties: false
+      required: [challenge_id, step, expires_in]
+      properties:
+        challenge_id: {$ref: '#/components/schemas/UUID'}
+        step: {enum: [enrol, verify]}
+        expires_in: {type: integer}
+        otpauth_uri: {type: string, pattern: '^otpauth://totp/'}
+    AdminEmailInput:
+      type: object
+      additionalProperties: false
+      required: [challenge_id]
+      properties:
+        challenge_id: {$ref: '#/components/schemas/UUID'}
+        locale: {enum: [zh-CN, en-AU]}
+    AdminVerifyInput:
+      type: object
+      additionalProperties: false
+      required: [challenge_id, method, code]
+      properties:
+        challenge_id: {$ref: '#/components/schemas/UUID'}
+        method: {enum: [totp, recovery, email]}
+        code: {type: string, pattern: '^([0-9]{6}|[A-Z2-7]{16})$', writeOnly: true}
     AdminRefresh:
       type: object
       additionalProperties: false
@@ -3171,6 +3430,7 @@ components:
         refresh_token: {type: string}
         expires_in: {type: integer, minimum: 0}
         scope: {const: platform_admin}
+        recovery_codes: {type: array, items: {type: string}}
         admin: {$ref: '#/components/schemas/AdminUser'}
     AdminAuditLog:
       type: object

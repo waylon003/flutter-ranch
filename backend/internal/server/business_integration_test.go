@@ -36,13 +36,15 @@ type captureSender struct {
 	codes map[string]string
 }
 
-func (s *captureSender) SendCode(_ context.Context, _ string, value, code, _ string) error {
+func (s *captureSender) SendCode(_ context.Context, _ string, value, code, _, _ string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.codes[value] = code
 	return nil
 }
-func (s *captureSender) SendInvitation(context.Context, string, string, string) error { return nil }
+func (s *captureSender) SendInvitation(context.Context, string, string, string, string) error {
+	return nil
+}
 func (s *captureSender) code(value string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -50,14 +52,16 @@ func (s *captureSender) code(value string) string {
 }
 
 type harness struct {
-	t         *testing.T
-	router    http.Handler
-	pool      *pgxpool.Pool
-	sender    *captureSender
-	clock     atomic.Int64
-	key       ed25519.PrivateKey
-	storage   *p.S3Storage
-	validator *contract.Validator
+	seeds         map[string][]byte
+	recoveryCodes map[string][]string
+	t             *testing.T
+	router        http.Handler
+	pool          *pgxpool.Pool
+	sender        *captureSender
+	clock         atomic.Int64
+	key           ed25519.PrivateKey
+	storage       *p.S3Storage
+	validator     *contract.Validator
 }
 type account struct{ token, refresh, recent, id, email string }
 
@@ -263,6 +267,16 @@ func (h *harness) result(results []any, index int, status, code string) {
 	}
 	if code != "" && p.S(v["error"].(map[string]any), "code") != code {
 		h.t.Fatalf("result: %s, want %s", p.JSON(v), code)
+	}
+}
+
+func TestLoginWithStorageDisabled(t *testing.T) {
+	h := configuredHarness(t, func(opts *Options) { opts.Storage = nil })
+	user := h.login("owner@example.test")
+	h.call("GET", "/me", user.token, nil, 200)
+	res := h.call("POST", "/me/feedback", user.token, gin.H{"message": "test", "locale": "en-AU"}, 503)
+	if res["code"] != "OBJECT_STORAGE_UNAVAILABLE" {
+		t.Fatal("未配置存储时反馈应明确返回不可用")
 	}
 }
 

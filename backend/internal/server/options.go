@@ -18,6 +18,8 @@ import (
 )
 
 type Options struct {
+	Social                *auth_system.Social
+	RefreshDays           int
 	EnableAdminAPI        bool
 	RequireDeviceRegistry bool
 	CORSAllowedOrigins    []string
@@ -51,7 +53,7 @@ func registerPhase1(router *gin.Engine, opts Options) {
 	}
 	app := &p.App{DB: opts.DB, Contract: validator, SigningKey: opts.SigningKey, Storage: opts.Storage, Now: opts.Now}
 	state := p.NewState(opts.Now)
-	auth := &auth_system.Service{App: app, State: state, Sender: opts.CodeSender}
+	auth := &auth_system.Service{App: app, State: state, Sender: opts.CodeSender, RefreshDays: opts.RefreshDays, Social: opts.Social}
 	auth.Register(router)
 	g := router.Group("/api/v1")
 	g.Use(auth.Authenticate())
@@ -66,6 +68,6 @@ func registerPhase1(router *gin.Engine, opts Options) {
 	device_camera.Register(g, app)
 	auth.RegisterFeedback(g, uploads)
 	if opts.EnableAdminAPI {
-		admin.Register(router, app, state, uploads)
+		admin.Register(router, app, state, uploads, opts.CodeSender)
 	}
 }

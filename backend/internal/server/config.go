@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"log"
+	"net/mail"
 	"net/url"
 	"os"
 	"strconv"
@@ -22,6 +22,10 @@ func OptionsFromEnvironment(db *pgxpool.Pool) (Options, error) {
 		return opts, errors.New("API_SIGNING_KEY must contain at least 32 bytes and remain stable across restarts")
 	}
 	var err error
+	opts.Social, err = auth_system.ConfigureSocial(os.Getenv, nil)
+	if err != nil {
+		return opts, err
+	}
 	if opts.RequireDeviceRegistry, err = envBool("REQUIRE_DEVICE_REGISTRY", false); err != nil {
 		return opts, err
 	}
@@ -45,13 +49,35 @@ func OptionsFromEnvironment(db *pgxpool.Pool) (Options, error) {
 	if region == "" {
 		region = "ap-southeast-2"
 	}
-	opts.Storage, err = p.NewS3(p.S3Config{Endpoint: os.Getenv("S3_ENDPOINT"), AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY"), SessionToken: os.Getenv("S3_SESSION_TOKEN"), Region: region, Bucket: os.Getenv("S3_BUCKET"), Secure: secure, PathStyle: pathStyle})
+	storageEnabled, err := envBool("ENABLE_OBJECT_STORAGE", true)
 	if err != nil {
 		return opts, err
 	}
+	if storageEnabled {
+		opts.Storage, err = p.NewS3(p.S3Config{Endpoint: os.Getenv("S3_ENDPOINT"), AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY"), SessionToken: os.Getenv("S3_SESSION_TOKEN"), Region: region, Bucket: os.Getenv("S3_BUCKET"), Secure: secure, PathStyle: pathStyle})
+		if err != nil {
+			return opts, err
+		}
+	}
+	opts.RefreshDays = 90
+	if raw := os.Getenv("AUTH_REFRESH_DAYS"); raw != "" {
+		opts.RefreshDays, err = strconv.Atoi(raw)
+		if err != nil || opts.RefreshDays < 90 || opts.RefreshDays > 180 {
+			return opts, errors.New("AUTH_REFRESH_DAYS must be 90 to 180")
+		}
+	}
 	switch os.Getenv("AUTH_CODE_SENDER") {
+	case "resend":
+		from, key := strings.TrimSpace(os.Getenv("RESEND_FROM")), strings.TrimSpace(os.Getenv("RESEND_API_KEY"))
+		if _, err := mail.ParseAddress(from); err != nil || key == "" {
+			return opts, errors.New("resend requires RESEND_API_KEY and a valid RESEND_FROM")
+		}
+		opts.CodeSender = auth_system.WebhookSender{ResendFrom: from, Bearer: key}
 	case "development":
-		opts.CodeSender = auth_system.DevelopmentSender{Logger: log.New(os.Stdout, "", log.LstdFlags)}
+		if os.Getenv("APP_ENV") != "development" || os.Getenv("GIN_MODE") == "release" || os.Getenv("AUTH_DEV_INBOX") == "" {
+			return opts, errors.New("development delivery requires explicit local environment and AUTH_DEV_INBOX")
+		}
+		opts.CodeSender = auth_system.DevelopmentSender{Directory: os.Getenv("AUTH_DEV_INBOX")}
 	case "webhook":
 		endpoint := os.Getenv("AUTH_DELIVERY_URL")
 		u, err := url.ParseRequestURI(endpoint)
@@ -60,7 +86,7 @@ func OptionsFromEnvironment(db *pgxpool.Pool) (Options, error) {
 		}
 		opts.CodeSender = auth_system.WebhookSender{URL: endpoint, Bearer: os.Getenv("AUTH_DELIVERY_BEARER")}
 	default:
-		return opts, errors.New("AUTH_CODE_SENDER must be development or webhook")
+		return opts, errors.New("AUTH_CODE_SENDER must be resend, webhook or development")
 	}
 	if raw := os.Getenv("DEVICE_CLAIM_PUBLIC_KEYS"); raw != "" {
 		var keys map[string]string

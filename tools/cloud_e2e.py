@@ -54,22 +54,19 @@ def run(args):
 
     legal = api("/system/legal?locale=zh-CN")
 
+    def read_code(email):
+        path = args.inbox / (hashlib.sha256(email.lower().encode()).hexdigest() + ".otp")
+        code = path.read_text()
+        path.unlink()
+        return code
+
     def login(label):
         email = f"4b2-{label}-{uuid.uuid4().hex[:12]}@example.com"
         challenge = api("/auth/challenges", "POST", {
             "identifier": {"kind": "email", "value": email}, "purpose": "login", "locale": "zh-CN",
         }, expected=202)
-        matches = []
-        for _ in range(20):
-            text = args.code_log.read_text(encoding="utf-8", errors="replace")
-            matches = re.findall(r"identifier=" + re.escape(email) + r" code=(\d{6})", text)
-            if matches:
-                break
-            time.sleep(0.1)
-        if not matches:
-            raise AssertionError("开发验证码投递日志未找到目标挑战")
         return api("/auth/sessions", "POST", {
-            "method": "code", "challenge_id": challenge["challenge_id"], "code": matches[-1],
+            "method": "code", "challenge_id": challenge["challenge_id"], "code": read_code(email),
             "client_id": str(uuid.uuid4()), "accepted_legal_version": legal["version"],
         })
 
@@ -185,9 +182,7 @@ def run(args):
     reset = api("/auth/challenges", "POST", {
         "identifier": {"kind": "email", "value": email}, "purpose": "reset_password", "locale": "zh-CN",
     }, expected=202)
-    reset_code = re.findall(r"identifier=" + re.escape(email) + r" code=(\d{6})",
-                           args.code_log.read_text(encoding="utf-8", errors="replace"))[-1]
-    password = secrets.token_urlsafe(24)
+    reset_code = read_code(email)
     api("/auth/password-reset", "POST", {"challenge_id": reset["challenge_id"], "code": reset_code,
                                          "new_password": password}, expected=204)
     rotated = api("/auth/sessions", "POST", {"method": "password", "identifier": {"kind": "email", "value": email},
@@ -212,7 +207,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cloud", default="http://127.0.0.1:18080")
     parser.add_argument("--board", default="http://127.0.0.1:8080")
-    parser.add_argument("--code-log", type=Path, required=True)
+    parser.add_argument("--inbox", type=Path, required=True)
     parser.add_argument("--board-codes", type=Path, required=True)
     parser.add_argument("--claim-key", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)

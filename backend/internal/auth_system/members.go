@@ -42,8 +42,8 @@ func (s *Service) invite(r *p.Request) (any, error) {
 		return nil, err
 	}
 	// 与目标账号注销互斥；不邀请已去标识化用户。
-	var live string
-	if err := r.DB.QueryRow(r.Context(), "SELECT id FROM users WHERE id=$1 AND deleted_at IS NULL FOR SHARE", uid).Scan(&live); err != nil {
+	var live, locale string
+	if err := r.DB.QueryRow(r.Context(), "SELECT id,locale FROM users WHERE id=$1 AND deleted_at IS NULL FOR SHARE", uid).Scan(&live, &locale); err != nil {
 		return nil, err
 	}
 	var existing string
@@ -63,7 +63,7 @@ func (s *Service) invite(r *p.Request) (any, error) {
 	if s.Sender == nil {
 		return nil, apierror.New(503, "INVITATION_DELIVERY_UNAVAILABLE", "邀请通知发送器未配置。")
 	}
-	if err := s.Sender.SendInvitation(r.Context(), kind, value, id); err != nil {
+	if err := s.Sender.SendInvitation(r.Context(), kind, value, id, locale); err != nil {
 		return nil, apierror.New(503, "INVITATION_DELIVERY_UNAVAILABLE", "暂时无法发送邀请通知。")
 	}
 	return member(r, id)

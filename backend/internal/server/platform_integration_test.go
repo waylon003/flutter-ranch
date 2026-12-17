@@ -3,10 +3,16 @@ package server
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha1"
+	"encoding/base32"
 	"encoding/base64"
+	"encoding/binary"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -34,8 +40,38 @@ func adminHarness(t *testing.T, configure func(*Options)) (*harness, string) {
 }
 func (h *harness) adminLogin(email string) string {
 	h.t.Helper()
+	return p.S(h.adminSession(email), "access_token")
+}
+func (h *harness) adminSession(email string) map[string]any {
+	h.t.Helper()
+	h.clock.Add(int64(30 * time.Second))
 	v := h.call("POST", adminRoot+"/auth/sessions", "", gin.H{"email": email, "password": adminPassword}, 200)
-	return p.S(v, "access_token")
+	if v["access_token"] != nil {
+		h.t.Fatal("session before MFA")
+	}
+	if v["step"] == "enrol" {
+		u, _ := url.Parse(p.S(v, "otpauth_uri"))
+		if h.seeds == nil {
+			h.seeds = map[string][]byte{}
+		}
+		h.seeds[email], _ = base32.StdEncoding.DecodeString(u.Query().Get("secret"))
+	}
+	result := h.call("POST", adminRoot+"/auth/mfa/verify", "", gin.H{"challenge_id": v["challenge_id"], "method": "totp", "code": h.otp(email)}, 200)
+	if codes, ok := result["recovery_codes"].([]any); ok {
+		if h.recoveryCodes == nil {
+			h.recoveryCodes = map[string][]string{}
+		}
+		for _, code := range codes {
+			h.recoveryCodes[email] = append(h.recoveryCodes[email], code.(string))
+		}
+	}
+	return result
+}
+func (h *harness) otp(email string) string {
+	mac := hmac.New(sha1.New, h.seeds[email])
+	mac.Write(binary.BigEndian.AppendUint64(nil, uint64(time.Unix(0, h.clock.Load()).Unix()/30)))
+	b := mac.Sum(nil)
+	return fmt.Sprintf("%06d", (binary.BigEndian.Uint32(b[b[19]&15:])&0x7fffffff)%1000000)
 }
 func (h *harness) adminUser(role string) (string, string) {
 	h.t.Helper()
@@ -78,7 +114,7 @@ func TestPlatformSessionIsolationRolesAndAudit(t *testing.T) {
 	h.call("GET", adminRoot+"/users/"+app.id, viewer, nil, 200)
 	h.call("PATCH", adminRoot+"/users/"+app.id, rootToken, gin.H{"revoke_sessions": true}, 200)
 	h.call("GET", "/me", app.token, nil, 401)
-	v := h.call("POST", sessions, "", gin.H{"email": "manager@example.com", "password": adminPassword}, 200)
+	v := h.adminSession("manager@example.com")
 	old := p.S(v, "access_token")
 	body := gin.H{"refresh_token": v["refresh_token"]}
 	h.call("GET", me, p.S(v, "refresh_token"), nil, 401)
@@ -191,5 +227,40 @@ func TestPlatformCORSAndDisabledRoutes(t *testing.T) {
 				t.Fatal(origin)
 			}
 		}
+	}
+}
+
+func TestAdminRecoveryIsOneTimeAndRequiresAuthenticatorRebinding(t *testing.T) {
+	h, token := adminHarness(t, nil)
+	oldCodes := h.recoveryCodes["manager@example.com"]
+	if len(oldCodes) != 8 {
+		t.Fatalf("expected 8 recovery codes, got %d", len(oldCodes))
+	}
+	challenge := h.call("POST", adminRoot+"/auth/sessions", "", gin.H{"email": "manager@example.com", "password": adminPassword}, 200)
+	if challenge["step"] != "verify" || challenge["access_token"] != nil {
+		t.Fatalf("password alone issued a session: %#v", challenge)
+	}
+	verify := adminRoot + "/auth/mfa/verify"
+	setup := h.call("POST", verify, "", gin.H{"challenge_id": challenge["challenge_id"], "method": "recovery", "code": oldCodes[0]}, 200)
+	if setup["step"] != "enrol" || setup["access_token"] != nil {
+		t.Fatalf("recovery did not require rebinding: %#v", setup)
+	}
+	next := h.call("POST", adminRoot+"/auth/sessions", "", gin.H{"email": "manager@example.com", "password": adminPassword}, 200)
+	h.call("POST", verify, "", gin.H{"challenge_id": next["challenge_id"], "method": "recovery", "code": oldCodes[0]}, 401)
+	u, _ := url.Parse(p.S(setup, "otpauth_uri"))
+	seed, _ := base32.StdEncoding.DecodeString(u.Query().Get("secret"))
+	h.seeds["manager@example.com"] = seed
+	h.clock.Add(int64(30 * time.Second))
+	bound := h.call("POST", verify, "", gin.H{"challenge_id": setup["challenge_id"], "method": "totp", "code": h.otp("manager@example.com")}, 200)
+	if _, ok := bound["recovery_codes"]; !ok {
+		t.Fatal("new recovery codes were not displayed once")
+	}
+	h.call("GET", adminRoot+"/me", token, nil, 401)
+	login := h.call("POST", adminRoot+"/auth/sessions", "", gin.H{"email": "manager@example.com", "password": adminPassword}, 200)
+	h.call("POST", verify, "", gin.H{"challenge_id": login["challenge_id"], "method": "totp", "code": h.otp("manager@example.com")}, 401)
+	h.call("POST", adminRoot+"/auth/mfa/email", "", gin.H{"challenge_id": login["challenge_id"]}, 200)
+	mail := h.call("POST", verify, "", gin.H{"challenge_id": login["challenge_id"], "method": "email", "code": h.sender.code("manager@example.com")}, 200)
+	if mail["step"] != "enrol" || mail["access_token"] != nil {
+		t.Fatal("email bypassed enrolment")
 	}
 }

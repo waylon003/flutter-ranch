@@ -311,3 +311,59 @@ func TestBusinessResetChallengeCannotFollowReassignedIdentifier(t *testing.T) {
 	h.login(a.email)
 	h.call("POST", "/auth/password-reset", "", gin.H{"challenge_id": reset["challenge_id"], "code": oldCode, "new_password": "a secure new password"}, 401)
 }
+
+func TestEmailRegistrationConsentPasswordAndDuplicateProtection(t *testing.T) {
+	h := newHarness(t)
+	email := "signup@example.test"
+	ch := h.challenge(email, "login")
+	body := gin.H{"method": "register", "client_id": p.ID(), "accepted_legal_version": "stale", "challenge_id": ch["challenge_id"], "code": h.sender.code(email), "password": "signup-password-2026"}
+	if v := h.call("POST", "/auth/sessions", "", body, 400); v["code"] != "LEGAL_VERSION_REQUIRED" {
+		t.Fatal(v)
+	}
+	var count int
+	if err := h.pool.QueryRow(context.Background(), "SELECT count(*) FROM users WHERE email=$1", email).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("consent failure created account: %d %v", count, err)
+	}
+	body["accepted_legal_version"] = "2026-12-10"
+	created := h.call("POST", "/auth/sessions", "", body, 200)
+	h.check("Session", created)
+	saved := h.passwordLogin(email, "signup-password-2026")
+	if saved.id != p.S(created["user"].(map[string]any), "id") {
+		t.Fatal("password login opened a different account")
+	}
+	h.clock.Add(int64(61 * time.Second))
+	duplicate := h.challenge(email, "login")
+	request := gin.H{"method": "register", "client_id": p.ID(), "accepted_legal_version": "2026-12-10", "challenge_id": duplicate["challenge_id"], "code": h.sender.code(email), "password": "attacker-password-2026"}
+	if v := h.call("POST", "/auth/sessions", "", request, 409); v["code"] != "ACCOUNT_EXISTS" {
+		t.Fatal(v)
+	}
+	h.passwordLogin(email, "signup-password-2026")
+}
+
+func TestRefreshSlidesNinetyDaysAndAnySignedReplayRevokesSession(t *testing.T) {
+	h := newHarness(t)
+	a := h.login("sliding@example.test")
+	sid := strings.Split(a.refresh, ".")[1]
+	expiry := func() time.Time {
+		var value time.Time
+		if err := h.pool.QueryRow(context.Background(), "SELECT (auth_sessions->$2->>'RefreshExpires')::timestamptz FROM users WHERE id=$1", a.id, sid).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	initial := expiry()
+	if d := initial.Sub(time.Unix(0, h.clock.Load())); d < 90*24*time.Hour-time.Second || d > 90*24*time.Hour+time.Second {
+		t.Fatalf("initial expiry %s", d)
+	}
+	h.clock.Add(int64(89 * 24 * time.Hour))
+	first := h.call("POST", "/auth/sessions/refresh", "", gin.H{"refresh_token": a.refresh}, 200)
+	sliding := expiry()
+	if !sliding.After(initial.Add(88 * 24 * time.Hour)) {
+		t.Fatalf("refresh did not slide expiry: %s -> %s", initial, sliding)
+	}
+	h.clock.Add(int64(89 * 24 * time.Hour))
+	second := h.call("POST", "/auth/sessions/refresh", "", gin.H{"refresh_token": first["refresh_token"]}, 200)
+	currentAccess := p.S(second, "access_token")
+	h.call("POST", "/auth/sessions/refresh", "", gin.H{"refresh_token": first["refresh_token"]}, 401)
+	h.call("GET", "/me", currentAccess, nil, 401)
+}
