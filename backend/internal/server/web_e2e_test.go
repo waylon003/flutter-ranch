@@ -107,8 +107,34 @@ func TestWebWorkspace(t *testing.T) {
 	copy(dist, bins)
 	record["distribution"].(gin.H)["bins"] = dist
 	h.result(h.ingest(owner, ranch, item(analyzer, batch, record)), 0, "successful", "")
+	livestock := !operations && os.Getenv("MOXTON_E2E_LIVESTOCK") == "1"
+	if livestock {
+		flock := h.call("POST", base+"/flocks", owner.token, gin.H{"name": "A 群", "number": "A-01", "breed": "Merino", "flock_type": "mixed", "quantity": 200, "zone_id": nil, "health_status": "healthy", "status": "active"}, 201)
+		sampled := h.batch(owner, ranch, analyzer, 2, gin.H{"flock_id": flock["id"]})
+		for i := 0; i < 50; i++ {
+			rec := boardRecord(p.ID(), "TMP-"+time.Unix(int64(i), 0).UTC().Format("150405"), 2)
+			rec["source"] = 2
+			h.result(h.ingest(owner, ranch, item(analyzer, sampled, rec)), 0, "successful", "")
+		}
+	}
+	var temporaryGroup string
 	for i := 0; i < 26; i++ {
-		h.result(h.ingest(owner, ranch, item(analyzer, batch, boardRecord(p.ID(), "T"+time.Unix(int64(i), 0).UTC().Format("150405"), 1))), 0, "successful", "")
+		animal, source := "T"+time.Unix(int64(i), 0).UTC().Format("150405"), 1
+		record := boardRecord(p.ID(), animal, 1)
+		switch i {
+		case 0:
+			animal, source, temporaryGroup = "TMP-DEMO-1", 2, record["record_id"].(string)
+		case 1:
+			animal, source = "TMP-DEMO-1", 2
+			record["retest_group"] = temporaryGroup
+			record["retest_number"] = 1
+		case 2:
+			animal, source = "TMP-DEMO-2", 2
+		case 3:
+			animal = "000731"
+		}
+		record["animal_id"], record["source"] = animal, source
+		h.result(h.ingest(owner, ranch, item(analyzer, batch, record)), 0, "successful", "")
 	}
 	data := testMicrograph(t)
 	photos := base + "/wool-records/" + recID + "/photo-uploads"
@@ -183,7 +209,7 @@ func TestWebWorkspace(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, "browser-passed")); err == nil {
 				if operations {
 					checkOperations(h, base, h.adminLogin("manager@example.com"))
-				} else {
+				} else if !livestock {
 					checkWebWrites(h, base)
 				}
 			}
@@ -252,8 +278,13 @@ func checkWebWrites(h *harness, base string) {
 	}
 	batches := h.call("GET", base+"/wool-batches", app.token, nil, 200)["items"].([]any)
 	results := h.call("GET", base+"/wool-records?animal_id=000731", app.token, nil, 200)["items"].([]any)
-	if len(batches) != 1 || batches[0].(map[string]any)["name"] != "Autumn 2026" || len(results) != 1 ||
-		len(results[0].(map[string]any)["photos"].([]any)) != 3 {
+	hasUploadedPhotos := false
+	for _, row := range results {
+		if len(row.(map[string]any)["photos"].([]any)) == 3 {
+			hasUploadedPhotos = true
+		}
+	}
+	if len(batches) != 1 || batches[0].(map[string]any)["name"] != "Autumn 2026" || len(results) != 2 || !hasUploadedPhotos {
 		h.t.Fatal("App 接口未读到批次改名和新增照片")
 	}
 	h.t.Log("通过 独立 App API 会话回读分区、调群、停用、测毛批次与上传照片")

@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>羊群与羊只 · Moxton 牧场首版交互提案</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e9e8e4;color:#1c1917;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1550px;padding:20px clamp(12px,2.6vw,44px) 30px;margin:auto}
+h1,h2,h3,p{margin:0}h1{font-size:24px;letter-spacing:-.02em}h2{font-size:21px}h3{font-size:16px}
+button,input,select{font:inherit;font-variant-numeric:tabular-nums;color:inherit;background:white;border:1px solid #cbc8c0;border-radius:9px;min-height:40px;padding:8px 14px}
+button{cursor:pointer;font-weight:600}button:hover{filter:brightness(.94)}button:disabled{opacity:.6;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #d96b1b;outline-offset:2px}
+.row,.between,.scenario,.switch{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}
+.switch{gap:4px;background:#d9d8d3;padding:4px;border-radius:13px}.switch button,.plain{background:none;border:0}.switch [aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #19171319}
+.scenario{margin:12px 0 18px;gap:8px;color:#514d48}.scenario b{color:#23201e;font-size:14px}
+.layout{display:grid;grid-template-columns:380px minmax(0,1fr);gap:24px;align-items:start}
+label{display:grid;gap:6px}small,.note{font-size:13px;color:#625e58;font-weight:400}
+.panelLabel{padding:0 3px 9px;color:#57534e;letter-spacing:.04em;font-size:13px}
+.phone,.web{border:1px solid #d4d1cb;overflow:hidden;position:relative;box-shadow:0 4px 12px #17171708}
+.phone{background:#101010;color:#f5f2ee;border-radius:30px;border:5px solid #262626;min-height:630px;padding:20px;color-scheme:dark}
+.phone h2{font-size:21px}.phone .note,.phone small{color:#b1ada8}.phone button,.phone select{min-height:48px;min-width:48px;color:inherit;background:#242424;border:1px solid #343434;border-radius:14px}
+.phone button:hover{filter:brightness(1.18)}.phone .plain{border:0;background:none;padding:0}
+.phone .pills{display:flex;gap:8px;margin:14px 0;flex-wrap:wrap}.phone .pills button{font-size:13px;border-radius:99px;padding:6px 12px}
+.phone .pills [aria-pressed=true]{color:#f39a50;background:#33261d;border-color:#e98235}
+.stat{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.stat strong{display:block;font-weight:600;font-size:22px}
+.phone .stat,.block{background:#1b1b1b;border:1px solid #343434;border-radius:20px;padding:16px;margin-bottom:12px}
+.phone .stat small{display:block}.phone .block .note{margin-top:5px}.phone .action{background:#f39a50;border:0;color:#1b1008}
+.phone .full{width:100%;margin-top:12px}.ok{color:#83c9a5}.warn{color:#f2c26b}.phone .ok,.phone .warn{font-size:13px}
+.phone .test{background:none;border:none;border-radius:0;width:100%;text-align:left;padding:14px 0;border-bottom:1px solid #343434;display:flex;align-items:center;justify-content:space-between;gap:4px}
+.phone .test:last-child{border:0}.test b{display:block;font-size:15px}.value{font-size:21px;white-space:nowrap}.test .value{padding-left:4px}
+.phone .detailValue{font-size:30px}.phone .line{border-top:1px solid #343434;margin-top:14px;padding:12px 0}
+.phone .sheet{position:absolute;inset:0;background:#000a;display:flex;align-items:end;z-index:4}
+.phone .sheet>section{background:#242424;width:100%;padding:20px 20px 22px;border-radius:26px 26px 0 0;border:1px solid #343434}
+.phone .sheet label{margin-top:16px}.phone .sheet select{background:#101010;width:100%}
+.phone .foot{margin:14px 2px 0}.phone .back{min-height:48px;color:#b1ada8}.tag{font-family:Consolas,monospace;overflow-wrap:anywhere}
+.web{background:#f6f5f2;border-radius:16px;min-height:630px}.web>header{padding:14px 22px;background:white;border-bottom:1px solid #e3e1dc}
+.brand{font-weight:900;font-size:21px;color:#d96b1b;letter-spacing:-.7px}.web nav{background:#faf9f7;border-bottom:1px solid #e3e1dc;padding:5px 14px;gap:6px}
+.web nav button,.tabs button{background:none;border:0;color:#57534e}.web nav [aria-pressed=true]{background:#f0efea;box-shadow:inset 3px 0 #d96b1b;color:#171717}
+.workspace{padding:22px}.workspace>div.between{margin-bottom:16px}.web .stat{margin:16px 0;gap:12px}
+.web .stat>div,.paper{border:1px solid #e3e1dc;border-radius:13px;background:white;padding:16px}
+.web .stat strong{font-size:25px;margin-top:4px}.paper{padding:0 16px 16px}.tabs{border-bottom:1px solid #e3e1dc;margin-bottom:12px}
+.tabs button{padding:12px 0;margin-right:20px;border-radius:0;border-bottom:2px solid transparent}
+.tabs [aria-pressed=true]{border-color:#d96b1b;color:#171717}.action{background:#1c1917;color:white;border:1px solid #1c1917}
+.link{background:none;border:0;padding:4px 6px;color:#292524;text-decoration:underline;text-decoration-color:#cbc8c0;text-underline-offset:4px;white-space:nowrap}
+.empty{display:grid;gap:10px;justify-items:center;text-align:center;padding:26px 8px}.empty p{max-width:385px}
+.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}
+th,td{padding:12px 10px;border-bottom:1px solid #e3e1dc;white-space:nowrap}th{font-weight:500;background:#f2f1ee;color:#57534e}
+td:last-child,th:last-child{text-align:right}td small{display:block}.paper>.note{margin:14px 0 0}.paper>h3{padding:16px 0}
+.context{margin-top:16px;color:#57534e;font-size:13px}.badge{background:#f0efea;font-size:12px;border-radius:6px;padding:4px 8px}
+dialog{border:1px solid #e3e1dc;border-radius:16px;max-width:min(480px,95vw);width:100%;color:inherit;padding:24px}
+dialog::backdrop{background:#17171770}dialog form{display:grid;gap:14px}dialog .row{justify-content:flex-end}dialog h2{margin-bottom:6px}
+dialog input,dialog select{max-width:100%;width:100%}dialog p{margin:6px 0 14px}
+#mobileToggle{display:none}.notice{margin:0 0 12px;color:#1e7a50;background:#eaf7f0;border-radius:9px;padding:10px 12px}
+@media(max-width:1150px){.layout{grid-template-columns:355px minmax(0,1fr);gap:14px}.workspace{padding:14px}.web .stat>div{padding:12px}th,td{padding:10px 6px}}
+@media(max-width:940px){.layout{grid-template-columns:1fr}#mobileToggle{display:flex;width:max-content;margin:0 auto 16px}.phone{max-width:420px;margin:auto}.panelLabel{display:none}main[data-side=app] #adminPanel,main[data-side=web] #appPanel{display:none}}
+@media(max-width:540px){main{padding:12px 8px}h1{font-size:21px}.switch{gap:2px}.switch button{font-size:13px;padding:6px 8px}.intro{gap:6px}.scenario{font-size:13px}.phone{padding:16px}.web>header{padding:12px}.web .stat{gap:5px}.web .stat>div{padding:9px 7px}.web nav{padding:4px 6px}.web nav button{padding:6px}.web .stat small{font-size:12px}.workspace{padding:12px}.paper{padding:0 10px 10px}.web .stat strong{font-size:21px}.web>header small{display:none}table{font-size:12px}.workspace h2{font-size:19px}.tabs button{margin-right:12px}.phone .test b{font-size:14px}}
+</style>
+<main id="root" data-side="app">
+<div class="between intro"><div><h1>羊群与羊只</h1><small>首版交互提案 · 模拟数据 · 切换场景可重置</small></div>
+<div id="scenes" class="switch" aria-label="业务场景"></div></div>
+<div id="guide" class="scenario"></div>
+<div class="switch" id="mobileToggle"><button onclick="side('app')" aria-pressed="true">现场 App</button><button onclick="side('web')" aria-pressed="false">牧场后台</button></div>
+<div class="layout">
+<section id="appPanel"><h3 class="panelLabel">现场 App　/　报告</h3><div id="app" class="phone"></div></section>
+<section id="adminPanel"><h3 class="panelLabel">牧场后台　/　牧场主视角</h3><div id="web" class="web"></div></section>
+</div>
+</main>
+<dialog id="modal"></dialog>
+<script>
+'use strict'
+const $ = id=>document.getElementById(id)
+const escapeText = v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const scenarios=['无耳标检测','按羊群抽检','耳标复测与调群']
+const guides=[
+  '点开「临时样本 01」看两次检测，再到后台查看「耳标羊只」。没有羊群也能备份。',
+  '在 App 选择 A 群或仅选分区，再看后台测毛中心。也可以直接跳过关联。',
+  '在后台将 000017 调到 B 群，再点「历史」。当前归属会改变，检测时的归属保留。'
+]
+const btn=(label,action,cls='plain',on)=>'<button type="button" class="'+cls+'" onclick="'+action+'"'+(on==null?'':' aria-pressed="'+on+'"')+'>'+label+'</button>'
+const stat=(pairs)=>'<div class="stat">'+pairs.map(([t,n])=>'<div><small>'+t+'</small><strong>'+n+'</strong></div>').join('')+'</div>'
+const table=(cols,rows)=>'<div class="tablewrap"><table><thead><tr>'+cols.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+const zones=['北区','南区']
+const groupName = id=>id?escapeText(groups.find(g=>g.id===id).name):'未分群'
+const scope = ()=>[batch.group?groupName(batch.group):'',batch.zone].filter(Boolean).join(' · ')||'未关联'
+const temp1='TMP-1797544800-1', temp2='TMP-1797545160-3'
+let scene,groups,records,batch,animals,filter,detail,sheet,tab,notice,webGroup
+const temp=(id,n,time,mean,round=1)=>({id,src:2,name:'临时样本 '+n,time,mean,round,series:n})
+function reset(n){
+  scene=n;tab=n===2?1:0;detail=null;sheet=false;filter=0;notice='';webGroup=0
+  groups=n===0?[]:[{id:1,name:'A 群',zone:'北区',qty:200},{id:2,name:'B 群',zone:'南区',qty:300}]
+  animals=n===2?[{id:'000017',group:1},{id:'982000000000026',group:0}]:[]
+  batch={name:['DEC-01','WOOL-A','TAG-12'][n],group:n===2?1:0,zone:n===2?'北区':'',sent:n!==1}
+  records=n===2?[
+    {id:'000017',src:0,name:'000017',time:'09:02',mean:'19.8',round:1,series:'a'},
+    {id:'000017',src:0,name:'000017',time:'09:05',mean:'19.4',round:2,series:'a'},
+    {id:'982000000000026',src:1,name:'982000000000026',time:'09:08',mean:'20.1',round:1,series:'b'},
+    temp('TMP-1797545520-1','01','09:12','18.6')
+  ]:[temp(temp1,'01','09:00','19.8'),temp(temp1,'01','09:03','19.4',2),temp(temp2,'02','09:06','18.6')]
+  $('scenes').innerHTML=scenarios.map((s,i)=>btn(s,'reset('+i+')','plain',i===n)).join('')
+  $('guide').innerHTML='<b>试一试</b>'+guides[n]
+  side('app');render()
+}
+function side(name){
+  $('root').dataset.side=name
+  Array.from($('mobileToggle').children).forEach((button,i)=>button.setAttribute('aria-pressed',name===['app','web'][i]))
+}
+function counts(rows){return [['检测次数',rows.length],['去重耳标数',new Set(rows.filter(r=>r.src!==2).map(r=>r.id)).size],['临时样本检测',rows.filter(r=>r.src===2).length]]}
+function render(){renderApp();renderWeb()}
+function renderApp(){
+  const rows=records.filter(r=>filter===0||(filter===1?r.src!==2:r.src===2))
+  const title='<div class="between"><h2>牧场检测报告</h2>'+(batch.sent?'<span class="ok">已备份</span>':'<span class="warn">已存本机</span>')+'</div>'
+  const pills='<div class="pills">'+['全部记录','有耳标','临时样本'].map((s,i)=>btn(s,'filter='+i+';renderApp()','',i===filter)).join('')+'</div>'
+  const context='<section class="block"><div class="between"><h3>'+batch.name+'</h3><small>测毛仪 01</small></div>'+
+    '<p class="note">检测时归属　'+(batch.sent?scope():'待选择')+'</p>'+
+    (!batch.sent?btn('选择羊群或分区','sheet=true;renderApp()','action full')+btn('不关联，直接备份','send(0)','plain full'):'')+'</section>'
+  const tests=rows.map(r=>btn('<span><b>'+r.name+'</b><small>'+r.time+' · '+['扫描','手输','临时编号'][r.src]+(r.round>1?' · 复测':'')+'</small></span><strong class="value">'+r.mean+' <small>μm</small> ›</strong>','detail='+records.indexOf(r)+';renderApp()','test')).join('')
+  let content=title+pills+stat(counts(rows))+context+(tests||'<p class="note">本批次没有带耳标的检测记录。</p>')+
+    '<p class="note foot">每轮复测单独计次。临时样本不计入耳标数。</p>'
+  if(detail!==null){
+    const r=records[detail],tmp=r.src===2
+    const hist=records.filter(x=>tmp?x.series===r.series:x.src!==2&&x.id===r.id)
+    const topic=tmp?'本样本检测':'耳标历次检测'
+    const cur=tmp?'临时编号仅用于本次取样。':'当前羊群　'+groupName(animals.find(a=>a.id===r.id).group)
+    content=btn('‹　报告','detail=null;renderApp()','plain back')+'<h2>'+r.name+'</h2><p class="note">'+cur+'</p><br>'+
+      '<div class="block"><small>'+['扫描耳标','手输耳标','设备临时编号'][r.src]+'</small><div class="tag">'+r.id+'</div><div class="line">'+
+      '<small>平均细度</small><div class="detailValue">'+r.mean+' <small>μm</small></div></div>'+
+      '<p class="note">检测时归属　'+(batch.sent?scope():'待选择')+'</p><p class="note">批次　'+batch.name+' · 测毛仪 01</p></div>'+
+      '<h3>'+topic+' · '+hist.length+' 次</h3>'+hist.map(x=>btn('<span><b>'+(x.round===1?'初测':'第 '+x.round+' 轮 · 复测')+'</b><small>12 月 18 日　'+x.time+'</small></span><strong class="value">'+x.mean+' <small>μm</small></strong>','detail='+records.indexOf(x)+';renderApp()','test')).join('')
+  }
+  if(sheet) content+='<div class="sheet"><section role="dialog" aria-label="检测时归属"><div class="between"><h2>检测时归属</h2>'+btn('关闭','sheet=false;renderApp()','plain')+'</div>'+
+    '<p class="note">仅用于本批次报告，不改变羊群存栏。备份后归属固定。</p>'+
+    '<label>羊群<select id="pickGroup" onchange="pick()">'+options(0,'不关联羊群')+'</select></label>'+
+    '<label>分区<select id="pickZone">'+zoneOptions('')+'</select></label>'+btn('确认并备份','send(1)','action full')+btn('不关联，直接备份','send(0)','plain full')+'</section></div>'
+  $('app').innerHTML=content
+}
+function options(id,label='未分群'){
+  return '<option value="0">'+label+'</option>'+groups.map(g=>'<option value="'+g.id+'" '+(g.id===id?'selected':'')+'>'+escapeText(g.name)+'</option>').join('')
+}
+function zoneOptions(zone){return '<option value="">不关联分区</option>'+zones.map(z=>'<option '+(z===zone?'selected':'')+'>'+z+'</option>').join('')}
+function pick(){
+  const group=groups.find(g=>g.id===Number($('pickGroup').value))
+  $('pickZone').disabled=!!group?.zone
+  $('pickZone').value=group?.zone||''
+}
+function send(use){
+  batch.group=use?Number($('pickGroup').value):0;batch.zone=use?$('pickZone').value:''
+  batch.sent=true;sheet=false;tab=2;notice='已收到 '+batch.name+'，检测时归属为「'+scope()+'」。';render()
+}
+const empty=(title,text,actions='')=>'<div class="empty"><h3>'+title+'</h3><p class="note">'+text+'</p>'+actions+'</div>'
+function showTab(n,group=0){tab=n;webGroup=group;notice='';renderWeb()}
+function renderWeb(){
+  const has=batch.sent
+  const header='<header class="between"><div class="row"><span class="brand">Moxton</span><b>松林牧场</b></div><small>牧场主　·　Armidale</small></header>'+
+    '<nav class="row">'+['羊群与羊只','测毛中心','数羊归档'].map((s,i)=>btn(s,'showTab('+[0,2,3][i]+')','plain',i===Math.max(0,tab-1))).join('')+'</nav>'
+  let content='',hint=''
+  const title=tab<2?'羊群与羊只':tab===2?'测毛中心':'数羊归档'
+  const tabs='<div class="tabs">'+['羊群','耳标羊只'].map((s,i)=>btn(s+' · '+[groups,animals][i].length,'showTab('+i+')','plain',tab===i)).join('')+'</div>'
+  const totals=stat([['登记存栏（只）',groups.length?groups.reduce((v,g)=>v+g.qty,0):'未登记'],['已录耳标（只）',animals.length],['未分群（只）',animals.filter(a=>!a.group).length]])
+  if(tab===0){
+    content=totals+'<section class="paper">'+tabs+(groups.length?table(['羊群 / 分区','登记存栏','当前耳标数','检测次数','操作'],groups.map(g=>[
+      '<b>'+escapeText(g.name)+'</b><small>'+(g.zone||'未分区')+'</small>',g.qty,animals.filter(a=>a.group===g.id).length,
+      has&&g.id===batch.group?records.length:0,btn('明细','groupDetail('+g.id+')','link')+btn('编辑','editGroup('+g.id+')','link')
+    ])):empty('还没有羊群','可直接查报告。需要按群比较时，再登记羊群和数量。',btn('查看测毛报告','showTab(2)','')))+
+    '<p class="note">登记存栏由牧场维护。当前耳标数按现有归属统计，检测次数按检测时的批次归属统计。</p></section>'
+    hint='数羊仪的通过数量保存在「数羊归档」，不会自动调整登记存栏。'
+  }else if(tab===1){
+    const subset=animals.filter(a=>!webGroup||a.group===webGroup)
+    content=totals+'<section class="paper">'+tabs+(webGroup?btn(groupName(webGroup)+'　×','showTab(1)',''):'')+
+      (subset.length?table(['耳标号','当前羊群','检测次数','操作'],subset.map(a=>[
+        '<b class="tag">'+a.id+'</b><small>'+(records.find(r=>r.id===a.id).src?'手动输入':'扫描录入')+'</small>',groupName(a.group),
+        records.filter(r=>r.id===a.id).length,btn('历史','historyFor('+animals.indexOf(a)+')','link')+btn(a.group?'调群':'分群','move('+animals.indexOf(a)+')','link')]))
+      :empty('暂无耳标羊只','使用耳标扫描或输入真实耳标后，这里会出现对应记录。临时编号可在测毛中心查询。',btn('查看检测记录','showTab(2)','')))+
+      '<p class="note">未分群仅包含有耳标、尚未指定当前羊群的羊只。</p></section>'
+    hint='调群只修改当前归属。历史报告保留检测当时的羊群和分区。'
+  }else if(tab===2){
+    content=has?stat(counts(records))+'<section class="paper"><h3>'+batch.name+'　<small>检测时归属　'+scope()+'</small></h3>'+
+      table(['样本 / 耳标','来源','轮次','细度 (μm)','操作'],records.map((r,i)=>['<b>'+r.name+'</b><small>'+r.time+'</small>',['扫描','手输','临时'][r.src],r.round===1?'初测':'复测',r.mean,btn('详情','recordInfo('+i+')','link')]))+
+      '<p class="note">临时检测按记录计次，含复测。临时样本不进入羊只名单。</p></section>':
+      '<section class="paper">'+empty('尚未收到该批次','手机已保存检测记录。在 App 确认批次归属或直接跳过后，此处显示云端结果。')+'</section>'
+    hint='可以按抽检批次归类临时样本。仅凭毛样无法计算抽检覆盖了多少只羊。'
+  }else{
+    content='<section class="paper"><h3>任务记录</h3>'+table(['任务','设备','经过数量','完成时间'],[['通道巡检','数羊仪 01','128 只次','12 月 18 日 08:50']])+
+      '<p class="note">同一只羊多次经过可能重复计数。设备没有提供耳标信息。</p></section>'
+    hint='这次任务不会创建 128 条羊只档案，也不会覆盖人工登记存栏。'
+  }
+  $('web').innerHTML=header+'<div class="workspace"><div class="between"><h2>'+title+'</h2>'+(tab===0?btn('＋ 新建羊群','editGroup(0)','action'):'')+'</div>'+
+    (notice?'<div class="notice" role="status">'+notice+'</div>':'')+content+'<p class="context">'+hint+'</p></div>'
+}
+function dialog(title,body,label,handle){
+  const el=$('modal')
+  el.innerHTML='<form><h2>'+title+'</h2>'+body+'<div class="row">'+btn(handle?'取消':'关闭',"document.querySelector(&quot;dialog&quot;).close()")+(handle?'<button class="action">'+label+'</button>':'')+'</div></form>'
+  el.querySelector('form').onsubmit=e=>{e.preventDefault();if(handle&&handle()===false)return;el.close();render()}
+  el.showModal()
+}
+function editGroup(id){
+  const g=groups.find(x=>x.id===id)||{id:groups.length+1,name:'',zone:'',qty:''}
+  dialog(id?'编辑羊群':'新建羊群','<label>羊群名称<input maxlength="32" id="gname" required value="'+escapeText(g.name)+'" placeholder="例如 种公羊群"></label>'+
+    '<label>当前分区<select id="gzone">'+zoneOptions(g.zone)+'</select></label><label>人工登记存栏（只）<input type="number" min="0" max="99999999" required id="gqty" value="'+g.qty+'"></label>'+
+    '<small>这里演示分区和数量。修改分区或存栏不会修改历史报告。</small>','保存',()=>{
+      const name=$('gname').value.trim()
+      if(!name||groups.some(x=>x.id!==id&&x.name===name)){
+        const field=$('gname');field.setCustomValidity('请填写可区分的羊群名称');field.reportValidity();field.oninput=()=>field.setCustomValidity('');return false
+      }
+      g.name=name;g.zone=$('gzone').value;g.qty=Number($('gqty').value)
+      if(!id)groups.push(g)
+      notice='已保存「'+escapeText(name)+'」，原有检测批次的归属保持不变。'
+      sheet=false
+    })
+}
+function move(index){
+  const a=animals[index]
+  dialog(a.group?'调整当前羊群':'分配羊群','<p>耳标　'+a.id+'<br>当前羊群　'+groupName(a.group)+'</p><label>目标羊群<select id="dest">'+options(a.group)+'</select></label><small>本次调整只更改这只羊的当前归属，历史报告和人工登记存栏保持原值。</small>','确认',()=>{
+    a.group=Number($('dest').value);webGroup=0;notice='耳标 '+a.id+' 的当前归属为「'+groupName(a.group)+'」。检测时归属仍为「'+scope()+'」。'
+  })
+}
+function historyFor(index){
+  const a=animals[index]
+  dialog('耳标 '+a.id,'<p>当前羊群　'+groupName(a.group)+'</p>'+table(['检测时间','检测时归属','细度 (μm)'],records.filter(r=>r.id===a.id&&r.src!==2).map(r=>['12-18 '+r.time,scope(),r.mean])))
+}
+function groupDetail(id){
+  const g=groups.find(x=>x.id===id)
+  const matched=batch.sent&&id===batch.group
+  dialog(escapeText(g.name)+' · '+(g.zone||'未分区'),'<p>人工登记 '+g.qty+' 只，当前有耳标 '+animals.filter(a=>a.group===id).length+' 只。</p>'+
+    (matched?'<h3>历史抽检　'+batch.name+'</h3><p>'+records.length+' 次检测，含 '+counts(records)[2][1]+' 次临时检测。<br>检测时归属　'+scope()+'</p>'+btn('查看测毛记录','closeTo(2,0)',''):'<p>还没有关联到该羊群的历史批次。</p>')+btn('查看当前耳标羊只','closeTo(1,'+id+')',''))
+}
+function closeTo(t,id){$('modal').close();showTab(t,id)}
+function recordInfo(i){
+  const r=records[i]
+  dialog(r.name,'<div class="tag">'+r.id+'</div><p>'+batch.name+'　·　测毛仪 01<br>检测时归属　'+scope()+'</p>'+
+    table(['轮次','时间','细度 (μm)'],records.filter(x=>x.series===r.series).map(x=>[x.round===1?'初测':'复测',x.time,x.mean]))+
+    '<small>'+(r.src===2?'仅展示同一检测组。临时编号不关联跨批次羊只历史。':'当前羊群　'+groupName(animals.find(a=>a.id===r.id).group))+'</small>')
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet){sheet=false;renderApp()}})
+reset(0)
+</script>
+</html>

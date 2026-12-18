@@ -49,6 +49,18 @@ class ContractValidationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.contract = load_contract()
 
+    def test_optional_stock_and_tagged_flock_contract(self):
+        flock = dict(number='A', name='A', flock_type='mixed', breed='Merino',
+                     zone_id=None, health_status='unknown', status='active')
+        for value in (None, 0, 200):
+            validate_instance(dict(flock, quantity=value), 'FlockInput', self.contract)
+        for value in (-1, 1.5, '0'):
+            with self.assertRaises(ValidationError):
+                validate_instance(dict(flock, quantity=value), 'FlockInput', self.contract)
+        path = self.contract['paths']['/ranches/{ranchId}/sheep']
+        self.assertIn('unassigned', [p.get('name') for p in path['get']['parameters']])
+        self.assertEqual(path['patch']['operationId'], 'moveSheep')
+
     def test_health_endpoint_is_in_the_openapi_source(self):
         validate_instance({"status": "ok"}, "HealthResponse", self.contract)
         with self.assertRaises(ValidationError):
@@ -72,8 +84,12 @@ class ContractValidationTests(unittest.TestCase):
     def test_batch_id_is_integer_and_ack_stays_compact(self):
         schemas = self.contract["components"]["schemas"]
         self.assertEqual(schemas["SourceBatchId"]["type"], "integer")
+        base, new_record = schemas["BoardRecord"]["allOf"]
+        self.assertEqual(base["$ref"], "#/components/schemas/HistoricalBoardRecord")
+        self.assertIn("source", new_record["required"])
+        self.assertNotIn("source", schemas["HistoricalBoardRecord"]["required"])
         self.assertEqual(
-            schemas["BoardRecord"]["properties"]["batch_id"]["$ref"],
+            schemas["HistoricalBoardRecord"]["properties"]["batch_id"]["$ref"],
             "#/components/schemas/SourceBatchId",
         )
         self.assertEqual(
@@ -92,6 +108,18 @@ class ContractValidationTests(unittest.TestCase):
             "#/components/schemas/SourceBatchId",
         )
         self.assertNotIn("distribution", ack_item["properties"])
+
+    def test_optional_batch_links_and_historical_filters(self):
+        schemas = self.contract["components"]["schemas"]
+        batch = schemas["BatchInput"]
+        for key in ("zone_id", "flock_id"):
+            self.assertNotIn(key, batch["required"])
+            self.assertIn("null", batch["properties"][key]["type"])
+        path = self.contract["paths"]["/ranches/{ranchId}/wool-records"]
+        params = {p.get("name") for p in path["get"]["parameters"]}
+        self.assertTrue({"zone_id", "flock_id", "animal_id"} <= params)
+        for key in ("batch_flock_id", "batch_zone_id", "current_flock_id"):
+            self.assertEqual(schemas["WoolRecord"]["properties"][key]["format"], "uuid")
 
     def test_board_record_accepts_the_source_histogram_and_field_contract(self):
         validate_board_record(board_record(), self.contract)

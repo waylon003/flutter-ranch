@@ -41,7 +41,8 @@ final ranchCachedDevicesProvider = StreamProvider.autoDispose
       return (database.select(database.localDevices)..where(
             (row) =>
                 row.accountId.equals(scope.userId) &
-                row.ranchId.equals(scope.ranchId),
+                row.ranchId.equals(scope.ranchId) &
+                row.status.isNotValue('unbound'),
           ))
           .watch();
     });
@@ -1262,6 +1263,14 @@ class _LocalSyncCard extends StatelessWidget {
                   context,
                   strings.text('profileSyncEarTags'),
                   value.uniqueAnimalCount,
+                ),
+              ),
+              const SizedBox(width: MoxtonSpacing.tight),
+              Expanded(
+                child: _syncMetric(
+                  context,
+                  strings.text("temporaryTests"),
+                  value.temporaryCount,
                 ),
               ),
             ],

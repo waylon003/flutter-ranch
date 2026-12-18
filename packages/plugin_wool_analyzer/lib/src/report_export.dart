@@ -46,17 +46,18 @@ class WoolReportExporter {
           pw.Text(
             strings.text('exportCounts', {
               'tests': report.records.length,
-              'tags': report.records
-                  .map((record) => record.animalId)
-                  .toSet()
-                  .length,
+              'temporary': report.records.temporaryCount,
+              'tags': report.records.earTags.length,
             }),
           ),
           if (report.records.isEmpty) pw.Text(strings.text('exportNoRecords')),
           for (final record in report.records) ...[
             pw.SizedBox(height: 16),
-            pw.Text('${record.animalId} · ${record.batchName}'),
+            pw.Text(
+              '${strings.text(record.sourceLabel)} · ${record.animalId} · ${record.batchName}',
+            ),
             pw.Text('${record.deviceSn} · ${record.record['time'] ?? '—'}'),
+            pw.Text(strings.text('reportRecordId', {'id': record.recordId})),
             if (record.record['measured_at'] == null)
               pw.Text(strings.text('exportUncalibrated')),
             pw.Text(
@@ -123,17 +124,18 @@ class WoolReportExporter {
   ) async {
     final strings = await RanchStrings.loadLocale(report.locale);
     const width = 1080.0;
-    const recordHeight = 500.0;
+    const recordHeight = 560.0;
     const headerHeight = 190.0;
     final height = headerHeight + recordHeight * records.length;
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     canvas.drawColor(const ui.Color(0xFFF7F4EC), ui.BlendMode.src);
     _drawText(canvas, report.title, 48, 40, 36, const ui.Color(0xFF24332C));
-    final uniqueTags = report.records.map((record) => record.animalId).toSet();
+    final uniqueTags = report.records.earTags;
     final counts = strings.text('exportCounts', {
       'tests': report.records.length,
       'tags': uniqueTags.length,
+      'temporary': report.records.temporaryCount,
     });
     _drawText(canvas, counts, 48, 100, 22, const ui.Color(0xFF64736A));
     if (report.missingPhotoCount > 0) {
@@ -153,7 +155,7 @@ class WoolReportExporter {
     for (var index = 0; index < records.length; index++) {
       final record = records[index];
       final cardTop = headerHeight + recordHeight * index;
-      final top = cardTop + 60;
+      final top = cardTop + 120;
       canvas.drawRRect(
         ui.RRect.fromRectAndRadius(
           ui.Rect.fromLTWH(32, cardTop, width - 64, recordHeight - 24),
@@ -174,7 +176,7 @@ class WoolReportExporter {
           : '';
       _drawText(
         canvas,
-        '${record.record['time'] ?? '—'} $timeLabel',
+        "${record.record['time'] ?? '—'} $timeLabel  ·  ${strings.text('reportRecordId', {'id': record.recordId})}",
         56,
         cardTop + 46,
         17,
@@ -182,11 +184,20 @@ class WoolReportExporter {
       );
       _drawText(
         canvas,
+        strings.text(record.sourceLabel),
+        56,
+        cardTop + 76,
+        20,
+        MoxtonColors.textSecondary,
+      );
+      _drawText(
+        canvas,
         record.animalId,
         56,
-        top + 24,
-        28,
+        cardTop + 104,
+        22,
         const ui.Color(0xFF24332C),
+        lines: 2,
       );
       _drawText(
         canvas,
@@ -307,13 +318,14 @@ void _drawText(
   double x,
   double y,
   double fontSize,
-  ui.Color color,
-) {
+  ui.Color color, {
+  int lines = 1,
+}) {
   final builder = ui.ParagraphBuilder(
     ui.ParagraphStyle(
       fontFamily: 'MoxtonReport',
       fontSize: fontSize,
-      maxLines: 1,
+      maxLines: lines,
       ellipsis: '…',
     ),
   )..pushStyle(ui.TextStyle(color: color));

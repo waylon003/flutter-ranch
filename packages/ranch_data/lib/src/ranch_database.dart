@@ -101,11 +101,24 @@ class LocalSheep extends Table {
   ];
 }
 
+/// 只读来源以云端批次和原绑定定位，不依赖当前设备或可再次使用的 SN。
+class ArchivedWoolBatches extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get ranchId => text()();
+  TextColumn get batchId => text()();
+  TextColumn get deviceId => text()();
+  TextColumn get deviceSn => text()();
+  TextColumn get batchName => text()();
+  @override
+  Set<Column<Object>> get primaryKey => {accountId, ranchId, batchId};
+}
+
 class WoolRecords extends Table {
   TextColumn get accountId => text()();
   TextColumn get ranchId => text()();
   TextColumn get recordId => text()();
-  TextColumn get deviceSn => text()();
+  TextColumn get deviceSn => text().nullable()();
+  TextColumn get archivedBatchId => text().nullable()();
   IntColumn get sourceBatchId => integer()();
   TextColumn get animalId => text()();
   TextColumn get recordJson => text()();
@@ -118,6 +131,8 @@ class WoolRecords extends Table {
   Set<Column<Object>> get primaryKey => {accountId, ranchId, recordId};
   @override
   List<String> get customConstraints => [
+    'CHECK((device_sn IS NULL) <> (archived_batch_id IS NULL))',
+    'FOREIGN KEY(account_id,ranch_id,archived_batch_id) REFERENCES archived_wool_batches(account_id,ranch_id,batch_id)',
     'FOREIGN KEY(account_id,ranch_id,device_sn,source_batch_id) REFERENCES local_batches(account_id,ranch_id,device_sn,source_batch_id)',
     'FOREIGN KEY(account_id,ranch_id,animal_id) REFERENCES local_sheep(account_id,ranch_id,animal_id)',
   ];
@@ -202,6 +217,7 @@ class PhotoIndex extends Table {
     LocalDevices,
     LocalBatches,
     LocalSheep,
+    ArchivedWoolBatches,
     WoolRecords,
     AckQueue,
     CloudQueue,
@@ -259,11 +275,24 @@ class RanchDatabase extends _$RanchDatabase {
       );
   RanchDatabase.open(File file) : super(NativeDatabase(file));
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) async => migrator.createAll(),
+    onUpgrade: (migrator, from, to) async {
+      if (from < 2) {
+        await transaction(() async {
+          await migrator.createTable(archivedWoolBatches);
+          await migrator.alterTable(
+            TableMigration(
+              woolRecords,
+              newColumns: [woolRecords.archivedBatchId],
+            ),
+          );
+        });
+      }
+    },
     beforeOpen: (_) async => customStatement('PRAGMA foreign_keys = ON'),
   );
 
@@ -303,6 +332,29 @@ class RanchDatabase extends _$RanchDatabase {
       return ImportOutcome.duplicate;
     }
 
+    await _ensureLocalBatch(item);
+    await _insertMeasurement(item);
+    await into(ackQueue).insert(
+      AckQueueCompanion.insert(
+        accountId: item.scope.userId,
+        ranchId: item.scope.ranchId,
+        deviceSn: item.deviceSn,
+        recordId: item.recordId,
+        sourceBatchId: item.sourceBatchId,
+        payloadSha256: Value(item.payloadSha256),
+      ),
+    );
+    await into(cloudQueue).insert(
+      CloudQueueCompanion.insert(
+        accountId: item.scope.userId,
+        ranchId: item.scope.ranchId,
+        recordId: item.recordId,
+      ),
+    );
+    return ImportOutcome.inserted;
+  });
+
+  Future<void> _ensureLocalBatch(BoardImport item) async {
     await into(localDevices).insert(
       LocalDevicesCompanion.insert(
         accountId: item.scope.userId,
@@ -325,6 +377,12 @@ class RanchDatabase extends _$RanchDatabase {
       ),
       mode: InsertMode.insertOrIgnore,
     );
+  }
+
+  Future<void> _insertMeasurement(
+    BoardImport item, {
+    String? archivedBatchId,
+  }) async {
     await into(localSheep).insert(
       LocalSheepCompanion.insert(
         accountId: item.scope.userId,
@@ -340,7 +398,8 @@ class RanchDatabase extends _$RanchDatabase {
         accountId: item.scope.userId,
         ranchId: item.scope.ranchId,
         recordId: item.recordId,
-        deviceSn: item.deviceSn,
+        deviceSn: Value(archivedBatchId == null ? item.deviceSn : null),
+        archivedBatchId: Value(archivedBatchId),
         sourceBatchId: item.sourceBatchId,
         animalId: item.animalId,
         recordJson: jsonEncode(item.record),
@@ -351,112 +410,159 @@ class RanchDatabase extends _$RanchDatabase {
         detailsAvailable: item.availability['details_available'] as bool,
       ),
     );
-    await into(ackQueue).insert(
-      AckQueueCompanion.insert(
-        accountId: item.scope.userId,
-        ranchId: item.scope.ranchId,
-        deviceSn: item.deviceSn,
-        recordId: item.recordId,
-        sourceBatchId: item.sourceBatchId,
-        payloadSha256: Value(item.payloadSha256),
-      ),
+  }
+
+  /// 仅供报告恢复事务调用。既有记录只换来源外键，保留测量、照片与本机队列。
+  Future<void> restoreMeasurement(
+    BoardImport item, {
+    required String cloudBatchId,
+    required String? archivedDeviceId,
+    required bool exists,
+    required bool hasCurrentBinding,
+  }) async {
+    final scope = item.scope;
+    if (archivedDeviceId != null) {
+      await into(archivedWoolBatches).insertOnConflictUpdate(
+        ArchivedWoolBatchesCompanion.insert(
+          accountId: scope.userId,
+          ranchId: scope.ranchId,
+          batchId: cloudBatchId,
+          deviceId: archivedDeviceId,
+          deviceSn: item.deviceSn,
+          batchName: item.batchName,
+        ),
+      );
+      if (exists) {
+        await (update(woolRecords)..where(
+              (r) =>
+                  r.accountId.equals(scope.userId) &
+                  r.ranchId.equals(scope.ranchId) &
+                  r.recordId.equals(item.recordId),
+            ))
+            .write(
+              WoolRecordsCompanion(
+                deviceSn: const Value(null),
+                archivedBatchId: Value(cloudBatchId),
+              ),
+            );
+        // 只移除已无本机记录引用的旧映射，离线待传记录仍保留原始来源。
+        final args = [
+          Variable(scope.userId),
+          Variable(scope.ranchId),
+          Variable(item.deviceSn),
+        ];
+        await customUpdate(
+          '''
+          DELETE FROM local_batches WHERE account_id=? AND ranch_id=? AND device_sn=? AND source_batch_id=?
+          AND NOT EXISTS (SELECT 1 FROM wool_records w WHERE w.account_id=local_batches.account_id
+            AND w.ranch_id=local_batches.ranch_id AND w.device_sn=local_batches.device_sn
+            AND w.source_batch_id=local_batches.source_batch_id)
+        ''',
+          variables: [...args, Variable(item.sourceBatchId)],
+          updates: {localBatches},
+        );
+        if (!hasCurrentBinding) {
+          // 旧手机可能只有板端导入的本地卡片，尚未缓存过设备列表。
+          await (update(localDevices)..where(
+                (r) =>
+                    r.accountId.equals(scope.userId) &
+                    r.ranchId.equals(scope.ranchId) &
+                    r.deviceSn.equals(item.deviceSn) &
+                    r.productType.equals('wool_analyzer'),
+              ))
+              .write(const LocalDevicesCompanion(status: Value('unbound')));
+          await customUpdate(
+            '''
+            DELETE FROM local_devices WHERE account_id=? AND ranch_id=? AND device_sn=? AND status='unbound'
+            AND NOT EXISTS (SELECT 1 FROM local_batches b WHERE b.account_id=local_devices.account_id
+              AND b.ranch_id=local_devices.ranch_id AND b.device_sn=local_devices.device_sn)
+          ''',
+            variables: args,
+            updates: {localDevices},
+          );
+        }
+      }
+    } else if (!exists) {
+      await _ensureLocalBatch(item);
+    }
+    if (exists) return;
+    await _insertMeasurement(
+      item,
+      archivedBatchId: archivedDeviceId == null ? null : cloudBatchId,
     );
     await into(cloudQueue).insert(
       CloudQueueCompanion.insert(
-        accountId: item.scope.userId,
-        ranchId: item.scope.ranchId,
+        accountId: scope.userId,
+        ranchId: scope.ranchId,
         recordId: item.recordId,
+        status: const Value('synced'),
       ),
     );
-    return ImportOutcome.inserted;
-  });
-
-  Future<LocalWoolRecord?> readRecord(RanchScope scope, String recordId) async {
-    final row =
-        await (select(woolRecords)..where(
-              (record) =>
-                  record.accountId.equals(scope.userId) &
-                  record.ranchId.equals(scope.ranchId) &
-                  record.recordId.equals(recordId),
-            ))
-            .getSingleOrNull();
-    if (row == null) return null;
-    final batch =
-        await (select(localBatches)..where(
-              (value) =>
-                  value.accountId.equals(scope.userId) &
-                  value.ranchId.equals(scope.ranchId) &
-                  value.deviceSn.equals(row.deviceSn) &
-                  value.sourceBatchId.equals(row.sourceBatchId),
-            ))
-            .getSingle();
-    return _record(row, batch);
   }
+
+  JoinedSelectStatement<HasResultSet, dynamic> _records(RanchScope scope) =>
+      select(woolRecords).join([
+          leftOuterJoin(
+            localBatches,
+            localBatches.accountId.equalsExp(woolRecords.accountId) &
+                localBatches.ranchId.equalsExp(woolRecords.ranchId) &
+                localBatches.deviceSn.equalsExp(woolRecords.deviceSn) &
+                localBatches.sourceBatchId.equalsExp(woolRecords.sourceBatchId),
+          ),
+          leftOuterJoin(
+            archivedWoolBatches,
+            archivedWoolBatches.accountId.equalsExp(woolRecords.accountId) &
+                archivedWoolBatches.ranchId.equalsExp(woolRecords.ranchId) &
+                archivedWoolBatches.batchId.equalsExp(
+                  woolRecords.archivedBatchId,
+                ),
+          ),
+        ])
+        ..where(
+          woolRecords.accountId.equals(scope.userId) &
+              woolRecords.ranchId.equals(scope.ranchId),
+        )
+        ..orderBy([OrderingTerm.asc(woolRecords.recordId)]);
+
+  Future<LocalWoolRecord?> readRecord(RanchScope scope, String recordId) =>
+      (_records(scope)..where(woolRecords.recordId.equals(recordId)))
+          .map(_record)
+          .getSingleOrNull();
 
   Future<List<LocalWoolRecord>> listRecords(
     RanchScope scope, {
     String? batchName,
     String? animalId,
     String? deviceSn,
-  }) async {
-    final query =
-        select(woolRecords).join([
-          innerJoin(
-            localBatches,
-            localBatches.accountId.equalsExp(woolRecords.accountId) &
-                localBatches.ranchId.equalsExp(woolRecords.ranchId) &
-                localBatches.deviceSn.equalsExp(woolRecords.deviceSn) &
-                localBatches.sourceBatchId.equalsExp(woolRecords.sourceBatchId),
-          ),
-        ])..where(
-          woolRecords.accountId.equals(scope.userId) &
-              woolRecords.ranchId.equals(scope.ranchId),
-        );
+  }) {
+    final query = _records(scope);
     if (batchName != null && batchName.isNotEmpty) {
-      query.where(localBatches.batchName.equals(batchName));
+      query.where(
+        localBatches.batchName.equals(batchName) |
+            archivedWoolBatches.batchName.equals(batchName),
+      );
     }
     if (animalId != null && animalId.isNotEmpty) {
       query.where(woolRecords.animalId.equals(animalId));
     }
     if (deviceSn != null && deviceSn.isNotEmpty) {
-      query.where(woolRecords.deviceSn.equals(deviceSn));
+      query.where(
+        woolRecords.deviceSn.equals(deviceSn) |
+            archivedWoolBatches.deviceSn.equals(deviceSn),
+      );
     }
-    query.orderBy([OrderingTerm.asc(woolRecords.recordId)]);
-    final rows = await query.get();
-    return rows
-        .map(
-          (row) =>
-              _record(row.readTable(woolRecords), row.readTable(localBatches)),
-        )
-        .toList(growable: false);
+    return query
+        .map(_record)
+        .get()
+        .then(
+          (rows) => animalId == null || animalId.isEmpty
+              ? rows
+              : rows.where((r) => r.isTagged).toList(),
+        );
   }
 
-  Stream<List<LocalWoolRecord>> watchRecords(RanchScope scope) {
-    final query =
-        select(woolRecords).join([
-          innerJoin(
-            localBatches,
-            localBatches.accountId.equalsExp(woolRecords.accountId) &
-                localBatches.ranchId.equalsExp(woolRecords.ranchId) &
-                localBatches.deviceSn.equalsExp(woolRecords.deviceSn) &
-                localBatches.sourceBatchId.equalsExp(woolRecords.sourceBatchId),
-          ),
-        ])..where(
-          woolRecords.accountId.equals(scope.userId) &
-              woolRecords.ranchId.equals(scope.ranchId),
-        );
-    query.orderBy([OrderingTerm.asc(woolRecords.recordId)]);
-    return query.watch().map(
-      (rows) => rows
-          .map(
-            (row) => _record(
-              row.readTable(woolRecords),
-              row.readTable(localBatches),
-            ),
-          )
-          .toList(growable: false),
-    );
-  }
+  Stream<List<LocalWoolRecord>> watchRecords(RanchScope scope) =>
+      _records(scope).map(_record).watch();
 
   Future<String?> loadBoardSyncCursor(
     RanchScope scope,
@@ -631,46 +737,13 @@ class RanchDatabase extends _$RanchDatabase {
             ),
           );
 
-  Future<LocalSyncSummary> readSyncSummary(RanchScope scope) async {
-    final records =
-        await (select(woolRecords)..where(
-              (row) =>
-                  row.accountId.equals(scope.userId) &
-                  row.ranchId.equals(scope.ranchId),
-            ))
-            .get();
-    final devices =
-        await (select(localDevices)..where(
-              (row) =>
-                  row.accountId.equals(scope.userId) &
-                  row.ranchId.equals(scope.ranchId),
-            ))
-            .get();
-    final acks =
-        await (select(ackQueue)..where(
-              (row) =>
-                  row.accountId.equals(scope.userId) &
-                  row.ranchId.equals(scope.ranchId),
-            ))
-            .get();
-    final cloud =
-        await (select(cloudQueue)..where(
-              (row) =>
-                  row.accountId.equals(scope.userId) &
-                  row.ranchId.equals(scope.ranchId),
-            ))
-            .get();
-    return LocalSyncSummary(
-      recordCount: records.length,
-      uniqueAnimalCount: records.map((row) => row.animalId).toSet().length,
-      deviceCount: devices.length,
-      pendingAckCount: acks.where((row) => row.status == 'pending').length,
-      failedAckCount: acks.where((row) => row.status == 'failed').length,
-      pendingCloudCount: cloud.where((row) => row.status != 'synced').length,
-    );
-  }
+  Future<LocalSyncSummary> readSyncSummary(RanchScope scope) =>
+      _summary(scope).getSingle();
 
-  Stream<LocalSyncSummary> watchSyncSummary(RanchScope scope) {
+  Stream<LocalSyncSummary> watchSyncSummary(RanchScope scope) =>
+      _summary(scope).watchSingle();
+
+  Selectable<LocalSyncSummary> _summary(RanchScope scope) {
     final parameters = <Variable<Object>>[];
     for (var index = 0; index < 6; index++) {
       parameters
@@ -678,19 +751,24 @@ class RanchDatabase extends _$RanchDatabase {
         ..add(Variable<String>(scope.ranchId));
     }
     return customSelect(
-      '''SELECT
+      '''WITH classified AS (
+ SELECT *, CASE WHEN json_type(record_json,'\$.source')='integer'
+ AND json_extract(record_json,'\$.animal_id')=animal_id AND json_extract(record_json,'\$.record_id')=record_id
+ THEN json_extract(record_json,'\$.source') END AS src FROM wool_records WHERE account_id=? AND ranch_id=?
+ ) SELECT
         (SELECT COUNT(*) FROM wool_records WHERE account_id = ? AND ranch_id = ?) AS record_count,
-        (SELECT COUNT(DISTINCT animal_id) FROM wool_records WHERE account_id = ? AND ranch_id = ?) AS unique_animal_count,
-        (SELECT COUNT(*) FROM local_devices WHERE account_id = ? AND ranch_id = ?) AS device_count,
-        (SELECT COUNT(*) FROM ack_queue WHERE account_id = ? AND ranch_id = ? AND status = 'pending') AS pending_ack_count,
-        (SELECT COUNT(*) FROM ack_queue WHERE account_id = ? AND ranch_id = ? AND status = 'failed') AS failed_ack_count,
+        (SELECT COUNT(DISTINCT animal_id) FROM classified WHERE src IN (0,1)) AS unique_animal_count,
+        (SELECT COUNT(*) FROM classified WHERE src=2) AS temporary_count,
+        (SELECT COUNT(*) FROM local_devices WHERE account_id = ? AND ranch_id = ? AND status <> 'unbound') AS device_count,
+        (SELECT COUNT(*) FROM ack_queue JOIN wool_records USING (account_id, ranch_id, record_id, device_sn) WHERE account_id = ? AND ranch_id = ? AND status = 'pending') AS pending_ack_count,
+        (SELECT COUNT(*) FROM ack_queue JOIN wool_records USING (account_id, ranch_id, record_id, device_sn) WHERE account_id = ? AND ranch_id = ? AND status = 'failed') AS failed_ack_count,
         (SELECT COUNT(*) FROM cloud_queue WHERE account_id = ? AND ranch_id = ? AND status <> 'synced') AS pending_cloud_count''',
       variables: parameters,
       readsFrom: {woolRecords, localDevices, ackQueue, cloudQueue},
-    ).watch().map((rows) {
-      final row = rows.single;
+    ).map((row) {
       return LocalSyncSummary(
         recordCount: row.read<int>('record_count'),
+        temporaryCount: row.read<int>('temporary_count'),
         uniqueAnimalCount: row.read<int>('unique_animal_count'),
         deviceCount: row.read<int>('device_count'),
         pendingAckCount: row.read<int>('pending_ack_count'),
@@ -703,30 +781,45 @@ class RanchDatabase extends _$RanchDatabase {
   static String _cursorKey(String deviceSn, bool includeDelivered) =>
       'board-sync:$deviceSn:${includeDelivered ? 'delivered' : 'pending'}';
 
-  static LocalWoolRecord _record(WoolRecord row, LocalBatche batch) =>
-      LocalWoolRecord(
-        recordId: row.recordId,
-        animalId: row.animalId,
-        deviceSn: row.deviceSn,
-        batchId: row.sourceBatchId,
-        batchName: batch.batchName,
-        record: jsonDecode(row.recordJson) as Map<String, dynamic>,
-        statsBins: (jsonDecode(row.statsBinsJson) as List).cast<int>(),
-        distributionBins: (jsonDecode(row.distributionBinsJson) as List)
-            .cast<int>(),
-        binWidthUm: row.binWidthUm,
-        originalCount: row.originalCount,
-        detailsAvailable: row.detailsAvailable,
-      );
+  LocalWoolRecord _record(TypedResult result) {
+    final row = result.readTable(woolRecords);
+    final archive = result.readTableOrNull(archivedWoolBatches);
+    return LocalWoolRecord(
+      recordId: row.recordId,
+      animalId: row.animalId,
+      deviceSn: archive?.deviceSn ?? row.deviceSn!,
+      archivedDeviceId: archive?.deviceId,
+      cloudBatchId: row.archivedBatchId,
+      batchId: row.sourceBatchId,
+      batchName: archive?.batchName ?? result.readTable(localBatches).batchName,
+      record: jsonDecode(row.recordJson) as Map<String, dynamic>,
+      statsBins: (jsonDecode(row.statsBinsJson) as List).cast<int>(),
+      distributionBins: (jsonDecode(row.distributionBinsJson) as List)
+          .cast<int>(),
+      binWidthUm: row.binWidthUm,
+      originalCount: row.originalCount,
+      detailsAvailable: row.detailsAvailable,
+    );
+  }
 
   Future<List<AckQueueData>> pendingAcks(RanchScope scope, String deviceSn) =>
-      (select(ackQueue)..where(
-            (row) =>
-                row.accountId.equals(scope.userId) &
-                row.ranchId.equals(scope.ranchId) &
-                row.deviceSn.equals(deviceSn) &
-                row.status.equals('pending'),
+      (select(ackQueue).join([
+            // 解绑前的 ACK 证据留在本机，不得通过同 SN 的新绑定发送。
+            innerJoin(
+              woolRecords,
+              woolRecords.accountId.equalsExp(ackQueue.accountId) &
+                  woolRecords.ranchId.equalsExp(ackQueue.ranchId) &
+                  woolRecords.recordId.equalsExp(ackQueue.recordId) &
+                  woolRecords.deviceSn.equalsExp(ackQueue.deviceSn),
+              useColumns: false,
+            ),
+          ])..where(
+            ackQueue.accountId.equals(scope.userId) &
+                ackQueue.ranchId.equals(scope.ranchId) &
+                ackQueue.deviceSn.equals(deviceSn) &
+                ackQueue.status.equals('pending'),
           ))
+          .map((row) => row.readTable(ackQueue))
           .get();
 
   Future<void> markAckConfirmed(
@@ -781,6 +874,7 @@ class LocalSyncSummary {
   const LocalSyncSummary({
     required this.recordCount,
     required this.uniqueAnimalCount,
+    required this.temporaryCount,
     required this.deviceCount,
     required this.pendingAckCount,
     required this.failedAckCount,
@@ -789,6 +883,7 @@ class LocalSyncSummary {
 
   final int recordCount;
   final int uniqueAnimalCount;
+  final int temporaryCount;
   final int deviceCount;
   final int pendingAckCount;
   final int failedAckCount;

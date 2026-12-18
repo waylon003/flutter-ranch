@@ -3035,6 +3035,422 @@ class LocalSheepCompanion extends UpdateCompanion<LocalSheepData> {
   }
 }
 
+class $ArchivedWoolBatchesTable extends ArchivedWoolBatches
+    with TableInfo<$ArchivedWoolBatchesTable, ArchivedWoolBatche> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ArchivedWoolBatchesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+    'account_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ranchIdMeta = const VerificationMeta(
+    'ranchId',
+  );
+  @override
+  late final GeneratedColumn<String> ranchId = GeneratedColumn<String>(
+    'ranch_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _batchIdMeta = const VerificationMeta(
+    'batchId',
+  );
+  @override
+  late final GeneratedColumn<String> batchId = GeneratedColumn<String>(
+    'batch_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deviceIdMeta = const VerificationMeta(
+    'deviceId',
+  );
+  @override
+  late final GeneratedColumn<String> deviceId = GeneratedColumn<String>(
+    'device_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deviceSnMeta = const VerificationMeta(
+    'deviceSn',
+  );
+  @override
+  late final GeneratedColumn<String> deviceSn = GeneratedColumn<String>(
+    'device_sn',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _batchNameMeta = const VerificationMeta(
+    'batchName',
+  );
+  @override
+  late final GeneratedColumn<String> batchName = GeneratedColumn<String>(
+    'batch_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    accountId,
+    ranchId,
+    batchId,
+    deviceId,
+    deviceSn,
+    batchName,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'archived_wool_batches';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ArchivedWoolBatche> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('ranch_id')) {
+      context.handle(
+        _ranchIdMeta,
+        ranchId.isAcceptableOrUnknown(data['ranch_id']!, _ranchIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ranchIdMeta);
+    }
+    if (data.containsKey('batch_id')) {
+      context.handle(
+        _batchIdMeta,
+        batchId.isAcceptableOrUnknown(data['batch_id']!, _batchIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_batchIdMeta);
+    }
+    if (data.containsKey('device_id')) {
+      context.handle(
+        _deviceIdMeta,
+        deviceId.isAcceptableOrUnknown(data['device_id']!, _deviceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_deviceIdMeta);
+    }
+    if (data.containsKey('device_sn')) {
+      context.handle(
+        _deviceSnMeta,
+        deviceSn.isAcceptableOrUnknown(data['device_sn']!, _deviceSnMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_deviceSnMeta);
+    }
+    if (data.containsKey('batch_name')) {
+      context.handle(
+        _batchNameMeta,
+        batchName.isAcceptableOrUnknown(data['batch_name']!, _batchNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_batchNameMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, ranchId, batchId};
+  @override
+  ArchivedWoolBatche map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ArchivedWoolBatche(
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      ranchId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ranch_id'],
+      )!,
+      batchId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}batch_id'],
+      )!,
+      deviceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}device_id'],
+      )!,
+      deviceSn: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}device_sn'],
+      )!,
+      batchName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}batch_name'],
+      )!,
+    );
+  }
+
+  @override
+  $ArchivedWoolBatchesTable createAlias(String alias) {
+    return $ArchivedWoolBatchesTable(attachedDatabase, alias);
+  }
+}
+
+class ArchivedWoolBatche extends DataClass
+    implements Insertable<ArchivedWoolBatche> {
+  final String accountId;
+  final String ranchId;
+  final String batchId;
+  final String deviceId;
+  final String deviceSn;
+  final String batchName;
+  const ArchivedWoolBatche({
+    required this.accountId,
+    required this.ranchId,
+    required this.batchId,
+    required this.deviceId,
+    required this.deviceSn,
+    required this.batchName,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['ranch_id'] = Variable<String>(ranchId);
+    map['batch_id'] = Variable<String>(batchId);
+    map['device_id'] = Variable<String>(deviceId);
+    map['device_sn'] = Variable<String>(deviceSn);
+    map['batch_name'] = Variable<String>(batchName);
+    return map;
+  }
+
+  ArchivedWoolBatchesCompanion toCompanion(bool nullToAbsent) {
+    return ArchivedWoolBatchesCompanion(
+      accountId: Value(accountId),
+      ranchId: Value(ranchId),
+      batchId: Value(batchId),
+      deviceId: Value(deviceId),
+      deviceSn: Value(deviceSn),
+      batchName: Value(batchName),
+    );
+  }
+
+  factory ArchivedWoolBatche.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ArchivedWoolBatche(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      ranchId: serializer.fromJson<String>(json['ranchId']),
+      batchId: serializer.fromJson<String>(json['batchId']),
+      deviceId: serializer.fromJson<String>(json['deviceId']),
+      deviceSn: serializer.fromJson<String>(json['deviceSn']),
+      batchName: serializer.fromJson<String>(json['batchName']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'ranchId': serializer.toJson<String>(ranchId),
+      'batchId': serializer.toJson<String>(batchId),
+      'deviceId': serializer.toJson<String>(deviceId),
+      'deviceSn': serializer.toJson<String>(deviceSn),
+      'batchName': serializer.toJson<String>(batchName),
+    };
+  }
+
+  ArchivedWoolBatche copyWith({
+    String? accountId,
+    String? ranchId,
+    String? batchId,
+    String? deviceId,
+    String? deviceSn,
+    String? batchName,
+  }) => ArchivedWoolBatche(
+    accountId: accountId ?? this.accountId,
+    ranchId: ranchId ?? this.ranchId,
+    batchId: batchId ?? this.batchId,
+    deviceId: deviceId ?? this.deviceId,
+    deviceSn: deviceSn ?? this.deviceSn,
+    batchName: batchName ?? this.batchName,
+  );
+  ArchivedWoolBatche copyWithCompanion(ArchivedWoolBatchesCompanion data) {
+    return ArchivedWoolBatche(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      ranchId: data.ranchId.present ? data.ranchId.value : this.ranchId,
+      batchId: data.batchId.present ? data.batchId.value : this.batchId,
+      deviceId: data.deviceId.present ? data.deviceId.value : this.deviceId,
+      deviceSn: data.deviceSn.present ? data.deviceSn.value : this.deviceSn,
+      batchName: data.batchName.present ? data.batchName.value : this.batchName,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ArchivedWoolBatche(')
+          ..write('accountId: $accountId, ')
+          ..write('ranchId: $ranchId, ')
+          ..write('batchId: $batchId, ')
+          ..write('deviceId: $deviceId, ')
+          ..write('deviceSn: $deviceSn, ')
+          ..write('batchName: $batchName')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(accountId, ranchId, batchId, deviceId, deviceSn, batchName);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ArchivedWoolBatche &&
+          other.accountId == this.accountId &&
+          other.ranchId == this.ranchId &&
+          other.batchId == this.batchId &&
+          other.deviceId == this.deviceId &&
+          other.deviceSn == this.deviceSn &&
+          other.batchName == this.batchName);
+}
+
+class ArchivedWoolBatchesCompanion extends UpdateCompanion<ArchivedWoolBatche> {
+  final Value<String> accountId;
+  final Value<String> ranchId;
+  final Value<String> batchId;
+  final Value<String> deviceId;
+  final Value<String> deviceSn;
+  final Value<String> batchName;
+  final Value<int> rowid;
+  const ArchivedWoolBatchesCompanion({
+    this.accountId = const Value.absent(),
+    this.ranchId = const Value.absent(),
+    this.batchId = const Value.absent(),
+    this.deviceId = const Value.absent(),
+    this.deviceSn = const Value.absent(),
+    this.batchName = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ArchivedWoolBatchesCompanion.insert({
+    required String accountId,
+    required String ranchId,
+    required String batchId,
+    required String deviceId,
+    required String deviceSn,
+    required String batchName,
+    this.rowid = const Value.absent(),
+  }) : accountId = Value(accountId),
+       ranchId = Value(ranchId),
+       batchId = Value(batchId),
+       deviceId = Value(deviceId),
+       deviceSn = Value(deviceSn),
+       batchName = Value(batchName);
+  static Insertable<ArchivedWoolBatche> custom({
+    Expression<String>? accountId,
+    Expression<String>? ranchId,
+    Expression<String>? batchId,
+    Expression<String>? deviceId,
+    Expression<String>? deviceSn,
+    Expression<String>? batchName,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (ranchId != null) 'ranch_id': ranchId,
+      if (batchId != null) 'batch_id': batchId,
+      if (deviceId != null) 'device_id': deviceId,
+      if (deviceSn != null) 'device_sn': deviceSn,
+      if (batchName != null) 'batch_name': batchName,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ArchivedWoolBatchesCompanion copyWith({
+    Value<String>? accountId,
+    Value<String>? ranchId,
+    Value<String>? batchId,
+    Value<String>? deviceId,
+    Value<String>? deviceSn,
+    Value<String>? batchName,
+    Value<int>? rowid,
+  }) {
+    return ArchivedWoolBatchesCompanion(
+      accountId: accountId ?? this.accountId,
+      ranchId: ranchId ?? this.ranchId,
+      batchId: batchId ?? this.batchId,
+      deviceId: deviceId ?? this.deviceId,
+      deviceSn: deviceSn ?? this.deviceSn,
+      batchName: batchName ?? this.batchName,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (ranchId.present) {
+      map['ranch_id'] = Variable<String>(ranchId.value);
+    }
+    if (batchId.present) {
+      map['batch_id'] = Variable<String>(batchId.value);
+    }
+    if (deviceId.present) {
+      map['device_id'] = Variable<String>(deviceId.value);
+    }
+    if (deviceSn.present) {
+      map['device_sn'] = Variable<String>(deviceSn.value);
+    }
+    if (batchName.present) {
+      map['batch_name'] = Variable<String>(batchName.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ArchivedWoolBatchesCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('ranchId: $ranchId, ')
+          ..write('batchId: $batchId, ')
+          ..write('deviceId: $deviceId, ')
+          ..write('deviceSn: $deviceSn, ')
+          ..write('batchName: $batchName, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $WoolRecordsTable extends WoolRecords
     with TableInfo<$WoolRecordsTable, WoolRecord> {
   @override
@@ -3081,9 +3497,20 @@ class $WoolRecordsTable extends WoolRecords
   late final GeneratedColumn<String> deviceSn = GeneratedColumn<String>(
     'device_sn',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.string,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _archivedBatchIdMeta = const VerificationMeta(
+    'archivedBatchId',
+  );
+  @override
+  late final GeneratedColumn<String> archivedBatchId = GeneratedColumn<String>(
+    'archived_batch_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _sourceBatchIdMeta = const VerificationMeta(
     'sourceBatchId',
@@ -3182,6 +3609,7 @@ class $WoolRecordsTable extends WoolRecords
     ranchId,
     recordId,
     deviceSn,
+    archivedBatchId,
     sourceBatchId,
     animalId,
     recordJson,
@@ -3232,8 +3660,15 @@ class $WoolRecordsTable extends WoolRecords
         _deviceSnMeta,
         deviceSn.isAcceptableOrUnknown(data['device_sn']!, _deviceSnMeta),
       );
-    } else if (isInserting) {
-      context.missing(_deviceSnMeta);
+    }
+    if (data.containsKey('archived_batch_id')) {
+      context.handle(
+        _archivedBatchIdMeta,
+        archivedBatchId.isAcceptableOrUnknown(
+          data['archived_batch_id']!,
+          _archivedBatchIdMeta,
+        ),
+      );
     }
     if (data.containsKey('source_batch_id')) {
       context.handle(
@@ -3341,7 +3776,11 @@ class $WoolRecordsTable extends WoolRecords
       deviceSn: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}device_sn'],
-      )!,
+      ),
+      archivedBatchId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}archived_batch_id'],
+      ),
       sourceBatchId: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}source_batch_id'],
@@ -3387,7 +3826,8 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
   final String accountId;
   final String ranchId;
   final String recordId;
-  final String deviceSn;
+  final String? deviceSn;
+  final String? archivedBatchId;
   final int sourceBatchId;
   final String animalId;
   final String recordJson;
@@ -3400,7 +3840,8 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
     required this.accountId,
     required this.ranchId,
     required this.recordId,
-    required this.deviceSn,
+    this.deviceSn,
+    this.archivedBatchId,
     required this.sourceBatchId,
     required this.animalId,
     required this.recordJson,
@@ -3416,7 +3857,12 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
     map['account_id'] = Variable<String>(accountId);
     map['ranch_id'] = Variable<String>(ranchId);
     map['record_id'] = Variable<String>(recordId);
-    map['device_sn'] = Variable<String>(deviceSn);
+    if (!nullToAbsent || deviceSn != null) {
+      map['device_sn'] = Variable<String>(deviceSn);
+    }
+    if (!nullToAbsent || archivedBatchId != null) {
+      map['archived_batch_id'] = Variable<String>(archivedBatchId);
+    }
     map['source_batch_id'] = Variable<int>(sourceBatchId);
     map['animal_id'] = Variable<String>(animalId);
     map['record_json'] = Variable<String>(recordJson);
@@ -3433,7 +3879,12 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
       accountId: Value(accountId),
       ranchId: Value(ranchId),
       recordId: Value(recordId),
-      deviceSn: Value(deviceSn),
+      deviceSn: deviceSn == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deviceSn),
+      archivedBatchId: archivedBatchId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(archivedBatchId),
       sourceBatchId: Value(sourceBatchId),
       animalId: Value(animalId),
       recordJson: Value(recordJson),
@@ -3454,7 +3905,8 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
       accountId: serializer.fromJson<String>(json['accountId']),
       ranchId: serializer.fromJson<String>(json['ranchId']),
       recordId: serializer.fromJson<String>(json['recordId']),
-      deviceSn: serializer.fromJson<String>(json['deviceSn']),
+      deviceSn: serializer.fromJson<String?>(json['deviceSn']),
+      archivedBatchId: serializer.fromJson<String?>(json['archivedBatchId']),
       sourceBatchId: serializer.fromJson<int>(json['sourceBatchId']),
       animalId: serializer.fromJson<String>(json['animalId']),
       recordJson: serializer.fromJson<String>(json['recordJson']),
@@ -3474,7 +3926,8 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
       'accountId': serializer.toJson<String>(accountId),
       'ranchId': serializer.toJson<String>(ranchId),
       'recordId': serializer.toJson<String>(recordId),
-      'deviceSn': serializer.toJson<String>(deviceSn),
+      'deviceSn': serializer.toJson<String?>(deviceSn),
+      'archivedBatchId': serializer.toJson<String?>(archivedBatchId),
       'sourceBatchId': serializer.toJson<int>(sourceBatchId),
       'animalId': serializer.toJson<String>(animalId),
       'recordJson': serializer.toJson<String>(recordJson),
@@ -3490,7 +3943,8 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
     String? accountId,
     String? ranchId,
     String? recordId,
-    String? deviceSn,
+    Value<String?> deviceSn = const Value.absent(),
+    Value<String?> archivedBatchId = const Value.absent(),
     int? sourceBatchId,
     String? animalId,
     String? recordJson,
@@ -3503,7 +3957,10 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
     accountId: accountId ?? this.accountId,
     ranchId: ranchId ?? this.ranchId,
     recordId: recordId ?? this.recordId,
-    deviceSn: deviceSn ?? this.deviceSn,
+    deviceSn: deviceSn.present ? deviceSn.value : this.deviceSn,
+    archivedBatchId: archivedBatchId.present
+        ? archivedBatchId.value
+        : this.archivedBatchId,
     sourceBatchId: sourceBatchId ?? this.sourceBatchId,
     animalId: animalId ?? this.animalId,
     recordJson: recordJson ?? this.recordJson,
@@ -3519,6 +3976,9 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
       ranchId: data.ranchId.present ? data.ranchId.value : this.ranchId,
       recordId: data.recordId.present ? data.recordId.value : this.recordId,
       deviceSn: data.deviceSn.present ? data.deviceSn.value : this.deviceSn,
+      archivedBatchId: data.archivedBatchId.present
+          ? data.archivedBatchId.value
+          : this.archivedBatchId,
       sourceBatchId: data.sourceBatchId.present
           ? data.sourceBatchId.value
           : this.sourceBatchId,
@@ -3551,6 +4011,7 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
           ..write('ranchId: $ranchId, ')
           ..write('recordId: $recordId, ')
           ..write('deviceSn: $deviceSn, ')
+          ..write('archivedBatchId: $archivedBatchId, ')
           ..write('sourceBatchId: $sourceBatchId, ')
           ..write('animalId: $animalId, ')
           ..write('recordJson: $recordJson, ')
@@ -3569,6 +4030,7 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
     ranchId,
     recordId,
     deviceSn,
+    archivedBatchId,
     sourceBatchId,
     animalId,
     recordJson,
@@ -3586,6 +4048,7 @@ class WoolRecord extends DataClass implements Insertable<WoolRecord> {
           other.ranchId == this.ranchId &&
           other.recordId == this.recordId &&
           other.deviceSn == this.deviceSn &&
+          other.archivedBatchId == this.archivedBatchId &&
           other.sourceBatchId == this.sourceBatchId &&
           other.animalId == this.animalId &&
           other.recordJson == this.recordJson &&
@@ -3600,7 +4063,8 @@ class WoolRecordsCompanion extends UpdateCompanion<WoolRecord> {
   final Value<String> accountId;
   final Value<String> ranchId;
   final Value<String> recordId;
-  final Value<String> deviceSn;
+  final Value<String?> deviceSn;
+  final Value<String?> archivedBatchId;
   final Value<int> sourceBatchId;
   final Value<String> animalId;
   final Value<String> recordJson;
@@ -3615,6 +4079,7 @@ class WoolRecordsCompanion extends UpdateCompanion<WoolRecord> {
     this.ranchId = const Value.absent(),
     this.recordId = const Value.absent(),
     this.deviceSn = const Value.absent(),
+    this.archivedBatchId = const Value.absent(),
     this.sourceBatchId = const Value.absent(),
     this.animalId = const Value.absent(),
     this.recordJson = const Value.absent(),
@@ -3629,7 +4094,8 @@ class WoolRecordsCompanion extends UpdateCompanion<WoolRecord> {
     required String accountId,
     required String ranchId,
     required String recordId,
-    required String deviceSn,
+    this.deviceSn = const Value.absent(),
+    this.archivedBatchId = const Value.absent(),
     required int sourceBatchId,
     required String animalId,
     required String recordJson,
@@ -3642,7 +4108,6 @@ class WoolRecordsCompanion extends UpdateCompanion<WoolRecord> {
   }) : accountId = Value(accountId),
        ranchId = Value(ranchId),
        recordId = Value(recordId),
-       deviceSn = Value(deviceSn),
        sourceBatchId = Value(sourceBatchId),
        animalId = Value(animalId),
        recordJson = Value(recordJson),
@@ -3656,6 +4121,7 @@ class WoolRecordsCompanion extends UpdateCompanion<WoolRecord> {
     Expression<String>? ranchId,
     Expression<String>? recordId,
     Expression<String>? deviceSn,
+    Expression<String>? archivedBatchId,
     Expression<int>? sourceBatchId,
     Expression<String>? animalId,
     Expression<String>? recordJson,
@@ -3671,6 +4137,7 @@ class WoolRecordsCompanion extends UpdateCompanion<WoolRecord> {
       if (ranchId != null) 'ranch_id': ranchId,
       if (recordId != null) 'record_id': recordId,
       if (deviceSn != null) 'device_sn': deviceSn,
+      if (archivedBatchId != null) 'archived_batch_id': archivedBatchId,
       if (sourceBatchId != null) 'source_batch_id': sourceBatchId,
       if (animalId != null) 'animal_id': animalId,
       if (recordJson != null) 'record_json': recordJson,
@@ -3688,7 +4155,8 @@ class WoolRecordsCompanion extends UpdateCompanion<WoolRecord> {
     Value<String>? accountId,
     Value<String>? ranchId,
     Value<String>? recordId,
-    Value<String>? deviceSn,
+    Value<String?>? deviceSn,
+    Value<String?>? archivedBatchId,
     Value<int>? sourceBatchId,
     Value<String>? animalId,
     Value<String>? recordJson,
@@ -3704,6 +4172,7 @@ class WoolRecordsCompanion extends UpdateCompanion<WoolRecord> {
       ranchId: ranchId ?? this.ranchId,
       recordId: recordId ?? this.recordId,
       deviceSn: deviceSn ?? this.deviceSn,
+      archivedBatchId: archivedBatchId ?? this.archivedBatchId,
       sourceBatchId: sourceBatchId ?? this.sourceBatchId,
       animalId: animalId ?? this.animalId,
       recordJson: recordJson ?? this.recordJson,
@@ -3730,6 +4199,9 @@ class WoolRecordsCompanion extends UpdateCompanion<WoolRecord> {
     }
     if (deviceSn.present) {
       map['device_sn'] = Variable<String>(deviceSn.value);
+    }
+    if (archivedBatchId.present) {
+      map['archived_batch_id'] = Variable<String>(archivedBatchId.value);
     }
     if (sourceBatchId.present) {
       map['source_batch_id'] = Variable<int>(sourceBatchId.value);
@@ -3770,6 +4242,7 @@ class WoolRecordsCompanion extends UpdateCompanion<WoolRecord> {
           ..write('ranchId: $ranchId, ')
           ..write('recordId: $recordId, ')
           ..write('deviceSn: $deviceSn, ')
+          ..write('archivedBatchId: $archivedBatchId, ')
           ..write('sourceBatchId: $sourceBatchId, ')
           ..write('animalId: $animalId, ')
           ..write('recordJson: $recordJson, ')
@@ -5578,6 +6051,8 @@ abstract class _$RanchDatabase extends GeneratedDatabase {
   late final $LocalDevicesTable localDevices = $LocalDevicesTable(this);
   late final $LocalBatchesTable localBatches = $LocalBatchesTable(this);
   late final $LocalSheepTable localSheep = $LocalSheepTable(this);
+  late final $ArchivedWoolBatchesTable archivedWoolBatches =
+      $ArchivedWoolBatchesTable(this);
   late final $WoolRecordsTable woolRecords = $WoolRecordsTable(this);
   late final $AckQueueTable ackQueue = $AckQueueTable(this);
   late final $CloudQueueTable cloudQueue = $CloudQueueTable(this);
@@ -5593,6 +6068,7 @@ abstract class _$RanchDatabase extends GeneratedDatabase {
     localDevices,
     localBatches,
     localSheep,
+    archivedWoolBatches,
     woolRecords,
     ackQueue,
     cloudQueue,
@@ -7175,12 +7651,259 @@ typedef $$LocalSheepTableProcessedTableManager =
       LocalSheepData,
       PrefetchHooks Function()
     >;
+typedef $$ArchivedWoolBatchesTableCreateCompanionBuilder =
+    ArchivedWoolBatchesCompanion Function({
+      required String accountId,
+      required String ranchId,
+      required String batchId,
+      required String deviceId,
+      required String deviceSn,
+      required String batchName,
+      Value<int> rowid,
+    });
+typedef $$ArchivedWoolBatchesTableUpdateCompanionBuilder =
+    ArchivedWoolBatchesCompanion Function({
+      Value<String> accountId,
+      Value<String> ranchId,
+      Value<String> batchId,
+      Value<String> deviceId,
+      Value<String> deviceSn,
+      Value<String> batchName,
+      Value<int> rowid,
+    });
+
+class $$ArchivedWoolBatchesTableFilterComposer
+    extends Composer<_$RanchDatabase, $ArchivedWoolBatchesTable> {
+  $$ArchivedWoolBatchesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ranchId => $composableBuilder(
+    column: $table.ranchId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get batchId => $composableBuilder(
+    column: $table.batchId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get deviceId => $composableBuilder(
+    column: $table.deviceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get deviceSn => $composableBuilder(
+    column: $table.deviceSn,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get batchName => $composableBuilder(
+    column: $table.batchName,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ArchivedWoolBatchesTableOrderingComposer
+    extends Composer<_$RanchDatabase, $ArchivedWoolBatchesTable> {
+  $$ArchivedWoolBatchesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ranchId => $composableBuilder(
+    column: $table.ranchId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get batchId => $composableBuilder(
+    column: $table.batchId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get deviceId => $composableBuilder(
+    column: $table.deviceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get deviceSn => $composableBuilder(
+    column: $table.deviceSn,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get batchName => $composableBuilder(
+    column: $table.batchName,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ArchivedWoolBatchesTableAnnotationComposer
+    extends Composer<_$RanchDatabase, $ArchivedWoolBatchesTable> {
+  $$ArchivedWoolBatchesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get ranchId =>
+      $composableBuilder(column: $table.ranchId, builder: (column) => column);
+
+  GeneratedColumn<String> get batchId =>
+      $composableBuilder(column: $table.batchId, builder: (column) => column);
+
+  GeneratedColumn<String> get deviceId =>
+      $composableBuilder(column: $table.deviceId, builder: (column) => column);
+
+  GeneratedColumn<String> get deviceSn =>
+      $composableBuilder(column: $table.deviceSn, builder: (column) => column);
+
+  GeneratedColumn<String> get batchName =>
+      $composableBuilder(column: $table.batchName, builder: (column) => column);
+}
+
+class $$ArchivedWoolBatchesTableTableManager
+    extends
+        RootTableManager<
+          _$RanchDatabase,
+          $ArchivedWoolBatchesTable,
+          ArchivedWoolBatche,
+          $$ArchivedWoolBatchesTableFilterComposer,
+          $$ArchivedWoolBatchesTableOrderingComposer,
+          $$ArchivedWoolBatchesTableAnnotationComposer,
+          $$ArchivedWoolBatchesTableCreateCompanionBuilder,
+          $$ArchivedWoolBatchesTableUpdateCompanionBuilder,
+          (
+            ArchivedWoolBatche,
+            BaseReferences<
+              _$RanchDatabase,
+              $ArchivedWoolBatchesTable,
+              ArchivedWoolBatche
+            >,
+          ),
+          ArchivedWoolBatche,
+          PrefetchHooks Function()
+        > {
+  $$ArchivedWoolBatchesTableTableManager(
+    _$RanchDatabase db,
+    $ArchivedWoolBatchesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ArchivedWoolBatchesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ArchivedWoolBatchesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ArchivedWoolBatchesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> accountId = const Value.absent(),
+                Value<String> ranchId = const Value.absent(),
+                Value<String> batchId = const Value.absent(),
+                Value<String> deviceId = const Value.absent(),
+                Value<String> deviceSn = const Value.absent(),
+                Value<String> batchName = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ArchivedWoolBatchesCompanion(
+                accountId: accountId,
+                ranchId: ranchId,
+                batchId: batchId,
+                deviceId: deviceId,
+                deviceSn: deviceSn,
+                batchName: batchName,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String accountId,
+                required String ranchId,
+                required String batchId,
+                required String deviceId,
+                required String deviceSn,
+                required String batchName,
+                Value<int> rowid = const Value.absent(),
+              }) => ArchivedWoolBatchesCompanion.insert(
+                accountId: accountId,
+                ranchId: ranchId,
+                batchId: batchId,
+                deviceId: deviceId,
+                deviceSn: deviceSn,
+                batchName: batchName,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ArchivedWoolBatchesTable, ArchivedWoolBatche>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$RanchDatabase,
+                    $ArchivedWoolBatchesTable,
+                    ArchivedWoolBatche
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ArchivedWoolBatchesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$RanchDatabase,
+      $ArchivedWoolBatchesTable,
+      ArchivedWoolBatche,
+      $$ArchivedWoolBatchesTableFilterComposer,
+      $$ArchivedWoolBatchesTableOrderingComposer,
+      $$ArchivedWoolBatchesTableAnnotationComposer,
+      $$ArchivedWoolBatchesTableCreateCompanionBuilder,
+      $$ArchivedWoolBatchesTableUpdateCompanionBuilder,
+      (
+        ArchivedWoolBatche,
+        BaseReferences<
+          _$RanchDatabase,
+          $ArchivedWoolBatchesTable,
+          ArchivedWoolBatche
+        >,
+      ),
+      ArchivedWoolBatche,
+      PrefetchHooks Function()
+    >;
 typedef $$WoolRecordsTableCreateCompanionBuilder =
     WoolRecordsCompanion Function({
       required String accountId,
       required String ranchId,
       required String recordId,
-      required String deviceSn,
+      Value<String?> deviceSn,
+      Value<String?> archivedBatchId,
       required int sourceBatchId,
       required String animalId,
       required String recordJson,
@@ -7196,7 +7919,8 @@ typedef $$WoolRecordsTableUpdateCompanionBuilder =
       Value<String> accountId,
       Value<String> ranchId,
       Value<String> recordId,
-      Value<String> deviceSn,
+      Value<String?> deviceSn,
+      Value<String?> archivedBatchId,
       Value<int> sourceBatchId,
       Value<String> animalId,
       Value<String> recordJson,
@@ -7234,6 +7958,11 @@ class $$WoolRecordsTableFilterComposer
 
   ColumnFilters<String> get deviceSn => $composableBuilder(
     column: $table.deviceSn,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get archivedBatchId => $composableBuilder(
+    column: $table.archivedBatchId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -7307,6 +8036,11 @@ class $$WoolRecordsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get archivedBatchId => $composableBuilder(
+    column: $table.archivedBatchId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get sourceBatchId => $composableBuilder(
     column: $table.sourceBatchId,
     builder: (column) => ColumnOrderings(column),
@@ -7368,6 +8102,11 @@ class $$WoolRecordsTableAnnotationComposer
 
   GeneratedColumn<String> get deviceSn =>
       $composableBuilder(column: $table.deviceSn, builder: (column) => column);
+
+  GeneratedColumn<String> get archivedBatchId => $composableBuilder(
+    column: $table.archivedBatchId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get sourceBatchId => $composableBuilder(
     column: $table.sourceBatchId,
@@ -7442,7 +8181,8 @@ class $$WoolRecordsTableTableManager
                 Value<String> accountId = const Value.absent(),
                 Value<String> ranchId = const Value.absent(),
                 Value<String> recordId = const Value.absent(),
-                Value<String> deviceSn = const Value.absent(),
+                Value<String?> deviceSn = const Value.absent(),
+                Value<String?> archivedBatchId = const Value.absent(),
                 Value<int> sourceBatchId = const Value.absent(),
                 Value<String> animalId = const Value.absent(),
                 Value<String> recordJson = const Value.absent(),
@@ -7457,6 +8197,7 @@ class $$WoolRecordsTableTableManager
                 ranchId: ranchId,
                 recordId: recordId,
                 deviceSn: deviceSn,
+                archivedBatchId: archivedBatchId,
                 sourceBatchId: sourceBatchId,
                 animalId: animalId,
                 recordJson: recordJson,
@@ -7472,7 +8213,8 @@ class $$WoolRecordsTableTableManager
                 required String accountId,
                 required String ranchId,
                 required String recordId,
-                required String deviceSn,
+                Value<String?> deviceSn = const Value.absent(),
+                Value<String?> archivedBatchId = const Value.absent(),
                 required int sourceBatchId,
                 required String animalId,
                 required String recordJson,
@@ -7487,6 +8229,7 @@ class $$WoolRecordsTableTableManager
                 ranchId: ranchId,
                 recordId: recordId,
                 deviceSn: deviceSn,
+                archivedBatchId: archivedBatchId,
                 sourceBatchId: sourceBatchId,
                 animalId: animalId,
                 recordJson: recordJson,
@@ -8435,6 +9178,8 @@ class $RanchDatabaseManager {
       $$LocalBatchesTableTableManager(_db, _db.localBatches);
   $$LocalSheepTableTableManager get localSheep =>
       $$LocalSheepTableTableManager(_db, _db.localSheep);
+  $$ArchivedWoolBatchesTableTableManager get archivedWoolBatches =>
+      $$ArchivedWoolBatchesTableTableManager(_db, _db.archivedWoolBatches);
   $$WoolRecordsTableTableManager get woolRecords =>
       $$WoolRecordsTableTableManager(_db, _db.woolRecords);
   $$AckQueueTableTableManager get ackQueue =>

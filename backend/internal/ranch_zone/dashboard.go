@@ -6,7 +6,7 @@ import p "moxton-ranch/backend/internal/platform"
 func Dashboard(r *p.Request) (any, error) {
 	return p.One(r.Context(), r.DB, `
 	WITH wool AS (
-	  SELECT (received_at AT TIME ZONE 'UTC')::date AS day,
+	  SELECT (received_at AT TIME ZONE 'UTC')::date AS day, animal_id,board_record,
 	         (board_record #>> '{stats,mean}')::numeric AS mean
 	  FROM wool_records WHERE ranch_id=$1 AND received_at >= now()-interval '30 days'
 	), daily AS (
@@ -23,7 +23,7 @@ func Dashboard(r *p.Request) (any, error) {
 	  'ranch_id', $1::uuid,
 	  'zone_count', (SELECT count(*) FROM zones WHERE ranch_id=$1),
 	  'flock_count', (SELECT count(*) FROM flocks WHERE ranch_id=$1),
-	  'sheep_count', (SELECT count(*) FROM sheep WHERE ranch_id=$1),
+	  'sheep_count', (SELECT count(*) FROM sheep s WHERE ranch_id=$1 AND `+p.VisibleSheepSQL+`),
 	  'inactive_device_count', (SELECT count(*) FROM devices WHERE ranch_id=$1 AND status='inactive' AND unbound_at IS NULL),
       'attention_flock_count', (SELECT count(*) FROM flocks WHERE ranch_id=$1 AND health_status IN ('attention','quarantine')),
       'active_devices', (SELECT jsonb_build_object(
@@ -32,7 +32,9 @@ func Dashboard(r *p.Request) (any, error) {
 	    'rfid_printer', count(*) FILTER (WHERE product_type='rfid_printer'))
 	    FROM devices WHERE ranch_id=$1 AND status='active' AND unbound_at IS NULL),
 	  'wool_records_30d', (SELECT count(*) FROM wool),
-	  'mean_um_30d', (SELECT avg(mean) FROM wool),
+	  'temporary_count_30d',(SELECT count(*) FROM wool WHERE `+p.TemporarySQL+`),
+ 'animal_count_30d',(SELECT count(DISTINCT animal_id) FROM wool WHERE `+p.TaggedSQL+`),
+ 'mean_um_30d', (SELECT avg(mean) FROM wool),
 	  'wool_trend', COALESCE((SELECT jsonb_agg(daily ORDER BY date) FROM daily),'[]'),
 	  'camera_archives', COALESCE((SELECT jsonb_agg(jsonb_build_object(
 	    'device_id', id, 'device_name', name) ORDER BY name,id)

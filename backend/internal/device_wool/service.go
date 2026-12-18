@@ -129,20 +129,20 @@ func (s *Service) updateDevice(r *p.Request) (any, error) {
 	return p.One(r.Context(), r.DB, "UPDATE devices AS d SET name=$3,zone_id=$4,status=$5 WHERE ranch_id=$1 AND id=$2 AND unbound_at IS NULL RETURNING "+deviceJSON, r.RanchID, r.C.Param("deviceId"), out["name"], out["zone_id"], out["status"])
 }
 
-const batchJSON = `(to_jsonb(b)-'created_at') || jsonb_build_object('record_count',(SELECT count(*) FROM wool_records w WHERE w.ranch_id=b.ranch_id AND w.batch_id=b.id),'animal_count',(SELECT count(DISTINCT w.animal_id) FROM wool_records w WHERE w.ranch_id=b.ranch_id AND w.batch_id=b.id))`
+// 历史只按原绑定 ID 取来源。不能按 SN 查当前持有人，也不能返回设备管理信息。
+const batchSource = ` FROM wool_batches b JOIN devices d ON d.ranch_id=b.ranch_id AND d.id=b.device_id `
+const batchJSON = `(to_jsonb(b)-'created_at') || jsonb_build_object('device_sn',d.device_sn,'device_unbound',d.unbound_at IS NOT NULL,'record_count',(SELECT count(*) FROM wool_records w WHERE w.ranch_id=b.ranch_id AND w.batch_id=b.id),'animal_count',(SELECT count(DISTINCT w.animal_id) FILTER (WHERE ` + p.TaggedSQL + `) FROM wool_records w WHERE w.ranch_id=b.ranch_id AND w.batch_id=b.id),'temporary_count',(SELECT count(*) FROM wool_records w WHERE w.ranch_id=b.ranch_id AND w.batch_id=b.id AND ` + p.TemporarySQL + `))`
 
 func getBatch(r *p.Request, id string) (map[string]any, error) {
-	return p.One(r.Context(), r.DB, "SELECT "+batchJSON+" FROM wool_batches b WHERE ranch_id=$1 AND id=$2", r.RanchID, id)
+	return p.One(r.Context(), r.DB, "SELECT "+batchJSON+batchSource+"WHERE b.ranch_id=$1 AND b.id=$2", r.RanchID, id)
 }
 func (s *Service) resolveBatch(r *p.Request) (any, error) {
 	b := r.Body
 	if p.I(b, "source_batch_id") < 1 {
 		return nil, p.Validation()
 	}
-	for k, table := range map[string]string{"device_id": "devices", "zone_id": "zones", "flock_id": "flocks"} {
-		if err := p.Ref(r, table, b[k]); err != nil {
-			return nil, err
-		}
+	if err := p.Ref(r, "devices", b["device_id"]); err != nil {
+		return nil, err
 	}
 	var wool bool
 	if err := r.DB.QueryRow(r.Context(), "SELECT product_type='wool_analyzer' FROM devices WHERE ranch_id=$1 AND id=$2 AND unbound_at IS NULL", r.RanchID, b["device_id"]).Scan(&wool); err != nil {
@@ -169,15 +169,28 @@ func (s *Service) resolveBatch(r *p.Request) (any, error) {
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
+	// 已建批只比较显式提交的快照。新批才验证当前归属是否仍可用。
 	zone := b["zone_id"]
+	if zone != nil {
+		var found bool
+		if err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM zones WHERE ranch_id=$1 AND id=$2)", r.RanchID, zone).Scan(&found); err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, p.Conflict("BATCH_CONTEXT_INVALID")
+		}
+	}
 	if b["flock_id"] != nil {
 		var flockZone *string
-		if err := r.DB.QueryRow(r.Context(), "SELECT zone_id FROM flocks WHERE ranch_id=$1 AND id=$2", r.RanchID, b["flock_id"]).Scan(&flockZone); err != nil {
+		if err := r.DB.QueryRow(r.Context(), "SELECT zone_id FROM flocks WHERE ranch_id=$1 AND id=$2 AND status='active'", r.RanchID, b["flock_id"]).Scan(&flockZone); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, p.Conflict("BATCH_CONTEXT_INVALID")
+			}
 			return nil, err
 		}
 		if flockZone != nil {
 			if v, ok := b["zone_id"]; ok && v != *flockZone {
-				return nil, p.Conflict("BATCH_CONTEXT_CONFLICT")
+				return nil, p.Conflict("BATCH_CONTEXT_INVALID")
 			}
 			zone = *flockZone
 		}
@@ -228,9 +241,9 @@ func (s *Service) batches(r *p.Request) (any, error) {
 		return nil, p.Validation()
 	}
 	query := `WITH batches AS (
- SELECT b.*,coalesce(w.latest_received_at,b.created_at) AS activity,w.*
- FROM wool_batches b CROSS JOIN LATERAL (
-   SELECT count(*) AS record_count,count(DISTINCT animal_id) AS animal_count,
+ SELECT b.*,d.device_sn,d.unbound_at IS NOT NULL AS device_unbound,coalesce(w.latest_received_at,b.created_at) AS activity,w.*
+ ` + batchSource + `CROSS JOIN LATERAL (
+   SELECT count(*) AS record_count,count(DISTINCT animal_id) FILTER (WHERE ` + p.TaggedSQL + `) AS animal_count,count(*) FILTER (WHERE ` + p.TemporarySQL + `) AS temporary_count,
           avg((board_record #>> '{stats,mean}')::numeric) AS mean_um,max(received_at) AS latest_received_at
    FROM wool_records WHERE ranch_id=b.ranch_id AND batch_id=b.id AND received_at<=$4
  ) w WHERE b.ranch_id=$1 AND ($2::uuid IS NULL OR b.flock_id=$2) AND ($3::uuid IS NULL OR b.zone_id=$3) AND b.created_at<=$4

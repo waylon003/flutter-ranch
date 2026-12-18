@@ -24,6 +24,7 @@ final _summaries = StreamProvider.autoDispose
             };
             final result = <String, _Summary>{};
             for (final record in await db.listRecords(scope)) {
+              if (record.isArchived) continue;
               final old = result[record.deviceSn];
               // 同一台仪器的板端时间可直接排序，不把入云顺序当成测量顺序。
               final latest =

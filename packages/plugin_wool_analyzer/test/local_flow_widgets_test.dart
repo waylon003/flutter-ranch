@@ -84,6 +84,113 @@ void main() {
     await session.close();
     await database.close();
   });
+  testWidgets('incomplete history retries and unbound reports stay read-only', (
+    tester,
+  ) async {
+    var missing = true;
+    const activeId = '8e23c140-3cd1-4b6a-ab76-212f1af95329';
+    final cloud = CloudHttpClient(
+      Uri.parse('https://cloud.invalid'),
+      credentials: const CloudCredential('test'),
+      transport: MockClient((request) async {
+        final path = request.url.pathSegments.last;
+        if (path == 'devices') {
+          return fixtures.jsonResponse([
+            {
+              'id': 'current',
+              'device_sn': 'WA-007',
+              'product_type': 'wool_analyzer',
+              'name': 'WA',
+              'status': 'active',
+              'ranch_id': 'ranch',
+            },
+          ]);
+        }
+        if (path == 'flocks' || path == 'zones') {
+          return fixtures.jsonResponse([]);
+        }
+        return fixtures.jsonResponse({
+          'items': [
+            for (final (id, binding) in [
+              (recordId, 'old'),
+              (activeId, 'current'),
+            ])
+              if (path == 'wool-batches') ...[
+                if (binding != 'old' || !missing)
+                  {
+                    'id': 'batch-$binding',
+                    'name': 'Spring',
+                    'device_sn': 'WA-007',
+                    'ranch_id': 'ranch',
+                    'device_id': binding,
+                    'source_batch_id': 7,
+                    'device_unbound': binding == 'old',
+                  },
+              ] else
+                {
+                  'record_id': id,
+                  'batch_id': 'batch-$binding',
+                  'device_id': binding,
+                  'ranch_id': 'ranch',
+                  'record': fixtures.item(id, '000017')['record'],
+                  'availability': {
+                    'details_available': false,
+                    'original_count': 0,
+                  },
+                  'photos': [],
+                },
+          ],
+        });
+      }),
+    );
+    addTearDown(cloud.close);
+    final repo = CloudReportRepository(database, cloud);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          woolDatabaseProvider.overrideWithValue(database),
+          woolCloudReportsProvider.overrideWithValue(repo),
+          woolCanImportProvider(scope).overrideWithValue(true),
+        ],
+        child: MaterialApp(
+          theme: moxtonTheme(),
+          localizationsDelegates: ranchLocalizationsDelegates,
+          supportedLocales: ranchSupportedLocales,
+          home: const WoolReportsPage(scope: scope),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('incomplete (1 pending)'), findsOneWidget);
+    expect(find.text('Spring'), findsOneWidget);
+    missing = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('incomplete'), findsNothing);
+    await tester.tap(find.text('All batches'));
+    await tester.pumpAndSettle();
+    expect(find.text('Spring · WA-007 · #7'), findsOneWidget);
+    await tester.tap(find.text('Spring · WA-007 · Unbound · old · #7'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('000017'),
+      200,
+      scrollable: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      ),
+    );
+    await tester.tap(find.text('000017'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('read-only'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byType(SelectableText), 300);
+    expect(
+      tester.widget<SelectableText>(find.byType(SelectableText)).data,
+      contains(recordId),
+    );
+    expect(find.text('View device images'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
   testWidgets(
     'reports can back up cached photos after restart without a board session',
     (tester) async {
@@ -174,6 +281,59 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets('close batch picker keeps the local result and skip action', (
+    tester,
+  ) async {
+    await database.putCloudCache(scope, 'cloud:flocks', [
+      {'id': 'a', 'name': 'Alpha', 'zone_id': 'z', 'status': 'active'},
+    ]);
+    await database.putCloudCache(scope, 'cloud:zones', [
+      {'id': 'z', 'name': 'North'},
+    ]);
+    await database.persistBoardImport(
+      BoardImport.fromJson(
+        scope: scope,
+        deviceSn: 'WA-007',
+        item: fixtures.item(recordId, '000017'),
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          woolDatabaseProvider.overrideWithValue(database),
+          woolCanImportProvider(scope).overrideWithValue(true),
+        ],
+        child: MaterialApp(
+          theme: moxtonTheme(),
+          localizationsDelegates: ranchLocalizationsDelegates,
+          supportedLocales: ranchSupportedLocales,
+          home: const WoolReportsPage(scope: scope),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final target = find.text(label).last;
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Choose flock or zone');
+    await tap('No flock');
+    await tap('Alpha');
+    expect(find.text('North'), findsWidgets);
+    expect(find.textContaining('New ear tags'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Awaiting backup'), findsWidgets);
+    await tap('Back up without linking');
+    expect(find.text('Choose flock or zone'), findsNothing);
+    expect(find.textContaining('Unlinked'), findsWidgets);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 
   testWidgets('first imported record offers on-demand image retrieval', (
     tester,
@@ -353,10 +513,20 @@ void main() {
 
       expect(find.text('Analyzer 07'), findsWidgets);
       expect(find.text('Scan to connect & sync'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('AU-7701'),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('AU-7701'), findsOneWidget);
       // 低频选项已收口到右上角菜单，主屏无 SwitchListTile。
       expect(find.byType(SwitchListTile), findsNothing);
 
+      await tester.scrollUntilVisible(
+        find.text('Scan to connect & sync'),
+        -150,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.tap(find.text('Scan to connect & sync'));
       await tester.pumpAndSettle();
       expect(scanTapped, isTrue);

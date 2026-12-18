@@ -415,7 +415,7 @@ func Page(r *Request) (int, Cursor, error) {
 	}
 	return limit, cur, nil
 }
-func PageResponse(r *Request, items []map[string]any, limit int, cur Cursor, idField, timeField string) any {
+func PageResponse(r *Request, items []map[string]any, limit int, cur Cursor, idField, timeField string) gin.H {
 	var next any
 	if len(items) > limit {
 		items = items[:limit]
@@ -445,3 +445,15 @@ func VersionFailure(ctx context.Context, db DB, table, ranch, id string) error {
 	return Conflict("VERSION_CONFLICT")
 }
 func Status(r *Request, status int) { r.C.Set("response_status", status) }
+
+// CountedPage 将窗口计数提到分页响应顶层。
+func CountedPage(r *Request, out []map[string]any, limit int, cur Cursor, idField, timeField string) gin.H {
+	var total int64
+	for _, row := range out {
+		total = I(row, "total")
+		delete(row, "total")
+	}
+	result := PageResponse(r, out, limit, cur, idField, timeField)
+	result["total"] = total
+	return result
+}

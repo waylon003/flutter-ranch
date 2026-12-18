@@ -613,3 +613,194 @@ func (h *harness) put(upload map[string]any, data []byte) {
 		h.t.Fatalf("PUT %d %s", res.StatusCode, raw)
 	}
 }
+
+func TestTemporarySamplesAndEarTags(t *testing.T) {
+	h := newHarness(t)
+	a := h.login("samples@example.com")
+	ranch := h.ranch(a)
+	device := h.device(a, ranch, "WOOL-001")
+	batch := h.batch(a, ranch, device, 1, nil)
+	get := func(path string) map[string]any { return h.call("GET", root(ranch)+path, a.token, nil, 200) }
+	rows := func(path string) []any { return get(path)["items"].([]any) }
+	invalid := boardRecord(p.ID(), "TMP-INVALID", 2)
+	delete(invalid, "source")
+	h.result(h.ingest(a, ranch, item(device, batch, invalid)), 0, "rejected", "VALIDATION_FAILED")
+	first := p.ID()
+	for i, source := range []int{2, 2, 2, 0, 1} {
+		rec := boardRecord(p.ID(), "000017", 1)
+		rec["source"] = source
+		if i == 0 {
+			rec["record_id"] = first
+		}
+		if i == 1 {
+			rec["retest_group"] = first
+			rec["retest_number"] = 1
+		}
+		if i == 2 {
+			rec["animal_id"] = "TMP-2"
+		}
+		it := item(device, batch, rec)
+		h.result(h.ingest(a, ranch, it), 0, "successful", "")
+		h.result(h.ingest(a, ranch, it), 0, "duplicate", "")
+		if i == 2 || i == 4 {
+			tags := i/2 - 1
+			b := rows("/wool-batches")[0].(map[string]any)
+			d := get("/dashboard")
+			if len(rows("/sheep")) != tags || p.I(b, "animal_count") != int64(tags) || p.I(b, "temporary_count") != 3 || p.I(b, "record_count") != int64(i+1) || p.I(d, "sheep_count") != int64(tags) || p.I(d, "temporary_count_30d") != 3 || p.I(d, "animal_count_30d") != int64(tags) {
+				t.Fatal(b, d)
+			}
+			if i == 2 {
+				if get("/wool-records/" + first)["sheep_id"] != nil {
+					t.Fatal("temporary record exposed internal sheep reference")
+				}
+				var id string
+				if err := h.pool.QueryRow(context.Background(), "SELECT sheep_id::text FROM wool_records WHERE ranch_id=$1 AND record_id=$2", ranch, first).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				h.call("PATCH", root(ranch)+"/sheep/"+id, a.token, gin.H{"version": 1, "flock_id": nil}, 404)
+			}
+		}
+	}
+	if len(rows("/wool-records?animal_id=000017")) != 2 || len(rows("/wool-records?identity=temporary")) != 3 || len(rows("/wool-records?identity=tagged&limit=1")) != 1 || len(rows("/wool-records?identity=temporary&related_to="+first)) != 2 {
+		t.Fatal("source filtering")
+	}
+	otherDevice := h.device(a, ranch, "WOOL-002")
+	otherBatch := h.batch(a, ranch, otherDevice, 1, nil)
+	repeated := boardRecord(p.ID(), "TMP-2", 1)
+	repeated["source"] = 2
+	repeated["retest_group"] = first
+	h.result(h.ingest(a, ranch, item(otherDevice, otherBatch, repeated)), 0, "successful", "")
+	if len(rows("/wool-records?identity=temporary")) != 4 || len(rows("/wool-records?identity=temporary&related_to="+first)) != 2 || len(rows("/sheep")) != 1 {
+		t.Fatal("same temporary id crossed device/batch isolation")
+	}
+
+	h.call("GET", root(ranch)+"/wool-records?identity=bad", a.token, nil, 400)
+	h.call("GET", root(ranch)+"/wool-records?related_to="+first, a.token, nil, 400)
+}
+
+func TestWoolBatchAttributionHistory(t *testing.T) {
+	h := newHarness(t)
+	a := h.login("attribution@example.com")
+	ranch := h.ranch(a)
+	device := h.device(a, ranch, "WOOL-001")
+	call := func(method, path string, body any, status int) map[string]any {
+		return h.call(method, root(ranch)+path, a.token, body, status)
+	}
+	rows := func(path string) []any { return call("GET", path, nil, 200)["items"].([]any) }
+	zone := func(name string) string { return p.S(call("POST", "/zones", gin.H{"name": name}, 201), "id") }
+	north, south := zone("北区"), zone("南区")
+	flock := func(name, zone string) gin.H {
+		return gin.H{"number": name, "name": name, "flock_type": "mixed", "breed": "Merino", "zone_id": zone, "quantity": 200, "health_status": "unknown", "status": "active"}
+	}
+	body := flock("A", north)
+	A := p.S(call("POST", "/flocks", body, 201), "id")
+	B := p.S(call("POST", "/flocks", flock("B", south), 201), "id")
+	measure := func(batch string, n int, tag string, source int) string {
+		id := p.ID()
+		rec := boardRecord(id, tag, n)
+		rec["source"] = source
+		h.result(h.ingest(a, ranch, item(device, batch, rec)), 0, "successful", "")
+		return id
+	}
+	first := h.batch(a, ranch, device, 1, gin.H{"flock_id": A})
+	one := measure(first, 1, "000017", 0)
+	sheep := func(tag string) map[string]any { return rows("/sheep?animal_id=" + tag)[0].(map[string]any) }
+	s := sheep("000017")
+	if s["flock_id"] != A {
+		t.Fatal(s)
+	}
+	call("PATCH", "/sheep/"+p.S(s, "id"), gin.H{"version": s["version"], "flock_id": B}, 200)
+	second := h.batch(a, ranch, device, 2, gin.H{"flock_id": B, "zone_id": south})
+	two := measure(second, 2, "000017", 1)
+	call("PATCH", "/devices/"+device, gin.H{"zone_id": south}, 200)
+	call("PATCH", "/wool-batches/"+first, gin.H{"name": "云端改名"}, 200)
+	body["zone_id"], body["version"] = south, 1
+	call("PUT", "/flocks/"+A, body, 200)
+	retry := gin.H{"device_id": device, "source_batch_id": 1, "name": "旧名"}
+	retry["flock_id"] = B
+	if out := call("POST", "/wool-batches", retry, 409); out["code"] != "BATCH_CONTEXT_CONFLICT" {
+		t.Fatal(out)
+	}
+	retry["flock_id"] = nil
+	call("POST", "/wool-batches", retry, 409)
+	delete(retry, "flock_id")
+	if b := call("POST", "/wool-batches", retry, 200); b["name"] != "云端改名" || b["flock_id"] != A || b["zone_id"] != north {
+		t.Fatal(b)
+	}
+	for _, id := range []string{A, B} {
+		f := call("GET", "/flocks/"+id, nil, 200)
+		want := 1
+		tags := 1
+		if id == A {
+			want = 1
+			tags = 0
+		}
+		if p.I(f, "quantity") != 200 || p.I(f, "test_count") != int64(want) || p.I(f, "tag_count") != int64(tags) {
+			t.Fatal(f)
+		}
+	}
+	if sheep("000017")["flock_id"] != B || len(rows("/wool-records?animal_id=000017")) != 2 {
+		t.Fatal("current flock or tag history changed")
+	}
+	for query, id := range map[string]string{"flock_id=" + A: one, "flock_id=" + B: two, "zone_id=" + north: one, "zone_id=" + south: two} {
+		got := rows("/wool-records?" + query)
+		if len(got) != 1 || got[0].(map[string]any)["record_id"] != id || got[0].(map[string]any)["current_flock_id"] != B {
+			t.Fatal(query, len(got))
+		}
+	}
+}
+
+func TestWoolBatchInvalidAndOptionalAttribution(t *testing.T) {
+	h := newHarness(t)
+	a := h.login("optional@example.com")
+	ranch := h.ranch(a)
+	d := h.device(a, ranch, "WOOL-001")
+	call := func(method, path string, body any, status int) map[string]any {
+		return h.call(method, root(ranch)+path, a.token, body, status)
+	}
+	z := call("POST", "/zones", gin.H{"name": "North"}, 201)["id"]
+	f := gin.H{"number": "A", "name": "A", "flock_type": "mixed", "breed": "Merino", "zone_id": z, "quantity": 200, "health_status": "unknown", "status": "active"}
+	id := p.S(call("POST", "/flocks", f, 201), "id")
+	plain := h.batch(a, ranch, d, 1, nil)
+	onlyZone := h.batch(a, ranch, d, 2, gin.H{"zone_id": z})
+	grouped := h.batch(a, ranch, d, 3, gin.H{"flock_id": id})
+	for i, batch := range []string{plain, onlyZone, grouped} {
+		rec := boardRecord(p.ID(), "000018", i+1)
+		h.result(h.ingest(a, ranch, item(d, batch, rec)), 0, "successful", "")
+	}
+	temp := boardRecord(p.ID(), "000019", 3)
+	temp["source"] = 2
+	h.result(h.ingest(a, ranch, item(d, grouped, temp)), 0, "successful", "")
+	temporary := call("GET", "/wool-records?identity=temporary&flock_id="+id, nil, 200)["items"].([]any)
+	if len(temporary) != 1 {
+		t.Fatal("temporary sample missing from grouped report")
+	}
+	row := temporary[0].(map[string]any)
+	if row["current_flock_id"] != nil || row["sheep_id"] != nil || row["batch_flock_id"] != id || row["batch_zone_id"] != z {
+		t.Fatal("sample must only inherit batch links")
+	}
+	sheep := call("GET", "/sheep", nil, 200)["items"].([]any)
+	if len(sheep) != 1 || sheep[0].(map[string]any)["flock_id"] != nil {
+		t.Fatal(sheep)
+	}
+	for _, v := range call("GET", "/wool-batches", nil, 200)["items"].([]any) {
+		b := v.(map[string]any)
+		if (b["id"] != grouped && b["flock_id"] != nil) || (b["id"] == onlyZone && b["zone_id"] != z) || (b["id"] == plain && b["zone_id"] != nil) {
+			t.Fatal(b)
+		}
+	}
+	for _, badZone := range []any{p.ID(), nil} {
+		bad := gin.H{"device_id": d, "source_batch_id": 4, "name": "stale", "flock_id": id, "zone_id": badZone}
+		if got := call("POST", "/wool-batches", bad, 409); got["code"] != "BATCH_CONTEXT_INVALID" {
+			t.Fatal(got)
+		}
+	}
+	f["version"], f["status"] = 1, "inactive"
+	call("PUT", "/flocks/"+id, f, 200)
+	stale := gin.H{"device_id": d, "name": "retry", "source_batch_id": 4, "flock_id": id}
+	if out := call("POST", "/wool-batches", stale, 409); out["code"] != "BATCH_CONTEXT_INVALID" {
+		t.Fatal(out)
+	}
+	delete(stale, "flock_id")
+	call("POST", "/wool-batches", stale, 201)
+}

@@ -61,6 +61,10 @@ void main() {
         batchId: 7,
         batchName: '批次一',
         record: {
+          'record_id': '8e23c140-3cd1-4b6a-ab76-212f1af95328',
+          'batch_id': 7,
+          'animal_id': '000017',
+          'source': 0,
           'time': '2026-12-10 10:12:15',
           'stats': {'mean': 19.8, 'cv': 16.16, 'points': 30},
         },
@@ -76,6 +80,28 @@ void main() {
         originalCount: 1,
         detailsAvailable: true,
       );
+      final temporary = LocalWoolRecord(
+        recordId: 'b745aa85-3131-48be-9111-5ddcc00b4275',
+        animalId: 'TMP-1710000000-2',
+        deviceSn: 'WA-007',
+        batchId: 7,
+        batchName: '批次一',
+        record: {
+          ...record.record,
+          'record_id': 'b745aa85-3131-48be-9111-5ddcc00b4275',
+          'animal_id': 'TMP-1710000000-2',
+          'source': 2,
+          'retest_group': record.recordId,
+          'retest_number': 1,
+        },
+        statsBins: record.statsBins,
+        distributionBins: record.distributionBins,
+        binWidthUm: 2,
+        originalCount: 1,
+        detailsAvailable: true,
+      );
+      expect([record, temporary].earTags, {'000017'});
+      expect([record, temporary].temporaryCount, 1);
       final directory = await Directory(
         'build/test_exports',
       ).create(recursive: true);
@@ -83,7 +109,7 @@ void main() {
         final report = WoolReportDocument(
           title: locale == 'en' ? 'Batch report' : '批次报告',
           locale: locale,
-          records: [record],
+          records: [record, temporary],
           missingPhotoCount: 1,
         );
         final pdf = await const WoolReportExporter().pdf(report);

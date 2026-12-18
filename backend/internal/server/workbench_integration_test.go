@@ -152,6 +152,23 @@ func TestPlatformInspectionsMediaAndUnbindHistory(t *testing.T) {
 		t.Fatal("其他牧场不应看到原牧场的数羊归档")
 	}
 	h.call("POST", root(other)+"/devices", a.token, gin.H{"name": "新设备", "device_sn": "wool-001", "product_type": "wool_analyzer"}, 201)
+	archived := h.call("GET", path+"/wool-batches", a.token, nil, 200)["items"].([]any)
+	if len(archived) != 1 {
+		t.Fatal(archived)
+	}
+	source := archived[0].(map[string]any)
+	if source["id"] != batch || source["device_id"] != wool || source["device_sn"] != "WOOL-001" || source["device_unbound"] != true {
+		t.Fatal(source)
+	}
+	for _, collection := range []string{"/wool-batches", "/wool-records"} {
+		if rows := h.call("GET", root(other)+collection, a.token, nil, 200)["items"].([]any); len(rows) != 0 {
+			t.Fatal(rows)
+		}
+	}
+	h.call("PATCH", path+"/wool-batches/"+batch, a.token, gin.H{"name": "禁止改名"}, 404)
+	h.call("GET", strings.Replace(photo, ranch, other, 1), a.token, nil, 404)
+	h.call("GET", strings.Replace(photo, ranch, other, 1)+"/photos/0/download?variant=preview", a.token, nil, 404)
+	h.download(photo+"/photos/0/download?variant=preview", a.token, data)
 	if record := h.call("GET", photo, a.token, nil, 200); record["device_id"] != wool {
 		t.Fatal(record)
 	}

@@ -333,7 +333,14 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('AU-0001'),
       300,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: find
+          .descendant(
+            of: find.byType(WoolReportsPage),
+            matching: find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            ),
+          )
+          .first,
     );
     await tester.tap(find.text('AU-0001'));
     await tester.pumpAndSettle();

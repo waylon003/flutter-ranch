@@ -14,7 +14,7 @@ import IconGlyph from './ranch/IconGlyph.vue'
 interface Dashboard {
   inactive_device_count:number;attention_flock_count:number;zone_count: number; sheep_count: number; flock_count: number
   active_devices: Record<'wool_analyzer' | 'ai_camera' | 'rfid_printer', number>
-  wool_records_30d: number; mean_um_30d: number | null
+  temporary_count_30d:number;animal_count_30d:number;wool_records_30d: number; mean_um_30d: number | null
   wool_trend: { date: string; record_count: number; mean_um: number | null }[]
   recent_camera_sessions: { device_id:string; id: string; device_name: string; started_at_ms: number; total: number | null }[]
 }
@@ -96,6 +96,8 @@ onUnmounted(() => {
         <div class="split"><h2>{{ t('woolTrend') }}</h2><small>{{t('utcTrend')}}</small></div>
         <div class="cluster summary">
           <div>{{ t('records') }}<strong>{{ dash.wool_records_30d }}</strong></div>
+          <div>{{t('tagCount')}}<strong>{{dash.animal_count_30d}}</strong></div>
+          <div>{{t('tempCount')}}<strong>{{dash.temporary_count_30d}}</strong></div>
           <div>{{ t('mean') }}<strong>{{ dash.mean_um_30d?.toFixed(2) ?? '—' }} <small>μm</small></strong></div>
         </div>
         <WorkspaceChart v-if="dash.wool_trend.length" :option="option" :label="t('woolTrend')" />

@@ -1,6 +1,6 @@
 import {token} from '../styles/theme'
 import { jsPDF } from 'jspdf'
-import { measures, series, type Measurement, type ReportInfo } from './wool'
+import { sourceKey,tagged,measures, series, type Measurement, type ReportInfo } from './wool'
 
 // 利用浏览器系统字体排印双语报告，画布仅复用一页，导出不依赖外部字体服务。
 export async function pdfReport(data: AsyncIterable<Measurement[]>, info: ReportInfo, detail?: Measurement, photo?: Blob) {
@@ -40,7 +40,7 @@ export async function pdfReport(data: AsyncIterable<Measurement[]>, info: Report
   start()
   if (detail) {
     const d = detail.record
-    text(t('animal') + '   ' + d.animal_id,72,302,32,ink,1080,true)
+    text(t(sourceKey(detail)) + '   ' + d.animal_id,72,302,32,ink,1080,true)
     text((detail.batch_name??info.batch(detail.batch_id)) + '    /    ' + info.device(detail.device_id),72,345,24,muted)
     text(t('measuredAt') + '  ' + info.date(d.measured_at) + '     ' + t('receivedAt') + '  ' + info.date(detail.received_at),72,389,20,muted)
     rect(60,415,1120,110,token('pdf-card'))
@@ -76,21 +76,28 @@ export async function pdfReport(data: AsyncIterable<Measurement[]>, info: Report
     text(detail.record_id,72,1600,18,muted)
   } else {
     const xs=[82,310,570,864,1034]
+    const tags=new Set<string>()
+    let total=0,temp=0
     function headings() {
       rect(72,272,1096,60,token('pdf-card'))
-      ;['animal','batch','receivedAt','meanLabel','cv'].forEach((k,i)=>text(t(k),xs[i],311,20,ink,(xs[i+1]??1168)-xs[i]-12,true))
+      ;['woolId','batch','receivedAt','meanLabel','cv'].forEach((k,i)=>text(t(k),xs[i],311,20,ink,(xs[i+1]??1168)-xs[i]-12,true))
     }
     headings()
     let i=0
     for await (const rows of data) {
       for (const row of rows) {
-        if (i===23) { finish(); start(); headings(); i=0 }
-        const y=372+i++*55
-        const values=[row.record.animal_id,row.batch_name??info.batch(row.batch_id),info.date(row.received_at),row.record.stats.mean.toFixed(2),row.record.stats.cv.toFixed(2)+'%']
+        if (i===14) { finish(); start(); headings(); i=0 }
+        total++
+        if(tagged(row))tags.add(row.record.animal_id)
+        if(sourceKey(row)==='temporary')temp++
+        const y=372+i++*86
+        const values=[t(sourceKey(row)),row.batch_name??info.batch(row.batch_id),info.date(row.received_at),row.record.stats.mean.toFixed(2),row.record.stats.cv.toFixed(2)+'%']
         values.forEach((v,k)=>text(v,xs[k],y,21,ink,(xs[k+1]??1168)-xs[k]-12))
-        rect(72,y+16,1096,1,token('line'))
+        text(row.record.animal_id,82,y+34,20,ink,1060)
+        rect(72,y+48,1096,1,token('line'))
       }
     }
+    text(t('recordAnimals')+'   '+[total,tags.size,temp].join(' / '),72,1616,22,ink)
   }
   finish()
   return pdf.output('blob')

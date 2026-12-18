@@ -50,6 +50,7 @@ class CloudWoolPhotoService {
   }) async {
     final pending = <(String, PhotoIndexData)>[];
     for (final record in await database.listRecords(scope)) {
+      if (record.isArchived) continue;
       final tasks = await database.cloudTasks(scope);
       if (!tasks.any(
         (t) => t.recordId == record.recordId && t.status == 'synced',

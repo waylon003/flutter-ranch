@@ -124,6 +124,24 @@ extension RanchCloudStore on RanchDatabase {
     List<Map<String, dynamic>> devices,
   ) async {
     await transaction(() async {
+      final previous = await readCloudCache(scope, 'cloud:devices');
+      if (previous is List) {
+        final current = devices.map((d) => d['id']).toSet();
+        for (final old in previous.whereType<Map>()) {
+          if (current.contains(old['id']) ||
+              old['product_type'] != 'wool_analyzer') {
+            continue;
+          }
+          // 本地尚未认领的离线设备不在上次云端列表中，不能一起撤掉。
+          await (update(localDevices)..where(
+                (r) =>
+                    r.accountId.equals(scope.userId) &
+                    r.ranchId.equals(scope.ranchId) &
+                    r.deviceSn.equals(old['device_sn'] as String),
+              ))
+              .write(const LocalDevicesCompanion(status: Value('unbound')));
+        }
+      }
       await putCloudCache(scope, 'cloud:devices', devices);
       for (final device in devices) {
         await into(localDevices).insertOnConflictUpdate(

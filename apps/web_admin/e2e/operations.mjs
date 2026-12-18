@@ -291,7 +291,7 @@ export async function checkOperations({browser,output,dir,dist,waitForFile}) {
     await row(app,'CAM-002').waitFor()
     assert.equal(await row(app,'WOOL-001').count(),0)
     await nav(app,'wool')
-    await visible(app.locator('tbody'),'27 / 27')
+    await visible(app.locator('tbody'),'27 / 23 / 3')
     await pickRanch(app,'Riverbend')
     await visible(app,'暂无数据')
     await nav(app,'devices')

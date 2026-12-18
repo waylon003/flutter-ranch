@@ -22,9 +22,9 @@ export interface Zone {
 }
 export interface Flock {
   id: string; name: string; number: string; breed: string; flock_type: string; zone_id: string | null
-  quantity: number; status: Status; health_status: string; version: number
+  quantity: number | null; tag_count?: number; test_count?: number; status: Status; health_status: string; version: number
 }
-export interface Page<T> { items: T[]; next_cursor: string | null }
+export interface Page<T> { items: T[]; total?: number; next_cursor: string | null }
 export type Get = <T>(path: string, method?: string, body?: unknown,signal?:AbortSignal) => Promise<T>
 export const membershipKey: InjectionKey<ComputedRef<Membership | undefined>> = Symbol('membership')
 
@@ -75,6 +75,7 @@ export function query(path: string, params: Record<string, string>) {
 }
 
 export function usePage<T>(api: Get, size = 25) {
+  const total = ref(0)
   const rows = shallowRef<T[]>([])
   const next = ref<string | null>(null)
   const cursors = ref<string[]>([''])
@@ -91,6 +92,7 @@ export function usePage<T>(api: Get, size = 25) {
       if(!result.items.length && history.length>1){await fetchPage(path,history.slice(0,-1));return}
       applied = path
       cursors.value = history
+      total.value = result.total ?? result.items.length
       rows.value = result.items
       next.value = result.next_cursor
     })
@@ -99,7 +101,7 @@ export function usePage<T>(api: Get, size = 25) {
   const forward = () => next.value && fetchPage(applied, [...cursors.value, next.value])
   const back = () => page.value > 1 && fetchPage(applied, cursors.value.slice(0, -1))
   const refresh = () => applied && fetchPage(applied, cursors.value)
-  return { rows, page, next, busy, error, load, forward, back, refresh }
+  return { total, rows, page, next, busy, error, load, forward, back, refresh }
 }
 
 export async function* pages<T>(api: Get, path: string) {

@@ -5,54 +5,95 @@ import 'package:ranch_data/ranch_data.dart';
 const scope = RanchScope(userId: 'account', ranchId: 'ranch');
 const recordId = '8e23c140-3cd1-4b6a-ab76-212f1af95328';
 
-BoardImport boardImport({String animalId = '000017', int bins = 31}) =>
-    BoardImport.fromJson(
-      scope: scope,
-      deviceSn: 'WA-007',
-      item: {
-        'batch_name': '批次一',
-        'delivery_state': 'MC_SYNC_PENDING',
-        'availability': {'details_available': false, 'original_count': 0},
-        'record': {
-          'record_id': recordId,
-          'batch_id': 7,
-          'animal_id': animalId,
-          'time': '2026-12-10 10:12:15',
-          'measured_at': null,
-          'mode': 0,
-          'source': 0,
-          'unit': 'μm',
-          'stats': {
-            'mean': 19.8,
-            'stddev': 3.2,
-            'cv': 16.16,
-            'minimum': 18,
-            'maximum': 22,
-            'median': 20,
-            'points': 1,
-            'bins': List.generate(bins, (index) => index == 19 ? 1 : 0),
-          },
-          'distribution': {
-            'bin_width_um': 2,
-            'bins': List.generate(256, (index) => index == 9 ? 1 : 0),
-          },
-          'complete': true,
-          'requested': 1,
-          'captured': 1,
-          'analyzed': 1,
-          'light': null,
-          'comparison_id': '',
-          'comparison_round': 0,
-          'retest_group': null,
-          'retest_number': 0,
-        },
+BoardImport boardImport({
+  String animalId = '000017',
+  int bins = 31,
+  int source = 0,
+  String id = recordId,
+  String? group,
+}) => BoardImport.fromJson(
+  scope: scope,
+  deviceSn: 'WA-007',
+  item: {
+    'batch_name': '批次一',
+    'delivery_state': 'MC_SYNC_PENDING',
+    'availability': {'details_available': false, 'original_count': 0},
+    'record': {
+      'record_id': id,
+      'batch_id': 7,
+      'animal_id': animalId,
+      'time': '2026-12-10 10:12:15',
+      'measured_at': null,
+      'mode': 0,
+      'source': source,
+      'unit': 'μm',
+      'stats': {
+        'mean': 19.8,
+        'stddev': 3.2,
+        'cv': 16.16,
+        'minimum': 18,
+        'maximum': 22,
+        'median': 20,
+        'points': 1,
+        'bins': List.generate(bins, (index) => index == 19 ? 1 : 0),
       },
-    );
+      'distribution': {
+        'bin_width_um': 2,
+        'bins': List.generate(256, (index) => index == 9 ? 1 : 0),
+      },
+      'complete': true,
+      'requested': 1,
+      'captured': 1,
+      'analyzed': 1,
+      'light': null,
+      'comparison_id': '',
+      'comparison_round': 0,
+      'retest_group': group,
+      'retest_number': 0,
+    },
+  },
+);
 
 void main() {
   late RanchDatabase database;
   setUp(() => database = RanchDatabase.memory());
   tearDown(() => database.close());
+
+  test('temporary retest and mixed sources preserve tags and UUIDs', () async {
+    for (var i = 0; i < 5; i++) {
+      final item = boardImport(
+        id: i == 0 ? recordId : '${recordId.substring(0, 35)}$i',
+        source: i < 3 ? 2 : i - 3,
+        animalId: i == 2 ? 'TMP-2' : '000017',
+        group: i == 1 ? recordId : null,
+      );
+      await database.persistBoardImport(item);
+      await database.persistBoardImport(item);
+      final summary = await database.readSyncSummary(scope);
+      expect(summary.recordCount, i + 1);
+      if (i >= 2) expect(summary.temporaryCount, 3);
+      if (i >= 2) expect(summary.uniqueAnimalCount, i == 2 ? 0 : 1);
+    }
+    expect(await database.listRecords(scope, animalId: '000017'), hasLength(2));
+  });
+
+  test(
+    'historical source uncertainty is visible and excluded from ear-tag totals',
+    () async {
+      await database.persistBoardImport(boardImport());
+      await database.customStatement(
+        "UPDATE wool_records SET record_json=json_remove(record_json,'\$.source')",
+      );
+      final record = (await database.listRecords(scope)).single;
+      expect(record.identity, WoolIdentity.review);
+      expect(record.animalId, '000017');
+      final summary = await database.readSyncSummary(scope);
+      expect(summary.recordCount, 1);
+      expect(summary.uniqueAnimalCount, 0);
+      expect(summary.temporaryCount, 0);
+      expect((await database.select(database.localSheep).get()), hasLength(1));
+    },
+  );
 
   test('remote photo cleanup preserves the validated local cache', () async {
     await database.persistBoardImport(boardImport());

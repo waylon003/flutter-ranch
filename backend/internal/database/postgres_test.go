@@ -286,3 +286,77 @@ func assertPostgreSQLConstraint(t *testing.T, err error, sqlState, description s
 		t.Fatalf("%s: got error %v, want PostgreSQL SQLSTATE %s", description, err, sqlState)
 	}
 }
+
+func TestHistoricalWoolSourceMigration(t *testing.T) {
+	ctx, pool := migrationPool(t)
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	id := "8e23c140-3cd1-4b6a-ab76-212f1af95328"
+	histogram31 := make([]int, 31)
+	histogram31[19] = 1
+	histogram256 := make([]int, 256)
+	histogram256[9] = 1
+	payload := map[string]any{
+		"record_id": id, "batch_id": 7, "animal_id": "TMP-1", "time": "2026-12-10 10:12:15", "measured_at": nil,
+		"mode": 0, "unit": "μm", "stats": map[string]any{"mean": 19.8, "stddev": 3.2, "cv": 16.16, "minimum": 18, "maximum": 22, "median": 20, "points": 1, "bins": histogram31},
+		"distribution": map[string]any{"bin_width_um": 2, "bins": histogram256}, "complete": true, "requested": 1, "captured": 1, "analyzed": 1, "light": nil,
+		"comparison_id": "", "comparison_round": 0, "retest_group": nil, "retest_number": 0,
+	}
+	check := func(want bool) {
+		t.Helper()
+		data, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bool
+		if err := pool.QueryRow(ctx, "SELECT ranch_board_histograms_valid($1::jsonb,$2::uuid,$3::bigint,$4::text)", string(data), id, 7, "TMP-1").Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("historical source valid = %v, want %v", got, want)
+		}
+	}
+	check(true)
+	payload["source"] = 2
+	check(true)
+	payload["source"] = 3
+	check(false)
+	payload["source"] = nil
+	check(false)
+	payload["source"] = 0
+	payload["animal_id"] = "000017"
+	check(false)
+}
+
+func TestOptionalQuantityUpgrade(t *testing.T) {
+	ctx, pool := migrationPool(t)
+	// 模拟已应用前八个迁移的库。
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	id := createOwnedRanch(t, ctx, pool, "upgrade")
+	_, err := pool.Exec(ctx, `ALTER TABLE flocks ALTER COLUMN quantity SET NOT NULL;
+ DROP INDEX sheep_current_flock,wool_records_sheep,wool_batches_flock,wool_records_batch;
+ DELETE FROM _moxton_internal.schema_migrations WHERE schema_name=current_schema() AND version='000009_optional_flock_quantity'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `INSERT INTO flocks(ranch_id,number,name,flock_type,breed,quantity,health_status,status)
+ SELECT $1,n::text,'A','mixed','Merino',n,'unknown','active' FROM (VALUES (0),(200)) stock(n)`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if err := pool.QueryRow(ctx, "SELECT count(*)=2 AND min(quantity)=0 AND max(quantity)=200 FROM flocks").Scan(&ok); err != nil || !ok {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE flocks SET quantity=NULL WHERE quantity=200"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, "UPDATE flocks SET quantity=-1")
+	assertPostgreSQLConstraint(t, err, "23514", "负存栏")
+}

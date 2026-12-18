@@ -15,7 +15,14 @@ import 'cloud_providers.dart';
 import 'cloud_photo_actions.dart';
 import 'photo_service.dart';
 import 'providers.dart';
+import 'batch_attribution.dart';
 import 'report_export.dart';
+
+final _incompleteHistory = StreamProvider.autoDispose.family<int, RanchScope>(
+  (ref, scope) =>
+      ref.watch(woolCloudReportsProvider)?.watchIncomplete(scope) ??
+      Stream.value(0),
+);
 
 class WoolReportsPage extends ConsumerStatefulWidget {
   const WoolReportsPage({required this.scope, super.key});
@@ -28,9 +35,12 @@ class WoolReportsPage extends ConsumerStatefulWidget {
 class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
   String? _batch;
   String? _animal;
+  WoolIdentity? _identity;
   String? _device;
+  String? _zone;
   String? _flock;
-  Map<String, String> _flockNames = {};
+  Map<String, String> get _flockNames =>
+      ref.read(batchOptionsProvider(widget.scope)).valueOrNull?.names ?? {};
   DateTimeRange? _dates;
   var _measuredTime = false;
   bool _refreshing = false;
@@ -41,8 +51,16 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
     if (_backingUp || !ref.read(woolCanImportProvider(scope))) return;
     setState(() => _backingUp = true);
     try {
-      await ref.read(woolCloudSyncProvider).run(scope);
+      final progress = await ref.read(woolCloudSyncProvider).run(scope);
       if (!mounted || widget.scope != scope) return;
+      if (progress.awaitingChoice > 0) {
+        showMoxtonToast(
+          context,
+          RanchStrings.of(context).text('batchNeedsChoice'),
+          type: MoxtonToastType.warning,
+        );
+        return;
+      }
       final complete = await runWithMoxtonLoading(
         context,
         RanchStrings.of(context).text('backupRunning'),
@@ -82,18 +100,7 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
       if (mounted && widget.scope == scope) setState(() => _cloudError = e);
     } finally {
       if (mounted && widget.scope == scope) {
-        final value = await ref
-            .read(woolDatabaseProvider)
-            .readCloudCache(widget.scope, 'cloud:flocks');
-        if (mounted && value is List) {
-          setState(
-            () => _flockNames = {
-              for (final flock in value.cast<Map<String, dynamic>>())
-                flock['id'] as String: flock['name'] as String,
-            },
-          );
-        }
-        if (mounted) setState(() => _refreshing = false);
+        setState(() => _refreshing = false);
       }
     }
   }
@@ -110,10 +117,11 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
     if (oldWidget.scope != widget.scope) {
       _batch = null;
       _animal = null;
+      _identity = null;
       _device = null;
       _flock = null;
+      _zone = null;
       _dates = null;
-      _flockNames = {};
       _measuredTime = false;
       _refreshing = false;
       _backingUp = false;
@@ -124,22 +132,27 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
 
   bool get _hasAnyFilter =>
       _batch != null ||
+      _identity != null ||
       _animal != null ||
       _device != null ||
+      _zone != null ||
       _flock != null ||
       _dates != null ||
       _measuredTime;
 
   int get _advancedFilterCount =>
       (_device != null ? 1 : 0) +
+      (_zone != null ? 1 : 0) +
       (_flock != null ? 1 : 0) +
       (_measuredTime ? 1 : 0);
 
   void _clearAllFilters() => setState(() {
     _batch = null;
     _animal = null;
+    _identity = null;
     _device = null;
     _flock = null;
+    _zone = null;
     _dates = null;
     _measuredTime = false;
   });
@@ -167,7 +180,7 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
   }
 
   Future<void> _openMoreFilters({
-    required List<String> devices,
+    required Map<String, String> devices,
     required List<String> flocks,
   }) async {
     final result = await showMoxtonSheet<_AdvancedFiltersResult>(
@@ -176,6 +189,10 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
         devices: devices,
         flocks: flocks,
         flockNames: _flockNames,
+        zones:
+            ref.read(batchOptionsProvider(widget.scope)).valueOrNull?.zones ??
+            {},
+        initialZone: _zone,
         initialDevice: _device,
         initialFlock: _flock,
         initialMeasuredTime: _measuredTime,
@@ -185,6 +202,7 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
     setState(() {
       _device = result.device;
       _flock = result.flock;
+      _zone = result.zone;
       _measuredTime = result.measuredTime;
     });
   }
@@ -194,6 +212,9 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
     final strings = RanchStrings.of(context);
     final database = ref.watch(woolDatabaseProvider);
     final repo = ref.watch(woolCloudReportsProvider);
+    final incomplete =
+        ref.watch(_incompleteHistory(widget.scope)).valueOrNull ?? 0;
+    final options = ref.watch(batchOptionsProvider(widget.scope)).valueOrNull;
     final records =
         repo?.watch(widget.scope) ?? database.watchRecords(widget.scope);
     return Scaffold(
@@ -231,23 +252,42 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
             );
           }
           final all = snapshot.data!;
-          final batches = all.map((record) => record.batchName).toSet().toList()
-            ..sort();
-          final animals = all.map((record) => record.animalId).toSet().toList()
-            ..sort();
-          final devices = all.map((record) => record.deviceSn).toSet().toList()
-            ..sort();
+          final groups = _groupByBatch(all);
+          final names = <String, int>{};
+          for (final group in groups.values) {
+            final name = group.first.batchName;
+            names[name] = (names[name] ?? 0) + 1;
+          }
+          final devices = {
+            for (final record in all)
+              record.reportDeviceKey: _deviceLabel(strings, record),
+          };
+          final batchLabels = groups.map((key, group) {
+            final r = group.first;
+            return MapEntry(
+              key,
+              names[r.batchName] == 1
+                  ? r.batchName
+                  : '${r.batchName} · ${devices[r.reportDeviceKey]} · #${r.batchId}',
+            );
+          });
+          final batches = batchLabels.keys.toList()
+            ..sort((a, b) => batchLabels[a]!.compareTo(batchLabels[b]!));
+          final animals = all.earTags.toList()..sort();
           final flocks = {
-            ..._flockNames.keys,
+            ...?options?.names.keys,
             ...all.map((r) => r.flockId).whereType<String>(),
           }.toList();
           final filtered = all
               .where(
                 (record) =>
-                    (_batch == null || record.batchName == _batch) &&
-                    (_animal == null || record.animalId == _animal) &&
-                    (_device == null || record.deviceSn == _device) &&
+                    (_batch == null || record.reportBatchKey == _batch) &&
+                    (_identity == null || record.identity == _identity) &&
+                    (_animal == null ||
+                        record.isTagged && record.animalId == _animal) &&
+                    (_device == null || record.reportDeviceKey == _device) &&
                     (_flock == null || record.flockId == _flock) &&
+                    (_zone == null || record.zoneId == _zone) &&
                     (!_measuredTime || record.record['measured_at'] != null) &&
                     _matchesDate(record),
               )
@@ -278,12 +318,15 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                         spacing: MoxtonSpacing.iconGap,
                         children: [
                           MoxtonFilterPill(
-                            label: _batch ?? strings.text('uiAllBatches3f37df'),
+                            label:
+                                batchLabels[_batch] ??
+                                strings.text('uiAllBatches3f37df'),
                             active: _batch != null,
                             onTap: () => _pickOption(
                               title: strings.text('uiAllBatches3f37df'),
                               allLabel: strings.text('uiAllBatches3f37df'),
                               options: batches,
+                              labels: batchLabels,
                               current: _batch,
                               onSelected: (v) => setState(() => _batch = v),
                             ),
@@ -297,7 +340,10 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                               allLabel: strings.text('uiAllEarTags56fea5'),
                               options: animals,
                               current: _animal,
-                              onSelected: (v) => setState(() => _animal = v),
+                              onSelected: (v) => setState(() {
+                                _animal = v;
+                                if (v != null) _identity = WoolIdentity.tagged;
+                              }),
                               searchable: true,
                             ),
                           ),
@@ -354,6 +400,41 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                     : null,
                 type: MoxtonAlertType.offline,
               ),
+              if (incomplete > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: MoxtonSpacing.tight),
+                  child: MoxtonInlineAlert(
+                    type: MoxtonAlertType.warning,
+                    message: strings.text('reportHistoryIncomplete', {
+                      'count': incomplete,
+                    }),
+                    onRetry: _refreshing ? null : _refresh,
+                  ),
+                ),
+              const SizedBox(height: MoxtonSpacing.tight),
+              if (all.isNotEmpty)
+                Wrap(
+                  spacing: MoxtonSpacing.iconGap,
+                  runSpacing: MoxtonSpacing.inline,
+                  children: [
+                    for (final option in <WoolIdentity?, String>{
+                      null: 'allSources',
+                      WoolIdentity.tagged: 'withTag',
+                      WoolIdentity.temporary: 'temporarySample',
+                      if (all.any((r) => r.identity == WoolIdentity.review))
+                        WoolIdentity.review: 'sourceReview',
+                    }.entries)
+                      MoxtonFilterPill(
+                        label: strings.text(option.value),
+                        trailingIcon: null,
+                        active: _identity == option.key,
+                        onTap: () => setState(() {
+                          _identity = option.key;
+                          _animal = null;
+                        }),
+                      ),
+                  ],
+                ),
               const SizedBox(height: MoxtonSpacing.tight),
               if (filtered.isEmpty)
                 Padding(
@@ -362,7 +443,9 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                     title: all.isEmpty
                         ? strings.text('uiNoLocalTestRecordsYet4ba0a9')
                         : strings.text('uiNoTestsMatchTheseFilters3d450a'),
-                    description: all.isEmpty
+                    description: all.isEmpty && incomplete > 0
+                        ? null
+                        : all.isEmpty
                         ? strings.text('reportEmptyHintClean')
                         : strings.text('uiClearOrAdjustTheBatchEarTag53185d'),
                     level: RanchEmptyLevel.page,
@@ -431,11 +514,16 @@ Map<String, List<LocalWoolRecord>> _groupByBatch(
 ) {
   final result = <String, List<LocalWoolRecord>>{};
   for (final record in records) {
-    result
-        .putIfAbsent('${record.deviceSn}:${record.batchId}', () => [])
-        .add(record);
+    result.putIfAbsent(record.reportBatchKey, () => []).add(record);
   }
   return result;
+}
+
+String _deviceLabel(RanchStrings strings, LocalWoolRecord record) {
+  final id = record.archivedDeviceId;
+  if (id == null) return record.deviceSn;
+  final name = strings.text('reportArchivedDevice', {'sn': record.deviceSn});
+  return '$name · ${id.split('-').first}';
 }
 
 const _clearFilterSentinel = '__moxton_filter_clear__';
@@ -463,11 +551,13 @@ String _formatReadableTime(Object? raw, {DateTime? fallback}) {
 class _AdvancedFiltersResult {
   const _AdvancedFiltersResult({
     required this.device,
+    required this.zone,
     required this.flock,
     required this.measuredTime,
   });
 
   final String? device;
+  final String? zone;
   final String? flock;
   final bool measuredTime;
 }
@@ -476,14 +566,18 @@ class _AdvancedFiltersSheet extends StatefulWidget {
   const _AdvancedFiltersSheet({
     required this.devices,
     required this.flocks,
+    required this.zones,
+    required this.initialZone,
     required this.flockNames,
     required this.initialDevice,
     required this.initialFlock,
     required this.initialMeasuredTime,
   });
 
-  final List<String> devices;
+  final Map<String, String> devices;
   final List<String> flocks;
+  final Map<String, String> zones;
+  final String? initialZone;
   final Map<String, String> flockNames;
   final String? initialDevice;
   final String? initialFlock;
@@ -495,6 +589,7 @@ class _AdvancedFiltersSheet extends StatefulWidget {
 
 class _AdvancedFiltersSheetState extends State<_AdvancedFiltersSheet> {
   late String? _device = widget.initialDevice;
+  late String? _zone = widget.initialZone;
   late String? _flock = widget.initialFlock;
   late bool _measuredTime = widget.initialMeasuredTime;
 
@@ -530,6 +625,21 @@ class _AdvancedFiltersSheetState extends State<_AdvancedFiltersSheet> {
           ],
         ),
         const SizedBox(height: MoxtonSpacing.regular),
+        if (widget.zones.isNotEmpty) ...[
+          Text(
+            strings.text('batchZone'),
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: MoxtonSpacing.iconGap),
+          MoxtonFilter(
+            label: strings.text('batchAllZones'),
+            value: widget.zones.containsKey(_zone) ? _zone : null,
+            items: widget.zones.keys.toList(),
+            labels: widget.zones,
+            onChanged: (v) => setState(() => _zone = v),
+          ),
+          const SizedBox(height: MoxtonSpacing.regular),
+        ],
         Text(
           strings.text('uiDevicesfd8052'),
           style: Theme.of(context).textTheme.titleSmall,
@@ -544,9 +654,9 @@ class _AdvancedFiltersSheetState extends State<_AdvancedFiltersSheet> {
               selected: _device == null,
               onTap: () => setState(() => _device = null),
             ),
-            for (final device in widget.devices)
+            for (final device in widget.devices.keys)
               MoxtonZoneTab(
-                label: device,
+                label: widget.devices[device]!,
                 selected: _device == device,
                 onTap: () => setState(() => _device = device),
               ),
@@ -586,6 +696,7 @@ class _AdvancedFiltersSheetState extends State<_AdvancedFiltersSheet> {
                   context,
                   const _AdvancedFiltersResult(
                     device: null,
+                    zone: null,
                     flock: null,
                     measuredTime: false,
                   ),
@@ -600,6 +711,7 @@ class _AdvancedFiltersSheetState extends State<_AdvancedFiltersSheet> {
                   context,
                   _AdvancedFiltersResult(
                     device: _device,
+                    zone: _zone,
                     flock: _flock,
                     measuredTime: _measuredTime,
                   ),
@@ -629,13 +741,13 @@ Widget _summary(BuildContext context, List<LocalWoolRecord> records) {
         Expanded(
           child: _metric(
             RanchStrings.of(context).text('uiUniqueEarTagsa8ca6e'),
-            '${records.map((record) => record.animalId).toSet().length}',
+            '${records.earTags.length}',
           ),
         ),
         Expanded(
           child: _metric(
-            RanchStrings.of(context).text('uiDevicesfd8052'),
-            '${records.map((record) => record.deviceSn).toSet().length}',
+            RanchStrings.of(context).text('temporaryTests'),
+            '${records.temporaryCount}',
           ),
         ),
       ],
@@ -672,16 +784,29 @@ Widget _batchReport(
       )
       .toList(growable: false);
   final merged = mergeDistributionHistograms(distributions);
-  final count = records.map((record) => record.animalId).toSet().length;
+  final count = records.earTags.length;
   return MoxtonCard(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(batch, style: Theme.of(context).textTheme.titleLarge),
+        WoolBatchAttribution(
+          scope,
+          records.firstWhere(
+            (r) => r.cloudStatus != 'synced',
+            orElse: () => records.first,
+          ),
+        ),
+        if (records.first.isArchived)
+          Text(
+            _deviceLabel(RanchStrings.of(context), records.first),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         Text(
           RanchStrings.of(context).text('uiTestsUniqueEarTags5b0e66', {
             'p0': '${records.length}',
             'p1': '$count',
+            'temporary': records.temporaryCount,
           }),
           style: Theme.of(context).textTheme.bodyMedium,
         ),
@@ -883,6 +1008,10 @@ Widget _recordRow(
       spacing: MoxtonSpacing.tight,
       runSpacing: MoxtonSpacing.tight,
       children: [
+        Text(
+          RanchStrings.of(context).text(record.sourceLabel),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
         Text(record.animalId, style: Theme.of(context).textTheme.titleMedium),
         Wrap(
           spacing: MoxtonSpacing.tight,
@@ -977,6 +1106,15 @@ Widget _measurementStats(BuildContext context, Map<String, dynamic> stats) {
   );
 }
 
+final _liveMeasurement = StreamProvider.autoDispose
+    .family<LocalWoolRecord?, (RanchScope, String)>((ref, key) {
+      final (scope, id) = key;
+      return ref
+          .watch(woolCloudReportsProvider)!
+          .watch(scope)
+          .map((rows) => rows.where((r) => r.recordId == id).firstOrNull);
+    });
+
 class WoolRecordPage extends ConsumerStatefulWidget {
   const WoolRecordPage({
     required this.recordId,
@@ -1051,6 +1189,10 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
             );
         return;
       }
+      final current = await ref
+          .read(woolDatabaseProvider)
+          .readRecord(widget.scope, widget.recordId);
+      if (!mounted || current == null || current.isArchived) return;
       var session = ref.read(woolActiveSessionProvider);
       var previous = ref.read(woolLastDeviceProvider);
       if (previous == null) {
@@ -1250,8 +1392,17 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
             ).text('uiRecordNotFoundOnThisDevicef8c7f5'),
             level: RanchEmptyLevel.page,
           )
-        : _content(_record!),
+        : _liveContent(_record!),
   );
+
+  Widget _liveContent(LocalWoolRecord initial) {
+    final repo = ref.watch(woolCloudReportsProvider);
+    if (repo == null) return _content(initial);
+    final current = ref
+        .watch(_liveMeasurement((widget.scope, initial.recordId)))
+        .valueOrNull;
+    return _content(current ?? initial);
+  }
 
   Widget _content(LocalWoolRecord record) {
     final stats = record.record['stats'] as Map<String, dynamic>;
@@ -1266,10 +1417,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
               .where(
                 (value) =>
                     value.recordId != record.recordId &&
-                    (value.animalId == record.animalId ||
-                        record.record['comparison_id'] ==
-                            value.record['record_id'] ||
-                        value.record['comparison_id'] == record.recordId),
+                    record.relatedTo(value),
               )
               .toList(),
         );
@@ -1281,7 +1429,7 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                RanchStrings.of(context).text('uiEarTagf05681'),
+                RanchStrings.of(context).text(record.sourceLabel),
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                   color: MoxtonColors.textSecondary,
                 ),
@@ -1301,6 +1449,12 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                 _formatReadableTime(record.record['time']),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
+              WoolBatchAttribution(widget.scope, record, detail: true),
+              if (record.isArchived)
+                Text(
+                  RanchStrings.of(context).text('reportArchivedReadOnly'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
             ],
           ),
         ),
@@ -1419,6 +1573,8 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                           onPressed:
                               !ref.watch(woolCanImportProvider(widget.scope)) ||
                                   _downloading ||
+                                  (record.isArchived &&
+                                      photo.uploadState != 'uploaded') ||
                                   photo.downloadState == 'unavailable'
                               ? null
                               : () => _connectAndDownload(photo),
@@ -1433,20 +1589,22 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                   RanchStrings.of(context).text('uiImagesNotDownloaded6a31d1'),
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
-                const SizedBox(height: MoxtonSpacing.tight),
-                MoxtonButton(
-                  variant: MoxtonButtonVariant.secondary,
-                  loading: _downloading,
-                  onPressed:
-                      !ref.watch(woolCanImportProvider(widget.scope)) ||
-                          _downloading
-                      ? null
-                      : _connectAndDownload,
-                  icon: Icons.photo_outlined,
-                  label: RanchStrings.of(
-                    context,
-                  ).text('uiViewDeviceImagesf169ef'),
-                ),
+                if (!record.isArchived) ...[
+                  const SizedBox(height: MoxtonSpacing.tight),
+                  MoxtonButton(
+                    variant: MoxtonButtonVariant.secondary,
+                    loading: _downloading,
+                    onPressed:
+                        !ref.watch(woolCanImportProvider(widget.scope)) ||
+                            _downloading
+                        ? null
+                        : _connectAndDownload,
+                    icon: Icons.photo_outlined,
+                    label: RanchStrings.of(
+                      context,
+                    ).text('uiViewDeviceImagesf169ef'),
+                  ),
+                ],
               ],
 
               if (_failure != null) ...[
@@ -1463,6 +1621,13 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
               ],
             ],
           ),
+        ),
+        const SizedBox(height: MoxtonSpacing.regular),
+        SelectableText(
+          RanchStrings.of(
+            context,
+          ).text('reportRecordId', {'id': record.recordId}),
+          style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: MoxtonSpacing.regular),
         MoxtonCard(
@@ -1496,10 +1661,8 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
-              FutureBuilder<List<LocalWoolRecord>>(
-                future: ref
-                    .read(woolDatabaseProvider)
-                    .listRecords(widget.scope, animalId: record.animalId),
+              StreamBuilder<List<LocalWoolRecord>>(
+                stream: comparable,
                 builder: (context, snapshot) {
                   final history = (snapshot.data ?? const <LocalWoolRecord>[])
                       .where((p) => p.recordId != record.recordId)
@@ -1512,7 +1675,11 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                       const Divider(),
                       const SizedBox(height: MoxtonSpacing.tight),
                       Text(
-                        RanchStrings.of(context).text('uiEarTagHistory7353a9'),
+                        RanchStrings.of(context).text(
+                          record.isTagged
+                              ? 'uiEarTagHistory7353a9'
+                              : 'sampleRounds',
+                        ),
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       for (final previous in history)

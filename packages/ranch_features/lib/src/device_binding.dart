@@ -237,6 +237,7 @@ Future<LocalDevice?> findLocalDeviceBySn({
           (t) =>
               t.accountId.equals(scope.userId) &
               t.ranchId.equals(scope.ranchId) &
+              t.status.isNotValue('unbound') &
               t.deviceSn.equals(sn),
         ))
         .getSingleOrNull();

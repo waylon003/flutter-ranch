@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:ranch_core/ranch_core.dart';
 
+import 'batch_attribution.dart';
 import 'board_import.dart';
 import 'cloud_store.dart';
 import 'ranch_database.dart';
@@ -44,6 +45,7 @@ class CloudReportRepository {
   }
 
   Future<void> refresh(RanchScope scope) async {
+    final epoch = database.accountWriteEpoch(scope.userId);
     final response = await client.request(
       'GET',
       '${_root(scope)}/devices',
@@ -51,17 +53,39 @@ class CloudReportRepository {
     );
     final devices = (jsonDecode(response.body) as List)
         .cast<Map<String, dynamic>>();
-    await database.cacheDevices(scope, devices);
     final batches = await _pages(scope, 'wool-batches');
-    final flocksResponse = await client.request(
-      'GET',
-      '${_root(scope)}/flocks',
-      scope: scope,
-    );
-    final flocks = (jsonDecode(flocksResponse.body) as List)
-        .cast<Map<String, dynamic>>();
-    await database.putCloudCache(scope, 'cloud:flocks', flocks);
+    final options = await fetchBatchOptions(client, scope);
+    final flocks = options.flocks;
+    final records = await _pages(scope, 'wool-records');
+    // 任一页混入其他牧场时，连同本次设备和批次缓存一起拒绝。
+    if (records.any((r) => r['ranch_id'] != scope.ranchId) ||
+        [...devices, ...batches, ...flocks].any(
+          (r) => r.containsKey('ranch_id') && r['ranch_id'] != scope.ranchId,
+        )) {
+      throw const RanchFailure(
+        FailureKind.forbidden,
+        code: 'CLOUD_SCOPE_MISMATCH',
+      );
+    }
+
+    // 列设备和列批次之间可能已发生解绑，以明确的解绑状态为准。
+    final retired = {
+      for (final b in batches)
+        if (b['device_unbound'] == true && b['ranch_id'] == scope.ranchId)
+          b['device_id'],
+    };
+    final byDevice = {
+      for (final d in devices)
+        if (!retired.contains(d['id'])) d['id']: d,
+    };
+    final byBatch = {for (final b in batches) b['id']: b};
+    final boundSerials = byDevice.values.map((d) => d['device_sn']).toSet();
+    final incomplete = <String>{};
     await database.transaction(() async {
+      database.checkAccountWriteEpoch(scope.userId, epoch);
+      await database.cacheDevices(scope, byDevice.values.toList());
+      await database.putCloudCache(scope, 'cloud:flocks', flocks);
+      await database.putCloudCache(scope, 'cloud:zones', options.zones);
       for (final batch in batches) {
         await database.putCloudCache(
           scope,
@@ -69,146 +93,211 @@ class CloudReportRepository {
           batch,
         );
       }
+      // 先把旧手机的记录转入只读来源，释放可能由新绑定复用的本机批次键。
+      for (final archived in [true, false]) {
+        for (final remote in records) {
+          final id = remote['record_id'] as String;
+          final deviceId = remote['device_id'];
+          final batch = byBatch[remote['batch_id']];
+          final device = byDevice[deviceId];
+          if ((batch?['device_unbound'] == true) != archived) continue;
+          final sn = (archived ? batch : device)?['device_sn'];
+          final payload = remote['record'];
+          if (batch == null ||
+              batch['id'] is! String ||
+              deviceId is! String ||
+              deviceId.isEmpty ||
+              (!archived && device?['product_type'] != 'wool_analyzer') ||
+              sn is! String ||
+              batch['name'] is! String ||
+              payload is! Map<String, dynamic> ||
+              payload['record_id'] != id ||
+              (batch.containsKey('device_id') &&
+                  batch['device_id'] != deviceId) ||
+              (batch.containsKey('source_batch_id') &&
+                  batch['source_batch_id'] != payload['batch_id']) ||
+              (batch.containsKey('device_sn') && batch['device_sn'] != sn) ||
+              (archived &&
+                  (batch['device_id'] != deviceId ||
+                      batch['source_batch_id'] != payload['batch_id'] ||
+                      batch['ranch_id'] != scope.ranchId))) {
+            incomplete.add(id);
+            continue;
+          }
+          try {
+            await _cacheRecord(
+              scope,
+              remote,
+              sn,
+              batch,
+              archived ? deviceId : null,
+              hasCurrentBinding: boundSerials.contains(sn),
+            );
+          } on FormatException {
+            incomplete.add(id);
+          }
+        }
+      }
+      await database.putCloudCache(
+        scope,
+        'cloud:incomplete',
+        incomplete.toList(),
+      );
     });
-    final byDevice = {for (final device in devices) device['id']: device};
-    final byBatch = {for (final batch in batches) batch['id']: batch};
-    for (final remote in await _pages(scope, 'wool-records')) {
-      if (remote['ranch_id'] != scope.ranchId) {
-        throw const RanchFailure(
-          FailureKind.forbidden,
-          code: 'CLOUD_SCOPE_MISMATCH',
-        );
-      }
-      final device = byDevice[remote['device_id']];
-      final batch = byBatch[remote['batch_id']];
-      if (device == null || batch == null) {
-        throw const RanchFailure(
-          FailureKind.validation,
-          code: 'CLOUD_CONTEXT_MISSING',
-        );
-      }
-      await _cacheRecord(scope, remote, device, batch);
-    }
   }
+
+  Stream<int> watchIncomplete(RanchScope scope) =>
+      (database.select(database.contractCache)..where(
+            (r) =>
+                r.accountId.equals(scope.userId) &
+                r.ranchId.equals(scope.ranchId) &
+                r.cacheKey.equals('cloud:incomplete'),
+          ))
+          .watchSingleOrNull()
+          .map((row) => row == null ? 0 : (jsonDecode(row.json) as List).length)
+          .distinct();
 
   Future<void> _cacheRecord(
     RanchScope scope,
     Map<String, dynamic> remote,
-    Map<String, dynamic> device,
+    String sn,
     Map<String, dynamic> batch,
-  ) async {
+    String? archivedDeviceId, {
+    required bool hasCurrentBinding,
+  }) async {
     final id = remote['record_id'] as String;
-    // 已有本机事实来源不得被云端重新写入；双方内容在合并视图中各自保留。
-    await database.transaction(() async {
-      final existing = await database.readRecord(scope, id);
-      if (existing != null &&
-          (existing.deviceSn != device['device_sn'] ||
-              !RanchDatabase.immutableRecordsEqual(
-                existing.record,
-                remote['record'] as Map<String, dynamic>,
-              ))) {
-        await database.updateCloudTask(
-          scope,
-          id,
-          status: 'conflict',
-          code: 'RECORD_CONFLICT',
-        );
-        await database.putCloudCache(scope, 'conflict:$id', {
-          'code': 'RECORD_CONFLICT',
-          'record_id': id,
-          'local_record': existing.record,
-          'cloud_record': remote['record'],
-          'local_device_sn': existing.deviceSn,
-          'cloud_device_sn': device['device_sn'],
-          'cloud_batch': batch,
-          'cloud_photos': remote['photos'],
-        });
-        return;
-      }
-      if (existing == null) {
-        final sourceId = (remote['record'] as Map)['batch_id'] as int;
-        final localBatch = await database.sourceBatch(
-          scope,
-          device['device_sn'] as String,
-          sourceId,
-        );
-        var sourceName = localBatch?.batchName ?? batch['name'] as String;
-        if (localBatch == null) {
-          final siblings =
-              await (database.select(database.localBatches)..where(
-                    (r) =>
-                        r.accountId.equals(scope.userId) &
-                        r.ranchId.equals(scope.ranchId) &
-                        r.deviceSn.equals(device['device_sn'] as String),
-                  ))
-                  .get();
-          final names = siblings.map((b) => b.batchName).toSet();
-          var suffix = 0;
-          while (names.contains(sourceName)) {
-            sourceName = 'cloud-${batch['id']}-${suffix++}';
-          }
-        }
-        final item = BoardImport.fromJson(
-          scope: scope,
-          deviceSn: device['device_sn'] as String,
-          item: {
-            'record': remote['record'],
-            'delivery_state': 'MC_SYNC_DELIVERED',
-            'batch_name': sourceName,
-            'availability': remote['availability'],
-          },
-        );
-        final outcome = await database.persistBoardImport(item);
-        // 云端读取不向板端 ACK；事务内消除导入辅助队列。
-        if (outcome == ImportOutcome.inserted) {
-          await (database.delete(database.ackQueue)..where(
+    final existing = await database.readRecord(scope, id);
+    final previous = await database.readCloudCache(scope, 'cloud:record:$id');
+    final batchId = batch['id'] as String;
+    var name = batch['name'] as String;
+    if (existing == null && archivedDeviceId == null) {
+      final siblings =
+          await (database.select(database.localBatches)..where(
                 (r) =>
                     r.accountId.equals(scope.userId) &
                     r.ranchId.equals(scope.ranchId) &
-                    r.recordId.equals(id),
+                    r.deviceSn.equals(sn),
               ))
-              .go();
-        }
-        await database.markCloudSynced(scope, id);
+              .get();
+      final source = (remote['record'] as Map)['batch_id'];
+      final names = siblings
+          .where((b) => b.sourceBatchId != source)
+          .map((b) => b.batchName)
+          .toSet();
+      var suffix = 0;
+      while (names.contains(name)) {
+        name = 'cloud-$batchId-${suffix++}';
       }
-      await database.putCloudCache(scope, 'cloud:record:$id', remote);
-      for (final raw in (remote['photos'] as List)) {
-        final photo = raw as Map<String, dynamic>;
-        final cached = await database.listPhotos(scope, id);
-        final previous = cached
-            .where(
-              (p) =>
-                  p.photoIndex == photo['photo_index'] &&
-                  p.variant == photo['variant'],
-            )
-            .firstOrNull;
-        if (previous != null) {
-          if (previous.sha256 == photo['sha256']) {
-            await database.markCloudPhoto(
-              scope,
-              id,
-              previous.photoIndex,
-              previous.variant,
-            );
-          }
-          continue;
+    }
+    final item = BoardImport.fromJson(
+      historical: true,
+      scope: scope,
+      deviceSn: sn,
+      item: {
+        'record': remote['record'],
+        'delivery_state': 'MC_SYNC_DELIVERED',
+        'batch_name': name,
+        'availability': remote['availability'],
+      },
+    );
+    if (existing != null &&
+        (existing.deviceSn != sn ||
+            (previous is Map &&
+                (previous['device_id'] != remote['device_id'] ||
+                    previous['batch_id'] != batchId)) ||
+            (existing.isArchived &&
+                existing.archivedDeviceId != archivedDeviceId) ||
+            !RanchDatabase.immutableRecordsEqual(
+              existing.record,
+              item.record,
+            ))) {
+      await database.updateCloudTask(
+        scope,
+        id,
+        status: 'conflict',
+        code: 'RECORD_CONFLICT',
+      );
+      await database.putCloudCache(scope, 'conflict:$id', {
+        'code': 'RECORD_CONFLICT',
+        'record_id': id,
+        'local_record': existing.record,
+        'cloud_record': remote['record'],
+        'local_device_sn': existing.deviceSn,
+        'cloud_device_sn': sn,
+        'cloud_batch': batch,
+        'cloud_photos': remote['photos'],
+      });
+      return;
+    }
+    final photos = remote['photos'];
+    if (photos is! List ||
+        photos.any(
+          (p) =>
+              p is! Map<String, dynamic> ||
+              p['photo_index'] is! int ||
+              (p['photo_index'] as int) < 0 ||
+              !const {'preview', 'original'}.contains(p['variant']) ||
+              p['sha256'] is! String ||
+              p['byte_size'] is! int,
+        )) {
+      throw const FormatException('Invalid cloud photos');
+    }
+    // 只为本轮从云端新建的本机批次绑定 ID。另一台手机先上传同批
+    // 记录时，不得让刷新绕过本机尚未确认或正在重选的归属。
+    final restoredBatch =
+        archivedDeviceId == null &&
+        existing == null &&
+        await database.sourceBatch(scope, sn, item.sourceBatchId) == null;
+    if (existing == null ||
+        (archivedDeviceId != null && !existing.isArchived)) {
+      await database.restoreMeasurement(
+        item,
+        cloudBatchId: batchId,
+        archivedDeviceId: archivedDeviceId,
+        exists: existing != null,
+        hasCurrentBinding: hasCurrentBinding,
+      );
+    }
+    if (restoredBatch) {
+      await database.setCloudBatch(scope, sn, item.sourceBatchId, batchId);
+    }
+    await database.putCloudCache(scope, 'cloud:record:$id', remote);
+    for (final raw in photos) {
+      final photo = raw as Map<String, dynamic>;
+      final cached = await database.listPhotos(scope, id);
+      final previous = cached
+          .where(
+            (p) =>
+                p.photoIndex == photo['photo_index'] &&
+                p.variant == photo['variant'],
+          )
+          .firstOrNull;
+      if (previous != null) {
+        if (previous.sha256 == photo['sha256']) {
+          await database.markCloudPhoto(
+            scope,
+            id,
+            previous.photoIndex,
+            previous.variant,
+          );
         }
-        await database
-            .into(database.photoIndex)
-            .insert(
-              PhotoIndexCompanion.insert(
-                accountId: scope.userId,
-                ranchId: scope.ranchId,
-                recordId: id,
-                photoIndex: photo['photo_index'] as int,
-                variant: photo['variant'] as String,
-                byteSize: Value(photo['byte_size'] as int),
-                sha256: Value(photo['sha256'] as String),
-                uploadState: const Value('uploaded'),
-              ),
-            );
+        continue;
       }
-    });
+      await database
+          .into(database.photoIndex)
+          .insert(
+            PhotoIndexCompanion.insert(
+              accountId: scope.userId,
+              ranchId: scope.ranchId,
+              recordId: id,
+              photoIndex: photo['photo_index'] as int,
+              variant: photo['variant'] as String,
+              byteSize: Value(photo['byte_size'] as int),
+              sha256: Value(photo['sha256'] as String),
+              uploadState: const Value('uploaded'),
+            ),
+          );
+    }
   }
 
   Stream<List<LocalWoolRecord>> watch(RanchScope scope) => database
@@ -246,17 +335,22 @@ class CloudReportRepository {
         scope,
         'cloud:receipt:${local.recordId}',
       );
-      final source = await database.sourceBatch(
-        scope,
-        local.deviceSn,
-        local.batchId,
-      );
+      final source = local.isArchived
+          ? null
+          : await database.sourceBatch(scope, local.deviceSn, local.batchId);
       final cloudBatchId =
-          remote?['batch_id'] as String? ?? source?.cloudBatchId;
+          (tasks[local.recordId]?.status == 'synced' || local.isArchived
+              ? (remote?['batch_id'] as String?)
+              : null) ??
+          local.cloudBatchId ??
+          source?.cloudBatchId;
       final batchValue = cloudBatchId == null
           ? null
           : await database.readCloudCache(scope, 'cloud:batch:$cloudBatchId');
       final batch = batchValue is Map ? batchValue : const {};
+      final decision = cloudBatchId == null
+          ? await database.batchDecision(scope, local.deviceSn, local.batchId)
+          : null;
       final received =
           remote?['received_at'] ??
           (receipt is Map ? receipt['received_at'] : null);
@@ -274,8 +368,15 @@ class CloudReportRepository {
         detailsAvailable: local.detailsAvailable,
         receivedAt: DateTime.tryParse(received as String? ?? ''),
         cloudBatchId: cloudBatchId,
-        flockId: batch['flock_id'] as String? ?? source?.flockId,
-        zoneId: batch['zone_id'] as String? ?? source?.zoneId,
+        archivedDeviceId: local.archivedDeviceId,
+        flockId: batch.containsKey('flock_id')
+            ? batch['flock_id'] as String?
+            : decision?.flockId ?? source?.flockId,
+        zoneId: batch.containsKey('zone_id')
+            ? batch['zone_id'] as String?
+            : decision?.zoneId ?? source?.zoneId,
+        currentFlockId: remote?['current_flock_id'] as String?,
+        currentFlockKnown: remote?.containsKey('current_flock_id') ?? false,
         cloudStatus: tasks[local.recordId]?.status,
         cloudPhotos: (remote?['photos'] as List? ?? const [])
             .cast<Map<String, dynamic>>(),

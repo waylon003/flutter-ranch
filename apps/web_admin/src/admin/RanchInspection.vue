@@ -14,7 +14,7 @@ import { useAdmin,useOperation,type Binding } from './admin'
 import { byId,query,usePage,type Ranch,type Zone,type Device } from '../ranch/workspace'
 import { area } from '../ranch/geometry'
 import { zoneColorMap } from '../ranch/zoneColors'
-import { type Measurement } from '../ranch/wool'
+import { sourceKey, type Measurement } from '../ranch/wool'
 import BoundaryMap from '../ranch/BoundaryMap.vue'
 import PanelDialog from '../ranch/PanelDialog.vue'
 import WoolHistogram from '../ranch/WoolHistogram.vue'
@@ -26,7 +26,7 @@ type Inspected = Device & { unbound_at:string|null }
 interface Inspection {
   ranch:Ranch; devices:Inspected[]; zones:Zone[]
   members:{id:string;user_id:string;identifier_hint?:string;display_name:string;status:string;role:string}[]
-  dashboard:{sheep_count:number;flock_count:number;zone_count:number;wool_records_30d:number;mean_um_30d:number|null}
+  dashboard:{sheep_count:number;flock_count:number;zone_count:number;wool_records_30d:number;animal_count_30d:number;temporary_count_30d:number;mean_um_30d:number|null}
 }
 interface Session {
   id:string; session_id:number|string; started_at_ms:number; ended_at_ms:number; total:number|null
@@ -127,6 +127,8 @@ watch(()=>route.query.section,restore)
           <div>{{ t('flocks') }}<strong>{{ data.dashboard.flock_count }}</strong></div>
           <div>{{ t('sheep') }}<strong>{{ data.dashboard.sheep_count }}</strong></div>
           <div>{{ t('records') }} · {{ t('days') }}<strong>{{ data.dashboard.wool_records_30d }}</strong></div>
+          <div>{{ t('tagCount') }} · {{t('days')}}<strong>{{data.dashboard.animal_count_30d}}</strong></div>
+          <div>{{ t('tempCount') }} · {{t('days')}}<strong>{{data.dashboard.temporary_count_30d}}</strong></div>
           <div>{{ t('meanLabel') }}<strong>{{ data.dashboard.mean_um_30d?.toFixed(2) ?? '—' }}</strong></div>
         </div>
       </div>
@@ -169,7 +171,7 @@ watch(()=>route.query.section,restore)
           <button class="btn" :disabled="waiting">{{ t('search') }}</button>
         </form>
         <p v-if="wool.error.value" class="alert" role="alert">{{ t(wool.error.value) }}</p>
-        <PanelDialog v-if="measure" drawer :title="t('recordView')+' · '+measure.record.animal_id" @cancel="measure=undefined">
+        <PanelDialog v-if="measure" drawer :title="t('recordView')+' · '+t(sourceKey(measure))+' · '+measure.record.animal_id" @cancel="measure=undefined">
           {{measure.batch_name}} · {{date(measure.received_at)}} · {{data.ranch.time_zone}}
           <Statistics :detail="measure"/>
           <WoolHistogram :key="measure.record_id" :detail="measure" />
@@ -184,7 +186,7 @@ watch(()=>route.query.section,restore)
         <div class="table-wrap" :aria-busy="waiting"><table>
           <thead><tr><th :class="{num:['meanLabel','total'].includes(k)}" v-for="k in ['animal','deviceName','batch','meanLabel','measuredAt','receivedAt','actions']" :key="k">{{ t(k) }}</th></tr></thead>
           <tbody><tr v-for="m in wool.rows.value" :key="m.record_id">
-            <td class="mono">{{ m.record.animal_id }}</td><td>{{ byId(data.devices,m.device_id) }}</td><td>{{m.batch_name}} · #{{ m.record.batch_id }}</td>
+            <td class="mono">{{ m.record.animal_id }}<small class="muted">{{t(sourceKey(m))}}</small></td><td>{{ byId(data.devices,m.device_id) }}</td><td>{{m.batch_name}} · #{{ m.record.batch_id }}</td>
             <td class="num">{{ m.record.stats.mean.toFixed(2) }}</td><td :title="localHint(m.record.measured_at,locale)">{{ date(m.record.measured_at) }}</td><td :title="localHint(m.received_at,locale)">{{ date(m.received_at) }}</td>
             <td><button class="text-btn" @click="measure=m">{{ t('details') }}</button></td>
           </tr></tbody>

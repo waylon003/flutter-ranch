@@ -8,6 +8,7 @@ import 'package:ranch_device_api/ranch_device_api.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
 import 'cloud_photo_actions.dart';
+import 'batch_attribution.dart';
 import 'cloud_providers.dart';
 import 'connection_code.dart';
 import 'providers.dart';
@@ -269,9 +270,17 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
     }
     setState(() => _cloudBusy = true);
     try {
-      await ref.read(woolCloudSyncProvider).run(_scope);
-      var completed = true;
+      final progress = await ref.read(woolCloudSyncProvider).run(_scope);
       if (!mounted) return;
+      if (progress.awaitingChoice > 0) {
+        showMoxtonToast(
+          context,
+          RanchStrings.of(context).text('batchNeedsChoice'),
+          type: MoxtonToastType.warning,
+        );
+        return;
+      }
+      var completed = true;
       if (photos) {
         completed = await runWithMoxtonLoading(
           context,
@@ -617,6 +626,43 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
               ),
             ),
             if (canImport) ...[
+              StreamBuilder<List<LocalWoolRecord>>(
+                key: ValueKey((_scope, _deviceSn)),
+                stream:
+                    ref.watch(woolCloudReportsProvider)?.watch(_scope) ??
+                    database.watchRecords(_scope),
+                builder: (context, snapshot) {
+                  final pending = <int, LocalWoolRecord>{};
+                  for (final record
+                      in snapshot.data ?? const <LocalWoolRecord>[]) {
+                    if (!record.isArchived &&
+                        record.deviceSn == _deviceSn &&
+                        record.cloudStatus != 'synced' &&
+                        record.cloudBatchId == null) {
+                      pending[record.batchId] = record;
+                    }
+                  }
+                  return Column(
+                    children: [
+                      for (final record in pending.values)
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            top: MoxtonSpacing.tight,
+                          ),
+                          child: MoxtonCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                MoxtonSectionTitle(title: record.batchName),
+                                WoolBatchAttribution(_scope, record),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
               const SizedBox(height: MoxtonSpacing.regular),
               MoxtonCard(
                 child: MoxtonTopProgressBar(
@@ -680,7 +726,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
               builder: (context, snapshot) {
                 final records =
                     (snapshot.data ?? const <LocalWoolRecord>[])
-                        .where((r) => r.deviceSn == _deviceSn)
+                        .where((r) => !r.isArchived && r.deviceSn == _deviceSn)
                         .toList()
                       ..sort(
                         (a, b) => '${b.record['time']}'.compareTo(

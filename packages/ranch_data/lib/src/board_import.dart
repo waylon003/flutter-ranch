@@ -26,6 +26,7 @@ class BoardImport {
   final String? payloadSha256;
 
   factory BoardImport.fromJson({
+    bool historical = false,
     required RanchScope scope,
     required String deviceSn,
     required Map<String, dynamic> item,
@@ -47,14 +48,14 @@ class BoardImport {
     _keys(
       record,
       'record',
-      const {
+      {
         'record_id',
         'batch_id',
         'animal_id',
         'time',
         'measured_at',
         'mode',
-        'source',
+        if (!historical) 'source',
         'unit',
         'stats',
         'distribution',
@@ -68,7 +69,7 @@ class BoardImport {
         'retest_group',
         'retest_number',
       },
-      const {'elapsed_seconds'},
+      {'elapsed_seconds', if (historical) 'source'},
     );
     final stats = _map(record['stats'], 'record.stats');
     _keys(stats, 'record.stats', const {
@@ -138,9 +139,10 @@ class BoardImport {
         record['mode'] is! int ||
         (record['mode'] as int) < 0 ||
         (record['mode'] as int) > 2 ||
-        record['source'] is! int ||
-        (record['source'] as int) < 0 ||
-        (record['source'] as int) > 2) {
+        (!historical &&
+            (record['source'] is! int ||
+                (record['source'] as int) < 0 ||
+                (record['source'] as int) > 2))) {
       throw const FormatException('Invalid measurement unit, mode, or source');
     }
     final time = _string(record['time'], 'record.time');
@@ -290,7 +292,63 @@ class BoardImport {
   }
 }
 
+enum WoolIdentity { tagged, temporary, review }
+
+extension WoolCounts on Iterable<LocalWoolRecord> {
+  Set<String> get earTags =>
+      where((r) => r.isTagged).map((r) => r.animalId).toSet();
+  int get temporaryCount =>
+      where((r) => r.identity == WoolIdentity.temporary).length;
+}
+
 class LocalWoolRecord {
+  int? get source {
+    final value = record['source'];
+    if (record['animal_id'] != animalId ||
+        record['record_id'] != recordId ||
+        value is! int ||
+        value < 0 ||
+        value > 2) {
+      return null;
+    }
+    return value;
+  }
+
+  WoolIdentity get identity => switch (source) {
+    0 || 1 => WoolIdentity.tagged,
+    2 => WoolIdentity.temporary,
+    _ => WoolIdentity.review,
+  };
+  bool get isTagged => identity == WoolIdentity.tagged;
+  String get sourceLabel => switch (source) {
+    0 => 'scanTag',
+    1 => 'manualTag',
+    2 => 'temporarySample',
+    _ => 'sourceReview',
+  };
+
+  // 调用方只传入同一牧场的记录。临时编号本身不构成分组证据。
+  bool relatedTo(LocalWoolRecord other) {
+    if (recordId == other.recordId || identity != other.identity) return false;
+    if (isTagged) return animalId == other.animalId;
+    if (identity != WoolIdentity.temporary ||
+        reportDeviceKey != other.reportDeviceKey ||
+        batchId != other.batchId ||
+        reportBatchKey != other.reportBatchKey) {
+      return false;
+    }
+    for (final key in ['retest_group', 'comparison_id']) {
+      final a = record[key], b = other.record[key];
+      if (a == other.recordId || b == recordId) return true;
+      if (a == b &&
+          (a is int && a > 0 ||
+              a is String && a.trim().isNotEmpty && a != '0')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   const LocalWoolRecord({
     required this.recordId,
     required this.animalId,
@@ -305,7 +363,10 @@ class LocalWoolRecord {
     required this.detailsAvailable,
     this.receivedAt,
     this.cloudBatchId,
+    this.archivedDeviceId,
     this.flockId,
+    this.currentFlockId,
+    this.currentFlockKnown = false,
     this.zoneId,
     this.cloudStatus,
     this.cloudPhotos = const [],
@@ -323,7 +384,16 @@ class LocalWoolRecord {
   final bool detailsAvailable;
   final DateTime? receivedAt;
   final String? cloudBatchId;
+  final String? archivedDeviceId;
+  bool get isArchived => archivedDeviceId != null;
+  String get reportDeviceKey =>
+      isArchived ? 'archive:$archivedDeviceId' : 'sn:$deviceSn';
+  String get reportBatchKey => cloudBatchId == null
+      ? '$reportDeviceKey:$batchId'
+      : 'batch:$cloudBatchId';
   final String? flockId;
+  final String? currentFlockId;
+  final bool currentFlockKnown;
   final String? zoneId;
   final String? cloudStatus;
   final List<Map<String, dynamic>> cloudPhotos;

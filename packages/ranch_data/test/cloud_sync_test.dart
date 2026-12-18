@@ -109,6 +109,297 @@ void main() {
     'status': 'active',
     'zone_id': null,
   };
+  group('report recovery after unbinding', () {
+    const secondId = '8e23c140-3cd1-4b6a-ab76-212f1af95329';
+    const other = RanchScope(userId: 'account', ranchId: 'other');
+    late List<Map<String, dynamic>> devices, batches, records;
+    Map<String, dynamic> batch(String id, String sn, bool unbound) => {
+      'ranch_id': scope.ranchId,
+      'id': 'batch-$id',
+      'device_id': id,
+      'device_sn': sn,
+      'device_unbound': unbound,
+      'source_batch_id': 7,
+      'name': 'Spring',
+      'flock_id': 'flock-$id',
+    };
+    Map<String, dynamic> remote(String id, String binding) => {
+      'record_id': id,
+      'ranch_id': scope.ranchId,
+      'device_id': binding,
+      'batch_id': 'batch-$binding',
+      'record': {...boardImport().record, 'record_id': id},
+      'availability': {'details_available': false, 'original_count': 0},
+      'photos': [],
+      'received_at': '2026-12-14T01:00:00Z',
+    };
+    setUp(() {
+      devices = [
+        {...device, 'ranch_id': scope.ranchId},
+      ];
+      batches = [
+        batch('old', 'WA-001', true),
+        batch('device-id', 'WA-007', false),
+      ];
+      records = [remote(recordId, 'old'), remote(secondId, 'device-id')];
+    });
+    CloudReportRepository repository({
+      bool paged = false,
+    }) => CloudReportRepository(
+      db,
+      client((r) async {
+        expect(r.method, 'GET');
+        if (r.url.path.endsWith('/devices')) return json(devices);
+        if (r.url.path.endsWith('/flocks') || r.url.path.endsWith('/zones')) {
+          return json([]);
+        }
+        final rows = r.url.path.endsWith('/wool-batches') ? batches : records;
+        if (!paged) return json({'items': rows, 'next_cursor': null});
+        final page = int.parse(r.url.queryParameters['cursor'] ?? '0');
+        return json({
+          'items': [rows[page]],
+          'next_cursor': page + 1 < rows.length ? '${page + 1}' : null,
+        });
+      }),
+    );
+
+    test(
+      'mixed records restore twice and isolate archived sample rounds',
+      () async {
+        records = [
+          for (int i = 0; i < 6; i++)
+            remote(
+              i == 0 ? recordId : '8e23c140-3cd1-4b6a-ab76-212f1af9532$i',
+              i == 2 ? 'device-id' : 'old',
+            ),
+        ];
+        for (var i = 0; i < 6; i++) {
+          final r = records[i]['record'] as Map;
+          if (i == 5) {
+            r.remove('source');
+            continue;
+          }
+          r['source'] = i < 3 ? 2 : i - 3;
+          if (i == 1 || i == 2) r['retest_group'] = recordId;
+        }
+        final repo = repository(paged: true);
+        for (var pass = 0; pass < 2; pass++) {
+          await repo.refresh(scope);
+          final rows = await repo.merged(scope);
+          expect(rows, hasLength(6));
+          expect(rows.earTags, {'000017'});
+          expect(rows.temporaryCount, 3);
+          expect(
+            rows.where((r) => r.identity == WoolIdentity.review),
+            hasLength(1),
+          );
+          final first = rows.firstWhere((r) => r.recordId == recordId);
+          expect(
+            rows.where(first.relatedTo).single.recordId,
+            records[1]['record_id'],
+          );
+          expect((await db.readSyncSummary(scope)).pendingAckCount, 0);
+          expect((await db.pendingAccountBackup(scope.userId)).records, 0);
+        }
+      },
+    );
+
+    for (final order in ['first', 'last', 'separate pages']) {
+      test(
+        'unbound record $order restores 2/2 twice without ACK or upload',
+        () async {
+          if (order == 'last') records = records.reversed.toList();
+          final repo = repository(paged: order == 'separate pages');
+          for (var pass = 0; pass < 2; pass++) {
+            await repo.refresh(scope);
+            final restored = await repo.merged(scope);
+            expect(
+              restored.map((r) => r.recordId),
+              unorderedEquals([recordId, secondId]),
+            );
+            expect(
+              restored.singleWhere((r) => r.recordId == recordId).deviceSn,
+              'WA-001',
+            );
+            expect(
+              (await db.select(db.localDevices).get()).single.deviceSn,
+              'WA-007',
+            );
+            expect(await db.select(db.ackQueue).get(), isEmpty);
+            expect((await db.pendingAccountBackup(scope.userId)).records, 0);
+            expect(await repo.merged(other), isEmpty);
+          }
+        },
+      );
+    }
+
+    test(
+      'old phone preserves photos and separates a second binding with same SN and source batch',
+      () async {
+        devices = [
+          {...device, 'id': 'old'},
+        ];
+        batches.first = batch('old', 'WA-007', false);
+        final second = records.removeLast();
+        records.first['photos'] = [
+          {
+            'photo_index': 0,
+            'variant': 'preview',
+            'byte_size': 3,
+            'sha256': 'a' * 64,
+          },
+        ];
+        final repo = repository();
+        await repo.refresh(scope);
+        await db.markPhotoCached(
+          scope: scope,
+          recordId: recordId,
+          photoIndex: 0,
+          variant: 'preview',
+          path: 'cached.jpg',
+          byteSize: 3,
+          sha256: 'a' * 64,
+        );
+        devices.clear();
+        batches.first['device_unbound'] = true;
+        await repo.refresh(scope);
+        expect(await db.select(db.localDevices).get(), isEmpty);
+        expect(
+          (await db.listPhotos(scope, recordId)).single.localPath,
+          'cached.jpg',
+        );
+        expect(await db.listPhotos(other, recordId), isEmpty);
+        devices.add(device);
+        records.add(second);
+        await repo.refresh(scope);
+        final all = await repo.merged(scope);
+        expect(
+          all.map((r) => r.cloudBatchId),
+          unorderedEquals(['batch-old', 'batch-device-id']),
+        );
+        expect(
+          all.map((r) => r.flockId),
+          unorderedEquals(['flock-old', 'flock-device-id']),
+        );
+        expect(
+          (await db.select(db.localDevices).get()).single.deviceSn,
+          'WA-007',
+        );
+        expect(await db.select(db.ackQueue).get(), isEmpty);
+      },
+    );
+
+    test(
+      'missing batch is retryable and does not hide the next valid record',
+      () async {
+        final old = batches.removeAt(0);
+        final repo = repository();
+        await repo.refresh(scope);
+        expect((await repo.merged(scope)).single.recordId, secondId);
+        expect(await db.readCloudCache(scope, 'cloud:incomplete'), [recordId]);
+        batches.add(old);
+        await repo.refresh(scope);
+        expect(await repo.merged(scope), hasLength(2));
+        expect(await db.readCloudCache(scope, 'cloud:incomplete'), isEmpty);
+      },
+    );
+
+    test(
+      'unbinding during refresh cannot restore control or replay an old ACK',
+      () async {
+        devices = [
+          {...device, 'id': 'old'},
+        ];
+        batches.first = batch('old', 'WA-007', true);
+        records.removeLast();
+        await db.persistBoardImport(boardImport());
+        await db.markCloudSynced(scope, recordId);
+        final repo = repository();
+        await repo.refresh(scope);
+        expect((await repo.merged(scope)).single.archivedDeviceId, 'old');
+        expect(await db.readCloudCache(scope, 'cloud:devices'), isEmpty);
+        expect((await db.readSyncSummary(scope)).deviceCount, 0);
+        expect((await db.watchSyncSummary(scope).first).pendingAckCount, 0);
+        expect(await db.pendingAcks(scope, 'WA-007'), isEmpty);
+        expect((await db.select(db.ackQueue).get()).single.status, 'pending');
+        await db.cacheDevices(scope, [device]);
+        expect(await db.pendingAcks(scope, 'WA-007'), isEmpty);
+        await expectLater(
+          db.persistBoardImport(boardImport()),
+          throwsA(isA<RanchFailure>()),
+        );
+      },
+    );
+
+    test('foreign device response cannot enter the sync cache', () async {
+      devices.first['ranch_id'] = other.ranchId;
+      final engine = CloudWoolSyncEngine(
+        database: db,
+        client: client((_) async => json(devices)),
+        isAuthorized: (_) => true,
+      );
+      await expectLater(
+        engine.refreshDevices(scope),
+        throwsA(
+          isA<RanchFailure>().having(
+            (failure) => failure.code,
+            'code',
+            'CLOUD_SCOPE_MISMATCH',
+          ),
+        ),
+      );
+      expect(await db.select(db.localDevices).get(), isEmpty);
+      expect(await db.readCloudCache(scope, 'cloud:devices'), isNull);
+    });
+
+    test(
+      'an unverified binding, missing serial or bad photo cannot poison other records',
+      () async {
+        final repo = repository();
+        batches.first.remove('device_sn');
+        await repo.refresh(scope);
+        expect((await repo.merged(scope)).single.recordId, secondId);
+        batches.first = batch('old', 'WA-001', true)..['device_id'] = 'wrong';
+        await repo.refresh(scope);
+        expect((await repo.merged(scope)).single.recordId, secondId);
+        batches.first = batch('old', 'WA-001', true);
+        records.first['photos'] = [
+          {'photo_index': -1},
+        ];
+        await repo.refresh(scope);
+        expect(await db.readCloudCache(scope, 'cloud:incomplete'), [recordId]);
+        expect(await db.listPhotos(scope, recordId), isEmpty);
+        expect((await repo.merged(scope)).single.recordId, secondId);
+      },
+    );
+
+    for (final part in ['record', 'device', 'batch']) {
+      test(
+        'foreign $part rejected before writing any part of a refresh',
+        () async {
+          final row = switch (part) {
+            'record' => records.last,
+            'device' => devices.first,
+            _ => batches.last,
+          };
+          row['ranch_id'] = other.ranchId;
+          final repo = repository();
+          await expectLater(
+            repo.refresh(scope),
+            throwsA(
+              isA<RanchFailure>().having(
+                (e) => e.code,
+                'code',
+                'CLOUD_SCOPE_MISMATCH',
+              ),
+            ),
+          );
+          expect(await repo.merged(scope), isEmpty);
+          expect(await db.select(db.contractCache).get(), isEmpty);
+        },
+      );
+    }
+  });
   test(
     'explicit retry resumes exhausted blocked work while conflicts stay stopped',
     () async {
@@ -157,7 +448,9 @@ void main() {
         db,
         client((r) async {
           if (r.url.path.endsWith('/devices')) return json([device]);
-          if (r.url.path.endsWith('/flocks')) return json([]);
+          if (r.url.path.endsWith('/flocks') || r.url.path.endsWith('/zones')) {
+            return json([]);
+          }
           if (r.url.path.endsWith('/wool-batches')) {
             return json({
               'items': [
@@ -215,7 +508,9 @@ void main() {
         db,
         client((r) async {
           if (r.url.path.endsWith('/devices')) return json([other]);
-          if (r.url.path.endsWith('/flocks')) return json([]);
+          if (r.url.path.endsWith('/flocks') || r.url.path.endsWith('/zones')) {
+            return json([]);
+          }
           if (r.url.path.endsWith('/wool-batches')) {
             return json({
               'items': [
@@ -253,7 +548,9 @@ void main() {
         final order = <String>[];
         final cloud = client((r) async {
           order.add(r.url.path.split('/').last);
-          if (r.method == 'GET') return json([device]);
+          if (r.method == 'GET') {
+            return json(r.url.path.endsWith('/devices') ? [device] : []);
+          }
           if (r.url.path.endsWith('/wool-batches')) {
             expect(jsonDecode(r.body)['source_batch_id'], 7);
             return json({'id': 'canonical-batch'});
@@ -278,7 +575,13 @@ void main() {
         );
         expect((await engine.run(scope)).synced, 1);
         expect((await db.cloudTasks(scope)).single.status, 'synced');
-        expect(order, ['devices', 'wool-batches', 'wool-records:ingest']);
+        expect(order, [
+          'devices',
+          'flocks',
+          'zones',
+          'wool-batches',
+          'wool-records:ingest',
+        ]);
       },
     );
   }
@@ -293,7 +596,9 @@ void main() {
           database: db,
           isAuthorized: (_) => true,
           client: client((r) async {
-            if (r.method == 'GET') return json([device]);
+            if (r.method == 'GET') {
+              return json(r.url.path.endsWith('/devices') ? [device] : []);
+            }
             calls++;
             if (code == 'BATCH_CONTEXT_CONFLICT') {
               return json({'code': code}, 409);
@@ -333,7 +638,9 @@ void main() {
         database: db,
         isAuthorized: (_) => true,
         client: client((r) async {
-          if (r.method == 'GET') return json([device]);
+          if (r.method == 'GET') {
+            return json(r.url.path.endsWith('/devices') ? [device] : []);
+          }
           return json({'code': 'UNAUTHORIZED'}, 401);
         }),
       );
@@ -415,7 +722,9 @@ void main() {
         db,
         client((r) async {
           if (r.url.path.endsWith('/devices')) return json([device]);
-          if (r.url.path.endsWith('/flocks')) return json([]);
+          if (r.url.path.endsWith('/flocks') || r.url.path.endsWith('/zones')) {
+            return json([]);
+          }
           if (r.url.path.endsWith('/wool-batches')) {
             return json({
               'items': [

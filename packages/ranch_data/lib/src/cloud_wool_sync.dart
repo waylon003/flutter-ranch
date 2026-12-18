@@ -3,15 +3,18 @@ import 'dart:math' as math;
 
 import 'package:ranch_core/ranch_core.dart';
 
+import 'batch_attribution.dart';
 import 'cloud_store.dart';
 import 'ranch_database.dart';
 
 class CloudSyncProgress {
   const CloudSyncProgress({
+    this.awaitingChoice = 0,
     this.synced = 0,
     this.conflicts = 0,
     this.blocked = 0,
   });
+  final int awaitingChoice;
   final int synced;
   final int conflicts;
   final int blocked;
@@ -35,6 +38,15 @@ class CloudWoolSyncEngine {
   Map<String, dynamic> _object(String body) =>
       jsonDecode(body) as Map<String, dynamic>;
 
+  void _checkDeviceScope(RanchScope scope, Map<String, dynamic> device) {
+    if (device.containsKey('ranch_id') && device['ranch_id'] != scope.ranchId) {
+      throw const RanchFailure(
+        FailureKind.forbidden,
+        code: 'CLOUD_SCOPE_MISMATCH',
+      );
+    }
+  }
+
   Future<List<Map<String, dynamic>>> refreshDevices(RanchScope scope) async {
     final response = await client.request(
       'GET',
@@ -43,6 +55,9 @@ class CloudWoolSyncEngine {
     );
     final devices = (jsonDecode(response.body) as List)
         .cast<Map<String, dynamic>>();
+    for (final device in devices) {
+      _checkDeviceScope(scope, device);
+    }
     await database.cacheDevices(scope, devices);
     return devices;
   }
@@ -118,6 +133,7 @@ class CloudWoolSyncEngine {
       },
     );
     final device = _object(response.body);
+    _checkDeviceScope(scope, device);
     await claims.delete(scope, sn);
     final existing = await database.readCloudCache(scope, 'cloud:devices');
     final devices = existing is List
@@ -128,6 +144,16 @@ class CloudWoolSyncEngine {
       device,
     ]);
     return device;
+  }
+
+  Future<BatchOptions> _refreshOptions(RanchScope scope) async {
+    final data = await fetchBatchOptions(client, scope);
+    final options = BatchOptions(data.flocks, data.zones);
+    await database.transaction(() async {
+      await database.putCloudCache(scope, 'cloud:flocks', data.flocks);
+      await database.putCloudCache(scope, 'cloud:zones', data.zones);
+    });
+    return options;
   }
 
   Future<CloudSyncProgress> run(RanchScope scope, {DateTime? now}) async {
@@ -141,11 +167,16 @@ class CloudWoolSyncEngine {
       final bySn = {for (final d in devices) d['device_sn'] as String: d};
       await _resumeClaimTasks(scope, bySn.keys.toSet());
       final resolved = <String, String>{};
+      final paused = <String>{};
+      BatchOptions? options;
       for (final task in await database.cloudTasks(scope, status: 'pending')) {
         if (!isAuthorized(scope)) break;
         if (task.nextAttemptAt?.isAfter(clock) == true) continue;
         final local = await database.readRecord(scope, task.recordId);
-        if (local == null) continue;
+        if (local == null || local.isArchived) continue;
+        final key = '${local.deviceSn}:${local.batchId}';
+        if (paused.contains(key)) continue;
+        var resolving = false;
         try {
           var device = bySn[local.deviceSn];
           if (device == null) {
@@ -165,7 +196,6 @@ class CloudWoolSyncEngine {
               code: 'DEVICE_INACTIVE',
             );
           }
-          final key = '${local.deviceSn}:${local.batchId}';
           var cloudId = resolved[key];
           if (cloudId == null) {
             final batch = await database.sourceBatch(
@@ -173,6 +203,29 @@ class CloudWoolSyncEngine {
               local.deviceSn,
               local.batchId,
             );
+            var choice = const BatchDecision(ready: true);
+            if (batch?.cloudBatchId == null) {
+              choice = await database.batchDecision(
+                scope,
+                local.deviceSn,
+                local.batchId,
+              );
+              if (choice.ready == null) {
+                options ??= await _refreshOptions(scope);
+                choice = await database.prepareBatch(
+                  scope,
+                  local.deviceSn,
+                  local.batchId,
+                  empty: options.isEmpty,
+                );
+              }
+              if (choice.ready != true) {
+                paused.add(key);
+                continue;
+              }
+            }
+            if (!isAuthorized(scope)) break;
+            resolving = true;
             final response = await client.request(
               'POST',
               '${_root(scope)}/wool-batches',
@@ -181,20 +234,29 @@ class CloudWoolSyncEngine {
                 'device_id': device['id'],
                 'source_batch_id': local.batchId,
                 'name': local.batchName,
-                if (batch?.zoneId != null) 'zone_id': batch!.zoneId,
-                if (batch?.flockId != null) 'flock_id': batch!.flockId,
+                ...choice.references,
               },
             );
             final remote = _object(response.body);
             cloudId = remote['id'] as String;
-            resolved[key] = cloudId;
-            await database.setCloudBatch(
+            resolving = false;
+            _checkDeviceScope(scope, remote);
+            if ((remote.containsKey('device_id') &&
+                    remote['device_id'] != device['id']) ||
+                (remote.containsKey('source_batch_id') &&
+                    remote['source_batch_id'] != local.batchId)) {
+              throw const RanchFailure(
+                FailureKind.forbidden,
+                code: 'CLOUD_SCOPE_MISMATCH',
+              );
+            }
+            await database.confirmBatch(
               scope,
               local.deviceSn,
               local.batchId,
-              cloudId,
+              remote,
             );
-            await database.putCloudCache(scope, 'cloud:batch:$cloudId', remote);
+            resolved[key] = cloudId;
           }
           if (!isAuthorized(scope)) break;
           final response = await client.request(
@@ -241,6 +303,28 @@ class CloudWoolSyncEngine {
             );
           }
         } on RanchFailure catch (failure) {
+          final contextError =
+              resolving &&
+              (failure.code == 'BATCH_CONTEXT_INVALID' ||
+                  failure.code == 'BATCH_CONTEXT_CONFLICT');
+          if (contextError) {
+            paused.add(key);
+            if (failure.code == 'BATCH_CONTEXT_INVALID') {
+              await database.pauseBatch(
+                scope,
+                local.deviceSn,
+                local.batchId,
+                failure.code!,
+              );
+              try {
+                options = await _refreshOptions(scope);
+              } on RanchFailure {
+                /* 离线仍可跳过 */
+              }
+              blocked++;
+              continue;
+            }
+          }
           final conflict = failure.kind == FailureKind.conflict;
           final permanent =
               conflict ||
@@ -260,32 +344,42 @@ class CloudWoolSyncEngine {
               (failure.kind == FailureKind.unauthorized
                   ? 'UNAUTHORIZED'
                   : failure.kind.name);
-          await database.updateCloudTask(
-            scope,
-            task.recordId,
-            status: status,
-            code: code,
-            attempts: attempts,
-            retryAt: permanent
-                ? null
-                : clock.add(
-                    Duration(seconds: math.min(300, 5 * (1 << attempts))),
-                  ),
-          );
-          if (conflict) {
-            await database.putCloudCache(scope, 'conflict:${task.recordId}', {
-              'code': code,
-              'record_id': task.recordId,
-              'local_record': local.record,
-              'device_sn': local.deviceSn,
-              'source_batch_id': local.batchId,
-              'message': failure.message,
-              'detected_at': clock.toIso8601String(),
-            });
-            conflicts++;
-          } else if (status == 'blocked') {
-            blocked++;
-          }
+          await database.transaction(() async {
+            if (contextError) {
+              await database.pauseBatch(
+                scope,
+                local.deviceSn,
+                local.batchId,
+                code,
+              );
+            }
+            await database.updateCloudTask(
+              scope,
+              task.recordId,
+              status: status,
+              code: code,
+              attempts: attempts,
+              retryAt: permanent
+                  ? null
+                  : clock.add(
+                      Duration(seconds: math.min(300, 5 * (1 << attempts))),
+                    ),
+            );
+            if (conflict) {
+              await database.putCloudCache(scope, 'conflict:${task.recordId}', {
+                'code': code,
+                'record_id': task.recordId,
+                'local_record': local.record,
+                'device_sn': local.deviceSn,
+                'source_batch_id': local.batchId,
+                'message': failure.message,
+                'detected_at': clock.toIso8601String(),
+              });
+              conflicts++;
+            } else if (status == 'blocked') {
+              blocked++;
+            }
+          });
           if (failure.kind == FailureKind.unauthorized ||
               failure.kind == FailureKind.forbidden) {
             break;
@@ -293,6 +387,7 @@ class CloudWoolSyncEngine {
         }
       }
       return CloudSyncProgress(
+        awaitingChoice: paused.length,
         synced: synced,
         conflicts: conflicts,
         blocked: blocked,
