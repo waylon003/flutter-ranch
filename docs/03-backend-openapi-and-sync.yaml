@@ -91,8 +91,8 @@ x-data-model:
       constraints: ranch_id+device_id+source_batch_id 唯一；source_batch_id 是板端 cui_batches.id 自增整数；首次名称来自 batch_name，检测入库后冻结来源和分区/羊群，允许牧场人员改云端显示名
     wool_records:
       key: record_id UUID，直接使用板端 UUID
-      fields: [ranch_id, device_id, batch_id, sheep_id, animal_id, board_record, photos, received_at]
-      constraints: 原始检测不可修改；board_record 保存完整统计与两种分箱；photos 为独立可补充的 JSONB 元数据
+      fields: [ranch_id, device_id, batch_id, sheep_id, animal_id, board_record, photos, received_at, updated_at]
+      constraints: 原始检测不可修改；board_record 保存完整统计与两种分箱；photos 为独立可补充的 JSONB 元数据；updated_at 跟踪原图补传等变化
   cross_tenant_foreign_keys: 通过联合约束或同事务显式校验所有引用的 ranch_id，一律禁止跨租户挂接
   transient_state: 验证码/重置凭据必须摘要存储、到期和一次性消费，可用既有 users 安全状态或单体短时存储；不新增业务域表
   feedback_storage: 反馈写工单并备份 JSON 到对象存储；附件按受控签名上传，非公开读，不引入任务管理域
@@ -1452,6 +1452,7 @@ paths:
       description: |
         flock_id 和 zone_id 匹配检测批次的历史关联，调群和移动设备不影响历史。条件组合取交集。
         使用 (received_at, record_id) 稳定游标与查询快照，不使用易跳页 offset。
+        updated_after 用于增量同步，按记录及照片变化时间过滤，仍使用同一稳定游标。
         time_basis=measured_at 时排除未知测量时区的记录，界面必须提供说明。
       parameters:
         - {in: query, name: related_to, description: '按临时记录 UUID 查同批次、同设备内有复测或对比证据的样本组；须同时选择 identity=temporary', schema: {$ref: '#/components/schemas/UUID'}}
@@ -1484,6 +1485,10 @@ paths:
         - in: query
           name: to
           description: 不含终点，RFC3339；必须晚于 from
+          schema: {type: string, format: date-time}
+        - in: query
+          name: updated_after
+          description: 增量同步起点，独立于记录入库时间；照片补传也会更新此时间
           schema: {type: string, format: date-time}
       responses:
         '200':
@@ -3297,7 +3302,7 @@ components:
             required: [received_at]
     WoolRecord:
       type: object
-      required: [record_id, ranch_id, device_id, batch_id, sheep_id, record, availability, photos, received_at]
+      required: [record_id, ranch_id, device_id, batch_id, sheep_id, record, availability, photos, received_at, updated_at]
       properties:
         batch_name: {type: [string, 'null']}
         batch_flock_id: {type: [string, 'null'], format: uuid, description: 列表返回检测批次的历史羊群}
@@ -3316,6 +3321,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/CloudPhoto'}
         received_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time, description: 记录或照片最近一次变化时间}
     PhotoUploadInput:
       type: object
       additionalProperties: false

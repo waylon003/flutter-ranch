@@ -72,12 +72,31 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
     }
   }
 
+  Future<void> _resumePermissionsAfterRefresh(
+    List<RanchMembership> current,
+  ) async {
+    final user = ref.read(ranchAuthSessionProvider)?.userId;
+    if (user == null) return;
+    for (final membership in current) {
+      if (membership.role.canImport) {
+        await ref
+            .read(woolDatabaseProvider)
+            .resumePermissionBlockedCloudTasks(
+              RanchScope(userId: user, ranchId: membership.id),
+            );
+      }
+    }
+    if (mounted) Future.microtask(_tick);
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen(ranchCloudAuthorizedProvider, (_, next) {
       if (next) Future.microtask(_tick);
     });
-    ref.listen(ranchMembershipsProvider, (_, next) => Future.microtask(_tick));
+    ref.listen(ranchMembershipsProvider, (_, next) {
+      unawaited(_resumePermissionsAfterRefresh(next));
+    });
     ref.listen(ranchAuthSessionProvider, (previous, next) {
       if (previous?.userId != next?.userId) {
         final session = ref.read(woolActiveSessionProvider);

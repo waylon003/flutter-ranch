@@ -11,60 +11,13 @@ import 'package:ranch_ui/ranch_ui.dart';
 import 'map_interaction.dart';
 import 'ranch_pages.dart';
 import 'system_pages.dart';
+import 'cloud_queue_page.dart';
+import 'identity_feedback.dart';
+
+export 'identity_feedback.dart';
 
 part 'social_identity.dart';
 
-String identityText(
-  BuildContext context,
-  String key, [
-  Map<String, Object> args = const {},
-]) => RanchStrings.of(context).text(key, args);
-String identityLocale(BuildContext context) =>
-    Localizations.localeOf(context).languageCode == 'zh' ? 'zh-CN' : 'en-AU';
-MoxtonFailureNotice identityFailure(BuildContext context, Object error) {
-  if (error is! RanchFailure) {
-    return MoxtonFailureNotice(identityText(context, 'failureGeneric'));
-  }
-  final key = switch (error.code) {
-    'ACCOUNT_EXISTS' => 'existingEmail',
-    'VERIFIED_EMAIL_REQUIRED' => 'socialNoMail',
-    'IDENTITY_IN_USE' => 'socialUsed',
-    'IDENTITY_VERIFICATION_FAILED' => 'identityVerificationFailed',
-    'LAST_LOGIN_METHOD' => 'socialLast',
-    'SOCIAL_FAILED' => 'socialFailed',
-    'REGISTRATION_REQUIRED' => 'registerFirst',
-    'LEGAL_VERSION_REQUIRED' => 'confirmUpdate',
-    'INVALID_CREDENTIALS' => 'invalidCredentials',
-    'RECENT_LOGIN_REQUIRED' => 'reauthRequired',
-    'RANCH_NOT_EMPTY' => 'ranchNotEmpty',
-    _ => switch (error.kind) {
-      FailureKind.network => 'failureNetwork',
-      FailureKind.unauthorized => 'failureAuth',
-      FailureKind.forbidden => 'permissionDenied',
-      FailureKind.validation => 'failureValidation',
-      FailureKind.rateLimited => 'failureRateLimit',
-      FailureKind.conflict => 'failureConflict',
-      _ => 'failureGeneric',
-    },
-  };
-  final diagnostic =
-      error.kind == FailureKind.server || error.kind == FailureKind.unknown;
-  return MoxtonFailureNotice(
-    identityText(context, key),
-    code: error.code,
-    requestId: diagnostic ? error.requestId : null,
-    showDiagnostic: diagnostic && (error.requestId?.trim().isNotEmpty ?? false),
-    retryable: diagnostic || error.kind == FailureKind.network,
-  );
-}
-
-String identityFailureText(BuildContext context, Object error) =>
-    identityFailure(context, error).message;
-void identityMessage(
-  BuildContext context,
-  String text, {
-  MoxtonToastType type = MoxtonToastType.info,
-}) => showMoxtonToast(context, text, type: type);
 Future<void> identityReauthenticate(BuildContext context) async =>
     Navigator.of(context, rootNavigator: true).push<void>(
       MaterialPageRoute(
@@ -1661,6 +1614,7 @@ class RanchAccountPage extends ConsumerStatefulWidget {
 class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
   final _name = TextEditingController();
   MoxtonFailureNotice? _error;
+  List<CloudBackupSummary>? _backupSummaries;
   bool _busy = false;
   @override
   void initState() {
@@ -1704,22 +1658,67 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
     }
   }
 
+  void _showBackupBlock(List<CloudBackupSummary> summaries) {
+    final records = summaries.fold(0, (sum, item) => sum + item.records);
+    final originals = summaries.fold(0, (sum, item) => sum + item.originals);
+    final bytes = summaries.fold(0, (sum, item) => sum + item.bytes);
+    setState(() {
+      _backupSummaries = summaries.where((item) => item.hasPending).toList();
+      _error = MoxtonFailureNotice(
+        identityText(context, 'backupBlocked', {
+          'records': records,
+          'originals': originals,
+          'bytes': bytes,
+        }),
+      );
+    });
+  }
+
+  Future<void> _refreshBackup() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final id = ref.read(ranchIdentityControllerProvider).accountId;
+      final summaries = await ref
+          .read(ranchDatabaseProvider)
+          .pendingAccountBackupByRanch(id);
+      if (!mounted) return;
+      final pending = summaries.where((item) => item.hasPending).toList();
+      if (pending.isEmpty) {
+        setState(() => _backupSummaries = null);
+      } else {
+        _showBackupBlock(pending);
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = identityFailure(context, error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openBackupQueue(CloudBackupSummary summary) async {
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => RanchCloudQueuePage(
+          scope: summary.scope,
+          onRequestAccess: () => identityReauthenticate(context),
+        ),
+      ),
+    );
+    if (mounted) await _refreshBackup();
+  }
+
   Future<void> _leave(bool delete) => _run(() async {
     final controller = ref.read(ranchIdentityControllerProvider);
-    final pending = await ref
+    final summaries = await ref
         .read(ranchDatabaseProvider)
-        .pendingAccountBackup(controller.accountId);
+        .pendingAccountBackupByRanch(controller.accountId);
     if (!mounted) return;
-    if (pending.records > 0 || pending.originals > 0) {
-      setState(
-        () => _error = MoxtonFailureNotice(
-          identityText(context, 'backupBlocked', {
-            'records': pending.records,
-            'originals': pending.originals,
-            'bytes': pending.bytes,
-          }),
-        ),
-      );
+    if (summaries.any((item) => item.hasPending)) {
+      _showBackupBlock(summaries);
       return;
     }
     final action = identityText(context, delete ? 'deleteAccount' : 'signOut');
@@ -1743,12 +1742,23 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
     final user = ref.watch(ranchUserProvider);
     final email = (user?['email'] as String?)?.trim() ?? '';
     final phone = (user?['phone_e164'] as String?)?.trim() ?? '';
+    final backupSummaries = _backupSummaries;
     return IdentityScaffold(
       title: identityText(context, 'account'),
       busy: _busy,
       error: _error,
       onDismiss: () => setState(() => _error = null),
       children: [
+        if (backupSummaries != null && backupSummaries.isNotEmpty)
+          _BackupProtectionCard(
+            summaries: backupSummaries,
+            memberships: ref.watch(ranchMembershipsProvider),
+            onOpenQueue: _openBackupQueue,
+            onRefresh: _refreshBackup,
+            busy: _busy,
+          ),
+        if (_backupSummaries != null && _backupSummaries!.isNotEmpty)
+          const SizedBox(height: MoxtonSpacing.regular),
         if (!ref.watch(ranchCloudAuthorizedProvider)) ...[
           MoxtonCard(
             backgroundColor: MoxtonColors.surfaceRaised,
@@ -1904,6 +1914,98 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _BackupProtectionCard extends StatelessWidget {
+  const _BackupProtectionCard({
+    required this.summaries,
+    required this.memberships,
+    required this.onOpenQueue,
+    required this.onRefresh,
+    required this.busy,
+  });
+
+  final List<CloudBackupSummary> summaries;
+  final List<RanchMembership> memberships;
+  final Future<void> Function(CloudBackupSummary summary) onOpenQueue;
+  final Future<void> Function() onRefresh;
+  final bool busy;
+
+  String _name(CloudBackupSummary summary) =>
+      memberships
+          .where((membership) => membership.id == summary.scope.ranchId)
+          .map((membership) => membership.name)
+          .firstOrNull ??
+      summary.scope.ranchId;
+
+  String _hint(BuildContext context, CloudBackupSummary summary) {
+    final strings = RanchStrings.of(context);
+    if (summary.conflicts > 0) {
+      return strings.text('backupRanchConflict', {'count': summary.conflicts});
+    }
+    if (summary.storage > 0) return strings.text('backupRanchStorage');
+    if (summary.permission > 0) return strings.text('backupRanchPermission');
+    if (summary.network > 0) return strings.text('backupRanchNetwork');
+    if (summary.blocked > 0) return strings.text('backupRanchPermission');
+    if (summary.originals > 0) return strings.text('backupRanchPhotos');
+    return strings.text('backupRanchNetwork');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = RanchStrings.of(context);
+    return MoxtonCard(
+      backgroundColor: MoxtonColors.surfaceRaised,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MoxtonInlineAlert(
+            type: MoxtonAlertType.warning,
+            message: strings.text('backupBlockedAction'),
+            description: strings.text('backupBlocked'),
+          ),
+          const SizedBox(height: MoxtonSpacing.tight),
+          for (final (index, summary) in summaries.indexed) ...[
+            if (index > 0) const Divider(height: MoxtonSpacing.section),
+            Text(
+              _name(summary),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: MoxtonSpacing.inline),
+            Text(
+              strings.text('backupRanchSummary', {
+                'records': summary.records,
+                'originals': summary.originals,
+              }),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: MoxtonSpacing.inline),
+            Text(
+              _hint(context, summary),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: MoxtonSpacing.iconGap),
+            MoxtonButton(
+              variant: MoxtonButtonVariant.secondary,
+              icon: Icons.cloud_queue_outlined,
+              label: strings.text('backupRanchReview', {
+                'name': _name(summary),
+              }),
+              onPressed: busy ? null : () => onOpenQueue(summary),
+            ),
+          ],
+          const SizedBox(height: MoxtonSpacing.tight),
+          MoxtonButton(
+            variant: MoxtonButtonVariant.secondary,
+            icon: Icons.sync,
+            label: strings.text('backupCheckAgain'),
+            loading: busy,
+            onPressed: busy ? null : onRefresh,
+          ),
+        ],
+      ),
     );
   }
 }

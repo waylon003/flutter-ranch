@@ -5,6 +5,35 @@ import 'package:ranch_core/ranch_core.dart';
 
 import 'ranch_database.dart';
 
+/// 一个牧场的退出保护摘要。只包含数量和状态分类，不包含检测正文。
+class CloudBackupSummary {
+  const CloudBackupSummary({
+    required this.scope,
+    required this.records,
+    required this.originals,
+    required this.bytes,
+    required this.conflicts,
+    required this.blocked,
+    required this.retryable,
+    this.network = 0,
+    this.permission = 0,
+    this.storage = 0,
+  });
+
+  final RanchScope scope;
+  final int records;
+  final int originals;
+  final int bytes;
+  final int conflicts;
+  final int blocked;
+  final int retryable;
+  final int network;
+  final int permission;
+  final int storage;
+
+  bool get hasPending => records > 0 || originals > 0;
+}
+
 /// 所有缓存与队列操作均锁定创建任务时的账号和牧场。
 extension RanchCloudStore on RanchDatabase {
   Future<void> putCloudCache(RanchScope scope, String key, Object value) =>
@@ -47,6 +76,17 @@ extension RanchCloudStore on RanchDatabase {
     if (status != null) query.where((r) => r.status.equals(status));
     return query.get();
   }
+
+  Future<List<PhotoIndexData>> pendingOriginalPhotos(RanchScope scope) =>
+      (select(photoIndex)..where(
+            (r) =>
+                r.accountId.equals(scope.userId) &
+                r.ranchId.equals(scope.ranchId) &
+                r.variant.equals('original') &
+                r.downloadState.equals('cached') &
+                r.uploadState.isNotValue('uploaded'),
+          ))
+          .get();
 
   Future<void> updateCloudTask(
     RanchScope scope,
@@ -91,6 +131,21 @@ extension RanchCloudStore on RanchDatabase {
           attempts: 0,
         );
       }
+    }
+  }
+
+  /// 只有刷新成员权限后确认重新可写时，才能恢复撤权阻塞项。
+  Future<void> resumePermissionBlockedCloudTasks(RanchScope scope) async {
+    for (final task in await cloudTasks(scope, status: 'blocked')) {
+      if (!const {'FORBIDDEN', 'PERMISSION_REVOKED'}.contains(task.errorCode)) {
+        continue;
+      }
+      await updateCloudTask(
+        scope,
+        task.recordId,
+        status: 'pending',
+        attempts: 0,
+      );
     }
   }
 
@@ -176,8 +231,9 @@ extension RanchCloudStore on RanchDatabase {
           ))
           .write(const PhotoIndexCompanion(uploadState: Value('uploaded')));
 
-  /// 退出保护使用整个当前账号的所有牧场；不读取其他账号内容。
-  Future<({int records, int originals, int bytes})> pendingAccountBackup(
+  /// 按牧场读取退出保护摘要，调用方据此把用户带到对应队列。
+  /// 查询始终带账号条件，不会把其他账号的本地数据带入退出提示。
+  Future<List<CloudBackupSummary>> pendingAccountBackupByRanch(
     String userId,
   ) async {
     final tasks =
@@ -194,10 +250,113 @@ extension RanchCloudStore on RanchDatabase {
                   r.uploadState.isNotValue('uploaded'),
             ))
             .get();
+    final grouped =
+        <
+          String,
+          ({
+            int records,
+            int originals,
+            int bytes,
+            int conflicts,
+            int blocked,
+            int retryable,
+            int network,
+            int permission,
+            int storage,
+          })
+        >{};
+    ({
+      int records,
+      int originals,
+      int bytes,
+      int conflicts,
+      int blocked,
+      int retryable,
+      int network,
+      int permission,
+      int storage,
+    })
+    current(String ranchId) => grouped[ranchId] ??= (
+      records: 0,
+      originals: 0,
+      bytes: 0,
+      conflicts: 0,
+      blocked: 0,
+      retryable: 0,
+      network: 0,
+      permission: 0,
+      storage: 0,
+    );
+    for (final task in tasks) {
+      final old = current(task.ranchId);
+      final retryable = task.status == 'pending' ? 1 : 0;
+      final code = (task.errorCode ?? '').toUpperCase();
+      grouped[task.ranchId] = (
+        records: old.records + 1,
+        originals: old.originals,
+        bytes: old.bytes,
+        conflicts: old.conflicts + (task.status == 'conflict' ? 1 : 0),
+        blocked: old.blocked + (task.status == 'blocked' ? 1 : 0),
+        retryable: old.retryable + retryable,
+        network:
+            old.network +
+            (code.contains('NETWORK') || code.contains('TIMEOUT') ? 1 : 0),
+        permission:
+            old.permission +
+            (code.contains('AUTH') ||
+                    code.contains('SESSION') ||
+                    code.contains('FORBIDDEN') ||
+                    code.contains('PERMISSION')
+                ? 1
+                : 0),
+        storage:
+            old.storage +
+            (code.contains('OBJECT_STORAGE') || code.contains('PHOTO_STORAGE')
+                ? 1
+                : 0),
+      );
+    }
+    for (final photo in originals) {
+      final old = current(photo.ranchId);
+      grouped[photo.ranchId] = (
+        records: old.records,
+        originals: old.originals + 1,
+        bytes: old.bytes + (photo.byteSize ?? 0),
+        conflicts: old.conflicts,
+        blocked: old.blocked,
+        retryable: old.retryable,
+        network: old.network,
+        permission: old.permission,
+        storage: old.storage,
+      );
+    }
+    return [
+      for (final entry
+          in grouped.entries.toList()..sort((a, b) => a.key.compareTo(b.key)))
+        CloudBackupSummary(
+          scope: RanchScope(userId: userId, ranchId: entry.key),
+          records: entry.value.records,
+          originals: entry.value.originals,
+          bytes: entry.value.bytes,
+          conflicts: entry.value.conflicts,
+          blocked: entry.value.blocked,
+          retryable: entry.value.retryable,
+          network: entry.value.network,
+          permission: entry.value.permission,
+          storage: entry.value.storage,
+        ),
+    ];
+  }
+
+  /// 退出保护使用整个当前账号的所有牧场；不读取其他账号内容。
+  Future<({int records, int originals, int bytes})> pendingAccountBackup(
+    String userId,
+  ) async {
+    final summaries = await pendingAccountBackupByRanch(userId);
     return (
-      records: tasks.length,
-      originals: originals.length,
-      bytes: originals.fold<int>(0, (sum, p) => sum + (p.byteSize ?? 0)),
+      records: summaries.fold(0, (sum, item) => sum + item.records),
+      originals: summaries.fold(0, (sum, item) => sum + item.originals),
+      bytes: summaries.fold(0, (sum, item) => sum + item.bytes),
     );
   }
 }

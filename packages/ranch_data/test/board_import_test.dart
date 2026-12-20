@@ -6,13 +6,14 @@ const scope = RanchScope(userId: 'account', ranchId: 'ranch');
 const recordId = '8e23c140-3cd1-4b6a-ab76-212f1af95328';
 
 BoardImport boardImport({
+  RanchScope targetScope = scope,
   String animalId = '000017',
   int bins = 31,
   int source = 0,
   String id = recordId,
   String? group,
 }) => BoardImport.fromJson(
-  scope: scope,
+  scope: targetScope,
   deviceSn: 'WA-007',
   item: {
     'batch_name': '批次一',

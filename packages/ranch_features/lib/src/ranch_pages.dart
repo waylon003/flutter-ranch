@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' show BooleanExpressionOperators;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
@@ -9,43 +7,13 @@ import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 import 'identity_pages.dart';
 import 'system_pages.dart';
-import 'device_management.dart';
 import 'home_device_cards.dart';
 import 'ranch_maps.dart';
 import 'zone_repository.dart';
+import 'cloud_queue_page.dart';
+import 'ranch_database_provider.dart';
 
-final ranchDatabaseProvider = Provider<RanchDatabase>(
-  (ref) => throw StateError('Override ranchDatabaseProvider in the host app.'),
-);
-
-final ranchLocalSummaryProvider = StreamProvider.autoDispose
-    .family<LocalSyncSummary, RanchScope>(
-      (ref, scope) => ref.watch(ranchDatabaseProvider).watchSyncSummary(scope),
-    );
-
-// 只读呈现既有账号与牧场范围的缓存。
-final ranchCachedZonesProvider = StreamProvider.autoDispose
-    .family<List<LocalZone>, RanchScope>((ref, scope) {
-      final database = ref.watch(ranchDatabaseProvider);
-      return (database.select(database.localZones)..where(
-            (row) =>
-                row.accountId.equals(scope.userId) &
-                row.ranchId.equals(scope.ranchId),
-          ))
-          .watch();
-    });
-
-final ranchCachedDevicesProvider = StreamProvider.autoDispose
-    .family<List<LocalDevice>, RanchScope>((ref, scope) {
-      final database = ref.watch(ranchDatabaseProvider);
-      return (database.select(database.localDevices)..where(
-            (row) =>
-                row.accountId.equals(scope.userId) &
-                row.ranchId.equals(scope.ranchId) &
-                row.status.isNotValue('unbound'),
-          ))
-          .watch();
-    });
+export 'ranch_database_provider.dart';
 
 /// 首页是否处于长按设备卡片多选编辑态；宿主壳据此隐藏主底栏让位给上下文操作栏。
 final ranchHomeEditingDevicesProvider = StateProvider<bool>((ref) => false);

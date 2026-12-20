@@ -17,6 +17,7 @@ class CloudWoolPhotoService {
     SignedPhotoTransport? objects,
     this.supportDirectory,
     Future<bool> Function()? isCellular,
+    bool Function(RanchScope)? isAuthorized,
   }) : objects =
            objects ??
            SignedPhotoTransport(
@@ -24,12 +25,15 @@ class CloudWoolPhotoService {
                  kDebugMode &&
                  const bool.fromEnvironment('ALLOW_DEV_CLOUD_HTTP'),
            ),
-       isCellular = isCellular ?? _cellular;
+       isCellular = isCellular ?? _cellular,
+       isAuthorized = isAuthorized ?? _alwaysAuthorized;
   final RanchDatabase database;
   final CloudHttpClient client;
   final SignedPhotoTransport objects;
   final Directory? supportDirectory;
   final Future<bool> Function() isCellular;
+  final bool Function(RanchScope) isAuthorized;
+  static bool _alwaysAuthorized(RanchScope _) => true;
   static Future<bool> _cellular() async {
     try {
       return await const MethodChannel(
@@ -48,6 +52,7 @@ class CloudWoolPhotoService {
     RanchScope scope, {
     required Future<bool> Function(int bytes) confirmCellular,
   }) async {
+    if (!isAuthorized(scope)) return false;
     final pending = <(String, PhotoIndexData)>[];
     for (final record in await database.listRecords(scope)) {
       if (record.isArchived) continue;
@@ -72,6 +77,7 @@ class CloudWoolPhotoService {
     if (total == 0) return true;
     if (await isCellular() && !await confirmCellular(total)) return false;
     for (final (id, photo) in pending) {
+      if (!isAuthorized(scope)) return false;
       final file = File(photo.localPath!);
       final size = await file.length();
       final digest = (await sha256.bind(file.openRead()).first).toString();
@@ -95,14 +101,17 @@ class CloudWoolPhotoService {
           'sha256': digest,
         },
       );
+      if (!isAuthorized(scope)) return false;
       final signed = jsonDecode(signedResponse.body) as Map<String, dynamic>;
       await objects.put(signed, file);
+      if (!isAuthorized(scope)) return false;
       final complete = await client.request(
         'POST',
         '${_root(scope, id)}/photo-uploads/${signed['upload_id']}/complete',
         scope: scope,
         body: {'completion_token': signed['completion_token']},
       );
+      if (!isAuthorized(scope)) return false;
       final confirmed = jsonDecode(complete.body) as Map<String, dynamic>;
       if (confirmed['sha256'] != digest || confirmed['byte_size'] != size) {
         throw const RanchFailure(

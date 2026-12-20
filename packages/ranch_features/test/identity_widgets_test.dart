@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ranch_core/ranch_core.dart';
+import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_features/ranch_features.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
@@ -177,6 +178,142 @@ void main() {
     expect(jsonDecode(login.body)['accepted_legal_version'], 'legal-v1');
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets(
+    'an unuploaded original photo blocks sign out before any request',
+    (tester) async {
+      const scope = RanchScope(userId: 'account', ranchId: 'ranch');
+      const id = '8e23c140-3cd1-4b6a-ab76-212f1af95328';
+      final database = RanchDatabase.memory();
+      addTearDown(database.close);
+      await database.persistBoardImport(
+        BoardImport.fromJson(
+          scope: scope,
+          deviceSn: 'WA-007',
+          item: {
+            'batch_name': 'Batch',
+            'delivery_state': 'MC_SYNC_PENDING',
+            'availability': {'details_available': false, 'original_count': 1},
+            'record': {
+              'record_id': id,
+              'batch_id': 7,
+              'animal_id': '000017',
+              'time': '2026-12-10 10:12:15',
+              'measured_at': null,
+              'mode': 0,
+              'source': 0,
+              'unit': 'μm',
+              'stats': {
+                'mean': 19.8,
+                'stddev': 3.2,
+                'cv': 16.16,
+                'minimum': 18,
+                'maximum': 22,
+                'median': 20,
+                'points': 1,
+                'bins': List.generate(31, (index) => index == 19 ? 1 : 0),
+              },
+              'distribution': {
+                'bin_width_um': 2,
+                'bins': List.generate(256, (index) => index == 9 ? 1 : 0),
+              },
+              'complete': true,
+              'requested': 1,
+              'captured': 1,
+              'analyzed': 1,
+              'light': null,
+              'comparison_id': '',
+              'comparison_round': 0,
+              'retest_group': null,
+              'retest_number': 0,
+            },
+          },
+        ),
+      );
+      await database.saveBoardPhotoManifest(scope, id, [
+        {
+          'photo_index': 0,
+          'variant': 'original',
+          'available': true,
+          'sha256': 'c' * 64,
+          'byte_size': 24,
+        },
+      ]);
+      await database.markPhotoCached(
+        scope: scope,
+        recordId: id,
+        photoIndex: 0,
+        variant: 'original',
+        path: 'original.jpg',
+        byteSize: 24,
+        sha256: 'c' * 64,
+      );
+      var requestCount = 0;
+      final cloud = CloudHttpClient(
+        Uri.parse('https://cloud.invalid'),
+        credentials: const CloudCredential('token'),
+        transport: MockClient((_) async {
+          requestCount++;
+          return http.Response('{}', 200);
+        }),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          cloudHttpClientProvider.overrideWithValue(cloud),
+          ranchSecureTokenStoreProvider.overrideWithValue(
+            RanchSecureTokenStore(storage: _Storage()),
+          ),
+          ranchDatabaseProvider.overrideWithValue(database),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        cloud.close();
+      });
+      container
+          .read(ranchAuthSessionProvider.notifier)
+          .state = RanchAuthSession(
+        userId: scope.userId,
+        accessToken: 'token',
+        expiresAt: DateTime.utc(2100),
+      );
+      container.read(ranchUserProvider.notifier).state = {
+        'id': scope.userId,
+        'display_name': 'Account',
+      };
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: moxtonTheme(),
+            locale: const Locale('en', 'AU'),
+            supportedLocales: ranchSupportedLocales,
+            localizationsDelegates: ranchLocalizationsDelegates,
+            home: const RanchAccountPage(),
+          ),
+        ),
+      );
+      await reveal(tester, find.text('Sign out'));
+      await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Across this account'), findsWidgets);
+      expect(find.text('1 records · 1 original photos'), findsOneWidget);
+      expect(requestCount, 0);
+
+      await database.markCloudSynced(scope, id);
+      await database.markCloudPhoto(scope, id, 0, 'original');
+      final signOut = find.widgetWithText(OutlinedButton, 'Sign out');
+      await reveal(tester, signOut);
+      await tester.tap(signOut);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('Local data stays isolated'), findsOneWidget);
+      expect(find.text('Cancel'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(requestCount, 0);
+    },
+  );
   testWidgets(
     'failed password login retains inputs and shows a recoverable error',
     (tester) async {

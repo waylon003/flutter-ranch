@@ -29,13 +29,29 @@ class BatchOptions {
 }
 
 Future<({List<Map<String, dynamic>> flocks, List<Map<String, dynamic>> zones})>
-fetchBatchOptions(CloudHttpClient client, RanchScope scope) async {
+fetchBatchOptions(
+  CloudHttpClient client,
+  RanchScope scope, {
+  bool Function()? isAuthorized,
+}) async {
   Future<List<Map<String, dynamic>>> fetch(String path) async {
+    if (isAuthorized != null && !isAuthorized()) {
+      throw const RanchFailure(
+        FailureKind.forbidden,
+        code: 'PERMISSION_REVOKED',
+      );
+    }
     final response = await client.request(
       'GET',
       '/ranches/${Uri.encodeComponent(scope.ranchId)}/$path',
       scope: scope,
     );
+    if (isAuthorized != null && !isAuthorized()) {
+      throw const RanchFailure(
+        FailureKind.forbidden,
+        code: 'PERMISSION_REVOKED',
+      );
+    }
     final rows = (jsonDecode(response.body) as List)
         .cast<Map<String, dynamic>>();
     for (final row in rows) {

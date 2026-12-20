@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -191,6 +192,46 @@ func TestPlatformInspectionsMediaAndUnbindHistory(t *testing.T) {
 	if p.I(dash["active_devices"].(map[string]any), "ai_camera") != 0 || p.I(dash, "wool_records_30d") != 1 {
 		t.Fatal(dash)
 	}
+}
+
+func TestWoolIncrementalRefreshIncludesBackfilledPhotosAndBatchRenames(t *testing.T) {
+	h := newHarness(t)
+	a := h.login("incremental@example.com")
+	ranch := h.ranch(a)
+	device := h.device(a, ranch, "WOOL-001")
+	batch := h.batch(a, ranch, device, 1, nil)
+	recordID := p.ID()
+	h.result(h.ingest(a, ranch, item(device, batch, boardRecord(recordID, "000017", 1))), 0, "successful", "")
+	base := root(ranch) + "/wool-records?limit=100"
+	first := h.call("GET", base, a.token, nil, 200)
+	record := first["items"].([]any)[0].(map[string]any)
+	updatedAt := p.S(record, "updated_at")
+	if updatedAt == "" {
+		t.Fatal("record response omitted updated_at")
+	}
+	query := "?limit=100&updated_after=" + url.QueryEscape(updatedAt)
+	before := h.call("GET", root(ranch)+"/wool-records"+query, a.token, nil, 200)
+	if len(before["items"].([]any)) != 0 {
+		t.Fatal("unchanged record was returned by incremental request", before)
+	}
+	if _, err := h.pool.Exec(context.Background(), "UPDATE wool_records SET photos='[{\"photo_index\":0,\"variant\":\"original\",\"content_type\":\"image/jpeg\",\"byte_size\":24,\"sha256\":\""+strings.Repeat("a", 64)+"\",\"uploaded_at\":\"2026-12-20T00:00:00Z\"}]'::jsonb WHERE ranch_id=$1 AND record_id=$2", ranch, recordID); err != nil {
+		t.Fatal(err)
+	}
+	after := h.call("GET", root(ranch)+"/wool-records"+query, a.token, nil, 200)
+	items := after["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("photo backfill missing from incremental request: %v", after)
+	}
+	changed := items[0].(map[string]any)
+	if p.S(changed, "record_id") != recordID || p.S(changed, "updated_at") <= updatedAt || len(changed["photos"].([]any)) != 1 {
+		t.Fatalf("incremental response omitted changed evidence: %v", changed)
+	}
+	h.call("PATCH", root(ranch)+"/wool-batches/"+batch, a.token, gin.H{"name": "Cloud rename"}, 200)
+	updatedBatch := h.call("GET", root(ranch)+"/wool-batches", a.token, nil, 200)["items"].([]any)[0].(map[string]any)
+	if p.S(updatedBatch, "name") != "Cloud rename" {
+		t.Fatalf("old batch rename was not returned: %v", updatedBatch)
+	}
+	h.call("GET", root(ranch)+"/wool-records?updated_after=invalid", a.token, nil, 400)
 }
 
 func TestPlatformFeedbackAssociationAndAttachment(t *testing.T) {

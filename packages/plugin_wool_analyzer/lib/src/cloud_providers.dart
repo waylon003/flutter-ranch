@@ -22,11 +22,23 @@ bool woolScopeAuthorized(Ref ref, RanchScope scope) =>
         .read(ranchMembershipsProvider)
         .any((r) => r.id == scope.ranchId && r.role.canImport);
 
+bool woolScopeReadable(Ref ref, RanchScope scope) =>
+    !ref.read(ranchCloudPausedRanchesProvider).contains(scope) &&
+    ref.read(ranchCloudAuthorizedProvider) &&
+    ref.read(ranchAuthSessionProvider)?.userId == scope.userId &&
+    ref.read(ranchMembershipsProvider).any((r) => r.id == scope.ranchId);
+
 final woolCloudSyncProvider = Provider<CloudWoolSyncEngine>(
   (ref) => CloudWoolSyncEngine(
     database: ref.watch(woolDatabaseProvider),
     client: ref.watch(cloudHttpClientProvider),
     isAuthorized: (scope) => woolScopeAuthorized(ref, scope),
+    onPermissionRevoked: (scope) {
+      ref.read(ranchCloudPausedRanchesProvider.notifier).state = {
+        ...ref.read(ranchCloudPausedRanchesProvider),
+        scope,
+      };
+    },
   ),
 );
 
@@ -38,6 +50,7 @@ final woolCloudPhotoProvider = Provider<CloudWoolPhotoService>((ref) {
   final service = CloudWoolPhotoService(
     database: ref.watch(woolDatabaseProvider),
     client: ref.watch(cloudHttpClientProvider),
+    isAuthorized: (scope) => woolScopeAuthorized(ref, scope),
   );
   ref.onDispose(service.objects.close);
   return service;

@@ -9,30 +9,58 @@ import 'cloud_store.dart';
 import 'ranch_database.dart';
 
 class CloudReportRepository {
-  CloudReportRepository(this.database, this.client);
+  CloudReportRepository(
+    this.database,
+    this.client, {
+    bool Function(RanchScope)? isAuthorized,
+  }) : isAuthorized = isAuthorized ?? _alwaysAuthorized;
   final RanchDatabase database;
   final CloudHttpClient client;
+  final bool Function(RanchScope) isAuthorized;
+  static bool _alwaysAuthorized(RanchScope _) => true;
   String _root(RanchScope scope) =>
       '/ranches/${Uri.encodeComponent(scope.ranchId)}';
 
   Future<List<Map<String, dynamic>>> _pages(
     RanchScope scope,
-    String path,
-  ) async {
+    String path, {
+    Map<String, String> queryParameters = const {},
+    void Function(Map<String, dynamic>)? onItem,
+  }) async {
     final result = <Map<String, dynamic>>[];
     final cursors = <String>{};
     String? cursor;
     do {
+      if (!isAuthorized(scope)) {
+        throw const RanchFailure(
+          FailureKind.forbidden,
+          code: 'PERMISSION_REVOKED',
+        );
+      }
       final query = Uri(
-        queryParameters: {'limit': '100', 'cursor': ?cursor},
+        queryParameters: {
+          ...queryParameters,
+          'limit': '100',
+          'cursor': ?cursor,
+        },
       ).query;
       final response = await client.request(
         'GET',
         '${_root(scope)}/$path?$query',
         scope: scope,
       );
+      if (!isAuthorized(scope)) {
+        throw const RanchFailure(
+          FailureKind.forbidden,
+          code: 'PERMISSION_REVOKED',
+        );
+      }
       final page = jsonDecode(response.body) as Map<String, dynamic>;
-      result.addAll((page['items'] as List).cast<Map<String, dynamic>>());
+      final items = (page['items'] as List).cast<Map<String, dynamic>>();
+      result.addAll(items);
+      for (final item in items) {
+        onItem?.call(item);
+      }
       cursor = page['next_cursor'] as String?;
       if (cursor != null && !cursors.add(cursor)) {
         throw const RanchFailure(
@@ -45,18 +73,59 @@ class CloudReportRepository {
   }
 
   Future<void> refresh(RanchScope scope) async {
+    if (!isAuthorized(scope)) return;
     final epoch = database.accountWriteEpoch(scope.userId);
     final response = await client.request(
       'GET',
       '${_root(scope)}/devices',
       scope: scope,
     );
+    if (!isAuthorized(scope)) return;
     final devices = (jsonDecode(response.body) as List)
         .cast<Map<String, dynamic>>();
     final batches = await _pages(scope, 'wool-batches');
-    final options = await fetchBatchOptions(client, scope);
+    if (!isAuthorized(scope)) return;
+    final options = await fetchBatchOptions(
+      client,
+      scope,
+      isAuthorized: () => isAuthorized(scope),
+    );
     final flocks = options.flocks;
-    final records = await _pages(scope, 'wool-records');
+    if (!isAuthorized(scope)) return;
+    final checkpoint = await database.readCloudCache(
+      scope,
+      'sync:wool-records-updated-at',
+    );
+    final priorIncomplete = await database.readCloudCache(
+      scope,
+      'cloud:incomplete',
+    );
+    final reconcileIncomplete =
+        priorIncomplete is List && priorIncomplete.isNotEmpty;
+    final previousUpdatedAt = DateTime.tryParse(checkpoint as String? ?? '');
+    // 一秒重叠覆盖 PostgreSQL 时间戳精度相同的并发更新。按 UUID 幂等合并。
+    final updatedAfter = previousUpdatedAt?.subtract(
+      const Duration(seconds: 1),
+    );
+    DateTime? newestUpdatedAt = previousUpdatedAt;
+    final records = await _pages(
+      scope,
+      'wool-records',
+      queryParameters: {
+        if (updatedAfter != null && !reconcileIncomplete)
+          'updated_after': updatedAfter.toUtc().toIso8601String(),
+      },
+      onItem: (item) {
+        final updatedAt = DateTime.tryParse(
+          item['updated_at'] as String? ?? '',
+        );
+        if (updatedAt != null &&
+            (newestUpdatedAt == null || updatedAt.isAfter(newestUpdatedAt!))) {
+          newestUpdatedAt = updatedAt;
+        }
+      },
+    );
+    if (!isAuthorized(scope)) return;
     // 任一页混入其他牧场时，连同本次设备和批次缓存一起拒绝。
     if (records.any((r) => r['ranch_id'] != scope.ranchId) ||
         [...devices, ...batches, ...flocks].any(
@@ -82,6 +151,7 @@ class CloudReportRepository {
     final boundSerials = byDevice.values.map((d) => d['device_sn']).toSet();
     final incomplete = <String>{};
     await database.transaction(() async {
+      if (!isAuthorized(scope)) return;
       database.checkAccountWriteEpoch(scope.userId, epoch);
       await database.cacheDevices(scope, byDevice.values.toList());
       await database.putCloudCache(scope, 'cloud:flocks', flocks);
@@ -143,6 +213,13 @@ class CloudReportRepository {
         'cloud:incomplete',
         incomplete.toList(),
       );
+      if (newestUpdatedAt != null && isAuthorized(scope)) {
+        await database.putCloudCache(
+          scope,
+          'sync:wool-records-updated-at',
+          newestUpdatedAt!.toUtc().toIso8601String(),
+        );
+      }
     });
   }
 

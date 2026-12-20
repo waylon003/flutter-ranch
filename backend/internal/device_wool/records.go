@@ -258,7 +258,7 @@ func equivalentRecord(a, b map[string]any) bool {
 }
 
 const publicPhotos = `COALESCE((SELECT jsonb_agg(p - '_object_key' - '_upload_id') FROM jsonb_array_elements(w.photos) p),'[]'::jsonb)`
-const recordJSON = `jsonb_build_object('record_id',w.record_id,'ranch_id',w.ranch_id,'device_id',w.device_id,'batch_id',w.batch_id,'current_flock_id',CASE WHEN ` + p.TaggedSQL + ` THEN (SELECT s.flock_id FROM sheep s WHERE s.ranch_id=w.ranch_id AND s.id=w.sheep_id) END,'sheep_id',CASE WHEN ` + p.TaggedSQL + ` THEN w.sheep_id END,'record',w.board_record,'availability',w.availability,'photos',` + publicPhotos + `,'received_at',w.received_at)`
+const recordJSON = `jsonb_build_object('record_id',w.record_id,'ranch_id',w.ranch_id,'device_id',w.device_id,'batch_id',w.batch_id,'current_flock_id',CASE WHEN ` + p.TaggedSQL + ` THEN (SELECT s.flock_id FROM sheep s WHERE s.ranch_id=w.ranch_id AND s.id=w.sheep_id) END,'sheep_id',CASE WHEN ` + p.TaggedSQL + ` THEN w.sheep_id END,'record',w.board_record,'availability',w.availability,'photos',` + publicPhotos + `,'received_at',w.received_at,'updated_at',w.updated_at)`
 
 func (s *Service) record(r *p.Request) (any, error) {
 	return p.One(r.Context(), r.DB, "SELECT "+recordJSON+" FROM wool_records w WHERE ranch_id=$1 AND record_id=$2", r.RanchID, r.C.Param("recordId"))
@@ -315,6 +315,14 @@ func Records(r *p.Request) (any, error) {
 			*dest = ts
 		}
 	}
+	var updatedAfter any
+	if value, ok := r.C.GetQuery("updated_after"); ok {
+		ts, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			return nil, p.Validation()
+		}
+		updatedAfter = ts
+	}
 	if from != nil && to != nil && !to.(time.Time).After(from.(time.Time)) {
 		return nil, p.Validation()
 	}
@@ -348,6 +356,7 @@ AND ($5::uuid IS NULL OR w.device_id=$5) AND ` + timeExpr + ` IS NOT NULL
 AND ($6::timestamptz IS NULL OR ` + timeExpr + `>=$6)
 AND ($7::timestamptz IS NULL OR ` + timeExpr + `<$7) AND w.received_at<=$8
 AND ($13::uuid IS NULL OR b.zone_id=$13)
+AND ($14::timestamptz IS NULL OR w.updated_at>$14)
 AND ($12::uuid IS NULL OR EXISTS (
  SELECT 1 FROM wool_records anchor WHERE anchor.ranch_id=w.ranch_id AND anchor.record_id=$12
  AND anchor.device_id=w.device_id AND anchor.batch_id=w.batch_id AND anchor.board_record->'source'='2'::jsonb
@@ -367,7 +376,7 @@ SELECT ` + recordJSON + ` || jsonb_build_object('total',page.total,'batch_name',
 FROM page JOIN wool_records w ON w.ranch_id=$1 AND w.record_id=page.record_id
 JOIN wool_batches b ON b.ranch_id=w.ranch_id AND b.id=w.batch_id
 ORDER BY ` + order
-	out, err := p.Many(r.Context(), r.DB, sql, r.RanchID, queryValue(r, "batch_id"), queryValue(r, "flock_id"), animal, queryValue(r, "device_id"), from, to, cur.Snapshot, lastTime, lastID, limit+1, relatedTo, queryValue(r, "zone_id"))
+	out, err := p.Many(r.Context(), r.DB, sql, r.RanchID, queryValue(r, "batch_id"), queryValue(r, "flock_id"), animal, queryValue(r, "device_id"), from, to, cur.Snapshot, lastTime, lastID, limit+1, relatedTo, queryValue(r, "zone_id"), updatedAfter)
 	if err != nil {
 		return nil, err
 	}

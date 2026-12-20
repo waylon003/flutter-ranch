@@ -516,6 +516,7 @@ void main() {
           (ref) => CloudReportRepository(
             ref.watch(appRanchDatabaseProvider),
             ref.watch(cloudHttpClientProvider),
+            isAuthorized: (scope) => woolScopeReadable(ref, scope),
           ),
         ),
       ],
