@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -232,6 +233,30 @@ func TestWoolIncrementalRefreshIncludesBackfilledPhotosAndBatchRenames(t *testin
 		t.Fatalf("old batch rename was not returned: %v", updatedBatch)
 	}
 	h.call("GET", root(ranch)+"/wool-records?updated_after=invalid", a.token, nil, 400)
+}
+
+func TestWoolBatchSearchFiltersBeforeCursorPagination(t *testing.T) {
+	h := newHarness(t)
+	a := h.login("batch-search@example.com")
+	ranch := h.ranch(a)
+	device := h.device(a, ranch, "WOOL-001")
+	for i := 1; i <= 51; i++ {
+		name := fmt.Sprintf("Common %02d", i)
+		if i == 51 {
+			name = "Target Spring"
+		}
+		h.batch(a, ranch, device, i, gin.H{"name": name})
+	}
+	page := h.call("GET", root(ranch)+"/wool-batches?order=desc&limit=50&name_q=Target", a.token, nil, 200)
+	items := page["items"].([]any)
+	if len(items) != 1 || p.S(items[0].(map[string]any), "name") != "Target Spring" || page["next_cursor"] != nil {
+		t.Fatalf("name filter was applied after pagination: %v", page)
+	}
+	devicePage := h.call("GET", root(ranch)+"/wool-batches?order=desc&limit=50&device_id="+device, a.token, nil, 200)
+	if len(devicePage["items"].([]any)) != 50 {
+		t.Fatalf("device filter omitted batches: %v", devicePage)
+	}
+	h.call("GET", root(ranch)+"/wool-batches?order=desc&name_q="+strings.Repeat("a", 121), a.token, nil, 400)
 }
 
 func TestPlatformFeedbackAssociationAndAttachment(t *testing.T) {

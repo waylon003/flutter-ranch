@@ -1322,6 +1322,13 @@ paths:
         - {$ref: '#/components/parameters/Cursor'}
         - {$ref: '#/components/parameters/Limit'}
         - in: query
+          name: device_id
+          schema: {$ref: '#/components/schemas/UUID'}
+        - in: query
+          name: name_q
+          description: 按显示名称进行大小写不敏感的子串搜索；筛选在游标分页前执行
+          schema: {type: string, maxLength: 120}
+        - in: query
           name: flock_id
           schema: {$ref: '#/components/schemas/UUID'}
         - in: query

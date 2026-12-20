@@ -41,7 +41,7 @@ async function moreBatches(reset=false){
  if(fetching.value)return
  fetching.value=true
  try{
- const result=await api<Page<Batch>>(query('/wool-batches',{order:'desc',limit:'50',cursor:reset?'':cursor.value||''}))
+ const result=await api<Page<Batch>>(query('/wool-batches',{order:'desc',limit:'50',cursor:reset?'':cursor.value||'',name_q:batchSearch.value.trim(),device_id:device.value}))
  if(reset)batches.value=result.items
  else batches.value.push(...result.items)
  cursor.value=result.next_cursor
@@ -60,7 +60,7 @@ let disposed = false
 let request: AbortController | undefined
 const filtered = computed(() => batches.value.filter(b =>
   (!zone.value || b.zone_id === zone.value) && (!flock.value || b.flock_id === flock.value)
-  && (!device.value || b.device_id === device.value) && b.name.toLowerCase().includes(batchSearch.value.trim().toLowerCase())))
+  && (!device.value || b.device_id === device.value)))
 const batchName = (id: string) => byId(batches.value, id)
 function attribution(row:Measurement){
  const batch=batches.value.find(b=>b.id===row.batch_id)
@@ -131,6 +131,7 @@ async function historyFor(animal_id:string){
 }
 function resetBatches(){
  zone.value=flock.value=device.value=batchSearch.value=''
+  void moreBatches(true)
 }
 function rename() {
   void run(async () => {
@@ -237,9 +238,9 @@ function refresh(first=false){
     </div>
     <form class="toolbar" :class="{'batch-filters':tab==='batchList'}" @submit.prevent="tab === 'recordsList' && fetchRecords()">
       <template v-if="tab === 'batchList'">
-        <input v-model="batchSearch" type="search" class="field" :aria-label="t('batchName')" :placeholder="t('batchName')">
+        <input v-model="batchSearch" @change="moreBatches(true)" type="search" class="field" :aria-label="t('batchName')" :placeholder="t('batchName')">
         <Choice v-model="zone" :items="zones" empty="allZones" :aria-label="t('zones')"/>
-        <Choice v-model="device" :items="deviceOptions" empty="allDevices" :aria-label="t('nav_devices')"/>
+        <Choice v-model="device" @change="moreBatches(true)" :items="deviceOptions" empty="allDevices" :aria-label="t('nav_devices')"/>
         <Choice v-model="flock" :items="flocks" empty="allFlocks" :aria-label="t('flocks')"/>
       </template>
       <template v-else>

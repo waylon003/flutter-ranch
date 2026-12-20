@@ -770,6 +770,275 @@ void main() {
   );
 
   test(
+    'incremental baseline restores 1000 records across 10 stable pages',
+    () async {
+      const count = 1000;
+      final rows = <Map<String, dynamic>>[
+        for (var index = 0; index < count; index++)
+          {
+            'record_id':
+                '${recordId.substring(0, 33)}${(index + 256).toRadixString(16)}',
+            'ranch_id': scope.ranchId,
+            'device_id': device['id'],
+            'batch_id': 'cloud-batch-1000',
+            'record': {
+              ...boardImport().record,
+              'record_id':
+                  '${recordId.substring(0, 33)}${(index + 256).toRadixString(16)}',
+            },
+            'availability': {'details_available': false, 'original_count': 0},
+            'photos': const <Map<String, dynamic>>[],
+            'received_at': DateTime.utc(
+              2026,
+              12,
+              1,
+            ).add(Duration(seconds: index)).toIso8601String(),
+            'updated_at': '2026-12-14T01:00:00Z',
+          },
+      ];
+      final batch = {
+        'ranch_id': scope.ranchId,
+        'id': 'cloud-batch-1000',
+        'device_id': device['id'],
+        'device_sn': device['device_sn'],
+        'device_unbound': false,
+        'source_batch_id': 7,
+        'name': 'One thousand',
+      };
+      var recordPageRequests = 0;
+      var responseBytes = 0;
+      final cloud = client((request) async {
+        String encoded;
+        if (request.url.path.endsWith('/devices')) {
+          encoded = jsonEncode([device]);
+        } else if (request.url.path.endsWith('/flocks') ||
+            request.url.path.endsWith('/zones')) {
+          encoded = jsonEncode([]);
+        } else if (request.url.path.endsWith('/wool-batches')) {
+          encoded = jsonEncode({
+            'items': [batch],
+            'next_cursor': null,
+          });
+        } else {
+          recordPageRequests++;
+          final offset = int.parse(
+            request.url.queryParameters['cursor'] ?? '0',
+          );
+          final items = rows.skip(offset).take(100).toList();
+          final next = offset + items.length < rows.length
+              ? '${offset + items.length}'
+              : null;
+          encoded = jsonEncode({'items': items, 'next_cursor': next});
+        }
+        responseBytes += utf8.encode(encoded).length;
+        return http.Response(
+          encoded,
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final repository = CloudReportRepository(db, cloud);
+      final timer = Stopwatch()..start();
+      await repository.refresh(scope);
+      final restored = await repository.merged(scope);
+      timer.stop();
+      final restoredIds = restored.map((record) => record.recordId).toSet();
+      final sourceIds = rows.map((row) => row['record_id'] as String).toSet();
+      expect(recordPageRequests, 10);
+      expect(restoredIds, hasLength(count));
+      expect(restoredIds, sourceIds);
+      expect(responseBytes, greaterThan(1_000_000));
+      // ignore: avoid_print
+      print(
+        'A4_SCALE_METRICS ${jsonEncode({'records': count, 'record_page_requests': recordPageRequests, 'response_bytes': responseBytes, 'restore_ms': timer.elapsedMilliseconds, 'record_id_set_equal': restoredIds.length == sourceIds.length && restoredIds.containsAll(sourceIds)})}',
+      );
+    },
+  );
+
+  test(
+    'two ranches upload only their scoped records and confirm independently',
+    () async {
+      const secondScope = RanchScope(userId: 'account', ranchId: 'ranch-two');
+      const secondRecordId = '8e23c140-3cd1-4b6a-ab76-212f1af95391';
+      await db.persistBoardImport(boardImport());
+      await db.persistBoardImport(
+        boardImport(targetScope: secondScope, id: secondRecordId),
+      );
+      final requests =
+          <({String ranchId, String method, String path, int bodyBytes})>[];
+      final cloud = client((request) async {
+        final segments = request.url.path.split('/');
+        final ranchId = segments.length > 4 ? segments[4] : '';
+        requests.add((
+          ranchId: ranchId,
+          method: request.method,
+          path: request.url.path,
+          bodyBytes: request.bodyBytes.length,
+        ));
+        if (request.method == 'GET') {
+          if (request.url.path.endsWith('/devices')) {
+            return json([
+              {...device, 'id': 'device-$ranchId'},
+            ]);
+          }
+          return json([]);
+        }
+        if (request.url.path.endsWith('/wool-batches')) {
+          final payload = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(payload['device_id'], 'device-$ranchId');
+          return json({'id': 'batch-$ranchId'});
+        }
+        final items = (jsonDecode(request.body)['items'] as List);
+        expect(items, hasLength(1));
+        return json({
+          'items': [
+            {
+              'record_id': items.single['record']['record_id'],
+              'status': 'successful',
+              'received_at': '2026-12-14T01:00:00Z',
+            },
+          ],
+        });
+      });
+      final engine = CloudWoolSyncEngine(
+        database: db,
+        client: cloud,
+        isAuthorized: (requested) => requested.userId == 'account',
+      );
+      expect((await engine.run(scope)).synced, 1);
+      expect((await engine.run(secondScope)).synced, 1);
+      expect(requests.map((request) => request.ranchId).toSet(), {
+        scope.ranchId,
+        secondScope.ranchId,
+      });
+      expect((await db.cloudTasks(scope)).single.status, 'synced');
+      expect((await db.cloudTasks(secondScope)).single.status, 'synced');
+      expect(
+        await db.readCloudCache(scope, 'cloud:receipt:$secondRecordId'),
+        isNull,
+      );
+      expect(
+        await db.readCloudCache(secondScope, 'cloud:receipt:$recordId'),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'partial validation rejection confirms successful siblings and retries only the rejected UUID',
+    () async {
+      final rejectedId = '${recordId.substring(0, 34)}ac';
+      final finalId = '${recordId.substring(0, 34)}ad';
+      for (final id in [recordId, rejectedId, finalId]) {
+        await db.persistBoardImport(boardImport(id: id));
+      }
+      var rejectOne = true;
+      final ingestIds = <List<String>>[];
+      final cloud = client((request) async {
+        if (request.method == 'GET') {
+          return json(request.url.path.endsWith('/devices') ? [device] : []);
+        }
+        if (request.url.path.endsWith('/wool-batches')) {
+          return json({'id': 'partial-batch'});
+        }
+        final items = (jsonDecode(request.body)['items'] as List);
+        ingestIds.add(
+          items.map((item) => item['record']['record_id'] as String).toList(),
+        );
+        return json({
+          'items': [
+            for (final item in items)
+              if (rejectOne && item['record']['record_id'] == rejectedId)
+                {
+                  'record_id': rejectedId,
+                  'status': 'rejected',
+                  'error': {'code': 'VALIDATION_FAILED'},
+                }
+              else
+                {
+                  'record_id': item['record']['record_id'],
+                  'status': rejectOne ? 'successful' : 'duplicate',
+                  'received_at': '2026-12-14T01:00:00Z',
+                },
+          ],
+        });
+      });
+      final engine = CloudWoolSyncEngine(
+        database: db,
+        client: cloud,
+        isAuthorized: (_) => true,
+      );
+      final first = await engine.run(scope);
+      expect(first.synced, 2);
+      expect(first.blocked, 1);
+      final firstTasks = await db.cloudTasks(scope);
+      expect(firstTasks.where((task) => task.status == 'synced'), hasLength(2));
+      expect(
+        firstTasks.singleWhere((task) => task.recordId == rejectedId).status,
+        'blocked',
+      );
+      rejectOne = false;
+      await db.resumeCloudTasks(scope, includeFailures: true);
+      final second = await engine.run(
+        scope,
+        now: DateTime.now().toUtc().add(const Duration(minutes: 1)),
+      );
+      expect(second.synced, 1);
+      expect(ingestIds.first, containsAll([recordId, rejectedId, finalId]));
+      expect(ingestIds.last, [rejectedId]);
+      expect(
+        (await db.cloudTasks(scope)).every((task) => task.status == 'synced'),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'account departure during an in-flight ingest keeps work pending for idempotent replay',
+    () async {
+      await db.persistBoardImport(boardImport());
+      void Function()? releaseDeparture;
+      var ingestCalls = 0;
+      final cloud = client((request) async {
+        if (request.method == 'GET') {
+          return json(request.url.path.endsWith('/devices') ? [device] : []);
+        }
+        if (request.url.path.endsWith('/wool-batches')) {
+          return json({'id': 'departure-batch'});
+        }
+        ingestCalls++;
+        if (ingestCalls == 1) {
+          releaseDeparture = await db.beginAccountDeparture(scope.userId);
+        }
+        final items = (jsonDecode(request.body)['items'] as List);
+        return json({
+          'items': [
+            {
+              'record_id': items.single['record']['record_id'],
+              'status': ingestCalls == 1 ? 'successful' : 'duplicate',
+              'received_at': '2026-12-14T01:00:00Z',
+            },
+          ],
+        });
+      });
+      final engine = CloudWoolSyncEngine(
+        database: db,
+        client: cloud,
+        isAuthorized: (requested) =>
+            requested.userId == scope.userId && releaseDeparture == null,
+      );
+      expect((await engine.run(scope)).synced, 0);
+      expect((await db.cloudTasks(scope)).single.status, 'pending');
+      expect((await db.pendingAccountBackup(scope.userId)).records, 1);
+      releaseDeparture!();
+      releaseDeparture = null;
+      expect((await engine.run(scope)).synced, 1);
+      expect(ingestCalls, 2);
+      expect((await db.pendingAccountBackup(scope.userId)).records, 0);
+    },
+  );
+
+  test(
     'sync batches at 100 and resumes an idempotent request after a lost response',
     () async {
       final folder = await Directory.systemTemp.createTemp('moxton-a4-resume-');

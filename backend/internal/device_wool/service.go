@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -218,9 +220,19 @@ func queryValue(r *p.Request, key string) any {
 	return nil
 }
 func (s *Service) batches(r *p.Request) (any, error) {
-	for k, t := range map[string]string{"zone_id": "zones", "flock_id": "flocks"} {
+	for k, t := range map[string]string{"zone_id": "zones", "flock_id": "flocks", "device_id": "devices"} {
 		if err := p.QueryRef(r, k, t); err != nil {
 			return nil, err
+		}
+	}
+	var nameQuery any
+	if raw, ok := r.C.GetQuery("name_q"); ok {
+		value := strings.TrimSpace(raw)
+		if utf8.RuneCountInString(value) > 120 {
+			return nil, p.Validation()
+		}
+		if value != "" {
+			nameQuery = value
 		}
 	}
 	limit, cur, err := p.Page(r)
@@ -232,10 +244,10 @@ func (s *Service) batches(r *p.Request) (any, error) {
 		last = cur.LastID
 	}
 	// 快照同时限制入库记录，翻页期间新增检测不会改变批次的排序键。
-	key, where, order := "", "b.id>$5", "b.id"
+	key, where, order := "", "b.id>$7", "b.id"
 	switch r.C.DefaultQuery("order", "asc") {
 	case "desc":
-		key, where, order = "_activity", "(activity,b.id)<($6,$5)", "activity DESC,b.id DESC"
+		key, where, order = "_activity", "(activity,b.id)<($8,$7)", "activity DESC,b.id DESC"
 	case "asc":
 	default:
 		return nil, p.Validation()
@@ -245,11 +257,12 @@ func (s *Service) batches(r *p.Request) (any, error) {
  ` + batchSource + `CROSS JOIN LATERAL (
    SELECT count(*) AS record_count,count(DISTINCT animal_id) FILTER (WHERE ` + p.TaggedSQL + `) AS animal_count,count(*) FILTER (WHERE ` + p.TemporarySQL + `) AS temporary_count,
           avg((board_record #>> '{stats,mean}')::numeric) AS mean_um,max(received_at) AS latest_received_at
-   FROM wool_records WHERE ranch_id=b.ranch_id AND batch_id=b.id AND received_at<=$4
- ) w WHERE b.ranch_id=$1 AND ($2::uuid IS NULL OR b.flock_id=$2) AND ($3::uuid IS NULL OR b.zone_id=$3) AND b.created_at<=$4
+   FROM wool_records WHERE ranch_id=b.ranch_id AND batch_id=b.id AND received_at<=$6
+ ) w WHERE b.ranch_id=$1 AND ($2::uuid IS NULL OR b.flock_id=$2) AND ($3::uuid IS NULL OR b.zone_id=$3)
+ AND ($4::uuid IS NULL OR b.device_id=$4) AND ($5::text IS NULL OR position(lower($5) in lower(b.name))>0) AND b.created_at<=$6
  ) SELECT (to_jsonb(b)-'created_at'-'activity') || jsonb_build_object('_activity',activity)
- FROM batches b WHERE ($5::uuid IS NULL OR ` + where + `) AND $6::timestamptz IS NOT NULL ORDER BY ` + order + ` LIMIT $7`
-	out, err := p.Many(r.Context(), r.DB, query, r.RanchID, queryValue(r, "flock_id"), queryValue(r, "zone_id"), cur.Snapshot, last, cur.LastTime, limit+1)
+ FROM batches b WHERE ($7::uuid IS NULL OR ` + where + `) AND $8::timestamptz IS NOT NULL ORDER BY ` + order + ` LIMIT $9`
+	out, err := p.Many(r.Context(), r.DB, query, r.RanchID, queryValue(r, "flock_id"), queryValue(r, "zone_id"), queryValue(r, "device_id"), nameQuery, cur.Snapshot, last, cur.LastTime, limit+1)
 	if err != nil {
 		return nil, err
 	}

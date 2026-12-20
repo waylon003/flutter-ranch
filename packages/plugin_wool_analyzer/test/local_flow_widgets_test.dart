@@ -435,6 +435,54 @@ void main() {
     },
   );
 
+  testWidgets('same-name batches stay selectable by device and source batch', (
+    tester,
+  ) async {
+    const otherId = '11111111-1111-4111-8111-111111111111';
+    await database.persistBoardImport(
+      BoardImport.fromJson(
+        scope: scope,
+        deviceSn: 'WA-007',
+        item: fixtures.item(recordId, 'AU-9001')..['batch_name'] = 'Spring',
+      ),
+    );
+    await database.persistBoardImport(
+      BoardImport.fromJson(
+        scope: scope,
+        deviceSn: 'WA-008',
+        item: fixtures.item(otherId, 'AU-9002')..['batch_name'] = 'Spring',
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [woolDatabaseProvider.overrideWithValue(database)],
+        child: MaterialApp(
+          theme: moxtonTheme(),
+          localizationsDelegates: ranchLocalizationsDelegates,
+          supportedLocales: ranchSupportedLocales,
+          home: const WoolReportsPage(scope: scope),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All batches'));
+    await tester.pumpAndSettle();
+    const firstLabel = 'Spring · WA-007 · #7';
+    const secondLabel = 'Spring · WA-008 · #7';
+    expect(find.text(firstLabel), findsOneWidget);
+    expect(find.text(secondLabel), findsOneWidget);
+    await tester.tap(find.text(firstLabel));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('AU-9001'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('AU-9001'), findsOneWidget);
+    expect(find.text('AU-9002'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('storage failures leave the workbench retryable', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
