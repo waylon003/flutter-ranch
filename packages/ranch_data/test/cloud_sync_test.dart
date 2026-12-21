@@ -924,10 +924,12 @@ void main() {
         );
       });
       final repository = CloudReportRepository(db, cloud);
-      final timer = Stopwatch()..start();
+      final firstScreenTimer = Stopwatch()..start();
       await repository.refresh(scope);
+      final mergeTimer = Stopwatch()..start();
       final restored = await repository.merged(scope);
-      timer.stop();
+      mergeTimer.stop();
+      firstScreenTimer.stop();
       final restoredIds = restored.map((record) => record.recordId).toSet();
       final sourceIds = rows.map((row) => row['record_id'] as String).toSet();
       expect(recordPageRequests, 10);
@@ -935,7 +937,8 @@ void main() {
       expect(restoredIds, sourceIds);
       expect(responseBytes, greaterThan(1_000_000));
       final firstPassBytes = responseBytes;
-      final firstPassRestoreMs = timer.elapsedMilliseconds;
+      final firstPassFirstScreenMs = firstScreenTimer.elapsedMilliseconds;
+      final firstPassMergeMs = mergeTimer.elapsedMilliseconds;
       await repository.refresh(scope);
       final incrementalBytes = responseBytes - firstPassBytes;
       final incrementallyRestored = await repository.merged(scope);
@@ -948,7 +951,7 @@ void main() {
       expect(incrementalBytes, lessThan(firstPassBytes));
       // ignore: avoid_print
       print(
-        'A4_SCALE_METRICS ${jsonEncode({'records': count, 'record_page_requests': recordPageRequests, 'incremental_record_requests': incrementalRecordRequests, 'full_response_bytes': firstPassBytes, 'incremental_response_bytes': incrementalBytes, 'restore_ms': firstPassRestoreMs, 'incremental_id_set_equal': incrementallyRestoredIds.length == sourceIds.length && incrementallyRestoredIds.containsAll(sourceIds)})}',
+        'A4_SCALE_METRICS ${jsonEncode({'records': count, 'record_page_requests': recordPageRequests, 'incremental_record_requests': incrementalRecordRequests, 'full_response_bytes': firstPassBytes, 'incremental_response_bytes': incrementalBytes, 'first_screen_ms': firstPassFirstScreenMs, 'local_merge_ms': firstPassMergeMs, 'incremental_id_set_equal': incrementallyRestoredIds.length == sourceIds.length && incrementallyRestoredIds.containsAll(sourceIds)})}',
       );
     },
   );
