@@ -26,12 +26,19 @@ class TrackingCloudPhotos extends CloudWoolPhotoService {
   TrackingCloudPhotos(RanchDatabase database, CloudHttpClient cloud)
     : super(database: database, client: cloud);
   int calls = 0;
+  bool storageEnabled = true;
   @override
   Future<bool> uploadCached(
     RanchScope scope, {
     required Future<bool> Function(int) confirmCellular,
   }) async {
     calls++;
+    if (!storageEnabled) {
+      throw const RanchFailure(
+        FailureKind.server,
+        code: 'OBJECT_STORAGE_UNAVAILABLE',
+      );
+    }
     return confirmCellular(123);
   }
 }
@@ -199,7 +206,8 @@ void main() {
         credentials: const CloudCredential('test'),
         transport: MockClient((_) async => http.Response('[]', 200)),
       );
-      final photos = TrackingCloudPhotos(database, cloud);
+      final photos = TrackingCloudPhotos(database, cloud)
+        ..storageEnabled = false;
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -223,13 +231,25 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back up cached photos'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Photo storage is disabled. Photos stay on this device.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Cloud is unavailable. Showing saved reports.'),
+        findsNothing,
+      );
+      expect(find.text('Photos backed up to cloud'), findsNothing);
+      photos.storageEnabled = true;
+      await tester.tap(find.byTooltip('Back up cached photos'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Use mobile data?'), findsOneWidget);
       expect(find.textContaining('123'), findsOneWidget);
       await tester.tap(find.text('Use mobile data'));
       await tester.pumpAndSettle();
-      expect(photos.calls, 1);
+      expect(photos.calls, 2);
       expect(find.text('Photos backed up to cloud'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

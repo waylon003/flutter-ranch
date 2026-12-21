@@ -36,7 +36,7 @@ class RanchCloudQueuePage extends ConsumerWidget {
             .watch(),
         builder: (context, snapshot) => FutureBuilder(
           future: Future.wait<Object>([
-            db.cloudTasks(scope),
+            db.unresolvedCloudTasks(scope),
             db.pendingOriginalPhotos(scope),
           ]),
           builder: (context, tasks) {
@@ -125,11 +125,15 @@ class RanchCloudQueuePage extends ConsumerWidget {
                     type: MoxtonAlertType.warning,
                     message: strings.text('cloudTaskPermissionHint'),
                     description: strings.text('cloudTaskHelp'),
-                    actionLabel: onRequestAccess == null
-                        ? null
-                        : strings.text('reauthenticate'),
-                    onRetry: onRequestAccess,
                   ),
+                  if (onRequestAccess != null) ...[
+                    const SizedBox(height: MoxtonSpacing.tight),
+                    MoxtonButton(
+                      variant: MoxtonButtonVariant.secondary,
+                      label: strings.text('reauthenticate'),
+                      onPressed: onRequestAccess,
+                    ),
+                  ],
                 ],
               ],
             );
@@ -169,7 +173,6 @@ class _CloudTaskCard extends ConsumerWidget {
               MoxtonStatusBadge(
                 label: strings.text('cloudState_${task.status}'),
                 color: switch (task.status) {
-                  'synced' => MoxtonColors.success,
                   'conflict' => MoxtonColors.warning,
                   'blocked' => MoxtonColors.error,
                   _ => MoxtonColors.textSecondary,

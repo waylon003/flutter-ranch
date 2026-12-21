@@ -1614,7 +1614,8 @@ class RanchAccountPage extends ConsumerStatefulWidget {
 class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
   final _name = TextEditingController();
   MoxtonFailureNotice? _error;
-  List<CloudBackupSummary>? _backupSummaries;
+  final _backupCardKey = GlobalKey();
+  List<CloudBackupSummary> _backupSummaries = const [];
   bool _busy = false;
   @override
   void initState() {
@@ -1658,45 +1659,27 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
     }
   }
 
-  void _showBackupBlock(List<CloudBackupSummary> summaries) {
-    final records = summaries.fold(0, (sum, item) => sum + item.records);
-    final originals = summaries.fold(0, (sum, item) => sum + item.originals);
-    final bytes = summaries.fold(0, (sum, item) => sum + item.bytes);
-    setState(() {
-      _backupSummaries = summaries.where((item) => item.hasPending).toList();
-      _error = MoxtonFailureNotice(
-        identityText(context, 'backupBlocked', {
-          'records': records,
-          'originals': originals,
-          'bytes': bytes,
-        }),
-      );
+  Future<void> _loadPendingBackup() async {
+    final account = ref.read(ranchIdentityControllerProvider).accountId;
+    final summaries = await ref
+        .read(ranchDatabaseProvider)
+        .pendingAccountBackupByRanch(account);
+    if (!mounted) return;
+    setState(
+      () => _backupSummaries = summaries
+          .where((item) => item.hasPending)
+          .toList(),
+    );
+    if (_backupSummaries.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final card = _backupCardKey.currentContext;
+      if (card != null) Scrollable.ensureVisible(card);
     });
   }
 
   Future<void> _refreshBackup() async {
     if (_busy) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final id = ref.read(ranchIdentityControllerProvider).accountId;
-      final summaries = await ref
-          .read(ranchDatabaseProvider)
-          .pendingAccountBackupByRanch(id);
-      if (!mounted) return;
-      final pending = summaries.where((item) => item.hasPending).toList();
-      if (pending.isEmpty) {
-        setState(() => _backupSummaries = null);
-      } else {
-        _showBackupBlock(pending);
-      }
-    } catch (error) {
-      if (mounted) setState(() => _error = identityFailure(context, error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    await _run(_loadPendingBackup);
   }
 
   Future<void> _openBackupQueue(CloudBackupSummary summary) async {
@@ -1713,14 +1696,8 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
 
   Future<void> _leave(bool delete) => _run(() async {
     final controller = ref.read(ranchIdentityControllerProvider);
-    final summaries = await ref
-        .read(ranchDatabaseProvider)
-        .pendingAccountBackupByRanch(controller.accountId);
-    if (!mounted) return;
-    if (summaries.any((item) => item.hasPending)) {
-      _showBackupBlock(summaries);
-      return;
-    }
+    await _loadPendingBackup();
+    if (!mounted || _backupSummaries.isNotEmpty) return;
     final action = identityText(context, delete ? 'deleteAccount' : 'signOut');
     final confirmed = await showMoxtonConfirmDialog(
       context,
@@ -1742,23 +1719,23 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
     final user = ref.watch(ranchUserProvider);
     final email = (user?['email'] as String?)?.trim() ?? '';
     final phone = (user?['phone_e164'] as String?)?.trim() ?? '';
-    final backupSummaries = _backupSummaries;
     return IdentityScaffold(
       title: identityText(context, 'account'),
       busy: _busy,
       error: _error,
       onDismiss: () => setState(() => _error = null),
       children: [
-        if (backupSummaries != null && backupSummaries.isNotEmpty)
+        if (_backupSummaries.isNotEmpty) ...[
           _BackupProtectionCard(
-            summaries: backupSummaries,
+            key: _backupCardKey,
+            summaries: _backupSummaries,
             memberships: ref.watch(ranchMembershipsProvider),
             onOpenQueue: _openBackupQueue,
             onRefresh: _refreshBackup,
             busy: _busy,
           ),
-        if (_backupSummaries != null && _backupSummaries!.isNotEmpty)
           const SizedBox(height: MoxtonSpacing.regular),
+        ],
         if (!ref.watch(ranchCloudAuthorizedProvider)) ...[
           MoxtonCard(
             backgroundColor: MoxtonColors.surfaceRaised,
@@ -1920,6 +1897,7 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
 
 class _BackupProtectionCard extends StatelessWidget {
   const _BackupProtectionCard({
+    super.key,
     required this.summaries,
     required this.memberships,
     required this.onOpenQueue,
@@ -1964,7 +1942,14 @@ class _BackupProtectionCard extends StatelessWidget {
           MoxtonInlineAlert(
             type: MoxtonAlertType.warning,
             message: strings.text('backupBlockedAction'),
-            description: strings.text('backupBlocked'),
+            description: strings.text('backupBlocked', {
+              'records': summaries.fold<int>(0, (n, item) => n + item.records),
+              'originals': summaries.fold<int>(
+                0,
+                (n, item) => n + item.originals,
+              ),
+              'bytes': summaries.fold<int>(0, (n, item) => n + item.bytes),
+            }),
           ),
           const SizedBox(height: MoxtonSpacing.tight),
           for (final (index, summary) in summaries.indexed) ...[

@@ -50,6 +50,24 @@ abstract final class MoxtonColors {
   }
 }
 
+/// 离线长图和 A4 报告使用独立的浅色印刷样式，不继承屏幕深色主题。
+abstract final class MoxtonReportStyle {
+  static const paper = Color(0xFFFFFFFF);
+  static const surface = Color(0xFFF5F6F8);
+  static const ink = Color(0xFF202124);
+  static const secondary = Color(0xFF50545B);
+  static const warning = Color(0xFF9C482E);
+  static const bar = MoxtonColors.accentDeep;
+  static const radius = 12.0;
+  static const imageTitle = 36.0;
+  static const imageBody = 22.0;
+  static const imageLabel = 20.0;
+  static const imageCaption = 17.0;
+  static const pdfTitle = 20.0;
+  static const pdfCaption = 9.0;
+  static const pdfChartHeight = 40.0;
+}
+
 abstract final class MoxtonSpacing {
   // 仅用于图标、标签和数值内部，页面布局使用下面三档间距。
   static const inline = 4.0;

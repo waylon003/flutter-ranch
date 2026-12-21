@@ -41,7 +41,10 @@ class WoolReportExporter {
         pageFormat: PdfPageFormat.a4,
         theme: pw.ThemeData.withFont(base: font, bold: font),
         build: (context) => [
-          pw.Text(report.title, style: pw.TextStyle(fontSize: 20)),
+          pw.Text(
+            report.title,
+            style: const pw.TextStyle(fontSize: MoxtonReportStyle.pdfTitle),
+          ),
           pw.SizedBox(height: 12),
           pw.Text(
             strings.text('exportCounts', {
@@ -50,29 +53,21 @@ class WoolReportExporter {
               'tags': report.records.earTags.length,
             }),
           ),
+          if (report.missingPhotoCount > 0)
+            pw.Container(
+              margin: const pw.EdgeInsets.only(top: MoxtonSpacing.iconGap),
+              padding: const pw.EdgeInsets.all(MoxtonSpacing.iconGap),
+              color: PdfColor.fromInt(MoxtonReportStyle.surface.toARGB32()),
+              child: pw.Text(
+                strings.text('imagesNotDownloaded'),
+                style: pw.TextStyle(
+                  color: PdfColor.fromInt(MoxtonReportStyle.warning.toARGB32()),
+                ),
+              ),
+            ),
           if (report.records.isEmpty) pw.Text(strings.text('exportNoRecords')),
           for (final record in report.records) ...[
-            pw.SizedBox(height: 16),
-            pw.Text(
-              '${strings.text(record.sourceLabel)} · ${record.animalId} · ${record.batchName}',
-            ),
-            pw.Text('${record.deviceSn} · ${record.record['time'] ?? '—'}'),
-            pw.Text(strings.text('reportRecordId', {'id': record.recordId})),
-            if (record.record['measured_at'] == null)
-              pw.Text(strings.text('exportUncalibrated')),
-            pw.Text(
-              '${record.record['stats']['mean']} μm · CV ${record.record['stats']['cv']}%',
-            ),
-            pw.Text(
-              '31 · 0–30 μm · ≥30 μm',
-              style: const pw.TextStyle(fontSize: 9),
-            ),
-            _pdfBars(record.statsBins),
-            pw.Text(
-              '256 · 0–${record.binWidthUm * 256} μm · Δ ${record.binWidthUm} μm (2^k)',
-              style: const pw.TextStyle(fontSize: 9),
-            ),
-            _pdfBars(record.distributionBins),
+            _pdfMeasurement(strings, record),
             for (final photo in report.photosByRecordId[record.recordId] ?? [])
               pw.Padding(
                 padding: const pw.EdgeInsets.only(top: 8),
@@ -83,11 +78,6 @@ class WoolReportExporter {
                 ),
               ),
           ],
-          if (report.missingPhotoCount > 0)
-            pw.Text(
-              strings.text('imagesNotDownloaded'),
-              style: pw.TextStyle(color: PdfColors.grey700),
-            ),
         ],
       ),
     );
@@ -129,28 +119,53 @@ class WoolReportExporter {
     final height = headerHeight + recordHeight * records.length;
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
-    canvas.drawColor(const ui.Color(0xFFF7F4EC), ui.BlendMode.src);
-    _drawText(canvas, report.title, 48, 40, 36, const ui.Color(0xFF24332C));
+    canvas.drawColor(MoxtonReportStyle.paper, ui.BlendMode.src);
+    _drawText(
+      canvas,
+      report.title,
+      48,
+      40,
+      MoxtonReportStyle.imageTitle,
+      MoxtonReportStyle.ink,
+    );
     final uniqueTags = report.records.earTags;
     final counts = strings.text('exportCounts', {
       'tests': report.records.length,
       'tags': uniqueTags.length,
       'temporary': report.records.temporaryCount,
     });
-    _drawText(canvas, counts, 48, 100, 22, const ui.Color(0xFF64736A));
+    _drawText(
+      canvas,
+      counts,
+      48,
+      100,
+      MoxtonReportStyle.imageBody,
+      MoxtonReportStyle.secondary,
+    );
     if (report.missingPhotoCount > 0) {
+      canvas.drawRect(
+        const ui.Rect.fromLTWH(32, 136, width - 64, 40),
+        ui.Paint()..color = MoxtonReportStyle.surface,
+      );
       _drawText(
         canvas,
         strings.text('imagesNotDownloaded'),
         48,
         142,
-        20,
-        const ui.Color(0xFF9C482E),
+        MoxtonReportStyle.imageLabel,
+        MoxtonReportStyle.warning,
       );
     }
     if (report.records.length > records.length) {
       final page = '${pageIndex + 1}/${(report.records.length + 29) ~/ 30}';
-      _drawText(canvas, page, 910, 100, 18, const ui.Color(0xFF64736A));
+      _drawText(
+        canvas,
+        page,
+        910,
+        100,
+        MoxtonReportStyle.imageCaption,
+        MoxtonReportStyle.secondary,
+      );
     }
     for (var index = 0; index < records.length; index++) {
       final record = records[index];
@@ -159,17 +174,17 @@ class WoolReportExporter {
       canvas.drawRRect(
         ui.RRect.fromRectAndRadius(
           ui.Rect.fromLTWH(32, cardTop, width - 64, recordHeight - 24),
-          const ui.Radius.circular(12),
+          const ui.Radius.circular(MoxtonReportStyle.radius),
         ),
-        ui.Paint()..color = const ui.Color(0xFFFFFEFA),
+        ui.Paint()..color = MoxtonReportStyle.surface,
       );
       _drawText(
         canvas,
         '${record.batchName} · ${record.deviceSn}',
         56,
         cardTop + 18,
-        20,
-        const ui.Color(0xFF64736A),
+        MoxtonReportStyle.imageLabel,
+        MoxtonReportStyle.secondary,
       );
       final timeLabel = record.record['measured_at'] == null
           ? strings.text('exportUncalibrated')
@@ -179,33 +194,33 @@ class WoolReportExporter {
         "${record.record['time'] ?? '—'} $timeLabel  ·  ${strings.text('reportRecordId', {'id': record.recordId})}",
         56,
         cardTop + 46,
-        17,
-        const ui.Color(0xFF64736A),
+        MoxtonReportStyle.imageCaption,
+        MoxtonReportStyle.secondary,
       );
       _drawText(
         canvas,
         strings.text(record.sourceLabel),
         56,
         cardTop + 76,
-        20,
-        MoxtonColors.textSecondary,
+        MoxtonReportStyle.imageLabel,
+        MoxtonReportStyle.secondary,
       );
       _drawText(
         canvas,
         record.animalId,
         56,
         cardTop + 104,
-        22,
-        const ui.Color(0xFF24332C),
+        MoxtonReportStyle.imageBody,
+        MoxtonReportStyle.ink,
         lines: 2,
       );
       _drawText(
         canvas,
-        '${record.record['stats']['mean']} μm  ·  CV ${record.record['stats']['cv']}%',
+        _reading(strings, record),
         56,
         top + 64,
-        22,
-        const ui.Color(0xFF64736A),
+        MoxtonReportStyle.imageBody,
+        MoxtonReportStyle.ink,
       );
       _drawBars(
         canvas,
@@ -214,11 +229,11 @@ class WoolReportExporter {
       );
       _drawText(
         canvas,
-        '31 · 0–30 μm · ≥30 μm',
+        strings.text('exportOverviewBins'),
         56,
         top + 166,
-        17,
-        const ui.Color(0xFF64736A),
+        MoxtonReportStyle.imageCaption,
+        MoxtonReportStyle.secondary,
       );
       _drawBars(
         canvas,
@@ -227,11 +242,11 @@ class WoolReportExporter {
       );
       _drawText(
         canvas,
-        '256 · 0–${record.binWidthUm * 256} μm · Δ ${record.binWidthUm} μm (2^k)',
+        _distributionLabel(strings, record),
         56,
         top + 256,
-        17,
-        const ui.Color(0xFF64736A),
+        MoxtonReportStyle.imageCaption,
+        MoxtonReportStyle.secondary,
       );
       for (final bytes in report.photosByRecordId[record.recordId] ?? []) {
         final codec = await ui.instantiateImageCodec(bytes, targetWidth: 460);
@@ -268,22 +283,61 @@ class WoolReportExporter {
   }
 }
 
+String _reading(RanchStrings strings, LocalWoolRecord record) => strings.text(
+  'exportReading',
+  {'mean': record.record['stats']['mean'], 'cv': record.record['stats']['cv']},
+);
+
+String _distributionLabel(RanchStrings strings, LocalWoolRecord record) =>
+    strings.text('exportDistributionBins', {
+      'end': record.binWidthUm * 256,
+      'step': record.binWidthUm,
+    });
+
+// 单条检测的编号、读数和两幅分布图同页，数量不固定的照片可另起一页。
+pw.Widget _pdfMeasurement(RanchStrings strings, LocalWoolRecord record) {
+  const caption = pw.TextStyle(fontSize: MoxtonReportStyle.pdfCaption);
+  return pw.Inseparable(
+    child: pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        pw.SizedBox(height: MoxtonSpacing.regular),
+        pw.Text(
+          '${strings.text(record.sourceLabel)} · ${record.animalId} · ${record.batchName}',
+        ),
+        pw.Text('${record.deviceSn} · ${record.record['time'] ?? '—'}'),
+        pw.Text(strings.text('reportRecordId', {'id': record.recordId})),
+        if (record.record['measured_at'] == null)
+          pw.Text(strings.text('exportUncalibrated')),
+        pw.Text(_reading(strings, record)),
+        pw.Text(strings.text('exportOverviewBins'), style: caption),
+        _pdfBars(record.statsBins),
+        pw.Text(_distributionLabel(strings, record), style: caption),
+        _pdfBars(record.distributionBins),
+      ],
+    ),
+  );
+}
+
 pw.Widget _pdfBars(List<int> bins) {
+  const height = MoxtonReportStyle.pdfChartHeight;
   final peak = bins.fold<int>(
     0,
     (current, value) => value > current ? value : current,
   );
   return pw.SizedBox(
-    height: 54,
+    height: height,
     child: pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.end,
       children: [
         for (final count in bins)
           pw.Expanded(
             child: pw.Container(
-              height: peak == 0 ? 0 : 50 * count / peak,
+              height: peak == 0
+                  ? 0
+                  : (height - MoxtonSpacing.inline) * count / peak,
               margin: const pw.EdgeInsets.only(right: 1),
-              color: PdfColor.fromInt(0xFF326B55),
+              color: PdfColor.fromInt(MoxtonReportStyle.bar.toARGB32()),
             ),
           ),
       ],
@@ -296,7 +350,7 @@ void _drawBars(ui.Canvas canvas, List<int> bins, ui.Rect bounds) {
     0,
     (current, value) => value > current ? value : current,
   );
-  final paint = ui.Paint()..color = const ui.Color(0xFF326B55);
+  final paint = ui.Paint()..color = MoxtonReportStyle.bar;
   final step = bounds.width / bins.length;
   for (var index = 0; index < bins.length; index++) {
     final height = peak == 0 ? 0.0 : bounds.height * bins[index] / peak;

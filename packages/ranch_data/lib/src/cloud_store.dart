@@ -77,6 +77,16 @@ extension RanchCloudStore on RanchDatabase {
     return query.get();
   }
 
+  /// 同步队列只展示未完成项，保留已同步记录供历史查询与去重。
+  Future<List<CloudQueueData>> unresolvedCloudTasks(RanchScope scope) =>
+      (select(cloudQueue)..where(
+            (r) =>
+                r.accountId.equals(scope.userId) &
+                r.ranchId.equals(scope.ranchId) &
+                r.status.isNotValue('synced'),
+          ))
+          .get();
+
   Future<List<PhotoIndexData>> pendingOriginalPhotos(RanchScope scope) =>
       (select(photoIndex)..where(
             (r) =>

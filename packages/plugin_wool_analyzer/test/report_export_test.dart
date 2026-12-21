@@ -10,6 +10,45 @@ import 'package:ranch_data/ranch_data.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('三条已校时记录的缺图提示与检测数据在同一页', () async {
+    final records = List.generate(3, (i) {
+      final id = '8e23c140-3cd1-4b6a-ab76-212f1af9532$i';
+      final tag = '00000000000000$i';
+      return LocalWoolRecord(
+        recordId: id,
+        animalId: tag,
+        deviceSn: 'MOXTON-WOOL-SIM-01',
+        batchId: 13,
+        batchName: '北栏复测',
+        record: {
+          'record_id': id,
+          'animal_id': tag,
+          'source': i,
+          'time': '2026-01-15 10:0$i:00',
+          'measured_at': '2026-01-15T10:0$i:00Z',
+          'stats': {'mean': 19.8, 'cv': 16.16},
+        },
+        statsBins: [2450, ...List.filled(30, 0)],
+        distributionBins: [2450, ...List.filled(255, 0)],
+        binWidthUm: 2,
+        originalCount: 1,
+        detailsAvailable: true,
+      );
+    });
+    for (final locale in ['zh-CN', 'en-AU']) {
+      final bytes = await const WoolReportExporter().pdf(
+        WoolReportDocument(
+          title: '北栏复测',
+          locale: locale,
+          records: records,
+          missingPhotoCount: 3,
+        ),
+      );
+      final pages = RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(bytes));
+      expect(pages, hasLength(1), reason: locale);
+    }
+  });
+
   test('creates an offline PDF with bundled Chinese-capable fonts', () async {
     final bytes = await const WoolReportExporter().pdf(
       WoolReportDocument(

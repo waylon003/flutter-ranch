@@ -181,6 +181,10 @@ void main() {
   testWidgets(
     'an unuploaded original photo blocks sign out before any request',
     (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       const scope = RanchScope(userId: 'account', ranchId: 'ranch');
       const id = '8e23c140-3cd1-4b6a-ab76-212f1af95328';
       final database = RanchDatabase.memory();
@@ -288,25 +292,65 @@ void main() {
             locale: const Locale('en', 'AU'),
             supportedLocales: ranchSupportedLocales,
             localizationsDelegates: ranchLocalizationsDelegates,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(1.3)),
+              child: child!,
+            ),
             home: const RanchAccountPage(),
           ),
         ),
       );
+      await tester.pumpAndSettle();
       await reveal(tester, find.text('Sign out'));
       await tester.tap(find.text('Sign out'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Across this account'), findsWidgets);
-      expect(find.text('1 records · 1 original photos'), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r'\{(records|originals|bytes)\}')),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Records 1 · Original photos 1 (24 bytes)'),
+        findsOneWidget,
+      );
+      expect(find.text('Records 1 · Original photos 1'), findsOneWidget);
       expect(requestCount, 0);
 
       await database.markCloudSynced(scope, id);
+      final checkAgain = find.text('Check backup again');
+      await reveal(tester, checkAgain);
+      await tester.tap(checkAgain);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Records 0 · Original photos 1 (24 bytes)'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Records 1 ·'), findsNothing);
+      expect(requestCount, 0);
+
+      final review = find.text('Review sync status for ranch');
+      await reveal(tester, review);
+      await tester.tap(review);
+      await tester.pumpAndSettle();
+      expect(find.byType(RanchCloudQueuePage), findsOneWidget);
+      expect(find.text('In cloud'), findsNothing);
+      expect(find.text('Original photos pending'), findsOneWidget);
+      expect(find.text('No sync tasks to review'), findsNothing);
       await database.markCloudPhoto(scope, id, 0, 'original');
+      await tester.pumpAndSettle();
+      expect(find.text('No sync tasks to review'), findsOneWidget);
+      expect(find.text('Original photos pending'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Review sync queues'), findsNothing);
       final signOut = find.widgetWithText(OutlinedButton, 'Sign out');
       await reveal(tester, signOut);
       await tester.tap(signOut);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.textContaining('Local data stays isolated'), findsOneWidget);
+      expect(find.text('Review sync queues'), findsNothing);
       expect(find.text('Cancel'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pump();

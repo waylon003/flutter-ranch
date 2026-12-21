@@ -282,16 +282,10 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
       }
       var completed = true;
       if (photos) {
-        completed = await runWithMoxtonLoading(
+        completed = await backUpWoolPhotos(
           context,
-          RanchStrings.of(context).text('backupRunning'),
-          () => ref
-              .read(woolCloudPhotoProvider)
-              .uploadCached(
-                _scope,
-                confirmCellular: (bytes) =>
-                    confirmWoolPhotoData(context, bytes),
-              ),
+          ref.read(woolCloudPhotoProvider),
+          _scope,
         );
       }
       if (mounted && completed) {

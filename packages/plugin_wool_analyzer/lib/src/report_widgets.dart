@@ -61,15 +61,10 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
         );
         return;
       }
-      final complete = await runWithMoxtonLoading(
+      final complete = await backUpWoolPhotos(
         context,
-        RanchStrings.of(context).text('backupRunning'),
-        () => ref
-            .read(woolCloudPhotoProvider)
-            .uploadCached(
-              scope,
-              confirmCellular: (bytes) => confirmWoolPhotoData(context, bytes),
-            ),
+        ref.read(woolCloudPhotoProvider),
+        scope,
       );
       if (mounted && widget.scope == scope && complete) {
         showMoxtonToast(
