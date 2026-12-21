@@ -470,6 +470,43 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await submit(p,'取消')
     console.log('通过 羊群新建、更新、停用，耳标筛选、调群、刷新回读和分区引用保护')
     await nav(p,'wool')
+    // 用本地浏览器路由制造 51 个批次，确认 Web 会在 Go 游标之后继续加载并显示第 51 项。
+    // 真实接口分页与筛选已在 Go 集成测试覆盖，这里保留用户可见的 Playwright 跨页证据。
+    const crossPageRoute = '**/wool-batches**'
+    const crossPageBatches = Array.from({length:51}, (_, index) => ({
+      id: 'playwright-cross-' + index,
+      device_id: 'playwright-device',
+      device_sn: 'WOOL-001',
+      device_unbound: false,
+      source_batch_id: index + 1,
+      name: index === 50 ? '跨页目标' : 'Playwright 批次 ' + (index + 1),
+      zone_id: null,
+      flock_id: null,
+      mean_um: null,
+      latest_received_at: null,
+      record_count: 0,
+      animal_count: 0,
+      temporary_count: 0,
+    }))
+    await p.route(crossPageRoute, async route => {
+      if (route.request().method() !== 'GET') return route.continue()
+      const url = new URL(route.request().url())
+      const cursor = url.searchParams.get('cursor')
+      const items = cursor === 'cross-page-50' ? crossPageBatches.slice(50) : crossPageBatches.slice(0, 50)
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({items, next_cursor: cursor === 'cross-page-50' ? null : 'cross-page-50'}),
+      })
+    })
+    await p.reload()
+    await visible(p,'已加载 50 个批次')
+    await click(p,'加载更多批次')
+    await visible(p,'已加载 51 个批次')
+    await visible(p,'跨页目标')
+    console.log('通过 Playwright 批次游标跨页查询第 51 项')
+    await p.unroute(crossPageRoute)
+    await p.reload()
     await p.locator('tbody tr').first().getByText('未关联',{exact:true}).first().waitFor()
     await shot(p,'wool-unlinked')
     await moreAction(p,p.locator('tbody tr').first(),'重命名')

@@ -105,12 +105,28 @@ void main() {
       final directory = await Directory(
         'build/test_exports',
       ).create(recursive: true);
-      for (final locale in ['zh-CN', 'en']) {
+      for (final locale in ['zh-CN', 'en-AU']) {
         final report = WoolReportDocument(
-          title: locale == 'en' ? 'Batch report' : '批次报告',
+          title: locale.startsWith('en') ? 'Batch report' : '批次报告',
           locale: locale,
           records: [record, temporary],
           missingPhotoCount: 1,
+        );
+        expect(
+          record.statsBins.fold<int>(0, (sum, count) => sum + count),
+          record.record['stats']['points'],
+        );
+        expect(
+          record.distributionBins.fold<int>(0, (sum, count) => sum + count),
+          record.record['stats']['points'],
+        );
+        expect(
+          temporary.statsBins.fold<int>(0, (sum, count) => sum + count),
+          temporary.record['stats']['points'],
+        );
+        expect(
+          temporary.distributionBins.fold<int>(0, (sum, count) => sum + count),
+          temporary.record['stats']['points'],
         );
         final pdf = await const WoolReportExporter().pdf(report);
         final images = await const WoolReportExporter().longImages(report);

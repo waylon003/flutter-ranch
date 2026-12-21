@@ -434,6 +434,83 @@ void main() {
     }
   });
   test(
+    'report refresh keeps the last cache when timeout or malformed JSON occurs',
+    () async {
+      await db.persistBoardImport(boardImport());
+      var mode = 'timeout';
+      final cloud = client((request) async {
+        if (request.url.path.endsWith('/devices')) return json([device]);
+        if (mode == 'timeout') throw TimeoutException('local timeout');
+        return http.Response(
+          '{malformed',
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final repository = CloudReportRepository(db, cloud);
+      await expectLater(
+        repository.refresh(scope),
+        throwsA(
+          isA<RanchFailure>().having(
+            (failure) => failure.kind,
+            'kind',
+            FailureKind.network,
+          ),
+        ),
+      );
+      expect(await db.readRecord(scope, recordId), isNotNull);
+      mode = 'malformed';
+      await expectLater(
+        repository.refresh(scope),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await db.readRecord(scope, recordId), isNotNull);
+    },
+  );
+
+  test(
+    'repeated or non-string pagination cursors stop before cache writes',
+    () async {
+      var anomaly = 'repeat';
+      final cloud = client((request) async {
+        if (request.url.path.endsWith('/devices')) return json([device]);
+        if (request.url.path.endsWith('/wool-batches')) {
+          return json({
+            'items': const <Map<String, dynamic>>[],
+            'next_cursor': anomaly == 'repeat' ? 'repeat' : 123,
+          });
+        }
+        return json({'items': const [], 'next_cursor': 123});
+      });
+      final repository = CloudReportRepository(db, cloud);
+      await expectLater(
+        repository.refresh(scope),
+        throwsA(
+          isA<RanchFailure>().having(
+            (failure) => failure.code,
+            'code',
+            'INVALID_CLOUD_CURSOR',
+          ),
+        ),
+      );
+      expect(await db.readCloudCache(scope, 'cloud:devices'), isNull);
+      expect(await db.select(db.contractCache).get(), isEmpty);
+      anomaly = 'non-string';
+      await expectLater(
+        repository.refresh(scope),
+        throwsA(
+          isA<RanchFailure>().having(
+            (failure) => failure.code,
+            'code',
+            'INVALID_CLOUD_CURSOR',
+          ),
+        ),
+      );
+      expect(await db.select(db.contractCache).get(), isEmpty);
+    },
+  );
+
+  test(
     'explicit retry resumes exhausted blocked work while conflicts stay stopped',
     () async {
       await db.persistBoardImport(boardImport());
@@ -806,6 +883,7 @@ void main() {
         'name': 'One thousand',
       };
       var recordPageRequests = 0;
+      var incrementalRecordRequests = 0;
       var responseBytes = 0;
       final cloud = client((request) async {
         String encoded;
@@ -820,12 +898,20 @@ void main() {
             'next_cursor': null,
           });
         } else {
-          recordPageRequests++;
+          final incremental = request.url.queryParameters.containsKey(
+            'updated_after',
+          );
+          if (incremental) incrementalRecordRequests++;
+          if (!incremental) recordPageRequests++;
           final offset = int.parse(
             request.url.queryParameters['cursor'] ?? '0',
           );
-          final items = rows.skip(offset).take(100).toList();
-          final next = offset + items.length < rows.length
+          final items = incremental
+              ? <Map<String, dynamic>>[]
+              : rows.skip(offset).take(100).toList();
+          final next = incremental
+              ? null
+              : offset + items.length < rows.length
               ? '${offset + items.length}'
               : null;
           encoded = jsonEncode({'items': items, 'next_cursor': next});
@@ -848,9 +934,21 @@ void main() {
       expect(restoredIds, hasLength(count));
       expect(restoredIds, sourceIds);
       expect(responseBytes, greaterThan(1_000_000));
+      final firstPassBytes = responseBytes;
+      final firstPassRestoreMs = timer.elapsedMilliseconds;
+      await repository.refresh(scope);
+      final incrementalBytes = responseBytes - firstPassBytes;
+      final incrementallyRestored = await repository.merged(scope);
+      final incrementallyRestoredIds = incrementallyRestored
+          .map((record) => record.recordId)
+          .toSet();
+      expect(recordPageRequests, 10);
+      expect(incrementalRecordRequests, 1);
+      expect(incrementallyRestoredIds, sourceIds);
+      expect(incrementalBytes, lessThan(firstPassBytes));
       // ignore: avoid_print
       print(
-        'A4_SCALE_METRICS ${jsonEncode({'records': count, 'record_page_requests': recordPageRequests, 'response_bytes': responseBytes, 'restore_ms': timer.elapsedMilliseconds, 'record_id_set_equal': restoredIds.length == sourceIds.length && restoredIds.containsAll(sourceIds)})}',
+        'A4_SCALE_METRICS ${jsonEncode({'records': count, 'record_page_requests': recordPageRequests, 'incremental_record_requests': incrementalRecordRequests, 'full_response_bytes': firstPassBytes, 'incremental_response_bytes': incrementalBytes, 'restore_ms': firstPassRestoreMs, 'incremental_id_set_equal': incrementallyRestoredIds.length == sourceIds.length && incrementallyRestoredIds.containsAll(sourceIds)})}',
       );
     },
   );
@@ -865,52 +963,98 @@ void main() {
         boardImport(targetScope: secondScope, id: secondRecordId),
       );
       final requests =
-          <({String ranchId, String method, String path, int bodyBytes})>[];
+          <
+            ({
+              String ranchId,
+              String method,
+              String path,
+              int bodyBytes,
+              int responseBytes,
+            })
+          >[];
       final cloud = client((request) async {
         final segments = request.url.path.split('/');
         final ranchId = segments.length > 4 ? segments[4] : '';
+        // 让两个牧场的请求真正重叠，验证调度器按 scope 并行且计量各自独立。
+        await Future<void>.delayed(Duration.zero);
+        late http.Response response;
+        if (request.method == 'GET') {
+          if (request.url.path.endsWith('/devices')) {
+            response = json([
+              {...device, 'id': 'device-$ranchId'},
+            ]);
+          } else {
+            response = json([]);
+          }
+        } else if (request.url.path.endsWith('/wool-batches')) {
+          final payload = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(payload['device_id'], 'device-$ranchId');
+          response = json({'id': 'batch-$ranchId'});
+        } else {
+          final items = (jsonDecode(request.body)['items'] as List);
+          expect(items, hasLength(1));
+          response = json({
+            'items': [
+              {
+                'record_id': items.single['record']['record_id'],
+                'status': 'successful',
+                'received_at': '2026-12-14T01:00:00Z',
+              },
+            ],
+          });
+        }
         requests.add((
           ranchId: ranchId,
           method: request.method,
           path: request.url.path,
           bodyBytes: request.bodyBytes.length,
+          responseBytes: response.bodyBytes.length,
         ));
-        if (request.method == 'GET') {
-          if (request.url.path.endsWith('/devices')) {
-            return json([
-              {...device, 'id': 'device-$ranchId'},
-            ]);
-          }
-          return json([]);
-        }
-        if (request.url.path.endsWith('/wool-batches')) {
-          final payload = jsonDecode(request.body) as Map<String, dynamic>;
-          expect(payload['device_id'], 'device-$ranchId');
-          return json({'id': 'batch-$ranchId'});
-        }
-        final items = (jsonDecode(request.body)['items'] as List);
-        expect(items, hasLength(1));
-        return json({
-          'items': [
-            {
-              'record_id': items.single['record']['record_id'],
-              'status': 'successful',
-              'received_at': '2026-12-14T01:00:00Z',
-            },
-          ],
-        });
+        return response;
       });
       final engine = CloudWoolSyncEngine(
         database: db,
         client: cloud,
         isAuthorized: (requested) => requested.userId == 'account',
       );
-      expect((await engine.run(scope)).synced, 1);
-      expect((await engine.run(secondScope)).synced, 1);
+      final results = await Future.wait([
+        engine.run(scope),
+        engine.run(secondScope),
+      ]);
+      expect(results.map((result) => result.synced), [1, 1]);
       expect(requests.map((request) => request.ranchId).toSet(), {
         scope.ranchId,
         secondScope.ranchId,
       });
+      for (final ranchId in [scope.ranchId, secondScope.ranchId]) {
+        final ranchRequests = requests
+            .where((request) => request.ranchId == ranchId)
+            .toList();
+        expect(ranchRequests, isNotEmpty);
+        expect(
+          ranchRequests.fold<int>(0, (sum, request) => sum + request.bodyBytes),
+          greaterThan(0),
+        );
+        expect(
+          ranchRequests.fold<int>(
+            0,
+            (sum, request) => sum + request.responseBytes,
+          ),
+          greaterThan(0),
+        );
+      }
+      // ignore: avoid_print
+      print(
+        'A4_MULTI_RANCH_METRICS ${jsonEncode({
+          'parallel': true,
+          'request_count': requests.length,
+          'request_bytes': requests.fold<int>(0, (sum, request) => sum + request.bodyBytes),
+          'response_bytes': requests.fold<int>(0, (sum, request) => sum + request.responseBytes),
+          'by_ranch': {
+            for (final ranchId in [scope.ranchId, secondScope.ranchId]) ranchId: {'request_count': requests.where((request) => request.ranchId == ranchId).length, 'request_bytes': requests.where((request) => request.ranchId == ranchId).fold<int>(0, (sum, request) => sum + request.bodyBytes), 'response_bytes': requests.where((request) => request.ranchId == ranchId).fold<int>(0, (sum, request) => sum + request.responseBytes)},
+          },
+        })}',
+      );
       expect((await db.cloudTasks(scope)).single.status, 'synced');
       expect((await db.cloudTasks(secondScope)).single.status, 'synced');
       expect(

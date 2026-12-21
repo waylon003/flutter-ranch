@@ -55,13 +55,30 @@ class CloudReportRepository {
           code: 'PERMISSION_REVOKED',
         );
       }
-      final page = jsonDecode(response.body) as Map<String, dynamic>;
-      final items = (page['items'] as List).cast<Map<String, dynamic>>();
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic> || decoded['items'] is! List) {
+        throw const FormatException('Invalid cloud page');
+      }
+      final rawItems = decoded['items'] as List;
+      if (rawItems.any((item) => item is! Map<String, dynamic>)) {
+        throw const FormatException('Invalid cloud page items');
+      }
+      final items = rawItems.cast<Map<String, dynamic>>();
       result.addAll(items);
       for (final item in items) {
         onItem?.call(item);
       }
-      cursor = page['next_cursor'] as String?;
+      final rawCursor = decoded['next_cursor'];
+      if (rawCursor != null &&
+          (rawCursor is! String ||
+              rawCursor.isEmpty ||
+              rawCursor.length > 2048)) {
+        throw const RanchFailure(
+          FailureKind.validation,
+          code: 'INVALID_CLOUD_CURSOR',
+        );
+      }
+      cursor = rawCursor as String?;
       if (cursor != null && !cursors.add(cursor)) {
         throw const RanchFailure(
           FailureKind.validation,
