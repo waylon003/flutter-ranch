@@ -195,6 +195,38 @@ func TestPlatformInspectionsMediaAndUnbindHistory(t *testing.T) {
 	}
 }
 
+func TestWoolRetryOnlyAdvancesIncrementalCursorWhenAvailabilityChanges(t *testing.T) {
+	h := newHarness(t)
+	a := h.login("retry-incremental@example.com")
+	ranch := h.ranch(a)
+	device := h.device(a, ranch, "WOOL-001")
+	batch := h.batch(a, ranch, device, 1, nil)
+	recordID := p.ID()
+	upload := item(device, batch, boardRecord(recordID, "000017", 1))
+	h.result(h.ingest(a, ranch, upload), 0, "successful", "")
+
+	path := root(ranch) + "/wool-records?limit=100"
+	first := h.call("GET", path, a.token, nil, 200)["items"].([]any)[0].(map[string]any)
+	since := path + "&updated_after=" + url.QueryEscape(p.S(first, "updated_at"))
+	// 模拟首次写入成功但回执丢失。重放应返回确认，其他手机无需重新下载。
+	h.result(h.ingest(a, ranch, upload), 0, "duplicate", "")
+	if rows := h.call("GET", since, a.token, nil, 200)["items"].([]any); len(rows) != 0 {
+		t.Fatalf("相同内容重放后增量查询多返回 %d 条记录", len(rows))
+	}
+
+	upload["availability"] = gin.H{"details_available": false, "original_count": 0}
+	h.result(h.ingest(a, ranch, upload), 0, "duplicate", "")
+	rows := h.call("GET", since, a.token, nil, 200)["items"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("图片可用性变化后增量查询返回 %d 条记录，预期 1 条", len(rows))
+	}
+	changed := rows[0].(map[string]any)
+	availability := changed["availability"].(map[string]any)
+	if p.S(changed, "record_id") != recordID || availability["details_available"] != false || p.I(availability, "original_count") != 0 {
+		t.Fatal("增量记录未反映图片可用性变化")
+	}
+}
+
 func TestWoolIncrementalRefreshIncludesBackfilledPhotosAndBatchRenames(t *testing.T) {
 	h := newHarness(t)
 	a := h.login("incremental@example.com")

@@ -145,8 +145,10 @@ func (s *Service) ingestOne(r *p.Request, item map[string]any) (time.Time, strin
 		if oldDevice != device || oldBatch != p.S(item, "cloud_batch_id") || !equivalentRecord(old, rec) {
 			return zero, "", p.Conflict("RECORD_CONFLICT")
 		}
-		// 解绑后的离线重试仍能确认 duplicate，但不再修改历史快照。
-		if _, err := tx.Exec(r.Context(), "UPDATE wool_records SET availability=$2::jsonb WHERE record_id=$1 AND EXISTS(SELECT 1 FROM devices d WHERE d.id=wool_records.device_id AND d.unbound_at IS NULL)", recordID, p.JSON(item["availability"])); err != nil {
+		// 相同回执重放不触发 updated_at 更新。解绑后的历史快照仍保持只读。
+		if _, err := tx.Exec(r.Context(), `UPDATE wool_records SET availability=$2::jsonb
+			WHERE record_id=$1 AND availability IS DISTINCT FROM $2::jsonb
+			AND EXISTS(SELECT 1 FROM devices d WHERE d.id=wool_records.device_id AND d.unbound_at IS NULL)`, recordID, p.JSON(item["availability"])); err != nil {
 			return zero, "", err
 		}
 		if err := tx.Commit(r.Context()); err != nil {
