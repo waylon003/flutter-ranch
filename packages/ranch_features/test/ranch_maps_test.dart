@@ -493,6 +493,39 @@ void main() {
       'Draft north',
     );
   });
+  testWidgets('跨端编辑返回 409 时提示版本冲突，保留名称、原始版本和轮廓', (tester) async {
+    final zone = cachedZone();
+    final container = await mount(
+      tester,
+      RanchZoneEditorPage(scope: scope, zone: zone),
+      online: true,
+      repositoryFactory: (db, client) => RanchZoneRepository(
+        database: db,
+        client: client,
+        canManage: (_) => true,
+        probe: () async => true,
+      ),
+      transport: MockClient((request) async {
+        expect(request.method, 'PATCH');
+        expect(jsonDecode(request.body), {'version': 2, 'name': 'North draft'});
+        return http.Response('{"code":"VERSION_CONFLICT"}', 409);
+      }),
+    );
+    await tester.enterText(find.byType(TextField), 'North draft');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Your draft is preserved'), findsOneWidget);
+    expect(find.text('North draft'), findsOneWidget);
+    final repo = container.read(ranchZoneRepositoryProvider);
+    final stored = await repo.readDraft(scope, zone.zoneId);
+    expect(stored?.name, 'North draft');
+    expect(stored?.version, 2);
+    expect(stored?.vertices, ZoneGeometry.read(boundary));
+    expect(stored?.boundaryEdited, false);
+  });
+
   testWidgets('离线编辑页不能修改名称和保存', (tester) async {
     await mount(
       tester,

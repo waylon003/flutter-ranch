@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 
@@ -77,6 +78,117 @@ void main() {
       probe: () async => online,
     );
   }
+
+  const drawn = ZoneDraft(
+    name: 'North',
+    vertices: [
+      ZoneVertex(150, -30),
+      ZoneVertex(151, -30),
+      ZoneVertex(151, -31),
+    ],
+    version: 1,
+    boundaryEdited: true,
+  );
+  final withBoundary = {
+    ...zone(version: 2),
+    'boundary_geojson': ZoneGeometry.polygon(drawn.vertices),
+  };
+
+  test('先按名称建区并放入设备，补画后迟到的无边界列表不能回滚离线轮廓', () async {
+    final started = Completer<void>(), reply = Completer<http.Response>();
+    final repo = repository((request) async {
+      if (request.method == 'POST') {
+        expect(jsonDecode(request.body)['boundary_geojson'], isNull);
+        return http.Response(jsonEncode(zone(version: 1)), 201);
+      }
+      if (request.method == 'GET') {
+        started.complete();
+        return reply.future;
+      }
+      expect(jsonDecode(request.body), {
+        'name': 'North',
+        'version': 1,
+        'boundary_geojson': withBoundary['boundary_geojson'],
+      });
+      return http.Response(jsonEncode(withBoundary), 200);
+    });
+    await repo.createZoneByName(scope, 'North');
+    await db
+        .into(db.localDevices)
+        .insert(
+          LocalDevicesCompanion.insert(
+            accountId: scope.userId,
+            ranchId: scope.ranchId,
+            deviceSn: 'WA-1',
+            productType: 'wool_analyzer',
+            name: 'WA-1',
+            zoneId: const Value('zone-a'),
+            status: 'active',
+            updatedAt: DateTime.utc(2026),
+          ),
+        );
+    final pending = repo.refresh(scope);
+    await started.future;
+    await repo.save(scope, 'zone-a', drawn);
+    reply.complete(http.Response(jsonEncode([zone(version: 1)]), 200));
+    await pending;
+    final offline = repository(
+      (_) async => throw http.ClientException('offline'),
+    );
+    await expectLater(offline.refresh(scope), throwsA(isA<RanchFailure>()));
+    final cached = await db.select(db.localZones).getSingle();
+    expect(cached.version, 2);
+    expect(ZoneGeometry.read(cached.boundaryGeoJson), drawn.vertices);
+    expect((await repo.zoneReferences(scope, 'zone-a')).devices, 1);
+  });
+
+  test('旧列表不删除请求期间新建的分区，也不复活已经删除的分区', () async {
+    for (final create in [true, false]) {
+      final started = Completer<void>(), reply = Completer<http.Response>();
+      final slow = repository((_) {
+        started.complete();
+        return reply.future;
+      });
+      final pending = slow.refresh(scope);
+      await started.future;
+      final repo = repository(
+        (request) async => switch (request.method) {
+          'POST' => http.Response(jsonEncode(zone(version: 1)), 201),
+          'DELETE' => http.Response('', 204),
+          _ => http.Response('[]', 200),
+        },
+      );
+      if (create) {
+        await repo.createZoneByName(scope, 'North');
+      } else {
+        await repo.deleteZone(scope, 'zone-a');
+      }
+      reply.complete(
+        http.Response(jsonEncode(create ? [] : [zone(version: 1)]), 200),
+      );
+      await pending;
+      expect(await db.select(db.localZones).get(), hasLength(create ? 1 : 0));
+    }
+  });
+
+  test('保存响应迟到不能覆盖更高版本，也不能清掉请求期间改写的草稿', () async {
+    final started = Completer<void>(), reply = Completer<http.Response>();
+    final repo = repository((_) {
+      started.complete();
+      return reply.future;
+    });
+    final pending = repo.save(scope, 'zone-a', drawn);
+    await started.future;
+    await repo.writeDraft(scope, 'zone-a', draft);
+    final refreshed = repository(
+      (_) async => http.Response(jsonEncode([zone()]), 200),
+    );
+    await refreshed.refresh(scope);
+    reply.complete(http.Response(jsonEncode(withBoundary), 200));
+    await pending;
+    expect((await repo.readDraft(scope, 'zone-a'))?.toJson(), draft.toJson());
+    expect((await db.select(db.localZones).getSingle()).version, 4);
+  });
 
   test('刷新分区更新version并保留本机批次外键', () async {
     final repo = repository(

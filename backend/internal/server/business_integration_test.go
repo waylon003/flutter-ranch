@@ -361,6 +361,18 @@ func TestBusinessRBACRanchZoneAndLivestock(t *testing.T) {
 	z := h.call("POST", root(ranch)+"/zones", owner.token, gin.H{"name": "北区"}, 201)
 	h.check("Zone", z)
 	zone := p.S(z, "id")
+	if z["boundary_geojson"] != nil || p.I(z, "version") != 1 {
+		t.Fatal("新建分区应当允许无边界", z)
+	}
+	device := h.device(owner, ranch, "WOOL-001")
+	devicePath := root(ranch) + "/devices/" + device
+	h.call("PATCH", devicePath, admin.token, gin.H{"zone_id": zone}, 200)
+	h.call("DELETE", root(ranch)+"/zones/"+zone, owner.token, nil, 409)
+	foreign := h.call("POST", root(other)+"/zones", outsider.token, gin.H{"name": "北区"}, 201)
+	h.call("PATCH", devicePath, owner.token, gin.H{"zone_id": foreign["id"]}, 404)
+	for _, a := range []account{viewer, operator} {
+		h.call("PATCH", root(ranch)+"/zones/"+zone, a.token, gin.H{"name": "越权修改", "version": 1}, 403)
+	}
 	for _, coords := range []any{[][][]float64{{{150, -30}, {151, -29}, {150, -29}, {151, -30}, {150, -30}}}, [][][]float64{{{150, -30}, {151, -30}, {151, -29}, {150, -29}}}} {
 		h.call("PATCH", root(ranch)+"/zones/"+zone, admin.token, gin.H{"version": 1, "boundary_geojson": gin.H{"type": "Polygon", "coordinates": coords}}, 400)
 	}
@@ -370,6 +382,17 @@ func TestBusinessRBACRanchZoneAndLivestock(t *testing.T) {
 	if conflict["code"] != "VERSION_CONFLICT" {
 		t.Fatal(conflict)
 	}
+	visible := h.array(root(ranch)+"/zones", viewer.token, "Zone")
+	devices := h.array(root(ranch)+"/devices", viewer.token, "Device")
+	if len(visible) != 1 || len(devices) != 1 {
+		t.Fatal("跨牧场同名分区或设备列表不正确")
+	}
+	saved := visible[0].(map[string]any)
+	if saved["id"] != zone || saved["name"] != "北区" || p.I(saved, "version") != 2 ||
+		!bytes.Equal(p.JSON(saved["boundary_geojson"]), p.JSON(valid)) || devices[0].(map[string]any)["zone_id"] != zone {
+		t.Fatal("补画及冲突后应保留已提交边界和设备归属", saved, devices)
+	}
+	h.call("PATCH", devicePath, owner.token, gin.H{"zone_id": nil}, 200)
 	keep := h.call("PATCH", root(ranch)+"/zones/"+zone, owner.token, gin.H{"version": 2, "name": "改名"}, 200)
 	if keep["boundary_geojson"] == nil {
 		t.Fatal("omitted boundary lost")

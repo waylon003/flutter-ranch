@@ -129,16 +129,40 @@ class RanchZoneRepository {
 
   Future<void> writeDraft(RanchScope scope, String? zoneId, ZoneDraft draft) =>
       database.putCloudCache(scope, _draftKey(zoneId), draft.toJson());
-  Future<void> clearDraft(RanchScope scope, String? zoneId) =>
-      (database.delete(database.contractCache)..where(
-            (r) =>
-                r.accountId.equals(scope.userId) &
-                r.ranchId.equals(scope.ranchId) &
-                r.cacheKey.equals(_draftKey(zoneId)),
-          ))
-          .go();
+  Future<void> clearDraft(
+    RanchScope scope,
+    String? zoneId, {
+    ZoneDraft? ifUnchanged,
+  }) {
+    final delete = database.delete(database.contractCache)
+      ..where(
+        (r) =>
+            r.accountId.equals(scope.userId) &
+            r.ranchId.equals(scope.ranchId) &
+            r.cacheKey.equals(_draftKey(zoneId)),
+      );
+    if (ifUnchanged != null) {
+      delete.where((r) => r.json.equals(jsonEncode(ifUnchanged.toJson())));
+    }
+    return delete.go();
+  }
+
+  Future<Map<String, int>> _versions(RanchScope scope) async {
+    final z = database.localZones;
+    final query = database.selectOnly(z)
+      ..addColumns([z.zoneId, z.version])
+      ..where(
+        z.accountId.equals(scope.userId) & z.ranchId.equals(scope.ranchId),
+      );
+    return {
+      for (final row in await query.get())
+        row.read(z.zoneId)!: row.read(z.version)!,
+    };
+  }
 
   Future<void> refresh(RanchScope scope) async {
+    // 只对发出请求时就存在、且等待期间未变化的分区执行缺项删除。
+    final before = await _versions(scope);
     final response = await client.request(
       'GET',
       '/ranches/${scope.ranchId}/zones',
@@ -148,13 +172,7 @@ class RanchZoneRepository {
         .cast<Map<String, dynamic>>();
     // 网络或解析错误不会清掉之前已保存的数据。
     await database.transaction(() async {
-      final previous =
-          await (database.select(database.localZones)..where(
-                (r) =>
-                    r.accountId.equals(scope.userId) &
-                    r.ranchId.equals(scope.ranchId),
-              ))
-              .get();
+      final current = await _versions(scope);
       final batches =
           await (database.select(database.localBatches)..where(
                 (r) =>
@@ -183,17 +201,22 @@ class RanchZoneRepository {
       };
       final incoming = zones.map((z) => z['id']).toSet();
       for (final zone in zones) {
+        final id = zone['id'];
+        // 先前的列表不能恢复已由其他操作删除的分区。
+        if (before.containsKey(id) && !current.containsKey(id)) continue;
         await _cache(scope, zone);
       }
-      for (final old in previous) {
-        if (incoming.contains(old.zoneId) || referenced.contains(old.zoneId)) {
+      for (final id in before.keys) {
+        if (before[id] != current[id] ||
+            incoming.contains(id) ||
+            referenced.contains(id)) {
           continue;
         }
         await (database.delete(database.localZones)..where(
               (r) =>
                   r.accountId.equals(scope.userId) &
                   r.ranchId.equals(scope.ranchId) &
-                  r.zoneId.equals(old.zoneId),
+                  r.zoneId.equals(id),
             ))
             .go();
       }
@@ -207,21 +230,28 @@ class RanchZoneRepository {
         code: 'ZONE_SCOPE_MISMATCH',
       );
     }
+    final version = zone['version'] as int;
+    final row = LocalZonesCompanion.insert(
+      accountId: scope.userId,
+      ranchId: scope.ranchId,
+      zoneId: zone['id'] as String,
+      name: zone['name'] as String,
+      boundaryGeoJson: Value(
+        zone['boundary_geojson'] == null
+            ? null
+            : jsonEncode(zone['boundary_geojson']),
+      ),
+      version: version,
+      updatedAt: DateTime.parse(zone['updated_at'] as String),
+    );
+    // 列表、改名和边界保存可能乱序返回，写入时原子比较服务端版本。
     await database
         .into(database.localZones)
-        .insertOnConflictUpdate(
-          LocalZonesCompanion.insert(
-            accountId: scope.userId,
-            ranchId: scope.ranchId,
-            zoneId: zone['id'] as String,
-            name: zone['name'] as String,
-            boundaryGeoJson: Value(
-              zone['boundary_geojson'] == null
-                  ? null
-                  : jsonEncode(zone['boundary_geojson']),
-            ),
-            version: zone['version'] as int,
-            updatedAt: DateTime.parse(zone['updated_at'] as String),
+        .insert(
+          row,
+          onConflict: DoUpdate(
+            (_) => row,
+            where: (old) => old.version.isSmallerThanValue(version),
           ),
         );
   }
@@ -255,8 +285,10 @@ class RanchZoneRepository {
       scope: scope,
       body: body,
     );
-    await _cache(scope, jsonDecode(response.body) as Map<String, dynamic>);
-    await clearDraft(scope, zoneId);
+    await database.transaction(() async {
+      await _cache(scope, jsonDecode(response.body) as Map<String, dynamic>);
+      await clearDraft(scope, zoneId, ifUnchanged: draft);
+    });
   }
 
   Future<void> createZoneByName(RanchScope scope, String name) async {
