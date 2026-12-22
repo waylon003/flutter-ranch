@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import {onMounted,ref} from 'vue'
+import {computed,onMounted,ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {publicApi,useSession} from '../session'
-import {providers,authorize,socialError,type Identity,type Provider,type Ticket} from '../social'
+import {providers as allProviders,authorize,socialError,type Identity,type Provider,type Ticket} from '../social'
 import PanelDialog from './PanelDialog.vue'
 
-const props=defineProps<{email:string}>()
+const props=defineProps<{email:string;providers?:Provider[]}>()
+const visibleProviders=computed(()=>allProviders.filter(p=>(props.providers??allProviders).includes(p)||!!find(p)))
 defineEmits<{close:[]}>()
 const session=useSession(),{t,locale}=useI18n()
 const rows=ref<Identity[]>(),busy=ref(false),error=ref(''),code=ref('')
@@ -49,7 +50,7 @@ function confirm(){
 <template>
  <PanelDialog :title="t('socialSettings')" :busy="busy" :error="error" @cancel="$emit('close')">
    <template v-if="rows">
-    <div v-for="provider in providers" :key="provider" class="mb-4">
+    <div v-for="provider in visibleProviders" :key="provider" class="mb-4">
      <div class="split">
       <strong>{{t(provider==='apple'?'socialAppleName':'socialGoogleName')}}</strong>
       <button type="button" class="btn" :disabled="busy||!!operation||find(provider)?.can_unlink===false" @click="start(provider)">

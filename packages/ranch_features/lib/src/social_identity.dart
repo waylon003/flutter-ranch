@@ -36,6 +36,7 @@ class _SocialSettingsState extends ConsumerState<_SocialSettings> {
   RanchIdentityController get controller =>
       ref.read(ranchIdentityControllerProvider);
   List<Map<String, dynamic>>? rows;
+  List<String> availableProviders = const [];
   bool busy = false;
   String? provider, challenge;
   Map<String, String>? ticket;
@@ -46,7 +47,9 @@ class _SocialSettingsState extends ConsumerState<_SocialSettings> {
     super.initState();
     unawaited(
       _run(() async {
-        if (await controller.socialAvailable() && mounted) {
+        final enabled = await controller.socialProviders();
+        if (enabled.isNotEmpty && mounted) {
+          availableProviders = enabled;
           rows = await controller.linkedIdentities();
         }
       }),
@@ -122,7 +125,11 @@ class _SocialSettingsState extends ConsumerState<_SocialSettings> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             if (rows != null)
-              for (final key in _providers.keys)
+              for (final key in _providers.keys.where(
+                (k) =>
+                    availableProviders.contains(k) ||
+                    rows!.any((e) => e['provider'] == k),
+              ))
                 Builder(
                   builder: (context) {
                     final row = rows!

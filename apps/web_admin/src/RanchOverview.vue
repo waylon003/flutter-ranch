@@ -82,7 +82,8 @@ onUnmounted(() => {
   <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
   <NSkeleton v-else-if="busy && !dash" height="80px" :repeat="4"/>
   <template v-else-if="dash">
-    <div class="split overview-meta"><span>{{ ranch.locality }}, {{ ranch.state_code }} · {{ ranch.time_zone }}</span><span>{{ t('role_'+role) }}</span></div>
+    <div class="split overview-meta"><span v-if="ranch.locality">{{ ranch.locality }}, {{ ranch.state_code }} · {{ ranch.time_zone }}</span>
+      <span v-else><router-link v-if="role==='owner'" to="/ranch/settings">{{t('setLocation')}}</router-link><template v-else>{{t('locationPending')}}</template> · {{t('provisionalZone')}} {{ranch.time_zone}}</span><span>{{ t('role_'+role) }}</span></div>
     <div v-if="!dash.zone_count&&!total&&!dash.inactive_device_count" class="card cluster mb-4"><b>{{t('quickStart')}}</b><router-link v-for="(key,i) in ['zones','devices','livestock']" :key="key" :to="'/ranch/'+key">{{i+1}} · {{t(['addZone','addDevice','addFlock'][i])}} →</router-link></div>
     <div class="metrics">
       <router-link v-for="[key,route,value] in metrics" :key="key" class="card metric" :to="{path:'/ranch/'+route,query:key==='sheep'?{tab:'sheep'}:{}}">

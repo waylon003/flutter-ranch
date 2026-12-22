@@ -239,6 +239,7 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
         .toList();
     final manager =
         ref.watch(activeRanchRoleProvider)?.canManageDevices == true;
+    final membership = ref.watch(activeRanchMembershipProvider);
     final canImport = ref.watch(activeRanchRoleProvider)?.canImport == true;
     final nativeMap =
         ref.watch(ranchInternetProvider).valueOrNull == true &&
@@ -656,6 +657,59 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                                     ),
                             ),
                           ),
+                          if (membership?.role == RanchRole.owner &&
+                              membership?.ranch['state_code'] == null) ...[
+                            const SizedBox(height: MoxtonSpacing.tight),
+                            Padding(
+                              padding: MoxtonSpacing.pageSides,
+                              child: MoxtonCard(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.place_outlined,
+                                          color: MoxtonColors.textSecondary,
+                                        ),
+                                        const SizedBox(
+                                          width: MoxtonSpacing.tight,
+                                        ),
+                                        Expanded(
+                                          child: Text(
+                                            strings.text('locationPending'),
+                                            style: Theme.of(
+                                              context,
+                                            ).textTheme.bodyMedium,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: MoxtonSpacing.tight),
+                                    Align(
+                                      alignment: AlignmentDirectional.centerEnd,
+                                      child: MoxtonButton(
+                                        variant: MoxtonButtonVariant.secondary,
+                                        label: strings.text('setLocation'),
+                                        onPressed: () async {
+                                          await Navigator.of(
+                                            context,
+                                            rootNavigator: true,
+                                          ).push<void>(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) => RanchEditPage(
+                                                membership: membership,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: MoxtonSpacing.tight),
                           Padding(
                             padding: MoxtonSpacing.pageSides,

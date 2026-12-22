@@ -139,6 +139,19 @@ Future<void> main() async {
   runApp(
     ProviderScope(
       overrides: [
+        ranchMembershipsProvider.overrideWith(
+          (_) => [
+            RanchMembership(
+              ranch: {
+                'id': _scope.ranchId,
+                'name': 'My Ranch',
+                'time_zone': 'Australia/Sydney',
+              },
+              role: RanchRole.owner,
+            ),
+          ],
+        ),
+        activeRanchIdProvider.overrideWith((_) => _scope.ranchId),
         ranchDatabaseProvider.overrideWithValue(database),
         woolDatabaseProvider.overrideWithValue(database),
       ],

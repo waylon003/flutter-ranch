@@ -91,7 +91,7 @@ func (s *Service) remove(r *p.Request) (any, error) {
 		}
 	}
 	var other bool
-	if err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM ranch_members WHERE ranch_id=$1 AND user_id<>$2)", r.RanchID, r.Identity.UserID).Scan(&other); err != nil {
+	if err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM ranch_members WHERE ranch_id=$1 AND user_id IS DISTINCT FROM $2)", r.RanchID, r.Identity.UserID).Scan(&other); err != nil {
 		return nil, err
 	}
 	if other {

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
@@ -189,11 +190,14 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
   final _identifier = TextEditingController();
   final _secret = TextEditingController();
   final _newPassword = TextEditingController();
+  final _invitationCode = TextEditingController();
   MoxtonFailureNotice? _error;
   bool _legalFailed = false;
   bool _register = false, _updated = false;
-  bool get _needsConsent => _register || _updated || _creatingSocial;
-  bool _socialEnabled = false, _creatingSocial = false, _linking = false;
+  bool _showInvitationCode = false;
+  bool get _needsConsent => _register || _updated;
+  List<String> _socialProviders = const [];
+  bool _linking = false;
   Map<String, String>? _ticket;
   bool get _socialPending => _ticket != null && !_linking;
   int _legalLoad = 0;
@@ -261,8 +265,10 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
     if (widget.reauthentication) {
       _expectedUserId = ref.read(ranchAuthSessionProvider)?.userId;
     } else {
-      controller.socialAvailable().then((enabled) {
-        if (mounted && enabled) setState(() => _socialEnabled = true);
+      controller.socialProviders().then((providers) {
+        if (mounted && providers.isNotEmpty) {
+          setState(() => _socialProviders = providers);
+        }
       });
     }
   }
@@ -310,6 +316,7 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
     _identifier.dispose();
     _secret.dispose();
     _newPassword.dispose();
+    _invitationCode.dispose();
     super.dispose();
   }
 
@@ -379,27 +386,42 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
       _updated = false;
     });
     try {
-      await controller.socialLogin(ticket, identityLocale(context));
+      await controller.socialLogin(
+        ticket,
+        identityLocale(context),
+        invitationCode: _invitationCode.text,
+      );
     } on RanchFailure catch (e) {
-      if (e.code == 'IDENTITY_UNBOUND') return;
+      if (e.code == 'ACCOUNT_EXISTS') {
+        _linking = true;
+        _password = true;
+        _reset = false;
+        _secret.clear();
+        _challengeId = null;
+        _accepted = false;
+        _updated = false;
+        _error = null;
+        return;
+      }
       if (e.code != 'LEGAL_VERSION_REQUIRED') _ticket = null;
       rethrow;
     }
   });
   void _cancelSocial() => setState(() {
     _ticket = null;
-    _linking = _creatingSocial = _accepted = _updated = false;
+    _linking = _accepted = _updated = false;
     _error = null;
     _secret.clear();
     _challengeId = null;
   });
   Future<void> _submit() => _run(() async {
     if (_socialPending) {
+      if (!_form.currentState!.validate()) return;
       await controller.socialLogin(
         _ticket!,
         identityLocale(context),
         version: _legal!['version'] as String,
-        create: _creatingSocial,
+        invitationCode: _invitationCode.text,
       );
       return;
     }
@@ -434,6 +456,7 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
         password: _newPassword.text,
         challengeId: _challengeId!,
         legalVersion: _legal!['version'] as String,
+        invitationCode: _invitationCode.text,
       );
       return;
     }
@@ -461,8 +484,11 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
   void _mode({bool? password, bool? reset, bool register = false}) =>
       setState(() {
         _register = register;
+        _linking = false;
         _accepted = false;
         _newPassword.clear();
+        _invitationCode.clear();
+        _showInvitationCode = register;
         _password = password ?? _password;
         _reset = reset ?? _reset;
         _challengeId = null;
@@ -499,6 +525,8 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
       context,
       _reset
           ? 'forgotPassword'
+          : _ticket != null && _linking
+          ? 'socialBindExisting'
           : widget.reauthentication
           ? 'reauth'
           : _register
@@ -553,9 +581,9 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
                     identityText(
                       context,
                       _linking
-                          ? 'socialLink'
+                          ? 'socialBindExistingHint'
                           : _socialPending && !_updated
-                          ? 'socialNew'
+                          ? 'socialSigningIn'
                           : _register
                           ? 'registerIntro'
                           : 'loginIntro',
@@ -564,25 +592,6 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
                   if (_ticket != null) ...[
-                    if (_socialPending && !_updated) ...[
-                      if (!_creatingSocial)
-                        FilledButton(
-                          onPressed: _busy
-                              ? null
-                              : () => setState(() => _creatingSocial = true),
-                          child: Text(identityText(context, 'createAccount')),
-                        ),
-                      OutlinedButton(
-                        onPressed: _busy
-                            ? null
-                            : () => setState(() {
-                                _creatingSocial = false;
-                                _linking = true;
-                                _accepted = false;
-                              }),
-                        child: Text(identityText(context, 'socialLink')),
-                      ),
-                    ],
                     TextButton(
                       onPressed: _busy ? null : _cancelSocial,
                       child: Text(identityText(context, 'socialCancel')),
@@ -885,6 +894,67 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
                                     ),
                             ),
                         ],
+                        if (_register ||
+                            (_socialProviders.isNotEmpty &&
+                                !_reset &&
+                                !_linking)) ...[
+                          const SizedBox(height: MoxtonSpacing.tight),
+                          TextButton.icon(
+                            onPressed: _busy
+                                ? null
+                                : () => setState(() {
+                                    _showInvitationCode = !_showInvitationCode;
+                                    if (!_showInvitationCode) {
+                                      _invitationCode.clear();
+                                    }
+                                    _clearError();
+                                  }),
+                            icon: Icon(
+                              _showInvitationCode ? Icons.remove : Icons.add,
+                              size: MoxtonIconSize.small,
+                            ),
+                            label: Text(
+                              identityText(
+                                context,
+                                _showInvitationCode
+                                    ? 'hideInviteCode'
+                                    : 'haveInvite',
+                              ),
+                            ),
+                          ),
+                          if (_showInvitationCode) ...[
+                            TextFormField(
+                              controller: _invitationCode,
+                              enabled: !_busy,
+                              textCapitalization: TextCapitalization.characters,
+                              maxLength: 8,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.allow(
+                                  RegExp('[0-9a-fA-F]'),
+                                ),
+                              ],
+                              decoration: InputDecoration(
+                                labelText: identityText(context, 'inviteCode'),
+                                counterText: '',
+                                prefixIcon: const Icon(Icons.mail_outline),
+                              ),
+                              onChanged: (_) => _clearError(),
+                              validator: (value) =>
+                                  value != null &&
+                                      value.isNotEmpty &&
+                                      !RegExp(
+                                        r'^[A-Fa-f0-9]{8}$',
+                                      ).hasMatch(value)
+                                  ? identityText(context, 'inviteInvalid')
+                                  : null,
+                            ),
+                            const SizedBox(height: MoxtonSpacing.inline),
+                            Text(
+                              identityText(context, 'joinOnSignup'),
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ],
                         const SizedBox(height: MoxtonSpacing.regular),
                         if (!_socialPending || _needsConsent)
                           ConstrainedBox(
@@ -900,9 +970,7 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
                                   : _submit,
                               label: identityText(
                                 context,
-                                _creatingSocial
-                                    ? 'createAccount'
-                                    : _socialPending
+                                _socialPending
                                     ? 'socialContinue'
                                     : _linking
                                     ? 'socialConfirm'
@@ -914,11 +982,13 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
                               ),
                             ),
                           ),
-                        if (_socialEnabled &&
+                        if (_socialProviders.isNotEmpty &&
                             !_register &&
                             !_reset &&
                             _ticket == null)
-                          for (final item in _providers.entries) ...[
+                          for (final item in _providers.entries.where(
+                            (e) => _socialProviders.contains(e.key),
+                          )) ...[
                             const SizedBox(height: MoxtonSpacing.tight),
                             OutlinedButton(
                               onPressed: _busy
@@ -990,6 +1060,23 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
       if (mounted && Navigator.canPop(context)) Navigator.pop(context);
     } catch (error) {
       if (mounted) setState(() => _error = identityFailure(context, error));
+    }
+  }
+
+  Future<void> _joinWithCode() async {
+    final joined = await showMoxtonSheet<bool>(
+      context,
+      (_) => const _JoinRanchCodeSheet(),
+    );
+    if (joined == true && mounted) {
+      await _refresh();
+      if (mounted) {
+        identityMessage(
+          context,
+          identityText(context, 'invitationAccepted'),
+          type: MoxtonToastType.success,
+        );
+      }
     }
   }
 
@@ -1069,6 +1156,30 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
           label: Text(identityText(context, 'createRanch')),
         ),
         const SizedBox(height: MoxtonSpacing.section),
+        MoxtonCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                identityText(context, 'joinByCode'),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: MoxtonSpacing.inline),
+              Text(
+                identityText(context, 'joinCodeHelp'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: MoxtonSpacing.regular),
+              MoxtonButton(
+                variant: MoxtonButtonVariant.secondary,
+                icon: Icons.mail_outline,
+                label: identityText(context, 'enterInviteCode'),
+                onPressed: _busy ? null : _joinWithCode,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: MoxtonSpacing.section),
         MoxtonSectionTitle(title: identityText(context, 'invitation')),
         const SizedBox(height: MoxtonSpacing.tight),
         if (!_busy && _invitations.isEmpty)
@@ -1133,6 +1244,97 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
       ],
     );
   }
+}
+
+class _JoinRanchCodeSheet extends ConsumerStatefulWidget {
+  const _JoinRanchCodeSheet();
+
+  @override
+  ConsumerState<_JoinRanchCodeSheet> createState() =>
+      _JoinRanchCodeSheetState();
+}
+
+class _JoinRanchCodeSheetState extends ConsumerState<_JoinRanchCodeSheet> {
+  final _code = TextEditingController();
+  bool _busy = false;
+  MoxtonFailureNotice? _error;
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final code = _code.text.trim().toUpperCase();
+    if (!RegExp(r'^[A-F0-9]{8}$').hasMatch(code)) {
+      setState(
+        () => _error = MoxtonFailureNotice(
+          identityText(context, 'inviteCodeLength'),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(ranchIdentityControllerProvider)
+          .acceptInvitationCode(code);
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = identityFailure(context, error));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      MoxtonSheetTitle(
+        identityText(context, 'joinByCode'),
+        subtitle: identityText(context, 'joinCodeHelp'),
+      ),
+      const SizedBox(height: MoxtonSpacing.regular),
+      TextField(
+        controller: _code,
+        autofocus: true,
+        enabled: !_busy,
+        textCapitalization: TextCapitalization.characters,
+        textInputAction: TextInputAction.done,
+        maxLength: 8,
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(RegExp('[0-9a-fA-F]')),
+        ],
+        onChanged: (_) {
+          setState(() => _error = null);
+        },
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(
+          labelText: identityText(context, 'inviteCode'),
+          counterText: '',
+          prefixIcon: const Icon(Icons.pin_outlined),
+        ),
+      ),
+      MoxtonErrorBanner(
+        notice: _error,
+        onDismiss: () => setState(() => _error = null),
+      ),
+      const SizedBox(height: MoxtonSpacing.regular),
+      MoxtonButton(
+        loading: _busy,
+        onPressed: _busy || _code.text.length != 8 ? null : _submit,
+        label: identityText(context, 'joinByCode'),
+      ),
+    ],
+  );
 }
 
 class RanchEditPage extends ConsumerStatefulWidget {
@@ -1347,7 +1549,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
               TextFormField(
                 controller: _name,
                 onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
+                  setState(() => _error = null);
                 },
                 enabled: !_busy,
                 maxLength: 120,
@@ -2378,6 +2580,7 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
       'phone_e164',
       'phone',
       'identifier',
+      'identifier_hint',
     ]) {
       final value = (member[key] as String?)?.trim();
       if (value != null && value.isNotEmpty) return value;
@@ -2442,6 +2645,17 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
                   identityText(context, member['status'] as String),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
+                if (member['status'] == 'invited' &&
+                    member['invitation_code'] is String) ...[
+                  const SizedBox(height: MoxtonSpacing.inline),
+                  SelectableText(
+                    '${identityText(context, 'inviteCode')}: ${member['invitation_code']}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: MoxtonColors.accentBright,
+                      fontFeatures: MoxtonType.figures,
+                    ),
+                  ),
+                ],
                 if (ownRole.canManageRole(
                   RanchRole.parse(member['role'] as String),
                 )) ...[

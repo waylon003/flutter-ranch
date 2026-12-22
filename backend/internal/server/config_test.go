@@ -35,7 +35,7 @@ func TestEnvironmentConfigurationRequiresStableKeyStorageAndSender(t *testing.T)
 	if opts, err := OptionsFromEnvironment(nil); err != nil || opts.Storage == nil || opts.CodeSender == nil || !opts.RequireDeviceRegistry || !opts.EnableAdminAPI || len(opts.CORSAllowedOrigins) != 2 {
 		t.Fatalf("valid development configuration rejected: %v", err)
 	}
-	for _, tc := range []struct{ key, value string }{{"SOCIAL_API_ORIGIN", "https://api.example.com"}, {"APP_ENV", "production"}, {"GIN_MODE", "release"}, {"AUTH_REFRESH_DAYS", "89"}, {"CORS_ALLOWED_ORIGINS", "*"}, {"ENABLE_ADMIN_API", "yes"}, {"REQUIRE_DEVICE_REGISTRY", "1"}, {"API_SIGNING_KEY", "short"}, {"S3_BUCKET", ""}, {"S3_USE_TLS", "yes"}, {"S3_PATH_STYLE", ""}, {"AUTH_CODE_SENDER", ""}, {"DEVICE_CLAIM_PUBLIC_KEYS", `{"WOOL-001":"bad-key"}`}} {
+	for _, tc := range []struct{ key, value string }{{"APP_ENV", "production"}, {"GIN_MODE", "release"}, {"AUTH_REFRESH_DAYS", "89"}, {"CORS_ALLOWED_ORIGINS", "*"}, {"ENABLE_ADMIN_API", "yes"}, {"REQUIRE_DEVICE_REGISTRY", "1"}, {"API_SIGNING_KEY", "short"}, {"S3_BUCKET", ""}, {"S3_USE_TLS", "yes"}, {"S3_PATH_STYLE", ""}, {"AUTH_CODE_SENDER", ""}, {"DEVICE_CLAIM_PUBLIC_KEYS", `{"WOOL-001":"bad-key"}`}} {
 		t.Run(tc.key, func(t *testing.T) {
 			t.Setenv(tc.key, tc.value)
 			if _, err := OptionsFromEnvironment(nil); err == nil {

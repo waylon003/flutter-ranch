@@ -120,7 +120,7 @@ watch(()=>route.query.section,restore)
     
     <template v-if="data">
       <div class="ops-summary">
-        <div class="split"><b>{{ data.ranch.name }}</b><span>{{ data.ranch.locality }} · {{ data.ranch.state_code }} · {{ data.ranch.time_zone }}</span></div>
+        <div class="split"><b>{{ data.ranch.name }}</b><span>{{data.ranch.locality ? [data.ranch.locality,data.ranch.state_code].join(' · ') : t('locationPending')}} · {{ data.ranch.time_zone }}</span></div>
         <small class="mono"><CopyValue :value="data.ranch.id" short/></small>
         <div class="cluster summary">
           <div>{{ t('zones') }}<strong>{{ data.dashboard.zone_count }}</strong></div>
@@ -135,7 +135,7 @@ watch(()=>route.query.section,restore)
       <div class="tabs inner-tabs"><button v-for="k in ['ranchInfo','ranchDevices','woolRecords','sessions']" :key="k" :disabled="waiting || busy" :aria-pressed="tab===k" @click="switchTab(k)">{{ t(k) }}</button></div>
       <p v-if="tab==='sessions'||tab==='woolRecords'" class="muted">{{t('range')}} · {{data.ranch.time_zone}}</p>
       <template v-if="tab==='ranchInfo'">
-        <div class="row-line">{{ data.ranch.address || data.ranch.locality }} · {{ data.ranch.longitude ?? '—' }}, {{ data.ranch.latitude ?? '—' }}</div>
+        <div class="row-line">{{ data.ranch.address || data.ranch.locality || t('locationPending') }} · {{ data.ranch.longitude ?? '—' }}, {{ data.ranch.latitude ?? '—' }}</div>
         <h2 class="mb-3">{{ t('member') }}</h2>
         <div class="table-wrap"><table>
           <thead><tr><th :class="{num:['meanLabel','total'].includes(k)}" v-for="k in ['member','role','status','userId']" :key="k">{{ t(k) }}</th></tr></thead>

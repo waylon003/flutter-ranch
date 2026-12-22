@@ -46,3 +46,50 @@ func TestAppleClientSecretHasValidES256Signature(t *testing.T) {
 		t.Fatal("JWT issue time is in the future")
 	}
 }
+
+func TestConfigureSocialIndependentProviders(t *testing.T) {
+	base := map[string]string{
+		"SOCIAL_API_ORIGIN": "https://ranchadmin.moxton.ai",
+		"SOCIAL_WEB_ORIGIN": "https://ranchadmin.moxton.ai",
+	}
+	get := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+
+	if cfg, err := ConfigureSocial(get(map[string]string{}), nil); err != nil || cfg != nil {
+		t.Fatalf("empty config should disable social cleanly, got cfg=%v err=%v", cfg, err)
+	}
+
+	googleOnly := map[string]string{
+		"SOCIAL_API_ORIGIN":    base["SOCIAL_API_ORIGIN"],
+		"SOCIAL_WEB_ORIGIN":    base["SOCIAL_WEB_ORIGIN"],
+		"GOOGLE_CLIENT_ID":     "test.apps.googleusercontent.com",
+		"GOOGLE_CLIENT_SECRET": "secret",
+	}
+	cfg, err := ConfigureSocial(get(googleOnly), nil)
+	if err != nil || cfg == nil {
+		t.Fatalf("google-only config should succeed, got err=%v", err)
+	}
+	providers := cfg.EnabledProviders()
+	if len(providers) != 1 || providers[0] != "google" {
+		t.Fatalf("expected [google], got %v", providers)
+	}
+
+	partialGoogle := map[string]string{
+		"SOCIAL_API_ORIGIN": base["SOCIAL_API_ORIGIN"],
+		"SOCIAL_WEB_ORIGIN": base["SOCIAL_WEB_ORIGIN"],
+		"GOOGLE_CLIENT_ID":  "test.apps.googleusercontent.com",
+	}
+	if cfg, err := ConfigureSocial(get(partialGoogle), nil); err == nil || cfg != nil {
+		t.Fatal("partial google config must fail")
+	}
+
+	partialApple := map[string]string{
+		"SOCIAL_API_ORIGIN": base["SOCIAL_API_ORIGIN"],
+		"SOCIAL_WEB_ORIGIN": base["SOCIAL_WEB_ORIGIN"],
+		"APPLE_CLIENT_ID":   "com.moxton.ranch.web",
+	}
+	if cfg, err := ConfigureSocial(get(partialApple), nil); err == nil || cfg != nil {
+		t.Fatal("partial apple config must fail")
+	}
+}

@@ -9,6 +9,8 @@ import 'package:ranch_ui/ranch_ui.dart';
 class _PreviewIdentity extends RanchIdentityController {
   _PreviewIdentity(super.ref);
   @override
+  Future<List<String>> socialProviders() async => const ['google', 'apple'];
+  @override
   Future<bool> socialAvailable() async => true;
   @override
   Future<Map<String, dynamic>> legal(String locale) async => {'version': 'qa'};

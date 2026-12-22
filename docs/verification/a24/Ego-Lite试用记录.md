@@ -23,7 +23,7 @@
 | 截图与布局测量 | PNG 1912×980；`documentWidth` 等于视口宽度 | PNG 1912×980；`documentWidth` 等于视口宽度 |
 | 匹配搜索流程耗时 | 约 2193 ms，使用已启动的 Ego 浏览器 | 约 2276 ms，包含启动一次新的 headless Chromium |
 
-耗时的浏览器启动条件不同，差距只有几十毫秒，不能当作 Ego 更快的证据。两张表单截图的页面布局和字段内容一致，见 [Ego 表单截图](prod-a24-flock-form.png)、[Playwright 表单截图](playwright-a24-flock-form.png)、[Ego 耳标搜索](ego-a24-tag-search.png)及[Playwright 耳标搜索](playwright-a24-tag-search.png)。
+耗时的浏览器启动条件不同，差距只有几十毫秒，不能当作 Ego 更快的证据。两张表单截图的页面布局和字段内容一致，见 [Ego 表单截图](prod-a24-flock-form.png)、[Playwright 表单截图](playwright-a24-flock-form.png)、[Ego 耳标搜索](ego-a24-tag-search.png)及[Playwright 耳标搜索](playwright-a24-tag-search.png)。Ego 完成提交前取消表单后，Ego 服务测试于 61.381 秒完成；该时长包括整个既有 E2E 套件，仅用于记录测试服务生命周期，不与上述两秒级单场景时长作比较。
 
 ### 使用体验
 
@@ -34,6 +34,6 @@
 
 ## 结论
 
-这次实际对照没有证明 Ego Lite 在页面识别、截图或耗时上胜过 Playwright。对 Moxton Ranch，Playwright 与当前 E2E fixtures、网络拦截、权限矩阵和截图流程整合更完整，因此继续作为默认 Web 回归与视觉验收工具。Ego Lite 适合已登录浏览器中的一次性探索，但这台机器当前没有独立干净 Profile，且首次安装时默认选中 Chrome 并开始复制浏览器数据。按用户的条件，本轮比较后决定卸载 Ego Lite。
+这次实际对照显示，Ego Lite 和 Playwright 均可完成表单填写、弹窗检查、耳标精确搜索及截图。Ego 的 Snapshot 对可访问性树及元素定位更直接，Playwright 的脚本、精确 role/label 选择器和既有 fixtures 更适合重复回归。截图与布局检查能力相当。测得耗时差异受浏览器是否已运行影响，无法据此判断速度优劣。对 Moxton Ranch，Playwright 与当前 E2E fixtures、网络拦截、权限矩阵和截图流程整合更完整，故保留为默认 Web 回归与视觉验收工具。Ego Lite 与 Playwright 均留有实际试用截图。
 
-首次设置复制流程已开始，所以浏览器数据可能仍保存在 Ego Lite 本地用户目录中。卸载应用不一定会删除这个目录；若标准卸载保留该目录，将在结果中明确报告其路径和状态。原始 Chrome 配置未被本次操作修改。
+首次设置复制流程已开始，所以浏览器数据可能仍保存在 Ego Lite 本地用户目录中。为响应用户的卸载要求，已调用官方签名卸载器并请求 `--delete-profile`。由于卸载触发 Windows UAC，目前命令行卸载进程仍在等待用户批准；最终是否卸载完成以及剩余目录状态待授权后复核。原始 Chrome 配置未被本次操作修改。

@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { ApiError, homePath, loginPath, publicApi, useSession, type Credentials } from './session'
 
 import AdminSignIn from './admin/AdminSignIn.vue'
-import { useSocial,providers,authorize,socialError,type Ticket,type Provider } from './social'
+import { useSocial,authorize,socialError,type Ticket,type Provider } from './social'
 import MarkdownText from './MarkdownText.vue'
 import PanelDialog from './ranch/PanelDialog.vue'
 const toast=useMessage(),reset=ref(false)
@@ -21,10 +21,17 @@ const password = ref('')
 const code = ref('')
 const sms = import.meta.env.ENABLE_SMS_AUTH === 'true'
 const register=ref(false), updated=ref(false)
-const enabled=useSocial(!admin),ticket=ref<Ticket>()
-const linking=ref(false),creating=ref(false)
+const showInvite=ref(false), inviteCode=ref('')
+function signupOptions(){
+  return {
+    time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    invitation_code: inviteCode.value.trim().toUpperCase() || undefined,
+  }
+}
+const enabledProviders=useSocial(!admin),ticket=ref<Ticket>()
+const linking=ref(false)
 const pending=computed(()=>!!ticket.value&&!linking.value)
-const consent=computed(()=>register.value||updated.value||creating.value)
+const consent=computed(()=>register.value||updated.value)
 const codeLogin = ref(false)
 const challenge = ref('')
 const agreed = ref(false)
@@ -47,6 +54,7 @@ const canSubmit = computed(() => pending.value ? consent.value&&document.value&&
 let timer: number
 onUnmounted(() => window.clearInterval(timer))
 function mode(byCode:boolean,recover=false,create=false){
+ showInvite.value=create;inviteCode.value=''
  register.value=create;agreed.value=false;
  reset.value=recover;codeLogin.value=byCode;challenge.value=code.value=password.value=error.value=''
 }
@@ -86,37 +94,54 @@ async function send() {
 
 function cancelSocial(){
   ticket.value=undefined
-  creating.value=linking.value=updated.value=false
+  linking.value=updated.value=false
   mode(false)
 }
 async function social(provider?:Provider){
+  if(inviteCode.value.trim()&&!/^[a-f0-9]{8}$/i.test(inviteCode.value.trim())){
+    error.value='inviteInvalid'
+    return
+  }
   loading.value=true
   error.value=''
   try{
     if(provider){
+      const invitation=inviteCode.value
       cancelSocial()
+      if(invitation){showInvite.value=true;inviteCode.value=invitation}
       ticket.value=await authorize(provider)
     }
     const result=await publicApi<Credentials>('ranch','/auth/social/sessions',{
       identity:ticket.value,client_id:crypto.randomUUID(),locale:locale.value,
-      action:creating.value?'create':'login',accepted_legal_version:agreed.value?document.value?.version:undefined,
+      ...signupOptions(),
+      action:'login',accepted_legal_version:agreed.value?document.value?.version:undefined,
     })
     session.save('ranch',result)
     await router.replace(homePath('ranch'))
   }catch(e){
-    if(e instanceof ApiError&&e.code==='IDENTITY_UNBOUND')return
     if(e instanceof ApiError&&e.code==='LEGAL_VERSION_REQUIRED'){
       updated.value=true
       error.value='updated'
       await legal()
+    }else if(e instanceof ApiError&&e.code==='ACCOUNT_EXISTS'){
+      linking.value=true
+      codeLogin.value=false
+      challenge.value=code.value=password.value=''
+      agreed.value=false
+      updated.value=false
+      error.value=''
     }else{
       if(!(e instanceof ApiError&&e.status===409))cancelSocial()
-      error.value=socialError(e)
+      error.value=e instanceof ApiError&&e.code==='INVITATION_INVALID'?'inviteInvalid':socialError(e)
     }
   }finally{loading.value=false}
 }
 async function submit() {
   if (loading.value || !canSubmit.value) return
+  if(register.value&&inviteCode.value.trim()&&!/^[a-f0-9]{8}$/i.test(inviteCode.value.trim())){
+    error.value='inviteInvalid'
+    return
+  }
   if(pending.value)return social()
   loading.value = true
   error.value = ''
@@ -128,7 +153,7 @@ async function submit() {
     const body = {
       link_identity:linking.value?ticket.value:undefined,
       client_id: crypto.randomUUID(), accepted_legal_version: consent.value && agreed.value ? document.value?.version : undefined,
-      ...(register.value?{method:'register',password:password.value,challenge_id:challenge.value,code:code.value}:codeLogin.value ? { method: 'code', sign_in_only:true, challenge_id: challenge.value, code: code.value }
+      ...(register.value?{...signupOptions(),method:'register',password:password.value,challenge_id:challenge.value,code:code.value}:codeLogin.value ? { method: 'code', sign_in_only:true, challenge_id: challenge.value, code: code.value }
         : { method: 'password', identifier: identifier.value, password: password.value }),
     }
     const result = await publicApi<Credentials>(scope, '/auth/sessions', body)
@@ -139,6 +164,7 @@ async function submit() {
       updated.value=true;error.value = 'updated'
       await legal()
     } else if(e instanceof ApiError&&e.code==='IDENTITY_IN_USE') error.value='socialUsed'
+    else if(e instanceof ApiError&&e.code==='INVITATION_INVALID') error.value='inviteInvalid'
     else if(e instanceof ApiError&&e.code==='ACCOUNT_EXISTS') error.value='accountExists'
     else if(e instanceof ApiError&&e.code==='REGISTRATION_REQUIRED') error.value='registerFirst'
     else if (e instanceof ApiError && e.status === 429) error.value = 'limited'
@@ -155,13 +181,10 @@ async function submit() {
     <section class="form-pane">
       <AdminSignIn v-if="admin" />
       <form v-else class="login-form" @submit.prevent="submit">
-        <h1>{{ t(reset?'resetPass':register?'createAccount':scope) }}</h1>
+        <h1>{{ t(ticket&&linking?'socialBindExisting':reset?'resetPass':register?'createAccount':scope) }}</h1>
         <template v-if="ticket">
-          <p v-if="!updated">{{ t(linking?'socialLink':'socialNew') }}</p>
-          <div v-if="pending&&!updated" class="social-options">
-            <n-button v-if="!creating" @click="creating=true">{{ t('createAccount') }}</n-button>
-            <n-button @click="linking=true;creating=agreed=false">{{ t('socialLink') }}</n-button>
-          </div>
+          <p v-if="linking">{{t('socialBindExistingHint')}}</p>
+          <p v-else-if="pending&&!updated">{{t('socialSigningIn')}}</p>
           <button type="button" class="text-btn" :disabled="loading" @click="cancelSocial">{{ t('socialCancel') }}</button>
         </template>
         <button v-else-if="!reset" type="button" :disabled="loading" class="text-btn mb-4" @click="mode(!register,false,!register)">{{ t(register?'backSignIn':'createAccount') }}</button>
@@ -195,6 +218,14 @@ async function submit() {
          <button v-if="reset" class="text-btn mt-2" type="button" @click="mode(false)">{{t('byPassword')}}</button>
         </template>
         </template>
+        <div v-if="register||(enabledProviders.length&&!reset&&!linking)" class="mt-2">
+          <button type="button" class="text-btn" :aria-expanded="showInvite" :disabled="loading"
+            @click="showInvite=!showInvite;if(!showInvite)inviteCode='';error=''">{{showInvite?'−':'＋'}} {{t(showInvite?'hideInviteCode':'haveInvite')}}</button>
+          <template v-if="showInvite">
+            <n-input v-model:value="inviteCode" size="large" :placeholder="t('inviteCode')" :input-props="{id:'invitation-code',autocomplete:'off','aria-label':t('inviteCode')}" @input="error=''"/>
+            <small>{{t('joinOnSignup')}}</small>
+          </template>
+        </div>
         <div v-if="!reset" class="agreement">
           <input v-if="consent" id="accept" v-model="agreed" type="checkbox" :disabled="!document">
           <div>
@@ -208,10 +239,10 @@ async function submit() {
           <button v-if="!document" class="link" type="button" @click="error = ''; legal()">{{ t('retry') }}</button>
         </p>
         <n-button v-if="!pending||consent" attr-type="submit" type="primary" size="large" block :loading="loading" :disabled="!canSubmit">
-          {{ t(reset?'resetPass':register||creating?'createAccount':linking?'socialConfirm':'signin') }}
+          {{ t(reset?'resetPass':register?'createAccount':pending?'socialContinue':linking?'socialConfirm':'signin') }}
         </n-button>
-        <div v-if="enabled&&!ticket&&!reset&&!register" class="social-options">
-          <n-button v-for="provider in providers" :key="provider" :disabled="loading" size="large" block @click="social(provider)">{{ t(provider==='apple'?'socialApple':'socialGoogle') }}</n-button>
+        <div v-if="enabledProviders.length&&!ticket&&!reset&&!register" class="social-options">
+          <n-button v-for="provider in enabledProviders" :key="provider" :disabled="loading" size="large" block @click="social(provider)">{{ t(provider==='apple'?'socialApple':'socialGoogle') }}</n-button>
         </div>
         <router-link class="switch" :to="loginPath(admin ? 'ranch' : 'admin')">{{ t(admin ? 'ranchLink' : 'adminLink') }} ↗</router-link>
       </form>

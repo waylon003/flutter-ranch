@@ -106,5 +106,10 @@ func (d WebhookSender) SendInvitation(ctx context.Context, kind, value, id, loca
 		subject = "Moxton Ranch | 牧场邀请"
 		body = "您收到一份牧场邀请。请在 7 天内使用本邮箱登录 Moxton Ranch 查看邀请。仅接受您认识的牧场发来的邀请，请勿透露密码。"
 	}
+	if locale == "zh-CN" {
+		body += "\n\n首次注册时可填写邀请码 " + invitationCode(id) + " 直接加入。"
+	} else {
+		body += "\n\nTo join directly when signing up, enter invitation code " + invitationCode(id) + "."
+	}
 	return d.send(ctx, map[string]string{"event": "ranch_invitation", "kind": kind, "identifier": value, "locale": locale, "invitation_id": id, "subject": subject, "text": body})
 }

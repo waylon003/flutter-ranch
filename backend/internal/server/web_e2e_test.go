@@ -187,7 +187,7 @@ func TestWebWorkspace(t *testing.T) {
 	}
 	deadline := time.Now().Add(40 * time.Minute)
 	var advanced bool
-	var delivered string
+	delivered := map[string]string{}
 	previousReset := h.sender.code("owner@example.test")
 	for time.Now().Before(deadline) {
 		if operations && !advanced {
@@ -216,11 +216,13 @@ func TestWebWorkspace(t *testing.T) {
 			return
 		}
 		// 只传递本次隔离测试账号的开发验证码给本机脚本。
-		if code := h.sender.code("onboarding@example.test"); code != "" && code != delivered {
-			if err := os.WriteFile(filepath.Join(dir, "onboarding.code"), []byte(code), 0600); err != nil {
-				t.Fatal(err)
+		for _, name := range []string{"onboarding", "invited"} {
+			if code := h.sender.code(name+"@example.test"); code != "" && code != delivered[name] {
+				if err := os.WriteFile(filepath.Join(dir, name+".code"), []byte(code), 0600); err != nil {
+					t.Fatal(err)
+				}
+				delivered[name] = code
 			}
-			delivered = code
 		}
 		if code := h.sender.code("owner@example.test"); code != "" && code != previousReset {
 			if err := os.WriteFile(filepath.Join(dir, "reset.code"), []byte(code), 0600); err != nil {

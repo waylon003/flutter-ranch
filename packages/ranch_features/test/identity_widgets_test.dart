@@ -119,7 +119,7 @@ void main() {
               'id': 'account',
               'display_name': 'A',
               'locale': 'en-AU',
-              'active_ranch_id': null,
+              'active_ranch_id': 'ranch',
             },
           },
           '/api/v1/me' => {
@@ -128,7 +128,16 @@ void main() {
             'locale': 'en-AU',
             'active_ranch_id': null,
           },
-          '/api/v1/ranches' => <Object>[],
+          '/api/v1/ranches' => [
+            {
+              'ranch': {
+                'id': 'ranch',
+                'name': 'My Ranch',
+                'time_zone': 'Australia/Sydney',
+              },
+              'role': 'owner',
+            },
+          ],
           _ => throw StateError(request.url.toString()),
         };
         return http.Response(jsonEncode(body), 200);
@@ -167,17 +176,191 @@ void main() {
     await reveal(tester, find.byType(CheckboxListTile));
     await tester.tap(find.byType(Checkbox));
     await tester.pumpAndSettle();
+    await reveal(tester, find.text('Invitation code'));
+    await tester.enterText(find.byType(TextFormField).last, 'A1B2C3D4');
     await reveal(tester, find.widgetWithText(FilledButton, 'Create account'));
     await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
     await tester.pumpAndSettle();
     expect(container.read(ranchAuthSessionProvider)?.userId, 'account');
-    expect(container.read(activeRanchIdProvider), isNull);
+    expect(container.read(activeRanchIdProvider), 'ranch');
     final login = seen.firstWhere((r) => r.url.path.endsWith('/sessions'));
     expect(jsonDecode(login.body)['method'], 'register');
     expect(jsonDecode(login.body)['password'], 'moxton-test-2026');
     expect(jsonDecode(login.body)['accepted_legal_version'], 'legal-v1');
+    expect(jsonDecode(login.body)['invitation_code'], 'A1B2C3D4');
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets(
+    'first social sign-in submits once for automatic ranch creation',
+    (tester) async {
+      final seen = <http.Request>[];
+      final ticket = List.filled(43, 't').join();
+      final proof = List.filled(43, 'p').join();
+      const authChannel = MethodChannel('flutter_web_auth_2');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        authChannel,
+        (_) async => 'com.moxton.ranch.auth://callback#ticket=$ticket',
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          authChannel,
+          null,
+        ),
+      );
+      final container = await mount(
+        tester,
+        const RanchSignInPage(),
+        MockClient((request) async {
+          seen.add(request);
+          final body = switch (request.url.path) {
+            '/api/v1/system/legal' => {
+              'version': 'legal-v1',
+              'privacy_markdown': 'privacy',
+              'terms_markdown': 'terms',
+            },
+            '/api/v1/auth/social' => {
+              'enabled': true,
+              'providers': ['google'],
+            },
+            '/api/v1/auth/social/start' => {
+              'url': 'https://accounts.example.test/authorize',
+              'proof': proof,
+            },
+            '/api/v1/auth/social/sessions' => {
+              'access_token': 'access',
+              'refresh_token': 'refresh',
+              'expires_in': 3600,
+              'recent_login_token': null,
+              'recent_login_expires_at': null,
+              'user': {
+                'id': 'account',
+                'display_name': 'A',
+                'locale': 'en-AU',
+                'active_ranch_id': 'ranch',
+              },
+            },
+            '/api/v1/me' => {
+              'id': 'account',
+              'display_name': 'A',
+              'locale': 'en-AU',
+              'active_ranch_id': 'ranch',
+            },
+            '/api/v1/ranches' => [
+              {
+                'ranch': {
+                  'id': 'ranch',
+                  'name': 'My Ranch',
+                  'time_zone': 'Australia/Sydney',
+                },
+                'role': 'owner',
+              },
+            ],
+            _ => throw StateError(request.url.toString()),
+          };
+          return http.Response(jsonEncode(body), 200);
+        }),
+      );
+      await reveal(tester, find.text('I have an invitation code'));
+      await tester.tap(find.text('I have an invitation code'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).last, 'A1B2C3D4');
+      await reveal(tester, find.text('Continue with Google'));
+      await tester.tap(find.text('Continue with Google'));
+      await tester.pumpAndSettle();
+      expect(container.read(activeRanchIdProvider), 'ranch');
+      final request = seen.singleWhere(
+        (request) => request.url.path.endsWith('/auth/social/sessions'),
+      );
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      expect(body['action'], 'login');
+      expect(body['invitation_code'], 'A1B2C3D4');
+      expect(body['identity'], {'ticket': ticket, 'proof': proof});
+      expect(find.text('Create account'), findsNothing);
+      expect(find.text('Link an existing account'), findsNothing);
+    },
+  );
+  testWidgets(
+    'social email conflict switches directly to original-account verification',
+    (tester) async {
+      final seen = <http.Request>[];
+      final ticket = List.filled(43, 'c').join();
+      final proof = List.filled(43, 'q').join();
+      const authChannel = MethodChannel('flutter_web_auth_2');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        authChannel,
+        (_) async => 'com.moxton.ranch.auth://callback#ticket=$ticket',
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          authChannel,
+          null,
+        ),
+      );
+      await mount(
+        tester,
+        const RanchSignInPage(),
+        MockClient((request) async {
+          seen.add(request);
+          if (request.url.path.endsWith('/auth/social/sessions')) {
+            return http.Response('{"code":"ACCOUNT_EXISTS"}', 409);
+          }
+          if (request.url.path.endsWith('/auth/sessions')) {
+            return http.Response('{"code":"INVALID_CREDENTIALS"}', 401);
+          }
+          final body = switch (request.url.path) {
+            '/api/v1/system/legal' => {
+              'version': 'legal-v1',
+              'privacy_markdown': 'privacy',
+              'terms_markdown': 'terms',
+            },
+            '/api/v1/auth/social' => {
+              'enabled': true,
+              'providers': ['google'],
+            },
+            '/api/v1/auth/social/start' => {
+              'url': 'https://accounts.example.test/authorize',
+              'proof': proof,
+            },
+            _ => throw StateError(request.url.toString()),
+          };
+          return http.Response(jsonEncode(body), 200);
+        }),
+      );
+      await reveal(tester, find.text('Continue with Google'));
+      await tester.tap(find.text('Continue with Google'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Verify your existing email account to link this sign-in'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'A ranch account already uses this email. Sign in with its password or an email code to link this identity.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Create account'), findsNothing);
+      expect(find.text('Link an existing account'), findsNothing);
+      await tester.enterText(
+        find.byType(TextFormField).first,
+        'owner@example.test',
+      );
+      await tester.enterText(
+        find.byType(TextFormField).at(1),
+        'owner-password',
+      );
+      await reveal(tester, find.text('Verify and link'));
+      await tester.tap(find.text('Verify and link'));
+      await tester.pumpAndSettle();
+      final request = seen.singleWhere(
+        (request) => request.url.path.endsWith('/auth/sessions'),
+      );
+      expect(
+        (jsonDecode(request.body) as Map<String, dynamic>)['link_identity'],
+        {'ticket': ticket, 'proof': proof},
+      );
+    },
+  );
   testWidgets(
     'an unuploaded original photo blocks sign out before any request',
     (tester) async {
@@ -471,46 +654,85 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.error_outline), findsNothing);
   });
-  testWidgets(
-    'no ranch onboarding offers create and pending invitation acceptance',
-    (tester) async {
-      final container = await mount(
-        tester,
-        const RanchSelectionPage(),
-        MockClient((request) async {
-          if (request.url.path.endsWith('/me')) {
-            return http.Response(
-              '{"id":"account","active_ranch_id":null}',
-              200,
-            );
-          }
-          if (request.url.path.endsWith('/ranch-invitations')) {
-            return http.Response(
-              '[{"id":"invite","ranch_name":"Invited Ranch","role":"operator","expires_at":"2027-01-01"}]',
-              200,
-            );
-          }
-          return http.Response('[]', 200);
-        }),
+  testWidgets('no ranch onboarding offers create and pending invitation acceptance', (
+    tester,
+  ) async {
+    var joined = false;
+    String? submittedCode;
+    final container = await mount(
+      tester,
+      const RanchSelectionPage(),
+      MockClient((request) async {
+        if (request.url.path.endsWith('/accept-code')) {
+          submittedCode =
+              (jsonDecode(request.body)
+                      as Map<String, dynamic>)['invitation_code']
+                  as String;
+          joined = true;
+          return http.Response(
+            '{"ranch":{"id":"ranch","name":"Invited Ranch","time_zone":"Australia/Sydney"},"role":"operator"}',
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/me')) {
+          return http.Response(
+            jsonEncode({
+              'id': 'account',
+              'active_ranch_id': joined ? 'ranch' : null,
+            }),
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/ranches')) {
+          return http.Response(
+            joined
+                ? '[{"ranch":{"id":"ranch","name":"Invited Ranch","time_zone":"Australia/Sydney"},"role":"operator"}]'
+                : '[]',
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/ranch-invitations')) {
+          return http.Response(
+            joined
+                ? '[]'
+                : '[{"id":"invite","ranch_name":"Invited Ranch","role":"operator","expires_at":"2027-01-01"}]',
+            200,
+          );
+        }
+        return http.Response('[]', 200);
+      }),
+    );
+    // 首次未登录按真实授权失败，随后注入测试会话并手动刷新。
+    container.read(ranchAuthSessionProvider.notifier).state = RanchAuthSession(
+      userId: 'account',
+      accessToken: 'token',
+      expiresAt: DateTime.utc(2100),
+    );
+    await reveal(tester, find.text('Refresh'));
+    await tester.tap(find.text('Refresh'));
+    await tester.pumpAndSettle();
+    expect(find.text('No ranch yet'), findsOneWidget);
+    expect(find.text('Create ranch'), findsOneWidget);
+    expect(find.text('Invited Ranch'), findsOneWidget);
+    expect(find.text('Accept invitation'), findsOneWidget);
+    await reveal(tester, find.text('Enter invitation code'));
+    await tester.tap(find.text('Enter invitation code'));
+    await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Enter the 8-character code sent to this account\'s email. The app will switch to that ranch after you join.',
+        ),
+        findsNWidgets(2),
       );
-      // 首次未登录按真实授权失败，随后注入测试会话并手动刷新。
-      container
-          .read(ranchAuthSessionProvider.notifier)
-          .state = RanchAuthSession(
-        userId: 'account',
-        accessToken: 'token',
-        expiresAt: DateTime.utc(2100),
-      );
-      await reveal(tester, find.text('Refresh'));
-      await tester.tap(find.text('Refresh'));
-      await tester.pumpAndSettle();
-      expect(find.text('No ranch yet'), findsOneWidget);
-      expect(find.text('Create ranch'), findsOneWidget);
-      expect(find.text('Invited Ranch'), findsOneWidget);
-      expect(find.text('Accept invitation'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+    await tester.enterText(find.byType(TextField).last, 'a1b2c3d4');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Join a ranch with a code').last);
+    await tester.pumpAndSettle();
+    expect(submittedCode, 'A1B2C3D4');
+    expect(container.read(activeRanchIdProvider), 'ranch');
+    expect(find.text('You joined the ranch'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
     'ranch form preserves IANA zones and searches state-specific localities',
     (tester) async {
@@ -667,7 +889,31 @@ void main() {
             image.dispose();
           });
         }
-        await reveal(tester, find.text('Sign in'));
+        await tester.tap(find.text('Create account').first);
+        await tester.pumpAndSettle();
+        await reveal(tester, find.text('I have an invitation code'));
+        await tester.tap(find.text('I have an invitation code'));
+        await tester.pumpAndSettle();
+        expect(find.text('Invitation code'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        if (const bool.fromEnvironment('WRITE_IDENTITY_VISUALS')) {
+          await tester.runAsync(() async {
+            final boundary = tester.renderObject<RenderRepaintBoundary>(
+              find.byType(RepaintBoundary).first,
+            );
+            final image = await boundary.toImage(pixelRatio: 1);
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            final directory = Directory('build/identity_qa')
+              ..createSync(recursive: true);
+            File(
+              '${directory.path}/register-invite-${size.width.toInt()}-$scale.png',
+            ).writeAsBytesSync(bytes!.buffer.asUint8List());
+            image.dispose();
+          });
+        }
+        await reveal(tester, find.text('Create account').last);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       });

@@ -41,63 +41,98 @@ type socialIdentity struct{ Provider, Subject, Name, Email, Proof string }
 
 func ConfigureSocial(env func(string) string, transport http.RoundTripper) (*Social, error) {
 	config := &Social{providers: map[string]provider{}, client: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	required := []string{"SOCIAL_API_ORIGIN", "SOCIAL_WEB_ORIGIN", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "APPLE_CLIENT_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID"}
-	configured := 0
-	for _, key := range required {
-		if strings.TrimSpace(env(key)) != "" {
-			configured++
+	val := func(k string) string { return strings.TrimSpace(env(k)) }
+
+	googleID, googleSecret := val("GOOGLE_CLIENT_ID"), val("GOOGLE_CLIENT_SECRET")
+	googleCount := 0
+	if googleID != "" {
+		googleCount++
+	}
+	if googleSecret != "" {
+		googleCount++
+	}
+	if googleCount == 1 {
+		return nil, errors.New("Google sign-in configuration is incomplete")
+	}
+	hasGoogle := googleCount == 2
+
+	appleID, appleTeam, appleKeyID := val("APPLE_CLIENT_ID"), val("APPLE_TEAM_ID"), val("APPLE_KEY_ID")
+	privateKeyText, privateKeyPath := val("APPLE_PRIVATE_KEY"), val("APPLE_PRIVATE_KEY_PATH")
+	appleCount := 0
+	for _, v := range []string{appleID, appleTeam, appleKeyID} {
+		if v != "" {
+			appleCount++
 		}
 	}
-	privateKeyText, privateKeyPath := strings.TrimSpace(env("APPLE_PRIVATE_KEY")), strings.TrimSpace(env("APPLE_PRIVATE_KEY_PATH"))
 	if privateKeyText != "" || privateKeyPath != "" {
-		configured++
+		appleCount++
 	}
-	if configured == 0 {
+	if appleCount > 0 && appleCount < 4 {
+		return nil, errors.New("Apple sign-in configuration is incomplete")
+	}
+	hasApple := appleCount == 4
+
+	if !hasGoogle && !hasApple {
 		return nil, nil
 	}
-	if configured != len(required)+1 {
-		return nil, errors.New("Google and Apple sign-in must be configured together")
-	}
+
 	for _, key := range []string{"SOCIAL_API_ORIGIN", "SOCIAL_WEB_ORIGIN"} {
-		u, err := url.Parse(env(key))
+		u, err := url.Parse(val(key))
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.String() != "https://"+u.Host {
 			return nil, errors.New("invalid social origin")
 		}
 	}
-	config.callback = env("SOCIAL_API_ORIGIN") + "/api/v1/auth/social/callback"
-	config.web = env("SOCIAL_WEB_ORIGIN") + "/social-return.html"
-	pemBytes := []byte(privateKeyText)
-	if len(pemBytes) == 0 {
-		var err error
-		pemBytes, err = os.ReadFile(privateKeyPath)
-		if err != nil {
-			return nil, errors.New("could not read Apple private key")
-		}
-	}
-	block, _ := pem.Decode(pemBytes)
-	if block == nil {
-		return nil, errors.New("invalid Apple private key")
-	}
-	parsedKey, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		parsedKey, err = x509.ParseECPrivateKey(block.Bytes)
-	}
-	appleKey, ok := parsedKey.(*ecdsa.PrivateKey)
-	if err != nil || !ok || appleKey.Curve.Params().Name != "P-256" {
-		return nil, errors.New("Apple key must be an ES256 P-256 private key")
-	}
-	add := func(name, issuer, authorize, token, keys string) {
-		id := env(strings.ToUpper(name) + "_CLIENT_ID")
+	config.callback = val("SOCIAL_API_ORIGIN") + "/api/v1/auth/social/callback"
+	config.web = val("SOCIAL_WEB_ORIGIN") + "/social-return.html"
+
+	add := func(name, id, secret, issuer, authorize, token, keys string) {
 		ctx := oidc.ClientContext(context.Background(), config.client)
 		verifier := oidc.NewVerifier(issuer, oidc.NewRemoteKeySet(ctx, keys), &oidc.Config{ClientID: id, SupportedSigningAlgs: []string{"RS256"}})
-		config.providers[name] = provider{id: id, secret: env(strings.ToUpper(name) + "_CLIENT_SECRET"), authorize: authorize, token: token, verifier: verifier}
+		config.providers[name] = provider{id: id, secret: secret, authorize: authorize, token: token, verifier: verifier}
 	}
-	add("google", "https://accounts.google.com", "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token", "https://www.googleapis.com/oauth2/v3/certs")
-	add("apple", "https://appleid.apple.com", "https://appleid.apple.com/auth/authorize", "https://appleid.apple.com/auth/token", "https://appleid.apple.com/auth/keys")
-	apple := config.providers["apple"]
-	apple.appleKey, apple.appleTeam, apple.appleKeyID = appleKey, env("APPLE_TEAM_ID"), env("APPLE_KEY_ID")
-	config.providers["apple"] = apple
+	if hasGoogle {
+		add("google", googleID, googleSecret, "https://accounts.google.com", "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token", "https://www.googleapis.com/oauth2/v3/certs")
+	}
+	if hasApple {
+		pemBytes := []byte(privateKeyText)
+		if len(pemBytes) == 0 {
+			var err error
+			pemBytes, err = os.ReadFile(privateKeyPath)
+			if err != nil {
+				return nil, errors.New("could not read Apple private key")
+			}
+		}
+		block, _ := pem.Decode(pemBytes)
+		if block == nil {
+			return nil, errors.New("invalid Apple private key")
+		}
+		parsedKey, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		if err != nil {
+			parsedKey, err = x509.ParseECPrivateKey(block.Bytes)
+		}
+		appleKey, ok := parsedKey.(*ecdsa.PrivateKey)
+		if err != nil || !ok || appleKey.Curve.Params().Name != "P-256" {
+			return nil, errors.New("Apple key must be an ES256 P-256 private key")
+		}
+		add("apple", appleID, "", "https://appleid.apple.com", "https://appleid.apple.com/auth/authorize", "https://appleid.apple.com/auth/token", "https://appleid.apple.com/auth/keys")
+		apple := config.providers["apple"]
+		apple.appleKey, apple.appleTeam, apple.appleKeyID = appleKey, appleTeam, appleKeyID
+		config.providers["apple"] = apple
+	}
 	return config, nil
+}
+
+func (cfg *Social) EnabledProviders() []string {
+	out := make([]string, 0, 2)
+	if cfg == nil {
+		return out
+	}
+	for _, name := range []string{"google", "apple"} {
+		if _, ok := cfg.providers[name]; ok {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func (c provider) clientSecret() (string, error) {
@@ -129,7 +164,8 @@ func (c provider) clientSecret() (string, error) {
 func (s *Service) registerSocial(public, account *gin.RouterGroup) {
 	public.GET("/auth/social", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		c.JSON(200, gin.H{"enabled": s.Social != nil})
+		providers := s.Social.EnabledProviders()
+		c.JSON(200, gin.H{"enabled": len(providers) > 0, "providers": providers})
 	})
 	public.POST("/auth/social/start", s.App.Handle("startSocial", 200, nil, s.startSocial))
 	public.GET("/auth/social/callback", s.socialCallback)
@@ -145,15 +181,19 @@ func (s *Service) startSocial(r *p.Request) (any, error) {
 	if s.Social == nil {
 		return nil, apierror.New(503, "SOCIAL_UNAVAILABLE", "尚未配置第三方登录。")
 	}
+	providerName := p.S(r.Body, "provider")
+	cfg, ok := s.Social.providers[providerName]
+	if !ok {
+		return nil, apierror.New(503, "SOCIAL_UNAVAILABLE", "尚未配置该第三方登录。")
+	}
 	if err := s.State.Rate("social:"+r.C.ClientIP(), 30, time.Minute); err != nil {
 		return nil, err
 	}
 	state, proof := p.Secret(), p.Secret()
-	v := flow{p.S(r.Body, "provider"), p.Secret(), s.Social.web, p.Digest(proof)}
+	v := flow{providerName, p.Secret(), s.Social.web, p.Digest(proof)}
 	if r.Body["platform"] == "app" {
 		v.Destination = "com.moxton.ranch.auth://callback"
 	}
-	cfg := s.Social.providers[v.Provider]
 	query := url.Values{"client_id": {cfg.id}, "response_type": {"code"}, "redirect_uri": {s.Social.callback}, "scope": {"openid email profile"}, "nonce": {v.Nonce}, "state": {state}}
 	if v.Provider == "apple" {
 		query.Set("scope", "name email")

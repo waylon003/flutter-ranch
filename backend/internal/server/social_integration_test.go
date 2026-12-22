@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -54,10 +55,28 @@ func TestPairedOIDCFlows(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &providerFixture{key: key}
+	googleOnlyEnv := map[string]string{
+		"GOOGLE_CLIENT_ID":     "google",
+		"GOOGLE_CLIENT_SECRET": "test",
+		"SOCIAL_API_ORIGIN":    "https://api.example.test",
+		"SOCIAL_WEB_ORIGIN":    "https://web.example.test",
+	}
+	googleOnlyCfg, err := auth_system.ConfigureSocial(func(k string) string { return googleOnlyEnv[k] }, f)
+	if err != nil || googleOnlyCfg == nil {
+		t.Fatalf("google-only social config should succeed: %v", err)
+	}
+	hGoogle := configuredHarness(t, func(o *Options) { o.Social = googleOnlyCfg })
+	googleStatus := hGoogle.call("GET", "/auth/social", "", nil, 200)
+	if googleStatus["enabled"] != true || len(googleStatus["providers"].([]any)) != 1 || googleStatus["providers"].([]any)[0] != "google" {
+		t.Fatalf("expected google-only status, got %v", googleStatus)
+	}
+	hGoogle.call("POST", "/auth/social/start", "", gin.H{"provider": "google", "platform": "web"}, 200)
+	hGoogle.call("POST", "/auth/social/start", "", gin.H{"provider": "apple", "platform": "web"}, 503)
+
 	env := map[string]string{"GOOGLE_CLIENT_ID": "google", "GOOGLE_CLIENT_SECRET": "test", "APPLE_CLIENT_ID": "apple", "SOCIAL_API_ORIGIN": "https://api.example.test", "SOCIAL_WEB_ORIGIN": "https://web.example.test"}
 	get := func(k string) string { return env[k] }
 	if cfg, err := auth_system.ConfigureSocial(get, f); err == nil || cfg != nil {
-		t.Fatal("a partially configured provider pair must fail clearly")
+		t.Fatal("a partially configured provider must fail clearly")
 	}
 	env["APPLE_CLIENT_SECRET"] = "test"
 	appleKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -80,8 +99,9 @@ func TestPairedOIDCFlows(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := configuredHarness(t, func(o *Options) { o.Social = cfg })
-	if h.call("GET", "/auth/social", "", nil, 200)["enabled"] != true {
-		t.Fatal("missing pair")
+	status := h.call("GET", "/auth/social", "", nil, 200)
+	if status["enabled"] != true || len(status["providers"].([]any)) != 2 {
+		t.Fatalf("expected both providers enabled, got %v", status)
 	}
 	issue := func(provider, subject, email, platform, bad string) gin.H {
 		t.Helper()
@@ -146,8 +166,21 @@ func TestPairedOIDCFlows(t *testing.T) {
 	}
 	apple := issue("apple", "a", email, "app", "")
 	login(gin.H{"ticket": apple["ticket"], "proof": p.Secret()}, "login", 401)
-	login(apple, "login", 409)
-	created := login(apple, "create", 200)
+	withoutConsent := h.call("POST", "/auth/social/sessions", "", gin.H{"action": "login", "client_id": p.ID(), "identity": apple, "locale": "en-AU"}, 400)
+	if withoutConsent["code"] != "LEGAL_VERSION_REQUIRED" {
+		t.Fatalf("首次社交建号须遵循协议确认: %v", withoutConsent)
+	}
+	var pendingUsers, pendingIdentities int
+	if err := h.pool.QueryRow(context.Background(), "SELECT count(*) FROM users WHERE email=$1 AND deleted_at IS NULL", email).Scan(&pendingUsers); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(context.Background(), "SELECT count(*) FROM user_identities WHERE provider='apple' AND provider_subject='a'").Scan(&pendingIdentities); err != nil {
+		t.Fatal(err)
+	}
+	if pendingUsers != 0 || pendingIdentities != 0 {
+		t.Fatalf("协议未确认时不得留下账号或身份: users=%d identities=%d", pendingUsers, pendingIdentities)
+	}
+	created := login(apple, "login", 200)
 	login(apple, "login", 401)
 	user := created["user"].(map[string]any)
 	if user["email"] != email || user["display_name"] != "Pat Example" {
@@ -155,16 +188,35 @@ func TestPairedOIDCFlows(t *testing.T) {
 	}
 	uid := p.S(user, "id")
 	access := p.S(created, "access_token")
-	ranch := h.ranch(account{token: access, id: uid})
+	ranch := p.S(user, "active_ranch_id")
+	if ranch == "" {
+		t.Fatal("首次社交注册未选中默认牧场")
+	}
+	if len(h.array("/ranches", access, "RanchMembership")) != 1 {
+		t.Fatal("首次社交注册应只创建一个默认牧场")
+	}
+	if noEmail := login(issue("google", "no-verified-email", "", "web", ""), "login", 409); noEmail["code"] != "VERIFIED_EMAIL_REQUIRED" {
+		t.Fatalf("无已验证邮箱不可自动创建账号: %v", noEmail)
+	}
+	compat := login(issue("google", "legacy-create-action", "legacy@example.test", "web", ""), "create", 200)
+	if p.S(compat["user"].(map[string]any), "active_ranch_id") == "" {
+		t.Fatal("旧 create action 仍应走自动创建及默认牧场初始化")
+	}
 	web := login(issue("apple", "a", "", "web", ""), "login", 200)
 	memberships := h.array("/ranches", p.S(web, "access_token"), "RanchMembership")
 	if len(memberships) != 1 || memberships[0].(map[string]any)["ranch"].(map[string]any)["id"] != ranch {
 		t.Fatal("different ranch on web")
 	}
 	duplicate := issue("google", "g", email, "web", "")
-	login(duplicate, "login", 409)
+	if login(duplicate, "login", 409)["code"] != "ACCOUNT_EXISTS" {
+		t.Fatal("已存在邮箱应提示验证原账号后绑定")
+	}
 	if login(duplicate, "create", 409)["code"] != "ACCOUNT_EXISTS" {
-		t.Fatal("silent merge")
+		t.Fatal("兼容旧 action 也不得自动合并邮箱冲突")
+	}
+	var collisionCount int
+	if err := h.pool.QueryRow(context.Background(), "SELECT count(*) FROM users WHERE email=$1 AND deleted_at IS NULL", email).Scan(&collisionCount); err != nil || collisionCount != 1 {
+		t.Fatalf("邮箱冲突不能额外建号: count=%d err=%v", collisionCount, err)
 	}
 	list := func() []any { return h.array("/me/identities", access, "LinkedIdentity") }
 	proof := func() gin.H {

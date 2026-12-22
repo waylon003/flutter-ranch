@@ -72,6 +72,7 @@ func (s *Service) Register(router *gin.Engine) {
 	g.PATCH("/ranches/:ranchId/members/:memberId", a.Handle("changeMemberRole", 200, p.Maintain, s.changeRole))
 	g.DELETE("/ranches/:ranchId/members/:memberId", a.Handle("", 204, p.Maintain, s.removeMember))
 	g.GET("/me/ranch-invitations", a.Handle("", 200, nil, s.invitations))
+	g.POST("/me/ranch-invitations/accept-code", a.Handle("acceptInvitationByCode", 200, nil, s.acceptByCode))
 	g.POST("/me/ranch-invitations/:invitationId/accept", a.Handle("", 200, nil, s.accept))
 }
 func (s *Service) Authenticate() gin.HandlerFunc {
@@ -311,6 +312,9 @@ func (s *Service) login(r *p.Request) (any, error) {
 			err = r.DB.QueryRow(r.Context(), "INSERT INTO users ("+col+",locale,password_hash) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id", ch.Identifier, ch.Locale, hash).Scan(&uid)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, p.Conflict("ACCOUNT_EXISTS")
+			}
+			if err == nil {
+				err = s.onboard(r, uid, ch.Kind, ch.Identifier, ch.Locale)
 			}
 		} else if err == nil && method == "register" {
 			return nil, p.Conflict("ACCOUNT_EXISTS")

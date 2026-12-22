@@ -18,7 +18,7 @@ const {busy,error,run}=useAction()
 const mode=ref(''), name=ref(''),category=ref('other'),description=ref(''),files=ref<File[]>([])
 const hint=computed(()=>props.user.email?.replace(/^(.{1,2})[^@]*@/,'$1***@')||props.user.phone_e164?.replace(/^(.{3}).*(.{4})$/,'$1****$2')||'—')
 const social=useSocial()
-const options=computed(()=>['profile',...(social.value&&props.user.email?['socialSettings']:[]),'feedbackForm','logout'].map(key=>({label:t(key),key})))
+const options=computed(()=>['profile',...(social.value.length&&props.user.email?['socialSettings']:[]),'feedbackForm','logout'].map(key=>({label:t(key),key})))
 function open(key:string){
  if(key==='logout'){emit('logout');return}
  name.value=props.user.display_name;mode.value=key;description.value=error.value='';category.value='other';files.value=[]
@@ -44,7 +44,7 @@ function submit(){
  <button class="account cluster link" :aria-label="t('profile')" :title="hint">
  <b>{{ (user.display_name||hint).slice(0,1).toUpperCase() }}</b><span>{{user.display_name||hint}}<small v-if="user.display_name">{{hint}}</small></span>⌄</button>
  </NDropdown>
- <LinkedAccounts v-if="mode==='socialSettings'&&user.email" :email="user.email" @close="mode=''"/>
+ <LinkedAccounts v-if="mode==='socialSettings'&&user.email" :email="user.email" :providers="social" @close="mode=''"/>
  <PanelDialog v-else-if="mode" :title="t(mode)" action="save" :error="error" :busy="busy" :disabled="mode==='profile'?!name.trim()||name===user.display_name:!description.trim()||invalid"
  :dirty="mode==='profile'?name!==user.display_name:!!description||files.length>0||category!=='other'" @cancel="mode=''" @submit="submit">
  <div class="fields">

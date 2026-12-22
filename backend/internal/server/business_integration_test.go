@@ -193,6 +193,14 @@ func (h *harness) login(value string) account {
 	if strings.HasPrefix(value, "+") {
 		kind = "phone"
 	}
+	// 通用登录夹具模拟已有账号，牧场和角色由各业务用例自行安排。新注册走独立用例。
+	col := "email"
+	if kind == "phone" {
+		col = "phone_e164"
+	}
+	if _, err := h.pool.Exec(context.Background(), "INSERT INTO users ("+col+",locale) VALUES ($1,'en-AU') ON CONFLICT DO NOTHING", strings.ToLower(value)); err != nil {
+		h.t.Fatal(err)
+	}
 	ch := h.call("POST", "/auth/challenges", "", gin.H{"identifier": gin.H{"kind": kind, "value": value}, "purpose": "login", "locale": "en-AU"}, 202)
 	session := h.call("POST", "/auth/sessions", "", gin.H{"method": "code", "client_id": p.ID(), "accepted_legal_version": "2026-12-10", "challenge_id": ch["challenge_id"], "code": h.sender.code(strings.ToLower(value))}, 200)
 	h.check("Session", session)

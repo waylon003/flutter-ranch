@@ -6,11 +6,14 @@ export type Ticket={proof:string;ticket:string}
 export type Identity={provider:Provider;id:string;provider_email:string|null;can_unlink:boolean}
 
 export function useSocial(enabled=true){
-  const available=ref(false)
+  const available=ref<Provider[]>([])
   onMounted(async()=>{
     if(!enabled)return
-    try{available.value=(await publicApi<{enabled:boolean}>('ranch','/auth/social')).enabled}
-    catch{available.value=false}
+    try{
+      const res=await publicApi<{enabled:boolean;providers?:string[]}>('ranch','/auth/social')
+      if(Array.isArray(res.providers))available.value=providers.filter(p=>res.providers!.includes(p))
+      else available.value=res.enabled?[...providers]:[]
+    }catch{available.value=[]}
   })
   return available
 }

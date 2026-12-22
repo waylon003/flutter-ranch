@@ -61,7 +61,7 @@ x-data-model:
       constraints: time_zone 使用 IANA；澳洲州与领地固定枚举；地点为标准输入/检索结果，不建立自定义表单
     ranch_members:
       key: id UUID
-      fields: [ranch_id, user_id, role, status, invitation_digest, invitation_expires_at, invited_by]
+      fields: [ranch_id, user_id, role, status, invitation_digest, invitation_hint, invitation_expires_at, invited_by]
       constraints: 唯一 ranch_id+user_id；status 为 invited/active；过期邀请不可接受；owner 为单一有效成员
     zones:
       key: id UUID
@@ -175,14 +175,21 @@ paths:
     get:
       tags: [身份与系统]
       operationId: socialAvailability
-      summary: 仅 Google 和 Apple 同时可用时启用
+      summary: 返回已启用的第三方登录提供商列表，支持 Google 与 Apple 独立配置
       security: []
       responses:
         '200':
           description: 成功
           content:
             application/json:
-              schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}
+              schema:
+                type: object
+                required: [enabled, providers]
+                properties:
+                  enabled: {type: boolean}
+                  providers:
+                    type: array
+                    items: {type: string, enum: [google, apple]}
         default: {$ref: '#/components/responses/Error'}
   /auth/social/start:
     post:
@@ -239,7 +246,8 @@ paths:
     post:
       tags: [身份与系统]
       operationId: socialSession
-      summary: 登录或显式创建，未关联返回 IDENTITY_UNBOUND，邮箱已占用返回 ACCOUNT_EXISTS，只允许通过原账号凭据手动绑定
+      summary: 登录或按已验证邮箱自动创建；邮箱冲突时需先验证原账号再绑定
+      description: 已关联身份按身份记录登录。未关联身份必须含第三方返回的已验证邮箱。邮箱无冲突时事务内创建账号、默认牧场和身份关系并签发会话；缺少 accepted_legal_version 时返回 LEGAL_VERSION_REQUIRED 且不创建任何记录。邮箱已属于现有账号时返回 ACCOUNT_EXISTS，保留短时票据，客户端须通过原账号密码或邮箱验证码调用 createSession 并附 link_identity 后才关联。不得按邮箱自动合并。action=create 为兼容旧客户端保留，邮箱冲突仍返回 ACCOUNT_EXISTS。
       security: []
       requestBody:
         required: true
@@ -252,6 +260,11 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Session'}
+        '409':
+          description: ACCOUNT_EXISTS 表示第三方票据的已验证邮箱已有牧场账号；短时票据未消费，须以原账号密码或邮箱验证码提交 createSession 的 link_identity。VERIFIED_EMAIL_REQUIRED 表示第三方未提供已验证邮箱。均不创建用户或身份关系。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiError'}
         default: {$ref: '#/components/responses/Error'}
   /me/identities:
     get:
@@ -327,7 +340,7 @@ paths:
       tags: [身份与系统]
       operationId: createSession
       summary: 验证码或密码登录；register 用邮箱登录码创建账号并设置密码
-      description: register 遇已有账号返回 409，不修改原密码。code 配合 sign_in_only=true 仅登录已有账号，兼容旧客户端首次建号。首次注册或协议升级须显式提交当前 accepted_legal_version，否则返回 LEGAL_VERSION_REQUIRED 并保留有效验证码。
+      description: register 遇已有账号返回 409，不修改原密码。code 配合 sign_in_only=true 仅登录已有账号，兼容旧客户端首次建号。仅新账号在没有有效邀请时自动创建并选中默认牧场；有邀请未填码时保留待确认，填写有效邀请码则直接加入。首次注册或协议升级须显式提交当前 accepted_legal_version，否则返回 LEGAL_VERSION_REQUIRED 并保留有效验证码。
       security: []
       requestBody:
         required: true
@@ -768,7 +781,7 @@ paths:
     post:
       tags: [身份与系统]
       operationId: inviteMember
-      summary: 邀请已注册账号加入牧场
+      summary: 按邮箱邀请新用户或邀请已有账号加入牧场
       description: owner 可邀请 admin/operator/viewer；admin 只能邀请 operator/viewer；重复有效成员返回 409。
       requestBody:
         required: true
@@ -816,6 +829,24 @@ paths:
       responses:
         '200':
           description: 成员关系已生效
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RanchMembership'}
+        default: {$ref: '#/components/responses/Error'}
+  /me/ranch-invitations/accept-code:
+    post:
+      tags: [身份与系统]
+      operationId: acceptInvitationByCode
+      summary: 当前账号通过邮箱邀请码加入牧场
+      description: 仅接受与当前账号已验证邮箱匹配且仍有效的邀请。邀请码本身不授予权限。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InvitationCodeInput'}
+      responses:
+        '200':
+          description: 成员关系已生效并切换到目标牧场
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RanchMembership'}
@@ -2728,11 +2759,14 @@ components:
     SocialLogin:
       type: object
       additionalProperties: false
+      description: 已关联身份直接登录。未关联身份在已验证邮箱无冲突时首次登录即自动创建账号、默认牧场和身份关系；邮箱冲突返回 ACCOUNT_EXISTS 并保留票据，客户端须先用原账号凭据验证后调用 createSession 附 link_identity。缺少最新协议确认返回 LEGAL_VERSION_REQUIRED，不产生账号或身份记录。
       required: [identity, client_id, action, locale]
       properties:
         identity: {$ref: '#/components/schemas/SocialTicket'}
         client_id: {$ref: '#/components/schemas/UUID'}
-        action: {enum: [login, create]}
+        action: {enum: [login, create], description: create 为旧客户端兼容值；未关联身份均按自动建号处理，邮箱冲突均要求原账号凭据验证}
+        invitation_code: {type: string, pattern: '^[A-Fa-f0-9]{8}$', description: 仅首次注册，选择已验证邮箱收到的有效邀请并直接加入。无匹配返回 INVITATION_INVALID}
+        time_zone: {type: string, minLength: 1, maxLength: 80, description: 新账号临时时区，非支持的澳洲时区回退 Australia/Sydney}
         locale: {enum: [en-AU, zh-CN]}
         accepted_legal_version: {type: string, minLength: 1, maxLength: 64}
     IdentityProof:
@@ -2766,6 +2800,8 @@ components:
         method: {type: string, enum: [code, password, register]}
         client_id: {$ref: '#/components/schemas/UUID'}
         sign_in_only: {type: boolean}
+        invitation_code: {type: string, pattern: '^[A-Fa-f0-9]{8}$', description: 仅首次注册，选择已验证邮箱收到的有效邀请并直接加入。无匹配返回 INVITATION_INVALID}
+        time_zone: {type: string, minLength: 1, maxLength: 80, description: 新账号临时时区，非支持的澳洲时区回退 Australia/Sydney}
         link_identity:
           description: 仅在用户明确选择绑定后与已有账号密码或登录验证码同时提交，禁止创建账号
           $ref: '#/components/schemas/SocialTicket'
@@ -2830,9 +2866,9 @@ components:
             properties:
               path: {type: string}
               code: {type: string}
-    RanchInput:
+    RanchFields:
       type: object
-      required: [name, state_code, locality, time_zone]
+      required: [name, time_zone]
       properties:
         name: {type: string, minLength: 1, maxLength: 120}
         state_code: {$ref: '#/components/schemas/AuState'}
@@ -2846,9 +2882,15 @@ components:
           maxLength: 80
           examples: [Australia/Sydney]
           description: 服务端验证 IANA 标识；不能用固定 UTC+10 代替悉尼夏令时
-    Ranch:
+    RanchInput:
       allOf:
-        - {$ref: '#/components/schemas/RanchInput'}
+        - {$ref: '#/components/schemas/RanchFields'}
+        - type: object
+          required: [state_code, locality]
+    Ranch:
+      description: 新建默认牧场在确认位置前省略 state_code 与 locality，此时时区为临时值。
+      allOf:
+        - {$ref: '#/components/schemas/RanchFields'}
         - type: object
           required: [id, created_at, updated_at]
           properties:
@@ -2866,7 +2908,8 @@ components:
       required: [id, user_id, display_name, role, status]
       properties:
         id: {$ref: '#/components/schemas/UUID'}
-        user_id: {$ref: '#/components/schemas/UUID'}
+        user_id: {type: [string, 'null'], format: uuid, description: 尚未注册的受邀人为空}
+        invitation_code: {type: [string, 'null'], description: 仅匹配被邀请邮箱的新账号注册或已登录账号加入牧场使用，不单独授予权限}
         display_name: {type: string}
         identifier_hint: {type: string, readOnly: true, description: 管理员可见的脱敏邮箱或手机}
         role: {$ref: '#/components/schemas/Role'}
@@ -2881,6 +2924,12 @@ components:
         ranch_name: {type: string}
         role: {$ref: '#/components/schemas/Role'}
         expires_at: {type: string, format: date-time}
+    InvitationCodeInput:
+      type: object
+      additionalProperties: false
+      required: [invitation_code]
+      properties:
+        invitation_code: {type: string, pattern: '^[A-Fa-f0-9]{8}$', description: 与当前已验证邮箱收到的有效邀请匹配}
     BoundaryGeoJSON:
       type: object
       additionalProperties: false

@@ -250,6 +250,18 @@ void main() {
     );
     expect(find.byType(TextField), findsNothing);
   });
+  testWidgets('未确认牧场位置时，全屏地图以澳大利亚全境为初始视野', (tester) async {
+    await mount(
+      tester,
+      const RanchMapWorkspacePage(scope: scope),
+      online: true,
+      configured: true,
+      repositoryFactory: CachedZonesRepository.new,
+    );
+    final map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    expect(map.initialCameraPosition.target, const LatLng(-25.2744, 133.7751));
+    expect(map.initialCameraPosition.zoom, 4);
+  });
   testWidgets('地图收起期间恢复联网仍刷新分区，展开和重复在线通知不重复请求', (tester) async {
     final network = StreamController<bool>()..add(false);
     addTearDown(network.close);

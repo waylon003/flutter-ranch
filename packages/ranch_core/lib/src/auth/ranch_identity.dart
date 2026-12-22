@@ -270,21 +270,38 @@ class RanchIdentityController {
     required String password,
     required String challengeId,
     required String legalVersion,
+    String? invitationCode,
   }) => _authenticate(
     input: input,
     secret: code,
     legalVersion: legalVersion,
     challengeId: challengeId,
     registrationPassword: password,
+    invitationCode: invitationCode,
   );
-  Future<bool> socialAvailable() async {
+  Future<List<String>> socialProviders() async {
     try {
       final response = await client.publicRequest('GET', '/auth/social');
-      return jsonDecode(response.body)['enabled'] == true;
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) {
+        final list = decoded['providers'];
+        if (list is List) {
+          return list
+              .whereType<String>()
+              .where((p) => p == 'google' || p == 'apple')
+              .toList(growable: false);
+        }
+        if (decoded['enabled'] == true) {
+          return const ['google', 'apple'];
+        }
+      }
+      return const [];
     } catch (_) {
-      return false;
+      return const [];
     }
   }
+
+  Future<bool> socialAvailable() async => (await socialProviders()).isNotEmpty;
 
   Future<Map<String, dynamic>> startSocial(String provider) async =>
       jsonDecode(
@@ -301,6 +318,7 @@ class RanchIdentityController {
     String locale, {
     String? version,
     bool create = false,
+    String? invitationCode,
   }) => _authenticate(
     input: '',
     secret: '',
@@ -310,6 +328,7 @@ class RanchIdentityController {
       'action': create ? 'create' : 'login',
     },
     legalVersion: version,
+    invitationCode: invitationCode,
   );
 
   Future<void> bindAndSignIn(
@@ -357,6 +376,7 @@ class RanchIdentityController {
     required String secret,
     String? legalVersion,
     String? registrationPassword,
+    String? invitationCode,
     String? challengeId,
     bool password = false,
     String? expectedUserId,
@@ -369,6 +389,8 @@ class RanchIdentityController {
       body: {
         'client_id': await store.clientId(),
         'accepted_legal_version': ?legalVersion,
+        if (invitationCode != null && invitationCode.trim().isNotEmpty)
+          'invitation_code': invitationCode.trim().toUpperCase(),
         if (social != null)
           ...social
         else ...{
@@ -629,6 +651,22 @@ class RanchIdentityController {
     await client.accountRequest(
       'POST',
       '/me/ranch-invitations/${Uri.encodeComponent(id)}/accept',
+    );
+    await refreshIdentity();
+  }
+
+  Future<void> acceptInvitationCode(String code) async {
+    final normalized = code.trim().toUpperCase();
+    if (!RegExp(r'^[A-F0-9]{8}$').hasMatch(normalized)) {
+      throw const RanchFailure(
+        FailureKind.validation,
+        code: 'INVITATION_INVALID',
+      );
+    }
+    await client.accountRequest(
+      'POST',
+      '/me/ranch-invitations/accept-code',
+      body: {'invitation_code': normalized},
     );
     await refreshIdentity();
   }

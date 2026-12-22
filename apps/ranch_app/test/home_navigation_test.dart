@@ -118,6 +118,7 @@ void main() {
 
     await mountShell(scopeA);
     expect(find.byType(RanchMapCard), findsOneWidget);
+    expect(find.text('Set ranch location'), findsOneWidget);
     expect(find.byType(NavigationBar), findsOneWidget);
 
     // 选空分区提示切回全部分区。
@@ -128,6 +129,8 @@ void main() {
     await tester.tap(find.widgetWithText(MoxtonZoneTab, 'Empty paddock'));
     await tester.pumpAndSettle();
     expect(find.text('Show all zones'), findsOneWidget);
+    await tester.ensureVisible(find.text('Show all zones'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Show all zones'));
     await tester.pumpAndSettle();
 

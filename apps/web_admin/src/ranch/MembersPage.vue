@@ -11,7 +11,7 @@ import PanelDialog from './PanelDialog.vue'
 import IconGlyph from './IconGlyph.vue'
 
 interface Member {
-  id: string; user_id: string; display_name: string; identifier_hint?: string; role: Role
+  id: string; user_id: string | null; invitation_code?: string | null; display_name: string; identifier_hint?: string; role: Role
   status: 'active' | 'invited'; invitation_expires_at: string | null
 }
 const { t } = useI18n()
@@ -72,12 +72,13 @@ onMounted(refresh)
       <table>
         <thead><tr><th v-for="key in ['member','role','status','expires','actions']" :key="key">{{ t(key) }}</th></tr></thead>
         <tbody><tr v-for="m in filtered" :key="m.id">
-          <td><b>{{ m.display_name || m.identifier_hint || m.user_id.slice(0,8) }}</b> <span v-if="me===m.user_id" class="badge selected">{{t('you')}}</span>
+          <td><b>{{ m.display_name || m.identifier_hint || m.user_id?.slice(0,8) }}</b> <span v-if="me===m.user_id" class="badge selected">{{t('you')}}</span>
             <div v-if="m.display_name" class="muted">{{ m.identifier_hint }}</div>
           </td>
           <td>{{ t('role_' + m.role) }}</td>
           <td><span class="badge" :class="state(m)">{{t(state(m))}}</span></td>
-          <td>{{ date(m.invitation_expires_at) }}</td>
+          <td>{{ date(m.invitation_expires_at) }}
+            <div v-if="state(m)==='invited' && m.invitation_code">{{t('inviteCode')}} <b>{{m.invitation_code}}</b></div></td>
           <td>
             <template v-if="roles.includes(m.role)">
               <button v-if="state(m)==='expired'" class="text-btn" @click="open('inviteAgain',m)">{{t('inviteAgain')}}</button>

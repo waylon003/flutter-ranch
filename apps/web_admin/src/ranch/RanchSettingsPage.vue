@@ -59,7 +59,7 @@ function remove(){
         <button v-for="m in members" :key="m.ranch.id" class="zone-choice" :aria-pressed="m.ranch.id===current.ranch.id"
           :disabled="busy||m.ranch.id===current.ranch.id" @click="emit('change',m.ranch.id)">
           <span class="split"><b>{{m.ranch.id===current.ranch.id?'✓ ':''}}{{m.ranch.name}}</b><span class="badge">{{t('role_'+m.role)}}</span></span>
-          <small>{{m.ranch.locality}}, {{m.ranch.state_code}} · {{m.ranch.time_zone}}</small>
+          <small>{{m.ranch.locality ? [m.ranch.locality,m.ranch.state_code].join(', ') : t('locationPending')}} · {{m.ranch.time_zone}}</small>
         </button>
       </div>
     </section>

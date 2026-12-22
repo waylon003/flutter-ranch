@@ -76,7 +76,7 @@ CameraPosition _defaultRanchCamera(WidgetRef ref, RanchScope scope) {
   return CameraPosition(
     target: lat is num && lng is num
         ? LatLng(lat.toDouble(), lng.toDouble())
-        : const LatLng(-33.8688, 151.2093),
+        : const LatLng(-25.2744, 133.7751),
     zoom: lat is num ? 14 : 4,
   );
 }

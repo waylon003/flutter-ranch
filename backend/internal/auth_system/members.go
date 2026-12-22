@@ -1,7 +1,9 @@
 package auth_system
 
 import (
+	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -10,17 +12,19 @@ import (
 	p "moxton-ranch/backend/internal/platform"
 )
 
-const memberJSON = `jsonb_build_object('id',m.id,'user_id',m.user_id,'display_name',u.display_name,'role',m.role,'status',m.status,'invitation_expires_at',m.invitation_expires_at,
+const memberJSON = `jsonb_build_object('id',m.id,'user_id',m.user_id,'display_name',coalesce(u.display_name,''),'role',m.role,'status',m.status,'invitation_expires_at',m.invitation_expires_at,
+'invitation_code',CASE WHEN m.status='invited' THEN upper(left(m.id::text,8)) END,
 'identifier_hint',CASE
+ WHEN m.user_id IS NULL THEN m.invitation_hint
  WHEN u.email IS NOT NULL THEN left(split_part(u.email,'@',1),least(2,greatest(length(split_part(u.email,'@',1))-1,0))) || '***@' || split_part(u.email,'@',2)
  WHEN length(u.phone_e164)>=9 THEN left(u.phone_e164,3) || '****' || right(u.phone_e164,4)
  ELSE '****' END)`
 
 func ListMembers(r *p.Request) (any, error) {
-	return p.Many(r.Context(), r.DB, "SELECT "+memberJSON+" FROM ranch_members m JOIN users u ON u.id=m.user_id WHERE m.ranch_id=$1 ORDER BY m.id", r.RanchID)
+	return p.Many(r.Context(), r.DB, "SELECT "+memberJSON+" FROM ranch_members m LEFT JOIN users u ON u.id=m.user_id WHERE m.ranch_id=$1 ORDER BY m.id", r.RanchID)
 }
 func member(r *p.Request, id string) (map[string]any, error) {
-	return p.One(r.Context(), r.DB, "SELECT "+memberJSON+" FROM ranch_members m JOIN users u ON u.id=m.user_id WHERE m.ranch_id=$1 AND m.id=$2", r.RanchID, id)
+	return p.One(r.Context(), r.DB, "SELECT "+memberJSON+" FROM ranch_members m LEFT JOIN users u ON u.id=m.user_id WHERE m.ranch_id=$1 AND m.id=$2", r.RanchID, id)
 }
 func canManageMember(r *p.Request, target, newRole string) error {
 	if target == "owner" {
@@ -37,26 +41,44 @@ func (s *Service) invite(r *p.Request) (any, error) {
 		return nil, err
 	}
 	kind, value := identifier(r.Body)
-	uid, err := lookup(r, kind, value)
+	digest, err := s.lockInviteTarget(r, kind, value)
 	if err != nil {
 		return nil, err
 	}
-	// 与目标账号注销互斥；不邀请已去标识化用户。
-	var live, locale string
-	if err := r.DB.QueryRow(r.Context(), "SELECT id,locale FROM users WHERE id=$1 AND deleted_at IS NULL FOR SHARE", uid).Scan(&live, &locale); err != nil {
+	uid, err := lookup(r, kind, value)
+	var locale string
+	var hint *string
+	switch {
+	case errors.Is(err, pgx.ErrNoRows) && kind == "email":
+		local, domain, _ := strings.Cut(value, "@")
+		prefix := []rune(local)
+		masked := string(prefix[:min(2, max(0, len(prefix)-1))]) + "***@" + domain
+		hint = &masked
+		err = r.DB.QueryRow(r.Context(), "SELECT locale FROM users WHERE id=$1", r.Identity.UserID).Scan(&locale)
+	case err == nil:
+		// 与目标账号注销互斥；不邀请已去标识化用户。
+		err = r.DB.QueryRow(r.Context(), "SELECT locale FROM users WHERE id=$1 AND deleted_at IS NULL FOR SHARE", uid).Scan(&locale)
+	}
+	if err != nil {
 		return nil, err
 	}
-	var existing string
-	err = r.DB.QueryRow(r.Context(), "SELECT id FROM ranch_members WHERE ranch_id=$1 AND user_id=$2", r.RanchID, uid).Scan(&existing)
-	if err == nil {
+	// 同一牧场可重新邀请已过期的收件人，原码随旧成员记录一起失效。
+	now := s.App.Now()
+	const target = "ranch_id=$1 AND (user_id=NULLIF($2,'')::uuid OR (user_id IS NULL AND invitation_digest=$3))"
+	if _, err = r.DB.Exec(r.Context(), "DELETE FROM ranch_members WHERE "+target+" AND status='invited' AND invitation_expires_at<=$4", r.RanchID, uid, digest, now); err != nil {
+		return nil, err
+	}
+	var existing bool
+	if err = r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM ranch_members WHERE "+target+")", r.RanchID, uid, digest).Scan(&existing); err != nil {
+		return nil, err
+	}
+	if existing {
 		return nil, p.Conflict("MEMBER_EXISTS")
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
-	}
 	id := p.ID()
-	expiry := s.App.Now().Add(7 * 24 * time.Hour)
-	_, err = r.DB.Exec(r.Context(), "INSERT INTO ranch_members(id,ranch_id,user_id,role,status,invitation_digest,invitation_expires_at,invited_by) VALUES ($1,$2,$3,$4,'invited',$5,$6,$7)", id, r.RanchID, uid, role, p.Digest(p.Secret()), expiry, r.Identity.UserID)
+	expiry := now.Add(7 * 24 * time.Hour)
+	_, err = r.DB.Exec(r.Context(), `INSERT INTO ranch_members(id,ranch_id,user_id,role,status,invitation_digest,invitation_expires_at,invited_by,invitation_hint)
+        VALUES ($1,$2,NULLIF($3,'')::uuid,$4,'invited',$5,$6,$7,$8)`, id, r.RanchID, uid, role, digest, expiry, r.Identity.UserID, hint)
 	if err != nil {
 		return nil, err
 	}
@@ -96,6 +118,9 @@ func (s *Service) removeMember(r *p.Request) (any, error) {
 	if _, err := r.DB.Exec(r.Context(), "DELETE FROM ranch_members WHERE ranch_id=$1 AND id=$2", r.RanchID, id); err != nil {
 		return nil, err
 	}
+	if m["user_id"] == nil {
+		return nil, nil
+	}
 	_, err = r.DB.Exec(r.Context(), "UPDATE users SET active_ranch_id=NULL WHERE id=$1 AND active_ranch_id=$2", p.S(m, "user_id"), r.RanchID)
 	return nil, err
 }
@@ -103,8 +128,63 @@ func (s *Service) invitations(r *p.Request) (any, error) {
 	return p.Many(r.Context(), r.DB, `SELECT jsonb_build_object('id',m.id,'ranch_id',m.ranch_id,'ranch_name',r.name,'role',m.role,'expires_at',m.invitation_expires_at) FROM ranch_members m JOIN ranches r ON r.id=m.ranch_id WHERE m.user_id=$1 AND m.status='invited' AND m.invitation_expires_at>$2 ORDER BY m.id`, r.Identity.UserID, s.App.Now())
 }
 func (s *Service) accept(r *p.Request) (any, error) {
+	return s.acceptInvitation(r, r.C.Param("invitationId"))
+}
+
+func (s *Service) acceptByCode(r *p.Request) (any, error) {
+	code := strings.ToUpper(strings.TrimSpace(p.S(r.Body, "invitation_code")))
+	if len(code) != 8 {
+		return nil, p.Validation()
+	}
+	if _, err := hex.DecodeString(code); err != nil {
+		return nil, p.Validation()
+	}
+	if err := s.State.Rate("invitation-code:"+r.Identity.UserID, 10, time.Minute); err != nil {
+		r.C.Header("Retry-After", "60")
+		return nil, err
+	}
+	var email string
+	if err := r.DB.QueryRow(r.Context(), "SELECT coalesce(email,'') FROM users WHERE id=$1 AND deleted_at IS NULL", r.Identity.UserID).Scan(&email); err != nil {
+		return nil, err
+	}
+	if email == "" {
+		return nil, p.Conflict("INVITATION_INVALID")
+	}
+	digest, err := s.lockInviteTarget(r, "email", strings.ToLower(email))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.DB.Query(r.Context(), `SELECT id,invitation_expires_at FROM ranch_members
+		WHERE user_id=$1 AND status='invited' AND invitation_digest=$2 AND upper(left(id::text,8))=$3`,
+		r.Identity.UserID, digest, code)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var id string
+	var expiry time.Time
+	matches := 0
+	for rows.Next() {
+		if err := rows.Scan(&id, &expiry); err != nil {
+			return nil, err
+		}
+		matches++
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if matches != 1 {
+		return nil, p.Conflict("INVITATION_INVALID")
+	}
+	if !expiry.After(s.App.Now()) {
+		return nil, apierror.New(409, "INVITATION_EXPIRED", "邀请已过期。")
+	}
+	return s.acceptInvitation(r, id)
+}
+
+func (s *Service) acceptInvitation(r *p.Request, id string) (any, error) {
 	var ranch string
-	if err := r.DB.QueryRow(r.Context(), "SELECT ranch_id FROM ranch_members WHERE id=$1 AND user_id=$2", r.C.Param("invitationId"), r.Identity.UserID).Scan(&ranch); err != nil {
+	if err := r.DB.QueryRow(r.Context(), "SELECT ranch_id FROM ranch_members WHERE id=$1 AND user_id=$2", id, r.Identity.UserID).Scan(&ranch); err != nil {
 		return nil, err
 	}
 	if err := p.LockRanch(r.Context(), r.DB, ranch); err != nil {
@@ -112,18 +192,21 @@ func (s *Service) accept(r *p.Request) (any, error) {
 	}
 	var status string
 	var expiry *time.Time
-	if err := r.DB.QueryRow(r.Context(), "SELECT status,invitation_expires_at FROM ranch_members WHERE id=$1 AND user_id=$2 FOR UPDATE", r.C.Param("invitationId"), r.Identity.UserID).Scan(&status, &expiry); err != nil {
+	if err := r.DB.QueryRow(r.Context(), "SELECT status,invitation_expires_at FROM ranch_members WHERE id=$1 AND user_id=$2 FOR UPDATE", id, r.Identity.UserID).Scan(&status, &expiry); err != nil {
 		return nil, err
 	}
 	if status == "invited" {
 		if expiry == nil || !expiry.After(s.App.Now()) {
 			return nil, apierror.New(409, "INVITATION_EXPIRED", "邀请已过期。")
 		}
-		if _, err := r.DB.Exec(r.Context(), "UPDATE ranch_members SET status='active',invitation_digest=NULL,invitation_expires_at=NULL WHERE id=$1", r.C.Param("invitationId")); err != nil {
+		if err := activateInvitation(r, id); err != nil {
 			return nil, err
 		}
 	}
-	return p.One(r.Context(), r.DB, "SELECT jsonb_build_object('ranch',jsonb_strip_nulls(to_jsonb(r)) || jsonb_build_object('longitude',r.longitude,'latitude',r.latitude),'role',m.role) FROM ranch_members m JOIN ranches r ON r.id=m.ranch_id WHERE m.id=$1 AND m.user_id=$2", r.C.Param("invitationId"), r.Identity.UserID)
+	if err := setActiveRanch(r, r.Identity.UserID, ranch); err != nil {
+		return nil, err
+	}
+	return p.One(r.Context(), r.DB, "SELECT jsonb_build_object('ranch',jsonb_strip_nulls(to_jsonb(r)) || jsonb_build_object('longitude',r.longitude,'latitude',r.latitude),'role',m.role) FROM ranch_members m JOIN ranches r ON r.id=m.ranch_id WHERE m.id=$1 AND m.user_id=$2", id, r.Identity.UserID)
 }
 
 // RegisterFeedback 使用共享的对象签名和实际摘要校验管线。

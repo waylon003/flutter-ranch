@@ -39,15 +39,22 @@ func (s *Service) socialLogin(r *p.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 同一第三方身份的并发首次请求按事务串行处理，避免出现孤立账号或误报邮箱冲突。
+	digest := s.codeDigest("social-subject", v.Provider+":"+v.Subject)
+	if _, err = r.DB.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", digest); err != nil {
+		return nil, err
+	}
 	var uid string
 	err = r.DB.QueryRow(r.Context(), `SELECT u.id FROM users u JOIN user_identities i ON i.user_id=u.id
  WHERE i.provider=$1 AND i.provider_subject=$2 AND u.deleted_at IS NULL FOR UPDATE OF u,i`, v.Provider, v.Subject).Scan(&uid)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if r.Body["action"] != "create" {
-			return nil, p.Conflict("IDENTITY_UNBOUND")
-		}
 		if v.Email == "" {
 			return nil, p.Conflict("VERIFIED_EMAIL_REQUIRED")
+		}
+		if _, lookupErr := lookup(r, "email", v.Email); lookupErr == nil {
+			return nil, p.Conflict("ACCOUNT_EXISTS")
+		} else if !errors.Is(lookupErr, pgx.ErrNoRows) {
+			return nil, lookupErr
 		}
 		err = r.DB.QueryRow(r.Context(), `INSERT INTO users(email,display_name,locale) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id`, v.Email, v.Name, r.Body["locale"]).Scan(&uid)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -57,6 +64,9 @@ func (s *Service) socialLogin(r *p.Request) (any, error) {
 			return nil, err
 		}
 		if err = acceptLegal(r, uid); err != nil {
+			return nil, err
+		}
+		if err = s.onboard(r, uid, "email", v.Email, p.S(r.Body, "locale")); err != nil {
 			return nil, err
 		}
 		if _, err = s.attach(r, uid, b); err != nil {

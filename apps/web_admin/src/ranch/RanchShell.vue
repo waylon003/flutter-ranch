@@ -26,7 +26,8 @@ const activeId = ref('')
 const updatedAt=ref<number>()
 const ready = ref(false)
 const invitations = ref<Invitation[]>([])
-const modal = ref<'inbox' | 'new' | ''>('')
+const modal = ref<'inbox' | 'new' | 'code' | ''>('')
+const inviteCode = ref('')
 const current = computed(() => members.value.find(m => m.ranch.id === activeId.value))
 provide(membershipKey, current)
 const canManage = computed(() => ['admin', 'owner'].includes(current.value?.role ?? ''))
@@ -54,6 +55,7 @@ async function reload(preferred?: string) {
   activeId.value = user.active_ranch_id ?? ''
   const id = preferred ?? activeId.value
   await select(list.find(m => m.ranch.id === id)?.ranch.id ?? list[0]?.ranch.id ?? '')
+  if(!ready.value && !list.length && inbox.length) modal.value='inbox'
   ready.value = true
 }
 async function refresh() { await run(() => reload()) }
@@ -71,6 +73,24 @@ function manage(){
 function inbox() {
   modal.value = 'inbox'
   void run(async () => { invitations.value = await session.api('ranch', '/me/ranch-invitations') })
+}
+function openCodeClaim() {
+  inviteCode.value = ''
+  error.value = ''
+  modal.value = 'code'
+  picker.value = false
+}
+function claimByCode() {
+  const code = inviteCode.value.trim().toUpperCase()
+  if (!/^[A-F0-9]{8}$/.test(code)) {
+    error.value = 'inviteCodeLength'
+    return
+  }
+  void run(async () => {
+    const joined = await session.api<Membership>('ranch', '/me/ranch-invitations/accept-code', 'POST', {invitation_code: code})
+    modal.value = ''
+    await reload(joined.ranch.id)
+  })
 }
 async function accept(invitation: Invitation) {
  if(!await allowExit())return
@@ -95,8 +115,9 @@ onMounted(() => refresh())
        <div class="choices">
         <input v-model="term" class="field" type="search" :placeholder="t('ranchName')">
         <div class="choice-list"><button v-for="m in matches" :key="m.ranch.id" class="zone-choice" :aria-pressed="activeId===m.ranch.id" @click="change(m.ranch.id)">
-        <b>{{activeId===m.ranch.id?'✓ ':''}}{{m.ranch.name}}</b><small>{{m.ranch.state_code}} · {{t('role_'+m.role)}}</small></button></div>
+        <b>{{activeId===m.ranch.id?'✓ ':''}}{{m.ranch.name}}</b><small>{{m.ranch.state_code || t('locationPending')}} · {{t('role_'+m.role)}}</small></button></div>
         <button class="zone-choice" @click="manage">{{t('manageRanches')}} →</button>
+        <button class="zone-choice" @click="openCodeClaim">{{t('joinByCode')}} →</button>
         <button class="zone-choice" @click="change()">＋ {{t('newRanch')}}</button>
        </div>
       </NPopover>
@@ -117,7 +138,9 @@ onMounted(() => refresh())
       </nav>
       <div class="role-summary">
         <b>{{ t('role_' + current.role) }}</b>
-        <div>{{ current.ranch.locality }}, {{ current.ranch.state_code }}</div>
+        <div v-if="current.ranch.locality">{{ current.ranch.locality }}, {{ current.ranch.state_code }}</div>
+        <router-link v-else-if="current.role==='owner'" to="/ranch/settings">{{t('setLocation')}}</router-link>
+        <div v-else>{{t('locationPending')}}</div>
         <div>{{ current.ranch.time_zone }}</div>
       </div>
     </WorkspaceNav>
@@ -128,7 +151,7 @@ onMounted(() => refresh())
         <div id="page-actions" class="cluster"/>
         <button v-if="error" class="btn" :disabled="busy" @click="refresh()">{{t('retry')}}</button>
       </div>
-      <p v-if="error && modal !== 'inbox'" class="alert" role="alert">{{ t(error) }}</p>
+      <p v-if="error && modal !== 'inbox' && modal !== 'code'" class="alert" role="alert">{{ t(error) }}</p>
       <NSkeleton v-if="!ready && busy" :repeat="4" height="52px"/>
       <template v-else-if="current">
         <p v-if="!links.includes(section)" class="empty">{{ t('denied') }}</p>
@@ -138,6 +161,7 @@ onMounted(() => refresh())
         <h2>{{ t('joinRanch') }}</h2>
         <div class="cluster justify-center mt-5">
           <button class="btn" @click="inbox">{{ t('inbox') }} ({{ invitations.length }})</button>
+          <button class="btn" @click="openCodeClaim">{{t('joinByCode')}}</button>
           <button class="btn primary" @click="modal = 'new'">{{ t('newRanch') }}</button>
         </div>
       </section>
@@ -150,6 +174,15 @@ onMounted(() => refresh())
         </div>
         <button type="button" class="btn primary" :disabled="busy" @click="accept(invite)">{{ t('acceptInvite') }}</button>
       </div>
+    </PanelDialog>
+    <PanelDialog v-else-if="modal === 'code'" :title="t('joinByCode')" action="joinByCode" :error="error"
+      :busy="busy" :disabled="!/^[a-f0-9]{8}$/i.test(inviteCode)" :dirty="!!inviteCode"
+      @cancel="modal = ''; inviteCode = ''; error = ''" @submit="claimByCode">
+      <label for="join-ranch-code">{{t('inviteCode')}}</label>
+      <input id="join-ranch-code" v-model="inviteCode" class="field w-full" type="text" maxlength="8"
+        autocapitalize="characters" autocomplete="off" spellcheck="false"
+        @input="inviteCode = inviteCode.replace(/[^a-f0-9]/gi, '').toUpperCase(); error = ''">
+      <small class="muted">{{t('joinCodeHelp')}}</small>
     </PanelDialog>
     <RanchEditor v-if="modal === 'new'"
       @cancel="modal = ''" @saved="id => { modal = ''; run(()=>reload(id)) }" />

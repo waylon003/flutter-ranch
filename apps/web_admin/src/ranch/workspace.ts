@@ -7,7 +7,7 @@ export type Role = 'owner' | 'admin' | 'operator' | 'viewer'
 export type Status = 'active' | 'inactive'
 export type Point = [number, number]
 export interface Ranch {
-  id: string; name: string; locality: string; state_code: string; time_zone: string
+  id: string; name: string; locality?: string; state_code?: string; time_zone: string
   address?: string; longitude: number | null; latitude: number | null
 }
 export interface Membership { ranch: Ranch; role: Role }
@@ -46,7 +46,7 @@ export function errorKey(e: unknown) {
   const messages: Record<string, string> = {
     DEVICE_IN_USE: 'deviceInUse', DEVICE_CLAIM_CONFLICT: 'claimConflict',
     RESOURCE_IN_USE: 'inUse', VERSION_CONFLICT: 'conflict', RANCH_NOT_EMPTY: 'notEmpty',
-    MEMBER_EXISTS: 'memberExists', INVITATION_EXPIRED: 'expired', FORBIDDEN: 'denied',
+    MEMBER_EXISTS: 'memberExists', INVITATION_EXPIRED: 'inviteExpired', INVITATION_INVALID: 'inviteInvalid', FORBIDDEN: 'denied',
     VALIDATION_FAILED: 'invalid', NOT_FOUND: 'notFound', CONFLICT: 'duplicate', RATE_LIMITED: 'limited',
     PHOTO_NOT_AVAILABLE: 'noPhoto', INVITATION_DELIVERY_UNAVAILABLE: 'inviteUnavailable',
     OBJECT_STORAGE_UNAVAILABLE: 'mediaError',

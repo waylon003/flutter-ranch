@@ -40,47 +40,95 @@ const checkPdf = (file, count) => {
   assert.equal(file.toString('latin1').match(/\/Type \/Page\b/g)?.length, count)
 }
 async function checkSocialLogin(browser,output){
-  const page=await browser.newPage({viewport:{width:390,height:844},locale:'zh-CN'})
-  page.setDefaultTimeout(9000)
   const proof='p'.repeat(43),ticket='t'.repeat(43)
   const endpoints={apple:'https://appleid.apple.com/auth/authorize',google:'https://accounts.google.com/o/oauth2/v2/auth'}
-  try{
-    await page.route('**/auth/social',r=>r.fulfill({json:{enabled:true}}))
-    await page.route('**/auth/social/start',r=>r.fulfill({json:{proof,url:endpoints[r.request().postDataJSON().provider]}}))
+  async function setup(outcome){
+    const page=await browser.newPage({viewport:{width:390,height:844},locale:'zh-CN'})
+    page.setDefaultTimeout(9000)
+    let selectedProvider=''
+    const seen=[]
+    await page.route('**/api/v1/**',r=>{
+      const path=new URL(r.request().url()).pathname
+      if(path.endsWith('/system/legal'))return r.fulfill({json:{version:'legal-v1',privacy_markdown:'Privacy',terms_markdown:'Terms'}})
+      if(path.endsWith('/me'))return r.fulfill({json:{id:'social-user',display_name:'Pat',email:'pat@example.test',locale:'zh-CN',active_ranch_id:'social-ranch'}})
+      if(path.endsWith('/ranches'))return r.fulfill({json:[{ranch:{id:'social-ranch',name:'我的牧场',time_zone:'Australia/Sydney'},role:'owner'}]})
+      if(path.endsWith('/me/ranch-invitations'))return r.fulfill({json:[]})
+      if(path.endsWith('/dashboard'))return r.fulfill({json:{inactive_device_count:0,attention_flock_count:0,zone_count:0,sheep_count:0,flock_count:0,temporary_count_30d:0,animal_count_30d:0,wool_records_30d:0,mean_um_30d:null,recent_camera_sessions:[]}})
+      if(path.endsWith('/zones')||path.endsWith('/devices')||path.endsWith('/flocks'))return r.fulfill({json:[]})
+      return r.fulfill({json:[]})
+    })
+    await page.route('**/auth/social',r=>r.fulfill({json:{enabled:true,providers:['google','apple']}}))
+    await page.route('**/auth/social/start',r=>{
+      selectedProvider=r.request().postDataJSON().provider
+      return r.fulfill({json:{proof,url:endpoints[selectedProvider]}})
+    })
     for(const url of Object.values(endpoints)){
       await page.context().route(url,r=>r.fulfill({status:303,headers:{location:origin+'/social-return.html#ticket='+ticket}}))
     }
     await page.route('**/auth/social/sessions',r=>{
       const data=r.request().postDataJSON()
+      seen.push(data)
       assert.deepEqual(data.identity,{ticket,proof})
-      return r.fulfill({status:409,json:{code:data.action==='login'?'IDENTITY_UNBOUND':'ACCOUNT_EXISTS'}})
+      if(outcome==='new'&&seen.length===1)return r.fulfill({status:400,json:{code:'LEGAL_VERSION_REQUIRED'}})
+      if(outcome==='new')return r.fulfill({json:{access_token:'access',refresh_token:'refresh',expires_in:3600,recent_login_token:null,recent_login_expires_at:null,user:{id:'social-user',display_name:'Pat',email:'pat@example.test',locale:'zh-CN',active_ranch_id:'social-ranch'}}})
+      return r.fulfill({status:409,json:{code:'ACCOUNT_EXISTS'}})
     })
+    return {page,seen,provider:()=>selectedProvider}
+  }
+  const automatic=await setup('new')
+  const page=automatic.page
+  try{
     await page.goto(origin+'/login')
     await button(page,'使用 Apple 登录').waitFor()
     await capture(page,join(output,'social-login.png'))
+    await page.getByRole('button',{name:/我有邀请码/}).click()
+    await page.locator('#invitation-code').fill('A1B2C3D4')
     await click(page,'使用 Google 登录')
-    await click(page,'创建账号')
+    await page.locator('#accept').waitFor()
+    assert.equal(automatic.seen.length,1)
+    assert.equal(automatic.seen[0].action,'login')
+    assert.equal(automatic.seen[0].accepted_legal_version,undefined)
+    assert.equal(automatic.seen[0].invitation_code,'A1B2C3D4')
     await page.locator('#accept').check()
-    await click(page,'创建账号')
-    await visible(page,'该邮箱已有账号，请直接登录。')
-    await click(page,'取消')
-    await click(page,'使用 Apple 登录')
-    await click(page,'绑定已有账号')
-    await page.locator('#account').fill('example@example.test')
-    await page.locator('#password').fill('test-only')
-    await page.route('**/auth/sessions',r=>r.fulfill({status:401,json:{code:'UNAUTHORIZED'}}))
-    const request=page.waitForRequest('**/auth/sessions')
-    await click(page,'验证并绑定')
+    await click(page,'确认登录')
+    await page.waitForURL('**/ranch/overview')
+    assert.equal(automatic.provider(),'google')
+    assert.equal(automatic.seen.length,2)
+    assert.equal(automatic.seen[1].accepted_legal_version,'legal-v1')
+    assert.equal(automatic.seen[1].invitation_code,'A1B2C3D4')
+    assert.equal(await button(page,'创建账号').count(),0)
+    await visible(page,'我的牧场')
+    await page.close()
+
+    const conflict=await setup('conflict')
+    const linked=conflict.page
+    await linked.goto(origin+'/login')
+    await button(linked,'使用 Apple 登录').waitFor()
+    await click(linked,'使用 Apple 登录')
+    await linked.getByRole('heading',{name:'验证原邮箱账号以完成绑定'}).waitFor()
+    await visible(linked,'此邮箱已有牧场账号。请使用该账号的密码或邮箱验证码，验证后再关联此登录方式。')
+    assert.equal(await button(linked,'创建账号').count(),0)
+    assert.equal(await button(linked,'绑定已有账号').count(),0)
+    await linked.locator('#account').fill('example@example.test')
+    await linked.locator('#password').fill('test-only')
+    await linked.route('**/auth/sessions',r=>{
+      assert.deepEqual(r.request().postDataJSON().link_identity,{ticket,proof})
+      return r.fulfill({status:401,json:{code:'UNAUTHORIZED'}})
+    })
+    const request=linked.waitForRequest('**/auth/sessions')
+    await click(linked,'验证并绑定')
     assert.deepEqual((await request).postDataJSON().link_identity,{ticket,proof})
-    console.log('通过 Google / Apple 配对展示、模拟弹窗回调、同名冲突和显式绑定')
-  }finally{await page.close()}
+    console.log('通过未冲突第三方首次登录直接进入牧场及邮箱冲突后原账号验证绑定')
+    await linked.close()
+  }finally{if(!page.isClosed())await page.close()}
 }
 export async function checkWorkspace({browser, output, dir, waitForFile}) {
   await checkSocialLogin(browser,output)
   const errors = []
   let last
   const shot = (el,name) => capture(el,join(output,'prod-'+name+'.png'))
-  const login = async (account,resetOwner=true) => {
+  const login = async (account,resetOwner=true,inviteCode='') => {
+    const signup=account==='onboarding'||account==='invited'
     const p = await browser.newPage({viewport:{width:1440,height:1000},locale:'zh-CN',acceptDownloads:true})
     last = p
     p.setDefaultTimeout(10000)
@@ -110,11 +158,11 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     assert.equal(await button(p,'使用 Google 登录').count(),0)
     assert.equal(await button(p,'使用 Apple 登录').count(),0)
     await p.locator('#account').fill(account+'@example.test')
-    if (account === 'onboarding') {
+    if (signup) {
       await click(p,'创建账号')
       await p.locator('#new-password').fill('workspace-fixture-2026')
       await click(p,'发送验证码')
-      await p.locator('#code').fill(await waitForFile('onboarding.code'))
+      await p.locator('#code').fill(await waitForFile(account+'.code'))
     } else {
       await p.locator('#password').fill('workspace-fixture-2026')
     }
@@ -136,8 +184,16 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       await click(p,'关闭')
       assert(await button(p,'登录').isEnabled())
     }
-    if(account==='onboarding')await p.locator('#accept').check()
-    await click(p,account==='onboarding'?'创建账号':'登录')
+    if(signup)await p.locator('#accept').check()
+    if(inviteCode){
+      await p.getByRole('button',{name:/我有邀请码/}).click()
+      await p.locator('#invitation-code').fill('invalid!')
+      await click(p,'创建账号')
+      await p.getByRole('alert').filter({hasText:'邀请码无效'}).waitFor()
+      await p.locator('#invitation-code').fill(inviteCode)
+      await shot(p,'register-invite')
+    }
+    await click(p,signup?'创建账号':'登录')
     await p.waitForURL('**/ranch/overview')
     return p
   }
@@ -653,6 +709,24 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await visible(p,'vi***@example.test')
     assert(!((await p.locator('tbody').innerText()).includes('viewer@example.test')))
     assert.equal(await row(p,'ow***@example.test').locator('button').count(),0)
+    await click(p,'邀请成员')
+    await form.locator('input[required]').fill('invited@example.test')
+    await select(p,form,'','观察员')
+    await submit(p,'邀请成员')
+    const invitedRow=row(p,'in***@example.test')
+    const code=await invitedRow.locator('td:nth-child(4) b').innerText()
+    assert.match(code,/^[0-9A-F]{8}$/)
+    const invited=await login('invited',false,code)
+    await visible(invited.locator('.role-summary'),'观察员')
+    await visible(invited.locator('.summary'),'27')
+    await invited.locator('.ranch-picker').filter({hasText:'Glenwood Station'}).waitFor()
+    assert.equal(await invited.locator('.ranch-picker').count(),1)
+    await invited.close()
+    await p.reload()
+    await visible(invitedRow,'已加入')
+    await moreAction(p,invitedRow,'移除成员')
+    await submit(p,'移除成员')
+    console.log('通过 未注册邮箱受邀、错误码提示与注册后直接加入')
     const guestRow = row(p,'gu***@example.test')
     const invite = async () => {
       await click(p,'邀请成员')
@@ -668,7 +742,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await invite()
     const guest = await login('guest')
     await visible(guest,'创建牧场，或接受已有邀请')
-    await click(guest,'我的邀请')
+    await dialog(guest).waitFor()
     await click(dialog(guest),'接受邀请')
     await visible(guest.locator('.role-summary'),'观察员')
     await visible(guest.locator('.summary'),'27')
@@ -751,21 +825,26 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     }
     console.log('通过 管理员角色限制、空分区删除、操作员和观察员权限')
     const newUser = await login('onboarding')
-    await visible(newUser,'创建牧场，或接受已有邀请')
-    await click(newUser,'新建牧场')
+    await visible(newUser.locator('.ranch-picker'),'我的牧场')
+    await visible(newUser,'近 30 天暂无检测记录')
+    await shot(newUser,'default-ranch')
+    await newUser.getByRole('link',{name:'设置牧场位置'}).click()
+    await newUser.waitForURL('**/ranch/settings')
     const editor = dialog(newUser)
-    await editor.getByLabel('牧场名称').fill('West Station')
-    const locality = editor.getByLabel('城镇')
+    assert.equal(await newUser.getByLabel('经度',{exact:true}).inputValue(),'')
+    assert.equal(await newUser.getByLabel('纬度',{exact:true}).inputValue(),'')
+    await newUser.getByLabel('牧场名称').fill('West Station')
+    await select(newUser,newUser,'州或领地','NSW')
+    const locality = newUser.getByLabel('城镇')
     await locality.click()
     assert(await locality.evaluate(el=>el===document.activeElement))
     await locality.fill('Oran')
     assert.equal(await locality.inputValue(),'Oran')
-    await click(editor,'Orange · 2800')
+    await click(newUser,'Orange · 2800')
     assert.equal(await locality.inputValue(),'Orange')
-    await submit(newUser)
-    await visible(newUser,'近 30 天暂无检测记录')
-    await pickRanch(newUser,'管理全部牧场与设置')
-    await newUser.waitForURL('**/ranch/settings')
+    await click(newUser,'保存')
+    await newUser.locator('.ranch-picker').filter({hasText:'West Station'}).waitFor()
+    await newUser.reload()
     assert.equal(await newUser.getByLabel('城镇').inputValue(),'Orange')
     await newUser.getByLabel('牧场名称').fill('Western Hills')
     await waitForMap(newUser)
@@ -787,7 +866,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await editor.getByLabel('输入牧场名称以确认删除').fill('Western Hills')
     await submit(newUser,'删除')
     await visible(newUser,'创建牧场，或接受已有邀请')
-    console.log('通过 邮箱验证码注册及设密、创建牧场、地图定位、编辑与名称确认删除')
+    console.log('通过 邮箱验证码注册及设密、自动创建默认牧场、地图定位、编辑与名称确认删除')
     const viewportPage=await login('owner',false)
     await pickRanch(viewportPage,'Glenwood Station')
     for (const [name,width,height] of [['desktop',1440,900],['ipad-landscape',1024,768],['ipad-air-landscape',1180,820],['ipad-portrait',820,1180],['mobile',390,844]]) {

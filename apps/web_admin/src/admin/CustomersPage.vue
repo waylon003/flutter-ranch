@@ -93,7 +93,7 @@ if (userId) inspect(userId)
               <td><router-link :to="{path:'/admin/ranches',query:{user:item.id}}">{{ t('details') }}</router-link></td>
             </template>
             <template v-else>
-              <td><b>{{ item.name }}</b></td><td>{{ item.state_code }}</td><td>{{ item.locality }}</td><td>{{ item.time_zone }}</td>
+              <td><b>{{ item.name }}</b></td><td>{{ item.state_code || '—' }}</td><td>{{ item.locality || t('locationPending') }}</td><td>{{ item.time_zone }}</td>
               <td><router-link :to="{path:'/admin/ranches',query:{ranch:item.id}}">{{ t('inspect') }} →</router-link></td>
             </template>
           </tr></tbody>

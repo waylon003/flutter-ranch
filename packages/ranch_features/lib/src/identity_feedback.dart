@@ -27,6 +27,8 @@ MoxtonFailureNotice identityFailure(BuildContext context, Object error) {
     'INVALID_CREDENTIALS' => 'invalidCredentials',
     'RECENT_LOGIN_REQUIRED' => 'reauthRequired',
     'RANCH_NOT_EMPTY' => 'ranchNotEmpty',
+    'INVITATION_INVALID' => 'inviteInvalid',
+    'INVITATION_EXPIRED' => 'inviteExpired',
     _ => switch (error.kind) {
       FailureKind.network => 'failureNetwork',
       FailureKind.unauthorized => 'failureAuth',

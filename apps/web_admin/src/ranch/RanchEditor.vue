@@ -22,7 +22,7 @@ const timezones=[...new Set([...Object.values(states),'Broken_Hill','Lord_Howe',
 const ranch = props.ranch
 const form = reactive({
   name: ranch?.name ?? '', locality: ranch?.locality ?? '', address: ranch?.address ?? '',
-  state_code: ranch?.state_code ?? 'NSW', time_zone: ranch?.time_zone ?? 'Australia/Sydney',
+  state_code: ranch ? ranch.state_code ?? '' : 'NSW', time_zone: ranch?.time_zone ?? 'Australia/Sydney',
 })
 const lat = ref(String(ranch?.latitude ?? ''))
 const lng = ref(String(ranch?.longitude ?? ''))
@@ -162,7 +162,7 @@ async function pickAddress(item: AddressSuggestion) {
 }
 function save() {
  if(props.readonly)return
- if(!form.name.trim() || !form.locality.trim()){error.value='invalid';return}
+ if(!form.name.trim() || !form.state_code || !form.locality.trim()){error.value='invalid';return}
   void run(async () => {
     const body = { ...form, locality:form.locality.trim(), address:form.address.trim(), latitude: lat.value === '' ? null : Number(lat.value), longitude: lng.value === '' ? null : Number(lng.value) }
     if (ranch) {
@@ -187,6 +187,7 @@ function save() {
       <button v-else type="submit" class="btn primary" :disabled="busy || !dirty">{{t('save')}}</button>
     </div>
     <p v-if="ranch && error" class="alert" role="alert">{{t(error)}}</p>
+    <p v-if="ranch && !ranch.state_code" class="muted">{{t('locationPending')}} · {{t('provisionalZone')}} {{ranch.time_zone}}</p>
     <div class="profile-layout">
       <dl v-if="readonly" class="profile-details">
         <template v-for="[key,value] in [['ranchName',form.name],['stateCode',form.state_code],['locality',form.locality],['address',form.address],['timeZone',form.time_zone],['longitude',lng],['latitude',lat]]" :key="key">
