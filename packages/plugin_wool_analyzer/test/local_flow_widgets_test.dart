@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:ranch_ui/ranch_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -301,6 +303,68 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets('无照片且待备份的本机检测可双语导出，导出不改变备份状态', (tester) async {
+    await database.persistBoardImport(
+      BoardImport.fromJson(
+        scope: scope,
+        deviceSn: 'WA-007',
+        item: fixtures.item(recordId, '000017'),
+      ),
+    );
+    final records = await database.listRecords(scope);
+    expect(records.single.originalCount, 0);
+    expect(records.single.detailsAvailable, isFalse);
+    final task = await database.select(database.cloudQueue).getSingle();
+    expect(task.status, 'pending');
+    for (final locale in [const Locale('zh', 'CN'), const Locale('en', 'AU')]) {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [woolDatabaseProvider.overrideWithValue(database)],
+          child: MaterialApp(
+            locale: locale,
+            localizationsDelegates: ranchLocalizationsDelegates,
+            supportedLocales: ranchSupportedLocales,
+            home: const WoolReportsPage(scope: scope),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final strings = RanchStrings.of(
+        tester.element(find.byType(WoolReportsPage)),
+      );
+      expect(find.text(strings.text('batchPending')), findsOneWidget);
+      for (final key in ['reportPdf', 'uiLongImageb5fd0d']) {
+        final button = find.ancestor(
+          of: find.text(strings.text(key)),
+          matching: find.byWidgetPredicate((widget) => widget is TextButton),
+        );
+        expect(tester.widget<TextButton>(button).onPressed, isNotNull);
+      }
+      await tester.runAsync(() async {
+        final report = WoolReportDocument(
+          title: records.single.batchName,
+          locale: locale.toLanguageTag(),
+          records: records,
+        );
+        const exporter = WoolReportExporter();
+        final pdf = await exporter.pdf(report);
+        final image = (await exporter.longImages(report)).single;
+        expect(pdf.take(4), [37, 80, 68, 70]);
+        expect(image.take(4), [137, 80, 78, 71]);
+        final dir = await Directory(
+          'build/test_exports',
+        ).create(recursive: true);
+        final path = '${dir.path}/pending-${report.locale}';
+        await File('$path.pdf').writeAsBytes(pdf);
+        await File('$path.png').writeAsBytes(image);
+      });
+      expect(await database.select(database.cloudQueue).getSingle(), task);
+      expect(await database.listPhotos(scope, recordId), isEmpty);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 
   testWidgets('close batch picker keeps the local result and skip action', (
     tester,
