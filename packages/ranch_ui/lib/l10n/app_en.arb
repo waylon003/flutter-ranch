@@ -358,6 +358,7 @@
   "exportOverviewBins": "31 bins · 0–30 μm · ≥30 μm",
   "exportDistributionBins": "256 bins · 0–{end} μm · Δ {step} μm (2^k)",
   "exportNoRecords": "No test records",
+  "reportImageTooLarge": "This device can’t generate the full image. Please export a PDF.",
   "exportUncalibrated": "Device time not calibrated",
   "imagesNotDownloaded": "Images not downloaded",
   "zoneDiscardDraft": "Discard draft and return",

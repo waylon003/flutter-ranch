@@ -59,6 +59,10 @@ abstract final class MoxtonReportStyle {
   static const warning = Color(0xFF9C482E);
   static const bar = MoxtonColors.accentDeep;
   static const radius = 12.0;
+  static const imageWidth = 1080.0;
+  static const imageHeaderHeight = 190.0;
+  static const imageRecordHeight = 560.0;
+  static const imageMaxHeight = 8192;
   static const imageTitle = 36.0;
   static const imageBody = 22.0;
   static const imageLabel = 20.0;

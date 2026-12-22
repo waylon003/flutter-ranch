@@ -84,6 +84,7 @@ class WoolReportExporter {
     return document.save();
   }
 
+  /// 空报告仍生成标题页。设备连单条记录都无法完整绘制时返回空列表。
   Future<List<List<int>>> longImages(WoolReportDocument report) async {
     await (_imageFontLoading ??=
         (FontLoader('MoxtonReport')..addFont(
@@ -92,30 +93,41 @@ class WoolReportExporter {
               ),
             ))
             .load());
-    final pages = <List<int>>[];
-    for (var start = 0; start < report.records.length; start += 30) {
-      final end = (start + 30).clamp(0, report.records.length);
-      pages.add(
-        await _longImagePage(
+    const capacity =
+        (MoxtonReportStyle.imageMaxHeight -
+            MoxtonReportStyle.imageHeaderHeight) ~/
+        MoxtonReportStyle.imageRecordHeight;
+    final count = report.records.length;
+    // 部分设备会静默缩小输出画布。若实际尺寸不足，重新分页以保持页码和记录一致。
+    for (var size = capacity; size > 0; size ~/= 2) {
+      final total = max(1, (count + size - 1) ~/ size);
+      final pages = <List<int>>[];
+      for (var i = 0; i < total; i++) {
+        final start = i * size;
+        final bytes = await _longImagePage(
           report,
-          report.records.sublist(start, end),
-          start ~/ 30,
-        ),
-      );
+          report.records.sublist(start, min(start + size, count)),
+          i,
+          total,
+        );
+        if (bytes == null) break;
+        pages.add(bytes);
+      }
+      if (pages.length == total) return pages;
     }
-    if (pages.isEmpty) pages.add(await _longImagePage(report, const [], 0));
-    return pages;
+    return const [];
   }
 
-  Future<List<int>> _longImagePage(
+  Future<List<int>?> _longImagePage(
     WoolReportDocument report,
     List<LocalWoolRecord> records,
     int pageIndex,
+    int pageCount,
   ) async {
     final strings = await RanchStrings.loadLocale(report.locale);
-    const width = 1080.0;
-    const recordHeight = 560.0;
-    const headerHeight = 190.0;
+    const width = MoxtonReportStyle.imageWidth;
+    const recordHeight = MoxtonReportStyle.imageRecordHeight;
+    const headerHeight = MoxtonReportStyle.imageHeaderHeight;
     final height = headerHeight + recordHeight * records.length;
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
@@ -156,8 +168,8 @@ class WoolReportExporter {
         MoxtonReportStyle.warning,
       );
     }
-    if (report.records.length > records.length) {
-      final page = '${pageIndex + 1}/${(report.records.length + 29) ~/ 30}';
+    if (pageCount > 1) {
+      final page = '${pageIndex + 1}/$pageCount';
       _drawText(
         canvas,
         page,
@@ -275,11 +287,18 @@ class WoolReportExporter {
       }
     }
     final picture = recorder.endRecording();
-    final image = await picture.toImage(width.toInt(), height.toInt());
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    picture.dispose();
-    image.dispose();
-    return bytes!.buffer.asUint8List();
+    try {
+      final image = await picture.toImage(width.toInt(), height.toInt());
+      try {
+        if (image.width != width || image.height != height) return null;
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        return bytes!.buffer.asUint8List();
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      picture.dispose();
+    }
   }
 }
 

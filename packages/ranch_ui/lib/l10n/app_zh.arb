@@ -358,6 +358,7 @@
   "exportOverviewBins": "31 档 · 0–30 μm · ≥30 μm",
   "exportDistributionBins": "256 档 · 0–{end} μm · Δ {step} μm (2^k)",
   "exportNoRecords": "暂无检测记录",
+  "reportImageTooLarge": "本机无法生成完整长图，请导出 PDF。",
   "exportUncalibrated": "设备时间未校准",
   "imagesNotDownloaded": "未下载图片",
   "zoneDiscardDraft": "放弃草稿并返回",

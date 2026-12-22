@@ -930,6 +930,15 @@ Future<void> _exportLongImage({
         photosByRecordId: await _cachedPreviews(database, scope, records),
       ),
     );
+    if (!context.mounted) return;
+    if (pages.isEmpty) {
+      showMoxtonToast(
+        context,
+        RanchStrings.of(context).text('reportImageTooLarge'),
+        type: MoxtonToastType.warning,
+      );
+      return;
+    }
     await WoolShareService().shareImages(pages, 'batch-report');
   },
 );
