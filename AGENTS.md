@@ -1,5 +1,17 @@
 # 项目协作规范
 
+## 项目定位与 Ling Next 职责边界
+
+`moxton-Ranch-rebuild` 专注面向澳新客户的牧场业务端 V1，范围包括牧场 Web 工作台、Flutter App 和 Go 业务 API，承担海外客户登录、卫星图分区、测毛、数羊、羊群及牧场成员协作。
+
+公司内部已有独立的通用后台与物联网底座 `Ling Next`，技术栈为 Java 21、Spring Boot 4、PostgreSQL、EMQX MQTT，已有账号/组织/租户、RBAC 与数据范围、文件与通知、审计、工作流审批、Ed25519 设备身份与激活、设备绑定与转移、遥测/影子/命令、边缘离线补传、告警规则、固件试点 OTA 等能力。本仓库不重复开发 MQTT 运维、固件 OTA 批次、多级审批工作流、采购销售或财务关账，也不继续扩展重型内部运营后台。
+
+- 当前 `/admin` 页面仅作为 V1 过渡保留，后续统一收口到 `Ling Next`。
+- 保留 `/api/admin/v1` REST 接口，后续由 `Ling Next` 通过内部 Service Token 代理调用。
+- 设备台账及状态后续通过公开 HTTP/Webhook 与 `Ling Next` 单向对接，不跨库直连，不合并海外牧场客户账号与公司内部员工账号。
+- 设备技术身份、租户绑定、凭据、通信和技术生命周期以 `Ling Next` 为权威。牧场侧只维护设备所在牧场、分区、安装位置、用途及测毛业务关联，不复制设备主数据或直接访问物联网内部表。
+- 跨域调用只使用公开 DTO、服务接口或事件契约。设备绑定、转移、解绑和状态变化须保留历史，不能把设备标识已知等同于可访问或可操作。
+
 ## Flutter UI 强制技能
 
 本项目的指定 UI 技能是 [`moxton-flutter-ui`](.agents/skills/moxton-flutter-ui/SKILL.md)。
