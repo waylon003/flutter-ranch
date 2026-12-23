@@ -1,11 +1,12 @@
 openapi: 3.1.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
-  title: Moxton 共用后端 v1 与测毛仪本地同步契约
-  version: 1.1.0
+  title: Moxton Ranch API 与设备同步契约
+  version: 2.0.0
   description: |
     定稿日期 2026-12-10。PC 牧小童管理系统与 Flutter App 共用 Go + Gin 模块化单体、PostgreSQL 和对象存储。
-    默认云端前缀 /api/v1。/api/admin/v1 路径覆盖为云端根地址，其余 /api/ 路径使用板端 HTTP 8080。
+    牧场 V1 API 默认前缀为 /api/v1，V2 业务模块使用 /api/v2；/api/admin/v1 路径覆盖为云端根地址。
+    牧场账号和租户数据在 V1 与 V2 共用；设备技术身份、绑定、转移和解绑由 Ling Next 管理。
     云端以 ranch_id 隔离租户，角色为 owner/admin/operator/viewer。保留 9 张核心表，另设 6 张平台运营表及第三方身份关联表。
     本文中的本地协议是基于用户提供的真实字段制定的新增固件契约，不能据此声称旧固件已经支持新增路径。
     结构化记录、31 档 stats.bins、256 档 distribution 在手机 SQLite 事务成功后立即 ACK；图片绝不阻塞 ACK。
@@ -29,10 +30,10 @@ tags:
 security:
   - CloudBearer: []
 x-product-boundary:
-  phase: Phase 1 / 测毛仪 v1
+  phase: Phase 1 V1 与 Phase 2 V2 foundation
   clients: [PC牧小童管理系统, FlutterAndroid, FlutteriOS]
-  modules: [auth_system, ranch_zone, livestock, device_wool, device_camera, admin]
-  excluded: [资产管理, 任务管理, 低代码引擎, 剪毛管理, 单设备授权, 商城业务, 旧uni-app接口兼容层]
+  modules: [auth_system, ranch_zone, livestock, device_wool, device_camera, enterprise, admin]
+  excluded: [任务管理, 低代码引擎, 剪毛管理, 单设备授权, 商城业务, 旧uni-app接口兼容层]
   deployment: 模块化单体；优先澳洲悉尼区域；对象存储与数据库同区域
 x-rbac:
   read: [owner, admin, operator, viewer]
@@ -57,12 +58,16 @@ x-data-model:
       constraints: 提供商和稳定 sub 联合唯一，每用户每提供商至多一个身份，禁止同邮箱自动关联
     ranches:
       key: id UUID
-      fields: [name, state_code, locality, address, longitude, latitude, time_zone, created_at, updated_at]
-      constraints: time_zone 使用 IANA；澳洲州与领地固定枚举；地点为标准输入/检索结果，不建立自定义表单
+      fields: [name, state_code, locality, address, longitude, latitude, time_zone, default_currency, fiscal_year_start_month, created_at, updated_at]
+      constraints: time_zone 使用 IANA；澳洲州与领地固定枚举；币种 AUD/NZD；财年起始月为 1–12
     ranch_members:
       key: id UUID
-      fields: [ranch_id, user_id, role, status, invitation_digest, invitation_hint, invitation_expires_at, invited_by]
-      constraints: 唯一 ranch_id+user_id；status 为 invited/active；过期邀请不可接受；owner 为单一有效成员
+      fields: [ranch_id, user_id, role, module_perms, status, invitation_digest, invitation_hint, invitation_expires_at, invited_by]
+      constraints: 唯一 ranch_id+user_id；status 为 invited/active；过期邀请不可接受；owner 为单一有效成员；模块权限按 level、task scope 与 finance sensitive 校验
+    enterprises:
+      key: id UUID
+      fields: [ranch_id, name, category, unit_basis, is_active, created_at, updated_at]
+      constraints: ranch_id+name 唯一；category 和 unit_basis 固定枚举；复合租户外键
     zones:
       key: id UUID
       fields: [ranch_id, name, boundary_geojson, version, created_at, updated_at]
@@ -869,9 +874,13 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [role]
+              minProperties: 1
               properties:
                 role: {type: string, enum: [admin, operator, viewer]}
+                module_perms:
+                  oneOf:
+                    - {$ref: '#/components/schemas/ModulePerms'}
+                    - {type: 'null'}
       responses:
         '200':
           description: 角色变更成功；admin 不可授予或修改 admin
@@ -917,6 +926,67 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Zone'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/enterprises:
+    servers:
+      - url: https://api.moxton.invalid
+        description: V2 模块路由保留显式 /api/v2 前缀
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [牧场与分区]
+      operationId: listEnterprises
+      summary: 查看当前牧场的经营业务线
+      responses:
+        '200':
+          description: 当前牧场业务线
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Enterprise'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [牧场与分区]
+      operationId: createEnterprise
+      summary: 新建经营业务线
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EnterpriseInput'}
+      responses:
+        '201':
+          description: 业务线已创建
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Enterprise'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/enterprises/{enterpriseId}:
+    servers:
+      - url: https://api.moxton.invalid
+        description: V2 模块路由保留显式 /api/v2 前缀
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - in: path
+        name: enterpriseId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    patch:
+      tags: [牧场与分区]
+      operationId: updateEnterprise
+      summary: 更新当前牧场业务线
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EnterprisePatch'}
+      responses:
+        '200':
+          description: 业务线已更新
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Enterprise'}
         default: {$ref: '#/components/responses/Error'}
   /ranches/{ranchId}/zones/{zoneId}:
     parameters:
@@ -2900,13 +2970,14 @@ components:
             updated_at: {type: string, format: date-time}
     RanchMembership:
       type: object
-      required: [ranch, role]
+      required: [ranch, role, effective_perms]
       properties:
         ranch: {$ref: '#/components/schemas/Ranch'}
         role: {$ref: '#/components/schemas/Role'}
+        effective_perms: {$ref: '#/components/schemas/ModulePerms'}
     Member:
       type: object
-      required: [id, user_id, display_name, role, status]
+      required: [id, user_id, display_name, role, status, module_perms, effective_perms]
       properties:
         id: {$ref: '#/components/schemas/UUID'}
         user_id: {type: [string, 'null'], format: uuid, description: 尚未注册的受邀人为空}
@@ -2916,6 +2987,78 @@ components:
         role: {$ref: '#/components/schemas/Role'}
         status: {type: string, enum: [invited, active]}
         invitation_expires_at: {type: [string, 'null'], format: date-time}
+        module_perms:
+          oneOf:
+            - {$ref: '#/components/schemas/ModulePerms'}
+            - {type: 'null'}
+        effective_perms: {$ref: '#/components/schemas/ModulePerms'}
+    ModuleLevel:
+      type: string
+      enum: [none, read, operate, admin]
+    IoTPermission:
+      type: object
+      additionalProperties: false
+      required: [level]
+      properties:
+        level: {$ref: '#/components/schemas/ModuleLevel'}
+    AssetPermission:
+      type: object
+      additionalProperties: false
+      required: [level]
+      properties:
+        level: {$ref: '#/components/schemas/ModuleLevel'}
+    TaskPermission:
+      type: object
+      additionalProperties: false
+      required: [level, scope]
+      properties:
+        level: {$ref: '#/components/schemas/ModuleLevel'}
+        scope: {type: string, enum: [all, assigned_only]}
+    FinancePermission:
+      type: object
+      additionalProperties: false
+      required: [level, sensitive]
+      properties:
+        level: {$ref: '#/components/schemas/ModuleLevel'}
+        sensitive: {type: boolean}
+    ModulePerms:
+      type: object
+      additionalProperties: false
+      properties:
+        iot: {$ref: '#/components/schemas/IoTPermission'}
+        asset: {$ref: '#/components/schemas/AssetPermission'}
+        task: {$ref: '#/components/schemas/TaskPermission'}
+        finance: {$ref: '#/components/schemas/FinancePermission'}
+    Enterprise:
+      type: object
+      required: [id, ranch_id, name, category, unit_basis, is_active, created_at, updated_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        name: {type: string, minLength: 1, maxLength: 80}
+        category: {type: string, enum: [SHEEP, CATTLE, CROP, FODDER, PASTURE, OVERHEAD]}
+        unit_basis: {type: string, enum: [HEAD, DSE, HA, NONE]}
+        is_active: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    EnterpriseInput:
+      type: object
+      additionalProperties: false
+      required: [name, category, unit_basis]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80}
+        category: {type: string, enum: [SHEEP, CATTLE, CROP, FODDER, PASTURE, OVERHEAD]}
+        unit_basis: {type: string, enum: [HEAD, DSE, HA, NONE]}
+        is_active: {type: boolean}
+    EnterprisePatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80}
+        category: {type: string, enum: [SHEEP, CATTLE, CROP, FODDER, PASTURE, OVERHEAD]}
+        unit_basis: {type: string, enum: [HEAD, DSE, HA, NONE]}
+        is_active: {type: boolean}
     Invitation:
       type: object
       required: [id, ranch_id, ranch_name, role, expires_at]

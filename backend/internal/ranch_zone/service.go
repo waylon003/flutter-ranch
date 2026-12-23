@@ -40,7 +40,30 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.DELETE("/ranches/:ranchId/zones/:zoneId", a.Handle("", 204, p.Maintain, s.deleteZone))
 }
 func (s *Service) list(r *p.Request) (any, error) {
-	return p.Many(r.Context(), r.DB, "SELECT jsonb_build_object('ranch',"+RanchJSON+",'role',m.role) FROM ranch_members m JOIN ranches r ON r.id=m.ranch_id WHERE m.user_id=$1 AND m.status='active' ORDER BY r.id", r.Identity.UserID)
+	rows, err := p.Many(r.Context(), r.DB, "SELECT jsonb_build_object('ranch',"+RanchJSON+",'role',m.role,'module_perms',m.module_perms) FROM ranch_members m JOIN ranches r ON r.id=m.ranch_id WHERE m.user_id=$1 AND m.status='active' ORDER BY r.id", r.Identity.UserID)
+	if err != nil {
+		return nil, err
+	}
+	for index, membership := range rows {
+		rows[index], err = membershipPermissions(membership)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
+}
+func membershipPermissions(membership map[string]any) (map[string]any, error) {
+	var raw []byte
+	if membership["module_perms"] != nil {
+		raw = p.JSON(membership["module_perms"])
+	}
+	perms, err := p.ResolvePerms(p.S(membership, "role"), raw)
+	if err != nil {
+		return nil, p.Conflict("PERMISSIONS_INVALID")
+	}
+	delete(membership, "module_perms")
+	membership["effective_perms"] = perms
+	return membership, nil
 }
 func validRanch(b map[string]any) error {
 	zone := p.S(b, "time_zone")
@@ -68,7 +91,7 @@ func (s *Service) create(r *p.Request) (any, error) {
 	if _, err := r.DB.Exec(r.Context(), "INSERT INTO ranch_members(ranch_id,user_id,role,status) VALUES($1,$2,'owner','active')", v["id"], r.Identity.UserID); err != nil {
 		return nil, err
 	}
-	return gin.H{"ranch": v, "role": "owner"}, nil
+	return gin.H{"ranch": v, "role": "owner", "effective_perms": p.DefaultPermsForRole("owner")}, nil
 }
 func (s *Service) get(r *p.Request) (any, error) {
 	return p.One(r.Context(), r.DB, "SELECT "+RanchJSON+" FROM ranches r WHERE r.id=$1", r.RanchID)
@@ -81,7 +104,7 @@ func (s *Service) update(r *p.Request) (any, error) {
 	return p.One(r.Context(), r.DB, "UPDATE ranches AS r SET name=$2,state_code=$3,locality=$4,address=$5,longitude=$6,latitude=$7,time_zone=$8,updated_at=clock_timestamp() WHERE id=$1 RETURNING "+RanchJSON, r.RanchID, b["name"], b["state_code"], b["locality"], b["address"], b["longitude"], b["latitude"], b["time_zone"])
 }
 func (s *Service) remove(r *p.Request) (any, error) {
-	for _, table := range []string{"zones", "flocks", "devices", "sheep", "wool_batches", "wool_records"} {
+	for _, table := range []string{"zones", "flocks", "devices", "sheep", "wool_batches", "wool_records", "enterprises"} {
 		var found bool
 		if err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE ranch_id=$1)", r.RanchID).Scan(&found); err != nil {
 			return nil, err

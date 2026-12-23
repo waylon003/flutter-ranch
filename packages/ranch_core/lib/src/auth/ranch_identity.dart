@@ -21,18 +21,60 @@ enum RanchRole {
 }
 
 class RanchMembership {
-  const RanchMembership({required this.ranch, required this.role});
+  const RanchMembership({
+    required this.ranch,
+    required this.role,
+    this.effectivePerms = const {},
+  });
   final Map<String, dynamic> ranch;
   final RanchRole role;
+  final Map<String, dynamic> effectivePerms;
   String get id => ranch['id'] as String;
   String get name => ranch['name'] as String;
-  factory RanchMembership.fromJson(Map<String, dynamic> value) =>
-      RanchMembership(
-        ranch: value['ranch'] as Map<String, dynamic>,
-        role: RanchRole.parse(value['role'] as String),
-      );
-  Map<String, dynamic> toJson() => {'ranch': ranch, 'role': role.name};
+  factory RanchMembership.fromJson(Map<String, dynamic> value) {
+    final role = RanchRole.parse(value['role'] as String);
+    final rawPerms = value['effective_perms'];
+    return RanchMembership(
+      ranch: value['ranch'] as Map<String, dynamic>,
+      role: role,
+      effectivePerms: rawPerms is Map<String, dynamic>
+          ? Map<String, dynamic>.unmodifiable(rawPerms)
+          : defaultRanchPermissions(role),
+    );
+  }
+  Map<String, dynamic> toJson() => {
+    'ranch': ranch,
+    'role': role.name,
+    'effective_perms': effectivePerms,
+  };
 }
+
+Map<String, dynamic> defaultRanchPermissions(RanchRole role) => switch (role) {
+  RanchRole.owner => const {
+    'iot': {'level': 'admin'},
+    'asset': {'level': 'admin'},
+    'task': {'level': 'admin', 'scope': 'all'},
+    'finance': {'level': 'admin', 'sensitive': true},
+  },
+  RanchRole.admin => const {
+    'iot': {'level': 'admin'},
+    'asset': {'level': 'admin'},
+    'task': {'level': 'admin', 'scope': 'all'},
+    'finance': {'level': 'operate', 'sensitive': false},
+  },
+  RanchRole.operator => const {
+    'iot': {'level': 'operate'},
+    'asset': {'level': 'operate'},
+    'task': {'level': 'operate', 'scope': 'assigned_only'},
+    'finance': {'level': 'none', 'sensitive': false},
+  },
+  RanchRole.viewer => const {
+    'iot': {'level': 'read'},
+    'asset': {'level': 'read'},
+    'task': {'level': 'read', 'scope': 'all'},
+    'finance': {'level': 'none', 'sensitive': false},
+  },
+};
 
 class LoginIdentifier {
   const LoginIdentifier(this.kind, this.value);

@@ -29,7 +29,8 @@ async function request<T>(scope: Scope, path: string, method: string, body?: unk
   const headers = new Headers()
   if (token) headers.set('Authorization', 'Bearer ' + token)
   if (body) headers.set('Content-Type', 'application/json')
-  const response = await fetch(prefix[scope] + path, {
+  const apiPrefix = scope === 'ranch' && path.startsWith('/api/v2/') ? '' : prefix[scope]
+  const response = await fetch(apiPrefix + path, {
     signal,method, headers, body: JSON.stringify(body), credentials: 'omit', redirect: 'error',
   })
   if (response.status === 204) return undefined as T

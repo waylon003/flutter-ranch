@@ -31,7 +31,11 @@ const inviteCode = ref('')
 const current = computed(() => members.value.find(m => m.ranch.id === activeId.value))
 provide(membershipKey, current)
 const canManage = computed(() => ['admin', 'owner'].includes(current.value?.role ?? ''))
-const links = computed(() => ['overview', 'zones', 'devices', 'wool', 'camera', 'livestock', ...(canManage.value ? ['members'] : []), 'settings'])
+const canManageEnterprises = computed(() => {
+  const perms = current.value?.effective_perms
+  return perms?.asset.level === 'admin' || perms?.finance.level === 'admin'
+})
+const links = computed(() => ['overview', 'zones', 'devices', 'wool', 'camera', 'livestock', ...(canManageEnterprises.value ? ['enterprises'] : []), ...(canManage.value ? ['members'] : []), 'settings'])
 const section = computed(() => route.path.split('/').at(-1)!)
 const canvas = computed(() => !!current.value && section.value === 'zones')
 const label = (item:string) => t(item === 'settings' ? 'ranchSettings' : 'nav_' + item)

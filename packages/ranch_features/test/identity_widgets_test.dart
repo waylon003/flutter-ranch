@@ -718,12 +718,12 @@ void main() {
     await reveal(tester, find.text('Enter invitation code'));
     await tester.tap(find.text('Enter invitation code'));
     await tester.pumpAndSettle();
-      expect(
-        find.text(
-          'Enter the 8-character code sent to this account\'s email. The app will switch to that ranch after you join.',
-        ),
-        findsNWidgets(2),
-      );
+    expect(
+      find.text(
+        'Enter the 8-character code sent to this account\'s email. The app will switch to that ranch after you join.',
+      ),
+      findsNWidgets(2),
+    );
     await tester.enterText(find.byType(TextField).last, 'a1b2c3d4');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Join a ranch with a code').last);
@@ -891,7 +891,12 @@ void main() {
         }
         await tester.tap(find.text('Create account').first);
         await tester.pumpAndSettle();
-        await reveal(tester, find.text('I have an invitation code'));
+        // Registration opens the optional invitation field by default.
+        await reveal(tester, find.text('Hide invitation code'));
+        expect(find.text('Invitation code'), findsOneWidget);
+        await tester.tap(find.text('Hide invitation code'));
+        await tester.pumpAndSettle();
+        expect(find.text('Invitation code'), findsNothing);
         await tester.tap(find.text('I have an invitation code'));
         await tester.pumpAndSettle();
         expect(find.text('Invitation code'), findsOneWidget);

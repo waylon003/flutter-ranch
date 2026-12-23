@@ -5,12 +5,19 @@ import { ApiError, useSession } from '../session'
 
 export type Role = 'owner' | 'admin' | 'operator' | 'viewer'
 export type Status = 'active' | 'inactive'
+export type ModuleLevel = 'none' | 'read' | 'operate' | 'admin'
+export interface ModulePerms {
+  iot: { level: ModuleLevel }
+  asset: { level: ModuleLevel }
+  task: { level: ModuleLevel; scope: 'all' | 'assigned_only' }
+  finance: { level: ModuleLevel; sensitive: boolean }
+}
 export type Point = [number, number]
 export interface Ranch {
   id: string; name: string; locality?: string; state_code?: string; time_zone: string
   address?: string; longitude: number | null; latitude: number | null
 }
-export interface Membership { ranch: Ranch; role: Role }
+export interface Membership { ranch: Ranch; role: Role; effective_perms?: ModulePerms }
 export interface Invitation { id: string; ranch_id: string; ranch_name: string; role: Role; expires_at: string }
 export interface Device {
   id: string; name: string; device_sn: string; product_type: 'ai_camera' | 'wool_analyzer' | 'rfid_printer'
@@ -24,6 +31,12 @@ export interface Flock {
   id: string; name: string; number: string; breed: string; flock_type: string; zone_id: string | null
   quantity: number | null; tag_count?: number; test_count?: number; status: Status; health_status: string; version: number
 }
+export interface Enterprise {
+  id: string; ranch_id: string; name: string
+  category: 'SHEEP' | 'CATTLE' | 'CROP' | 'FODDER' | 'PASTURE' | 'OVERHEAD'
+  unit_basis: 'HEAD' | 'DSE' | 'HA' | 'NONE'; is_active: boolean
+  created_at: string; updated_at: string
+}
 export interface Page<T> { items: T[]; total?: number; next_cursor: string | null }
 export type Get = <T>(path: string, method?: string, body?: unknown,signal?:AbortSignal) => Promise<T>
 export const membershipKey: InjectionKey<ComputedRef<Membership | undefined>> = Symbol('membership')
@@ -36,9 +49,10 @@ export function useRanch() {
   if (!current) throw new Error('No active ranch')
   const { ranch, role } = current
   const api: Get = (path, method, body,signal) => session.api('ranch', '/ranches/' + ranch.id + path, method, body,signal)
+  const apiV2: Get = (path, method, body, signal) => session.api('ranch', '/api/v2/ranches/' + ranch.id + path, method, body, signal)
   const maintain = role === 'owner' || role === 'admin'
   const date=(value:string|number|null)=>formatDate(value,ranch.time_zone,locale.value)
-  return { ranch, role, api, maintain, canImport: role !== 'viewer', date }
+  return { ranch, role, api, apiV2, maintain, effectivePerms: current.effective_perms, canImport: role !== 'viewer', date }
 }
 
 export function errorKey(e: unknown) {

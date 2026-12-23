@@ -79,6 +79,59 @@ void main() {
     },
   );
 
+  test('refresh caches effective permissions separately for each ranch', () async {
+    const effective = {
+      'iot': {'level': 'none'},
+      'asset': {'level': 'read'},
+      'task': {'level': 'read', 'scope': 'all'},
+      'finance': {'level': 'read', 'sensitive': true},
+    };
+    final client = CloudHttpClient(
+      Uri.parse('https://cloud.invalid'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((request) async {
+        if (request.url.path.endsWith('/me')) {
+          return http.Response('{"id":"a","active_ranch_id":"r"}', 200);
+        }
+        return http.Response(
+          jsonEncode([
+            {
+              'ranch': {'id': 'r', 'name': 'Ranch A'},
+              'role': 'viewer',
+              'effective_perms': effective,
+            },
+          ]),
+          200,
+        );
+      }),
+    );
+    final store = RanchSecureTokenStore(storage: MemoryIdentityStorage());
+    final container = ProviderContainer(
+      overrides: [
+        ranchAuthSessionProvider.overrideWith(
+          (_) => RanchAuthSession.fromJson(sessionJson()),
+        ),
+        ranchSecureTokenStoreProvider.overrideWithValue(store),
+        cloudHttpClientProvider.overrideWithValue(client),
+      ],
+    );
+    addTearDown(container.dispose);
+    addTearDown(client.close);
+
+    await container.read(ranchIdentityControllerProvider).refreshIdentity();
+
+    expect(
+      container.read(activeRanchMembershipProvider)?.effectivePerms,
+      effective,
+    );
+    expect(
+      (await store.readCachedJson('a', 'ranches') as List).single[
+        'effective_perms'
+      ],
+      effective,
+    );
+  });
+
   test(
     'an old operator response cannot undo a newer downgrade or 403',
     () async {

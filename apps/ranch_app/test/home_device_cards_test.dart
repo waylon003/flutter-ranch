@@ -271,20 +271,27 @@ void main() {
     // 批量切换大小 + 移到顶部。
     await tester.tap(find.text('切换大小'));
     await tester.pumpAndSettle();
+    final deviceScroll = find
+        .descendant(
+          of: find.byType(ListView).last,
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Device P1'),
+      200,
+      scrollable: deviceScroll,
+    );
+    await tester.pumpAndSettle();
     expect(tester.getSize(card('P1')).width, greaterThan(smallWidth));
     expect(tester.getSize(card('C1')).width, greaterThan(smallWidth));
 
     await tester.tap(find.text('移到顶部'));
     await tester.pumpAndSettle();
-    // 两张大卡置顶后，第三行可能尚未进入 ListView 的构建范围。
-    final list = find.ancestor(of: card('C1'), matching: find.byType(ListView));
-    await tester.drag(list, Offset(0, -tester.getSize(list).height / 2));
-    await tester.pumpAndSettle();
-    expect(
-      tester.getTopLeft(card('C1')).dy,
-      lessThan(tester.getTopLeft(card('A1')).dy),
-    );
-
+    final layout =
+        await store.readCachedJson(a.userId, 'home.cards.v1.${a.ranchId}')
+            as Map;
+    expect(layout['order'], ['C1', 'P1', 'A1', 'A2']);
     // 点完成退出编辑态。
     await tester.tap(find.byTooltip('完成'));
     await tester.pumpAndSettle();

@@ -6,13 +6,14 @@ import EmptyState from '../EmptyState.vue'
 import {useSession} from '../session'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAction, useRanch, type Role } from './workspace'
+import { useAction, useRanch, type ModuleLevel, type ModulePerms, type Role } from './workspace'
 import PanelDialog from './PanelDialog.vue'
 import IconGlyph from './IconGlyph.vue'
 
 interface Member {
   id: string; user_id: string | null; invitation_code?: string | null; display_name: string; identifier_hint?: string; role: Role
   status: 'active' | 'invited'; invitation_expires_at: string | null
+  module_perms: ModulePerms | null; effective_perms: ModulePerms
 }
 const { t } = useI18n()
 const { role, api, date } = useRanch()
@@ -27,12 +28,27 @@ const filtered = computed(() => list.value.filter(m =>
 const roles = role === 'owner' ? ['admin', 'operator', 'viewer'] : ['operator', 'viewer']
 const modal = ref(''), identifier = ref(''), selected = ref('viewer')
 const target = ref<Member>()
+const levels: ModuleLevel[] = ['none', 'read', 'operate', 'admin']
+const scopes = ['all', 'assigned_only'] as const
+function defaultPermissions(role: Role): ModulePerms {
+  if (role === 'owner') return { iot: { level: 'admin' }, asset: { level: 'admin' }, task: { level: 'admin', scope: 'all' }, finance: { level: 'admin', sensitive: true } }
+  if (role === 'admin') return { iot: { level: 'admin' }, asset: { level: 'admin' }, task: { level: 'admin', scope: 'all' }, finance: { level: 'operate', sensitive: false } }
+  if (role === 'operator') return { iot: { level: 'operate' }, asset: { level: 'operate' }, task: { level: 'operate', scope: 'assigned_only' }, finance: { level: 'none', sensitive: false } }
+  return { iot: { level: 'read' }, asset: { level: 'read' }, task: { level: 'read', scope: 'all' }, finance: { level: 'none', sensitive: false } }
+}
+const selectedPerms = ref<ModulePerms>(defaultPermissions('viewer'))
+const permissionChanged = computed(() => JSON.stringify(selectedPerms.value) !== JSON.stringify(target.value?.effective_perms ?? defaultPermissions(selected.value as Role)))
 const removing = computed(() => ['removeMember','cancelInvite'].includes(modal.value))
 function open(mode: string, member?: Member) {
   modal.value = mode
   target.value = member
   selected.value = member?.role ?? 'viewer'
+  selectedPerms.value = JSON.parse(JSON.stringify(member?.module_perms ?? member?.effective_perms ?? defaultPermissions(selected.value as Role))) as ModulePerms
   identifier.value = error.value = ''
+}
+function selectPreset(role: string) {
+  selected.value = role
+  selectedPerms.value = defaultPermissions(role as Role)
 }
 function submit() {
   void run(async () => {
@@ -47,7 +63,7 @@ function submit() {
        list.value=list.value.filter(x=>x.id!==old.id);target.value=undefined;modal.value='invite'
       }
       const updated = target.value
-        ? await api<Member>('/members/' + target.value.id, 'PATCH', { role: selected.value })
+        ? await api<Member>('/members/' + target.value.id, 'PATCH', { role: selected.value, module_perms: selectedPerms.value })
         : await api<Member>('/members', 'POST', { identifier: { kind: value.startsWith('+') ? 'phone' : 'email', value }, role: selected.value })
       list.value = [updated, ...list.value.filter(m => m.id !== updated.id)]
     }
@@ -92,7 +108,7 @@ onMounted(refresh)
     <EmptyState v-if="!filtered.length" :filtered="!!q" :busy="initial" @clear="q=''"/>
   </section>
   <PanelDialog v-if="modal" :title="t(modal)" :busy="busy" :error="modal === 'invite' && error === 'notFound' ? 'notRegistered' : error"
-    :action="removing || !target ? modal : 'save'" :danger="removing" :disabled="modal === 'roleChange' && selected === target?.role" @cancel="open('')" @submit="submit">
+    :action="removing || !target ? modal : 'save'" :danger="removing" :disabled="modal === 'roleChange' && selected === target?.role && !permissionChanged" @cancel="open('')" @submit="submit">
     <p v-if="removing">{{ t('confirmAction',{ name: target?.display_name || target?.identifier_hint }) }}</p>
     <div v-else class="fields">
       <small class="span-all">{{t('roleGuide')}}</small>
@@ -102,7 +118,16 @@ onMounted(refresh)
         <label class="span-all">{{ t('identifier') }}<input v-model.trim="identifier" maxlength="254" required></label>
         <small class="span-all">{{ t('registered') }}</small>
       </template>
-      <label class="span-all">{{ t('role') }}<Choice v-model="selected" :items="roles" prefix="role_"/></label>
+      <label class="span-all">{{ t('role') }}<Choice :model-value="selected" :items="roles" prefix="role_" @update:model-value="selectPreset"/></label>
+      <template v-if="modal==='roleChange'">
+        <p class="span-all hint">{{ t('modulePermissionsHint') }}</p>
+        <label>{{ t('module_iot') }}<Choice v-model="selectedPerms.iot.level" :items="levels" prefix="permission_" /></label>
+        <label>{{ t('module_asset') }}<Choice v-model="selectedPerms.asset.level" :items="levels" prefix="permission_" /></label>
+        <label>{{ t('module_task') }}<Choice v-model="selectedPerms.task.level" :items="levels" prefix="permission_" /></label>
+        <label>{{ t('taskScope') }}<Choice v-model="selectedPerms.task.scope" :items="scopes" prefix="scope_" /></label>
+        <label>{{ t('module_finance') }}<Choice v-model="selectedPerms.finance.level" :items="levels" prefix="permission_" /></label>
+        <label class="span-all"><input v-model="selectedPerms.finance.sensitive" type="checkbox"> {{ t('sensitiveFinance') }}</label>
+      </template>
     </div>
   </PanelDialog>
 </template>

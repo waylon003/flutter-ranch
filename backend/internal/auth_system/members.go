@@ -13,6 +13,7 @@ import (
 )
 
 const memberJSON = `jsonb_build_object('id',m.id,'user_id',m.user_id,'display_name',coalesce(u.display_name,''),'role',m.role,'status',m.status,'invitation_expires_at',m.invitation_expires_at,
+'module_perms',m.module_perms,
 'invitation_code',CASE WHEN m.status='invited' THEN upper(left(m.id::text,8)) END,
 'identifier_hint',CASE
  WHEN m.user_id IS NULL THEN m.invitation_hint
@@ -21,10 +22,36 @@ const memberJSON = `jsonb_build_object('id',m.id,'user_id',m.user_id,'display_na
  ELSE '****' END)`
 
 func ListMembers(r *p.Request) (any, error) {
-	return p.Many(r.Context(), r.DB, "SELECT "+memberJSON+" FROM ranch_members m LEFT JOIN users u ON u.id=m.user_id WHERE m.ranch_id=$1 ORDER BY m.id", r.RanchID)
+	rows, err := p.Many(r.Context(), r.DB, "SELECT "+memberJSON+" FROM ranch_members m LEFT JOIN users u ON u.id=m.user_id WHERE m.ranch_id=$1 ORDER BY m.id", r.RanchID)
+	if err != nil {
+		return nil, err
+	}
+	for index, row := range rows {
+		rows[index], err = withEffectivePermissions(row)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
 }
 func member(r *p.Request, id string) (map[string]any, error) {
-	return p.One(r.Context(), r.DB, "SELECT "+memberJSON+" FROM ranch_members m LEFT JOIN users u ON u.id=m.user_id WHERE m.ranch_id=$1 AND m.id=$2", r.RanchID, id)
+	value, err := p.One(r.Context(), r.DB, "SELECT "+memberJSON+" FROM ranch_members m LEFT JOIN users u ON u.id=m.user_id WHERE m.ranch_id=$1 AND m.id=$2", r.RanchID, id)
+	if err != nil {
+		return nil, err
+	}
+	return withEffectivePermissions(value)
+}
+func withEffectivePermissions(value map[string]any) (map[string]any, error) {
+	var raw []byte
+	if value["module_perms"] != nil {
+		raw = p.JSON(value["module_perms"])
+	}
+	resolved, err := p.ResolvePerms(p.S(value, "role"), raw)
+	if err != nil {
+		return nil, apierror.New(500, "PERMISSIONS_INVALID", "成员权限数据无效。")
+	}
+	value["effective_perms"] = resolved
+	return value, nil
 }
 func canManageMember(r *p.Request, target, newRole string) error {
 	if target == "owner" {
@@ -96,11 +123,29 @@ func (s *Service) changeRole(r *p.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	role := p.S(r.Body, "role")
-	if err := canManageMember(r, p.S(m, "role"), role); err != nil {
+	targetRole := p.S(m, "role")
+	role := targetRole
+	if requested, ok := r.Body["role"]; ok {
+		role = p.S(r.Body, "role")
+		if requested == nil || role == "" {
+			return nil, p.Validation()
+		}
+	}
+	if err := canManageMember(r, targetRole, role); err != nil {
 		return nil, err
 	}
-	_, err = r.DB.Exec(r.Context(), "UPDATE ranch_members SET role=$3 WHERE ranch_id=$1 AND id=$2", r.RanchID, id, role)
+	if raw, exists := r.Body["module_perms"]; exists {
+		var encoded any
+		if raw != nil {
+			if _, err := p.ResolvePerms(role, p.JSON(raw)); err != nil {
+				return nil, p.Validation()
+			}
+			encoded = p.JSON(raw)
+		}
+		_, err = r.DB.Exec(r.Context(), "UPDATE ranch_members SET role=$3,module_perms=$4::jsonb WHERE ranch_id=$1 AND id=$2", r.RanchID, id, role, encoded)
+	} else {
+		_, err = r.DB.Exec(r.Context(), "UPDATE ranch_members SET role=$3 WHERE ranch_id=$1 AND id=$2", r.RanchID, id, role)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +251,21 @@ func (s *Service) acceptInvitation(r *p.Request, id string) (any, error) {
 	if err := setActiveRanch(r, r.Identity.UserID, ranch); err != nil {
 		return nil, err
 	}
-	return p.One(r.Context(), r.DB, "SELECT jsonb_build_object('ranch',jsonb_strip_nulls(to_jsonb(r)) || jsonb_build_object('longitude',r.longitude,'latitude',r.latitude),'role',m.role) FROM ranch_members m JOIN ranches r ON r.id=m.ranch_id WHERE m.id=$1 AND m.user_id=$2", id, r.Identity.UserID)
+	membership, err := p.One(r.Context(), r.DB, "SELECT jsonb_build_object('ranch',jsonb_strip_nulls(to_jsonb(r)) || jsonb_build_object('longitude',r.longitude,'latitude',r.latitude),'role',m.role,'module_perms',m.module_perms) FROM ranch_members m JOIN ranches r ON r.id=m.ranch_id WHERE m.id=$1 AND m.user_id=$2", id, r.Identity.UserID)
+	if err != nil {
+		return nil, err
+	}
+	var raw []byte
+	if membership["module_perms"] != nil {
+		raw = p.JSON(membership["module_perms"])
+	}
+	perms, err := p.ResolvePerms(p.S(membership, "role"), raw)
+	if err != nil {
+		return nil, apierror.New(500, "PERMISSIONS_INVALID", "成员权限数据无效。")
+	}
+	delete(membership, "module_perms")
+	membership["effective_perms"] = perms
+	return membership, nil
 }
 
 // RegisterFeedback 使用共享的对象签名和实际摘要校验管线。

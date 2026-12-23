@@ -144,16 +144,23 @@ func TestMigrationsKeepNineCoreAndSixPlatformTablesAndEnforceTenantConstraints(t
 		tableNames = append(tableNames, tableName)
 	}
 	rows.Close()
-	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "device_registry", "devices", "feedback_tickets", "flocks", "legal_documents", "ranch_members", "ranches", "sheep", "user_identities", "users", "wool_batches", "wool_records", "zones"}
+	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "device_registry", "devices", "enterprises", "feedback_tickets", "flocks", "legal_documents", "ranch_members", "ranches", "sheep", "user_identities", "users", "wool_batches", "wool_records", "zones"}
 	if err := rows.Err(); err != nil {
 		t.Fatal("read migrated tables", err)
 	}
 	if fmt.Sprint(tableNames) != fmt.Sprint(wantTables) {
 		t.Fatalf("migration created tables %v, want contract tables %v", tableNames, wantTables)
 	}
-
 	ranchOne := createOwnedRanch(t, ctx, testPool, "one")
 	ranchTwo := createOwnedRanch(t, ctx, testPool, "two")
+	var currency string
+	var fiscalStart int16
+	if err := testPool.QueryRow(ctx, "SELECT default_currency, fiscal_year_start_month FROM ranches WHERE id=$1", ranchOne).Scan(&currency, &fiscalStart); err != nil {
+		t.Fatal("read V2 ranch defaults", err)
+	}
+	if currency != "AUD" || fiscalStart != 7 {
+		t.Fatalf("V2 ranch defaults = %s/%d, want AUD/7", currency, fiscalStart)
+	}
 	var zoneTwo string
 	if err := testPool.QueryRow(ctx, "INSERT INTO zones (ranch_id, name) VALUES ($1, 'other ranch zone') RETURNING id", ranchTwo).Scan(&zoneTwo); err != nil {
 		t.Fatal("insert second tenant zone", err)
@@ -168,6 +175,23 @@ func TestMigrationsKeepNineCoreAndSixPlatformTablesAndEnforceTenantConstraints(t
 	if err := testPool.QueryRow(ctx, "SELECT user_id FROM ranch_members WHERE ranch_id = $1 AND role = 'owner'", ranchOne).Scan(&currentOwner); err != nil {
 		t.Fatal("get ranch owner", err)
 	}
+	member := createUser(t, ctx, testPool, "v2-permissions")
+	var memberID string
+	if err := testPool.QueryRow(ctx, "INSERT INTO ranch_members (ranch_id,user_id,role,status) VALUES ($1,$2,'operator','active') RETURNING id", ranchOne, member).Scan(&memberID); err != nil {
+		t.Fatal("insert V2 member", err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE ranch_members SET module_perms=$2::jsonb WHERE id=$1`, memberID,
+		`{"iot":{"level":"operate"},"asset":{"level":"operate"},"task":{"level":"operate","scope":"assigned_only"},"finance":{"level":"none","sensitive":false}}`); err != nil {
+		t.Fatal("store valid V2 member permissions", err)
+	}
+	_, err = testPool.Exec(ctx, `UPDATE ranch_members SET module_perms='{"finance":{"level":"operate","sensitive":"yes"}}'::jsonb WHERE id=$1`, memberID)
+	assertPostgreSQLConstraint(t, err, "23514", "invalid V2 module permissions")
+	var enterpriseID string
+	if err := testPool.QueryRow(ctx, `INSERT INTO enterprises (ranch_id,name,category,unit_basis) VALUES ($1,'Merino Breeding','SHEEP','HEAD') RETURNING id`, ranchOne).Scan(&enterpriseID); err != nil {
+		t.Fatal("insert V2 enterprise", err)
+	}
+	_, err = testPool.Exec(ctx, `INSERT INTO enterprises (ranch_id,name,category,unit_basis) VALUES ($1,'Invalid enterprise','UNKNOWN','HEAD')`, ranchOne)
+	assertPostgreSQLConstraint(t, err, "23514", "invalid enterprise category")
 	_, err = testPool.Exec(ctx, "DELETE FROM ranch_members WHERE ranch_id = $1 AND user_id = $2", ranchOne, currentOwner)
 	assertPostgreSQLConstraint(t, err, "23514", "ranch without an active owner")
 

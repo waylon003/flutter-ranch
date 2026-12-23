@@ -135,7 +135,7 @@ func (h *harness) request(method, path, token string, body any, headers map[stri
 	if body != nil {
 		input = bytes.NewReader(p.JSON(body))
 	}
-	if !strings.HasPrefix(path, "/api/admin/v1/") {
+	if !strings.HasPrefix(path, "/api/admin/v1/") && !strings.HasPrefix(path, "/api/v2/") {
 		path = "/api/v1" + path
 	}
 	req := httptest.NewRequest(method, path, input)

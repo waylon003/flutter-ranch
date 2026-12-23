@@ -44,6 +44,7 @@ type Request struct {
 	Identity      Identity
 	Body          map[string]any
 	RanchID, Role string
+	Perms         ModulePerms
 	CommitOnError bool
 }
 
@@ -57,7 +58,13 @@ var Import = []string{"owner", "admin", "operator"}
 var Owner = []string{"owner"}
 
 func (a *App) Handle(operation string, status int, roles []string, fn Endpoint) gin.HandlerFunc {
-	return a.handle(operation, status, roles, nil, fn)
+	return a.handle(operation, status, roles, nil, nil, fn)
+}
+
+// HandlePerm applies V2 module permissions inside the same transaction and
+// ranch-scope checks as legacy App.Handle routes.
+func (a *App) HandlePerm(operation string, status int, req PermReq, fn Endpoint) gin.HandlerFunc {
+	return a.handle(operation, status, nil, nil, &req, fn)
 }
 
 // HandleAdmin 与牧场接口共用事务和校验。管理员必须提供独立的鉴权逻辑，不能复用 ranch_members。
@@ -65,9 +72,9 @@ func (a *App) HandleAdmin(operation string, status int, authorize func(*Request)
 	if authorize == nil {
 		panic("missing admin authorization")
 	}
-	return a.handle(operation, status, nil, authorize, fn)
+	return a.handle(operation, status, nil, authorize, nil, fn)
 }
-func (a *App) handle(operation string, status int, roles []string, authorize func(*Request) error, fn Endpoint) gin.HandlerFunc {
+func (a *App) handle(operation string, status int, roles []string, authorize func(*Request) error, permission *PermReq, fn Endpoint) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		responseStatus := status
 		r := &Request{C: c, App: a, DB: a.DB}
@@ -94,11 +101,15 @@ func (a *App) handle(operation string, status int, roles []string, authorize fun
 				c.Params[i].Value = strings.ToLower(param.Value)
 			}
 		}
+		r.RanchID = c.Param("ranchId")
+		if permission != nil && r.RanchID == "" {
+			Fail(c, Validation())
+			return
+		}
 		if a.DB == nil {
 			Fail(c, apierror.New(503, "SERVICE_UNAVAILABLE", "服务尚未配置。"))
 			return
 		}
-		r.RanchID = c.Param("ranchId")
 		var tx pgx.Tx
 		if operation != "ingestWoolRecords" {
 			var err error
@@ -122,26 +133,34 @@ func (a *App) handle(operation string, status int, roles []string, authorize fun
 					return
 				}
 			}
-			role, err := Require(r.Context(), r.DB, r.Identity.UserID, r.RanchID, Read)
+			role, perms, err := loadMemberAccess(r.Context(), r.DB, r.Identity.UserID, r.RanchID)
 			if err != nil {
 				Fail(c, err)
 				return
 			}
 			r.Role = role
+			r.Perms = perms
 			if err := pathResources(r); err != nil {
 				Fail(c, err)
 				return
 			}
-			permitted := false
-			for _, allowed := range roles {
-				if allowed == role {
-					permitted = true
-					break
+			if permission != nil {
+				if !r.Perms.Allows(*permission) {
+					Fail(c, Forbidden())
+					return
 				}
-			}
-			if !permitted {
-				Fail(c, Forbidden())
-				return
+			} else {
+				permitted := false
+				for _, allowed := range roles {
+					if allowed == role {
+						permitted = true
+						break
+					}
+				}
+				if !permitted {
+					Fail(c, Forbidden())
+					return
+				}
 			}
 		}
 		if operation != "" {
@@ -196,14 +215,14 @@ func (a *App) handle(operation string, status int, roles []string, authorize fun
 	}
 }
 func NormalizeReferences(b map[string]any) {
-	for _, k := range []string{"active_ranch_id", "device_id", "cloud_batch_id", "zone_id", "flock_id", "challenge_id", "client_id"} {
+	for _, k := range []string{"active_ranch_id", "device_id", "cloud_batch_id", "zone_id", "flock_id", "enterprise_id", "challenge_id", "client_id"} {
 		if v, ok := b[k].(string); ok && ValidUUID(v) {
 			b[k] = strings.ToLower(v)
 		}
 	}
 }
 func pathResources(r *Request) error {
-	for key, table := range map[string]string{"zoneId": "zones", "flockId": "flocks", "deviceId": "devices", "batchId": "wool_batches", "sheepId": "sheep", "memberId": "ranch_members", "recordId": "wool_records"} {
+	for key, table := range map[string]string{"zoneId": "zones", "flockId": "flocks", "deviceId": "devices", "batchId": "wool_batches", "sheepId": "sheep", "memberId": "ranch_members", "recordId": "wool_records", "enterpriseId": "enterprises"} {
 		if value := r.C.Param(key); value != "" {
 			column := "id"
 			if key == "recordId" {
@@ -225,8 +244,7 @@ func LockRanch(ctx context.Context, db DB, ranch string) error {
 	return err
 }
 func Require(ctx context.Context, db DB, user, ranch string, roles []string) (string, error) {
-	var role string
-	err := db.QueryRow(ctx, "SELECT role FROM ranch_members WHERE ranch_id=$1 AND user_id=$2 AND status='active'", ranch, user).Scan(&role)
+	role, _, err := loadMemberAccess(ctx, db, user, ranch)
 	if err != nil {
 		return "", err
 	}
@@ -236,6 +254,20 @@ func Require(ctx context.Context, db DB, user, ranch string, roles []string) (st
 		}
 	}
 	return "", Forbidden()
+}
+
+func loadMemberAccess(ctx context.Context, db DB, user, ranch string) (string, ModulePerms, error) {
+	var role string
+	var rawPerms []byte
+	err := db.QueryRow(ctx, "SELECT role, module_perms FROM ranch_members WHERE ranch_id=$1 AND user_id=$2 AND status='active'", ranch, user).Scan(&role, &rawPerms)
+	if err != nil {
+		return "", ModulePerms{}, err
+	}
+	perms, err := ResolvePerms(role, rawPerms)
+	if err != nil {
+		return "", ModulePerms{}, apierror.New(http.StatusInternalServerError, "PERMISSIONS_INVALID", "成员权限数据无效。")
+	}
+	return role, perms, nil
 }
 func Fail(c *gin.Context, err error) {
 	var e *apierror.Error
