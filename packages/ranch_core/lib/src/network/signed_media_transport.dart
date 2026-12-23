@@ -4,6 +4,18 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../errors/ranch_failure.dart';
 
+// 等传输层开始读取请求体再打开文件，连接提前失败时无需等待无人消费的 sink。
+class _FilePutRequest extends http.BaseRequest {
+  _FilePutRequest(Uri url, this.file) : super('PUT', url);
+  final File file;
+
+  @override
+  http.ByteStream finalize() {
+    super.finalize();
+    return http.ByteStream(file.openRead());
+  }
+}
+
 /// 与 CloudHttpClient 完全独立，签名头和对象 URL 均不经过认证拦截器。
 class SignedMediaTransport {
   SignedMediaTransport({
@@ -37,7 +49,37 @@ class SignedMediaTransport {
     return uri;
   }
 
-  Future<void> put(Map<String, dynamic> signed, File file) async {
+  Future<T> _transfer<T>(String code, Future<T> Function() send) async {
+    try {
+      return await send();
+    } on http.ClientException {
+      // 底层异常可能带有完整签名网址，不能交给页面或诊断日志。
+      throw RanchFailure(FailureKind.network, code: code);
+    } on SocketException {
+      throw RanchFailure(FailureKind.network, code: code);
+    } on HttpException {
+      throw RanchFailure(FailureKind.network, code: code);
+    }
+  }
+
+  Future<http.StreamedResponse> _send(http.BaseRequest request) async {
+    request.followRedirects = false;
+    final response = await _transport.send(request);
+    if (response.statusCode == 403) {
+      await response.stream.drain<void>();
+      // 这里只处理对象存储响应。牧场接口的 403 由 CloudHttpClient 处理。
+      throw const RanchFailure(
+        FailureKind.network,
+        code: 'OBJECT_SIGNATURE_REJECTED',
+      );
+    }
+    return response;
+  }
+
+  Future<void> put(Map<String, dynamic> signed, File file) =>
+      _transfer('OBJECT_UPLOAD_FAILED', () => _put(signed, file));
+
+  Future<void> _put(Map<String, dynamic> signed, File file) async {
     if (signed['method'] != 'PUT') {
       throw const RanchFailure(
         FailureKind.validation,
@@ -57,10 +99,7 @@ class SignedMediaTransport {
         code: 'UNSAFE_OBJECT_HEADERS',
       );
     }
-    final request = http.StreamedRequest(
-      'PUT',
-      _url(signed['upload_url'] as String),
-    )..followRedirects = false;
+    final request = _FilePutRequest(_url(signed['upload_url'] as String), file);
     request.headers.addAll(headers);
     final fileSize = await file.length();
     final signedLength = headers.entries
@@ -74,10 +113,7 @@ class SignedMediaTransport {
       );
     }
     request.contentLength = fileSize;
-    final responseFuture = _transport.send(request);
-    await request.sink.addStream(file.openRead());
-    await request.sink.close();
-    final response = await responseFuture;
+    final response = await _send(request);
     await response.stream.drain<void>();
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw RanchFailure(
@@ -89,7 +125,20 @@ class SignedMediaTransport {
     }
   }
 
-  Future<File> download(Map<String, dynamic> signed, File target) async {
+  Future<File> download(
+    Map<String, dynamic> signed,
+    File target, {
+    void Function()? beforeCommit,
+  }) => _transfer(
+    'OBJECT_DOWNLOAD_FAILED',
+    () => _download(signed, target, beforeCommit),
+  );
+
+  Future<File> _download(
+    Map<String, dynamic> signed,
+    File target,
+    void Function()? beforeCommit,
+  ) async {
     final expectedSize = signed['byte_size'] as int;
     final expectedHash = signed['sha256'] as String;
     if (expectedSize < 1 ||
@@ -100,9 +149,8 @@ class SignedMediaTransport {
         code: 'PHOTO_INTEGRITY_FAILED',
       );
     }
-    final response = await _transport.send(
-      http.Request('GET', _url(signed['download_url'] as String))
-        ..followRedirects = false,
+    final response = await _send(
+      http.Request('GET', _url(signed['download_url'] as String)),
     );
     if (response.statusCode != 200) {
       await response.stream.drain<void>();
@@ -135,6 +183,7 @@ class SignedMediaTransport {
           code: 'PHOTO_INTEGRITY_FAILED',
         );
       }
+      beforeCommit?.call();
       return await temp.rename(target.path);
     } catch (_) {
       await sink.close();
