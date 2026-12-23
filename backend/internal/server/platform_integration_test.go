@@ -137,6 +137,41 @@ func TestPlatformSessionIsolationRolesAndAudit(t *testing.T) {
 	h.call("GET", me, rootToken, nil, 401)
 }
 
+func TestPlatformAuditRequestCorrelation(t *testing.T) {
+	h, token := adminHarness(t, nil)
+	customer := h.login("audit-request@example.com")
+	ticket := h.call("POST", "/me/feedback", customer.token, gin.H{"message": "换机后查不到历史", "locale": "zh-CN"}, 201)
+	id := p.S(ticket, "feedback_id")
+	target := adminRoot + "/feedback/" + id
+	// 代理应记录牧场服务返回的编号。外部传入的同名请求头不能指定审计编号。
+	const upstreamID = "upstream-test-request"
+	resp := h.request("PATCH", target, token, gin.H{"status": "resolved", "platform_response": "已核对"}, map[string]string{"X-Request-ID": upstreamID})
+	requestID := resp.Header().Get("X-Request-ID")
+	if resp.Code != http.StatusOK || requestID == "" || requestID == upstreamID {
+		t.Fatalf("工单响应未返回独立请求编号，状态码 %d", resp.Code)
+	}
+	path := adminRoot + "/audit-logs?request_id="
+	query := path + url.QueryEscape(requestID)
+	logs := h.call("GET", query, token, nil, 200)
+	if p.I(logs, "total") != 1 {
+		t.Fatalf("按请求编号应只返回一次工单变更，实际 %d 条", p.I(logs, "total"))
+	}
+	row := logs["items"].([]any)[0].(map[string]any)
+	if row["request_id"] != requestID || row["action"] != "updateFeedback" || row["target_id"] != id {
+		t.Fatal("审计记录未关联本次请求及工单")
+	}
+	for _, other := range []string{path + upstreamID, query + "&action=adminAttachmentDownload"} {
+		if p.I(h.call("GET", other, token, nil, 200), "total") != 0 {
+			t.Fatal("请求编号和操作筛选必须同时满足")
+		}
+	}
+	h.call("GET", path, token, nil, 400)
+	h.call("GET", path+strings.Repeat("x", 65), token, nil, 400)
+	h.call("GET", query, customer.token, nil, 401)
+	_, viewer := h.adminUser("support_viewer")
+	h.call("GET", query, viewer, nil, 403)
+}
+
 func TestPlatformRegistryAndClaimProof(t *testing.T) {
 	h, token := adminHarness(t, func(o *Options) { o.RequireDeviceRegistry = true })
 	a := h.login("registry@example.com")

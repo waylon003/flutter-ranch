@@ -52,7 +52,12 @@ func (l listing) page(r *p.Request) (gin.H, error) {
 			if v == "" || utf8.RuneCountInString(v) > 128 {
 				return nil, p.Validation()
 			}
-			if strings.HasSuffix(key, "_id") && key != "target_id" && !p.ValidUUID(v) {
+			if key == "request_id" {
+				// 请求编号由服务端生成，历史初始化记录使用 bootstrap。
+				if utf8.RuneCountInString(v) > 64 {
+					return nil, p.Validation()
+				}
+			} else if strings.HasSuffix(key, "_id") && key != "target_id" && !p.ValidUUID(v) {
 				return nil, p.Validation()
 			}
 			if key == "bound" {
@@ -117,7 +122,12 @@ func listAdmins(r *p.Request) (any, error) {
 }
 
 func listAuditLogs(r *p.Request) (any, error) {
-	return listing{value: "to_jsonb(a)||jsonb_build_object('admin_display_name',u.display_name,'admin_email',u.email)", from: "admin_audit_logs a LEFT JOIN admin_users u ON u.id=a.admin_id", order: "a.created_at DESC,a.id DESC", filters: []string{"admin_id", "action", "target_type", "target_id", "from:a.created_at", "to:a.created_at"}}.page(r)
+	return listing{
+		value:   "to_jsonb(a)||jsonb_build_object('admin_display_name',u.display_name,'admin_email',u.email)",
+		from:    "admin_audit_logs a LEFT JOIN admin_users u ON u.id=a.admin_id",
+		order:   "a.created_at DESC,a.id DESC",
+		filters: []string{"admin_id", "request_id:a.request_id", "action", "target_type", "target_id", "from:a.created_at", "to:a.created_at"},
+	}.page(r)
 }
 
 func createAdmin(r *p.Request) (any, error) {
