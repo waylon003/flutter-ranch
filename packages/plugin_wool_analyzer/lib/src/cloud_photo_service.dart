@@ -18,7 +18,6 @@ class CloudWoolPhotoService {
     this.supportDirectory,
     Future<bool> Function()? isCellular,
     bool Function(RanchScope)? isAuthorized,
-    bool Function(RanchScope)? isReadable,
   }) : objects =
            objects ??
            SignedPhotoTransport(
@@ -27,15 +26,13 @@ class CloudWoolPhotoService {
                  const bool.fromEnvironment('ALLOW_DEV_CLOUD_HTTP'),
            ),
        isCellular = isCellular ?? _cellular,
-       isAuthorized = isAuthorized ?? _alwaysAuthorized,
-       isReadable = isReadable ?? _alwaysAuthorized;
+       isAuthorized = isAuthorized ?? _alwaysAuthorized;
   final RanchDatabase database;
   final CloudHttpClient client;
   final SignedPhotoTransport objects;
   final Directory? supportDirectory;
   final Future<bool> Function() isCellular;
   final bool Function(RanchScope) isAuthorized;
-  final bool Function(RanchScope) isReadable;
   static bool _alwaysAuthorized(RanchScope _) => true;
   static Future<bool> _cellular() async {
     try {
@@ -180,7 +177,8 @@ class CloudWoolPhotoService {
         expectedWriteEpoch ?? database.accountWriteEpoch(scope.userId);
     void checkAccess() {
       database.checkAccountWriteEpoch(scope.userId, writeEpoch);
-      if (!isReadable(scope)) {
+      // 图片签名与上传共用 import_and_upload 权限，查看报告无需该权限。
+      if (!isAuthorized(scope)) {
         throw const RanchFailure(FailureKind.forbidden, code: 'FORBIDDEN');
       }
     }

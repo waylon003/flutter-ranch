@@ -51,7 +51,6 @@ final woolCloudPhotoProvider = Provider<CloudWoolPhotoService>((ref) {
     database: ref.watch(woolDatabaseProvider),
     client: ref.watch(cloudHttpClientProvider),
     isAuthorized: (scope) => woolScopeAuthorized(ref, scope),
-    isReadable: (scope) => woolScopeReadable(ref, scope),
   );
   ref.onDispose(service.objects.close);
   return service;

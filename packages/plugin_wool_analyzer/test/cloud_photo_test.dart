@@ -99,13 +99,13 @@ void main() {
     late CloudWoolPhotoService service;
     late Future<http.Response> Function(http.Request) storage;
     late int signs, transfers, confirms;
-    late bool writable, readable, expired, denied, wrongPhoto;
+    late bool writable, expired, denied, wrongPhoto;
     late List<int> prompts;
 
     setUp(() async {
       db = await cachedPhoto();
       signs = transfers = confirms = 0;
-      writable = readable = true;
+      writable = true;
       expired = denied = wrongPhoto = false;
       prompts = [];
       final cloud = CloudHttpClient(
@@ -161,7 +161,6 @@ void main() {
         objects: objects,
         supportDirectory: dir,
         isAuthorized: (_) => writable,
-        isReadable: (_) => readable,
         isCellular: () async => true,
       );
     });
@@ -240,8 +239,13 @@ void main() {
       expect((signs, transfers, confirms), (1, 1, 1));
       expect(await state(), 'pending');
     });
-    test('只读成员在下载签名被拒后可以重签并校验文件', () async {
+    test('只读成员不能申请云端照片下载签名', () async {
       writable = false;
+      storage = (_) async => http.Response.bytes(bytes, 200);
+      await expectLater(download(), failure('FORBIDDEN'));
+      expect((signs, transfers, confirms), (0, 0, 0));
+    });
+    test('可导入成员在下载签名被拒后可以重签并校验文件', () async {
       storage = (_) async => transfers == 1
           ? http.Response('', 403)
           : http.Response.bytes(bytes, 200);
@@ -251,16 +255,16 @@ void main() {
     });
     test('下载期间被移出牧场时不再重签', () async {
       storage = (_) async {
-        readable = false;
+        writable = false;
         return http.Response('', 403);
       };
       await expectLater(download(), failure('FORBIDDEN'));
       expect((signs, transfers, confirms), (1, 1, 0));
     });
-    test('下载完成前失权时不留下新文件，不覆盖已有缓存', () async {
+    test('下载完成前降为只读时不留下新文件，不覆盖已有缓存', () async {
       final original = (await db.listPhotos(scope, id)).single.localPath;
       storage = (_) async {
-        readable = false;
+        writable = false;
         return http.Response.bytes(bytes, 200);
       };
       await expectLater(download(), failure('FORBIDDEN'));
