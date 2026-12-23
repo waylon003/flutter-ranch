@@ -117,7 +117,7 @@ func TestUpgradeRetainsBoundDevicesAndRejectsAmbiguousSN(t *testing.T) {
 	assertPostgreSQLConstraint(t, err, "23505", "inactive bound device still occupies SN")
 }
 
-func TestMigrationsKeepNineCoreAndSixPlatformTablesAndEnforceTenantConstraints(t *testing.T) {
+func TestMigrationsKeepContractTablesAndEnforceTenantConstraints(t *testing.T) {
 	ctx, testPool := migrationPool(t)
 	if err := Migrate(ctx, testPool); err != nil {
 		t.Fatal("apply PostgreSQL migrations", err)
@@ -144,7 +144,7 @@ func TestMigrationsKeepNineCoreAndSixPlatformTablesAndEnforceTenantConstraints(t
 		tableNames = append(tableNames, tableName)
 	}
 	rows.Close()
-	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "device_registry", "devices", "enterprises", "feedback_tickets", "flocks", "legal_documents", "ranch_members", "ranches", "sheep", "user_identities", "users", "wool_batches", "wool_records", "zones"}
+	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "device_registry", "devices", "enterprises", "feedback_tickets", "fixed_assets", "flocks", "legal_documents", "livestock_movements", "ranch_members", "ranches", "sheep", "user_identities", "users", "wool_batches", "wool_records", "zones"}
 	if err := rows.Err(); err != nil {
 		t.Fatal("read migrated tables", err)
 	}
@@ -309,6 +309,74 @@ func assertPostgreSQLConstraint(t *testing.T, err error, sqlState, description s
 	if !errors.As(err, &postgresError) || postgresError.Code != sqlState {
 		t.Fatalf("%s: got error %v, want PostgreSQL SQLSTATE %s", description, err, sqlState)
 	}
+}
+
+func TestM1UpgradePreservesSnapshotsAndEnforcesTenantKeys(t *testing.T) {
+	ctx, pool := migrationPool(t)
+	files, err := migrationFiles.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(file string) {
+		t.Helper()
+		script, err := migrationFiles.ReadFile("migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, string(script), pgx.QueryExecModeSimpleProtocol); err != nil {
+			t.Fatalf("迁移 %s 失败 %v", file, err)
+		}
+	}
+	const migration = "000014_v2_assets.sql"
+	for _, file := range files {
+		if file.Name() >= migration {
+			break
+		}
+		apply(file.Name())
+	}
+	ranch := createOwnedRanch(t, ctx, pool, "local")
+	other := createOwnedRanch(t, ctx, pool, "foreign")
+	insertID := func(query string, args ...any) string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(ctx, query+" RETURNING id", args...).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	zone := insertID("INSERT INTO zones(ranch_id,name) VALUES ($1,'West')", ranch)
+	flock := insertID(`INSERT INTO flocks(ranch_id,zone_id,number,name,flock_type,breed,quantity,health_status,status,version)
+		VALUES ($1,$2,'E','Ewes','mixed','Merino',200,'healthy','active',5)`, ranch, zone)
+	enterprise := insertID("INSERT INTO enterprises(ranch_id,name,category,unit_basis) VALUES ($1,'Other','CATTLE','HEAD')", other)
+	device := insertID("INSERT INTO devices(ranch_id,device_sn,product_type,name) VALUES ($1,'CAM-1','ai_camera','Counter')", other)
+	apply(migration)
+	var preserved bool
+	if err := pool.QueryRow(ctx, `SELECT z.area_ha IS NULL AND z.land_use='PASTURE' AND z.extra_json='{}'
+		AND f.species='SHEEP' AND f.livestock_class='' AND f.quantity=200 AND f.version=5
+		FROM flocks f JOIN zones z ON z.id=f.zone_id WHERE f.id=$1`, flock).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("旧分区或存栏快照异常 %v", err)
+	}
+	_, err = pool.Exec(ctx, "UPDATE zones SET enterprise_id=$1 WHERE id=$2", enterprise, zone)
+	assertPostgreSQLConstraint(t, err, "23503", "跨牧场分区业务线")
+	_, err = pool.Exec(ctx, "UPDATE flocks SET enterprise_id=$1 WHERE id=$2", enterprise, flock)
+	assertPostgreSQLConstraint(t, err, "23503", "跨牧场畜群业务线")
+	_, err = pool.Exec(ctx, "INSERT INTO fixed_assets(ranch_id,zone_id,asset_group,name) VALUES ($1,$2,'PLANT','Tractor')", other, zone)
+	assertPostgreSQLConstraint(t, err, "23503", "跨牧场固定资产分区")
+	actor := createUser(t, ctx, pool, "caller")
+	const movement = `INSERT INTO livestock_movements(ranch_id,flock_id,event_type,event_date,headcount_delta,created_by,client_uuid)
+		VALUES ($1,$2,'BIRTH',current_date,1,$3,$4)`
+	_, err = pool.Exec(ctx, movement, other, flock, actor, nil)
+	assertPostgreSQLConstraint(t, err, "23503", "跨牧场异动")
+	_, err = pool.Exec(ctx, `INSERT INTO livestock_movements(ranch_id,flock_id,event_type,event_date,headcount_delta,
+		created_by,source_ref_type,source_ref_id,source_ref_key) VALUES ($1,$2,'COUNT_ADJUST',current_date,1,$3,'CAMERA_SESSION',$4,'s')`,
+		ranch, flock, actor, device)
+	assertPostgreSQLConstraint(t, err, "23503", "跨牧场数羊仪")
+	const key = "2ad71518-fc65-43d8-9cd7-07931ddc2cea"
+	if _, err := pool.Exec(ctx, movement, ranch, flock, actor, key); err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, movement, ranch, flock, actor, key)
+	assertPostgreSQLConstraint(t, err, "23505", "重复异动幂等键")
 }
 
 func TestHistoricalWoolSourceMigration(t *testing.T) {

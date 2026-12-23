@@ -175,7 +175,7 @@ func (a *App) handle(operation string, status int, roles []string, authorize fun
 					Fail(c, Validation())
 					return
 				}
-				for _, key := range []string{"version", "quantity", "source_batch_id", "photo_index", "byte_size"} {
+				for _, key := range []string{"version", "quantity", "headcount_delta", "source_batch_id", "photo_index", "byte_size"} {
 					if raw, ok := b[key].(json.Number); ok {
 						n, valid := new(big.Rat).SetString(raw.String())
 						if !valid || !n.IsInt() || !n.Num().IsInt64() {
@@ -215,21 +215,32 @@ func (a *App) handle(operation string, status int, roles []string, authorize fun
 	}
 }
 func NormalizeReferences(b map[string]any) {
-	for _, k := range []string{"active_ranch_id", "device_id", "cloud_batch_id", "zone_id", "flock_id", "enterprise_id", "challenge_id", "client_id"} {
+	for _, k := range []string{
+		"active_ranch_id", "device_id", "cloud_batch_id", "zone_id", "flock_id", "enterprise_id",
+		"asset_id", "client_uuid", "source_ref_id", "challenge_id", "client_id",
+	} {
 		if v, ok := b[k].(string); ok && ValidUUID(v) {
 			b[k] = strings.ToLower(v)
 		}
 	}
 }
 func pathResources(r *Request) error {
-	for key, table := range map[string]string{"zoneId": "zones", "flockId": "flocks", "deviceId": "devices", "batchId": "wool_batches", "sheepId": "sheep", "memberId": "ranch_members", "recordId": "wool_records", "enterpriseId": "enterprises"} {
+	for key, table := range map[string]string{
+		"zoneId": "zones", "flockId": "flocks", "deviceId": "devices", "batchId": "wool_batches",
+		"sheepId": "sheep", "memberId": "ranch_members", "recordId": "wool_records",
+		"enterpriseId": "enterprises", "assetId": "fixed_assets",
+	} {
 		if value := r.C.Param(key); value != "" {
 			column := "id"
 			if key == "recordId" {
 				column = "record_id"
 			}
+			where := "ranch_id=$1 AND " + column + "=$2"
+			if key == "assetId" {
+				where += " AND deleted_at IS NULL"
+			}
 			var found bool
-			if err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE ranch_id=$1 AND "+column+"=$2)", r.RanchID, value).Scan(&found); err != nil {
+			if err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE "+where+")", r.RanchID, value).Scan(&found); err != nil {
 				return err
 			}
 			if !found {

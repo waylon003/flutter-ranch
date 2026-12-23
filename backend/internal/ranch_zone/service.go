@@ -104,7 +104,7 @@ func (s *Service) update(r *p.Request) (any, error) {
 	return p.One(r.Context(), r.DB, "UPDATE ranches AS r SET name=$2,state_code=$3,locality=$4,address=$5,longitude=$6,latitude=$7,time_zone=$8,updated_at=clock_timestamp() WHERE id=$1 RETURNING "+RanchJSON, r.RanchID, b["name"], b["state_code"], b["locality"], b["address"], b["longitude"], b["latitude"], b["time_zone"])
 }
 func (s *Service) remove(r *p.Request) (any, error) {
-	for _, table := range []string{"zones", "flocks", "devices", "sheep", "wool_batches", "wool_records", "enterprises"} {
+	for _, table := range []string{"zones", "flocks", "devices", "sheep", "wool_batches", "wool_records", "enterprises", "fixed_assets", "livestock_movements"} {
 		var found bool
 		if err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE ranch_id=$1)", r.RanchID).Scan(&found); err != nil {
 			return nil, err
@@ -130,6 +130,9 @@ func Zones(r *p.Request) (any, error) {
 	return p.Many(r.Context(), r.DB, "SELECT to_jsonb(z)-'created_at' FROM zones z WHERE ranch_id=$1 ORDER BY id", r.RanchID)
 }
 func (s *Service) createZone(r *p.Request) (any, error) {
+	if err := p.Ref(r, "enterprises", r.Body["enterprise_id"]); err != nil {
+		return nil, err
+	}
 	if err := ValidateBoundary(r.Body["boundary_geojson"]); err != nil {
 		return nil, err
 	}
@@ -137,9 +140,15 @@ func (s *Service) createZone(r *p.Request) (any, error) {
 	if r.Body["boundary_geojson"] != nil {
 		boundary = p.JSON(r.Body["boundary_geojson"])
 	}
-	return p.One(r.Context(), r.DB, "INSERT INTO zones AS z(ranch_id,name,boundary_geojson) VALUES ($1,$2,$3::jsonb) RETURNING to_jsonb(z)-'created_at'", r.RanchID, r.Body["name"], boundary)
+	return p.One(r.Context(), r.DB, `INSERT INTO zones AS z(ranch_id,name,boundary_geojson,area_ha,land_use,enterprise_id,extra_json)
+		VALUES ($1,$2,$3::jsonb,$4,coalesce($5,'PASTURE'),$6,coalesce($7::jsonb,'{}'))
+		RETURNING to_jsonb(z)-'created_at'`, r.RanchID, r.Body["name"], boundary,
+		r.Body["area_ha"], r.Body["land_use"], r.Body["enterprise_id"], r.Body["extra_json"])
 }
 func (s *Service) updateZone(r *p.Request) (any, error) {
+	if err := p.Ref(r, "enterprises", r.Body["enterprise_id"]); err != nil {
+		return nil, err
+	}
 	if err := ValidateBoundary(r.Body["boundary_geojson"]); err != nil {
 		return nil, err
 	}
@@ -156,7 +165,11 @@ func (s *Service) updateZone(r *p.Request) (any, error) {
 	if v["boundary_geojson"] != nil {
 		boundary = p.JSON(v["boundary_geojson"])
 	}
-	out, err := p.One(r.Context(), r.DB, "UPDATE zones AS z SET name=$3,boundary_geojson=$4::jsonb,version=version+1,updated_at=clock_timestamp() WHERE ranch_id=$1 AND id=$2 AND version=$5 RETURNING to_jsonb(z)-'created_at'", r.RanchID, r.C.Param("zoneId"), v["name"], boundary, p.I(r.Body, "version"))
+	out, err := p.One(r.Context(), r.DB, `UPDATE zones AS z SET name=$3,boundary_geojson=$4::jsonb,
+		area_ha=$6,land_use=$7,enterprise_id=$8,extra_json=$9::jsonb,version=version+1,updated_at=clock_timestamp()
+		WHERE ranch_id=$1 AND id=$2 AND version=$5 RETURNING to_jsonb(z)-'created_at'`,
+		r.RanchID, r.C.Param("zoneId"), v["name"], boundary, p.I(r.Body, "version"),
+		v["area_ha"], v["land_use"], v["enterprise_id"], v["extra_json"])
 	if err == pgx.ErrNoRows {
 		return nil, p.Conflict("VERSION_CONFLICT")
 	}

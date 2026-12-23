@@ -1,10 +1,11 @@
 package livestock
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	p "moxton-ranch/backend/internal/platform"
-	"strings"
 )
 
 type Service struct{ App *p.App }
@@ -44,26 +45,55 @@ func nullableQuery(r *p.Request, key string) any {
 	}
 	return nil
 }
+func flockRefs(r *p.Request) error {
+	if err := p.Ref(r, "zones", r.Body["zone_id"]); err != nil {
+		return err
+	}
+	return p.Ref(r, "enterprises", r.Body["enterprise_id"])
+}
 func (s *Service) createFlock(r *p.Request) (any, error) {
 	b := r.Body
-	if err := p.Ref(r, "zones", b["zone_id"]); err != nil {
+	if err := flockRefs(r); err != nil {
 		return nil, err
 	}
-	return p.One(r.Context(), r.DB, "INSERT INTO flocks AS f(ranch_id,number,name,flock_type,breed,zone_id,quantity,health_status,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING to_jsonb(f)", r.RanchID, b["number"], b["name"], b["flock_type"], b["breed"], b["zone_id"], quantity(b), b["health_status"], b["status"])
+	return p.One(r.Context(), r.DB, `INSERT INTO flocks AS f(ranch_id,number,name,flock_type,breed,zone_id,quantity,health_status,status,
+		enterprise_id,species,livestock_class,dse_per_head,book_value_per_head)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,coalesce($11,'SHEEP'),coalesce($12,''),$13,$14) RETURNING to_jsonb(f)`,
+		r.RanchID, b["number"], b["name"], b["flock_type"], b["breed"], b["zone_id"], quantity(b), b["health_status"], b["status"],
+		b["enterprise_id"], b["species"], b["livestock_class"], b["dse_per_head"], b["book_value_per_head"])
 }
 func (s *Service) getFlock(r *p.Request) (any, error) {
 	return p.One(r.Context(), r.DB, flockQuery+"id=$2", r.RanchID, r.C.Param("flockId"))
 }
 func (s *Service) updateFlock(r *p.Request) (any, error) {
 	b := r.Body
-	if err := p.Ref(r, "zones", b["zone_id"]); err != nil {
+	if err := flockRefs(r); err != nil {
 		return nil, err
 	}
-	out, err := p.One(r.Context(), r.DB, "UPDATE flocks AS f SET number=$3,name=$4,flock_type=$5,breed=$6,zone_id=$7,quantity=$8,health_status=$9,status=$10,version=version+1 WHERE ranch_id=$1 AND id=$2 AND version=$11 RETURNING to_jsonb(f)", r.RanchID, r.C.Param("flockId"), b["number"], b["name"], b["flock_type"], b["breed"], b["zone_id"], quantity(b), b["health_status"], b["status"], p.I(b, "version"))
-	if err == pgx.ErrNoRows {
-		return nil, p.VersionFailure(r.Context(), r.DB, "flocks", r.RanchID, r.C.Param("flockId"))
+	// 旧客户端 PUT 不携带扩展字段。首笔异动后仅允许回传未变的存栏。
+	id := r.C.Param("flockId")
+	current, err := p.One(r.Context(), r.DB, `SELECT to_jsonb(f) || jsonb_build_object('has_movements',
+		EXISTS (SELECT 1 FROM livestock_movements m WHERE m.ranch_id=f.ranch_id AND m.flock_id=f.id))
+		FROM flocks f WHERE ranch_id=$1 AND id=$2 FOR UPDATE`, r.RanchID, id)
+	if err != nil {
+		return nil, err
 	}
-	return out, err
+	if p.I(current, "version") != p.I(b, "version") {
+		return nil, p.Conflict("VERSION_CONFLICT")
+	}
+	if current["has_movements"] == true && quantity(current) != quantity(b) {
+		return nil, p.Conflict("MOVEMENT_REQUIRED")
+	}
+	for _, key := range []string{"enterprise_id", "species", "livestock_class", "dse_per_head", "book_value_per_head"} {
+		if _, supplied := b[key]; !supplied {
+			b[key] = current[key]
+		}
+	}
+	return p.One(r.Context(), r.DB, `UPDATE flocks AS f SET number=$3,name=$4,flock_type=$5,breed=$6,zone_id=$7,
+		quantity=$8,health_status=$9,status=$10,version=version+1,enterprise_id=$11,species=$12,livestock_class=$13,
+		dse_per_head=$14,book_value_per_head=$15 WHERE ranch_id=$1 AND id=$2 RETURNING to_jsonb(f)`,
+		r.RanchID, id, b["number"], b["name"], b["flock_type"], b["breed"], b["zone_id"], quantity(b), b["health_status"],
+		b["status"], b["enterprise_id"], b["species"], b["livestock_class"], b["dse_per_head"], b["book_value_per_head"])
 }
 func (s *Service) listSheep(r *p.Request) (any, error) {
 	if err := p.QueryRef(r, "flock_id", "flocks"); err != nil {

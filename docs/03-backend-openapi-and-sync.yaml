@@ -23,6 +23,7 @@ tags:
   - name: 运行状态
   - name: 身份与系统
   - name: 牧场与分区
+  - name: 固定资产
   - name: 羊群与羊只
   - name: 设备与测毛
   - name: 平台运营
@@ -30,9 +31,9 @@ tags:
 security:
   - CloudBearer: []
 x-product-boundary:
-  phase: Phase 1 V1 与 Phase 2 V2 foundation
+  phase: V1 与 V2 底座及资产模块
   clients: [PC牧小童管理系统, FlutterAndroid, FlutteriOS]
-  modules: [auth_system, ranch_zone, livestock, device_wool, device_camera, enterprise, admin]
+  modules: [auth_system, ranch_zone, livestock, device_wool, device_camera, enterprise, fixed_asset, admin]
   excluded: [任务管理, 低代码引擎, 剪毛管理, 单设备授权, 商城业务, 旧uni-app接口兼容层]
   deployment: 模块化单体；优先澳洲悉尼区域；对象存储与数据库同区域
 x-rbac:
@@ -46,6 +47,8 @@ x-rbac:
     admin 只能邀请/维护 operator 和 viewer，不能操作 owner 或其他 admin。
     查询、对象签名和引用外键均校验资源所属 ranch_id；跨租户目标返回 404，牧场内角色不足返回 403。
     手机离线使用缓存权限，云端重新校验；远程撤权后本机未上传数据不静默删除或转投其他牧场。
+    V2 固定资产和畜群异动按 asset 模块授权。read 可查，operate 可报修和登记异动，admin 可维护固定资产。
+    所有固定资产响应仅在 finance.level 至少为 read 且 sensitive 为 true 时包含 purchase_cost。
 x-data-model:
   tables:
     users:
@@ -70,12 +73,20 @@ x-data-model:
       constraints: ranch_id+name 唯一；category 和 unit_basis 固定枚举；复合租户外键
     zones:
       key: id UUID
-      fields: [ranch_id, name, boundary_geojson, version, created_at, updated_at]
+      fields: [ranch_id, name, boundary_geojson, area_ha, land_use, enterprise_id, extra_json, version, created_at, updated_at]
       constraints: boundary_geojson 可为 null 以支持先建名称；提供几何时只接受 WGS84 单外环 Polygon，闭合、有效坐标、无自交；version 乐观锁
     flocks:
       key: id UUID
-      fields: [ranch_id, number, name, flock_type, breed, zone_id, quantity, health_status, status, version]
-      constraints: ranch_id+number 唯一；zone_id 同牧场；quantity 可空，人工维护且非负，保留明确登记的零；不使用检测数量覆盖存栏
+      fields: [ranch_id, number, name, flock_type, breed, zone_id, quantity, health_status, status, version, enterprise_id, species, livestock_class, dse_per_head, book_value_per_head]
+      constraints: ranch_id+number 唯一，分区及业务线须同牧场。quantity 可空且非负，首笔异动后仅通过异动增量更新
+    fixed_assets:
+      key: id UUID
+      fields: [ranch_id, client_uuid, asset_group, sub_type, name, identifier, zone_id, status, purchase_date, purchase_cost, meter_type, meter_reading, photos, extra_json, version, deleted_at, created_at, updated_at]
+      constraints: 分区须同牧场。非空 client_uuid 在牧场内唯一，软删除保留幂等键。version 用于乐观锁
+    livestock_movements:
+      key: id UUID
+      fields: [ranch_id, client_uuid, flock_id, event_type, event_date, headcount_delta, unit_price, total_amount, source_ref_type, source_ref_id, source_ref_key, notes, created_by, created_at]
+      constraints: 仅追加。非空 client_uuid 在牧场内唯一，同牧场畜群的同一设备场次只能确认一次，冲正须追加反向记录
     devices:
       key: id UUID
       fields: [ranch_id, device_sn, product_type, name, zone_id, status, created_at, camera_sessions, unbound_at]
@@ -988,6 +999,162 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Enterprise'}
         default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/fixed-assets:
+    servers:
+      - url: https://api.moxton.invalid
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [固定资产]
+      operationId: listFixedAssets
+      summary: asset:read 查询当前牧场未删除的固定资产
+      responses:
+        '200':
+          description: 无敏感权限时每一项均省略 purchase_cost
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/FixedAsset'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [固定资产]
+      operationId: createFixedAsset
+      summary: asset:admin 新建固定资产
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FixedAssetInput'}
+      responses:
+        '201':
+          description: 创建成功，同一牧场重复 client_uuid 返回 409 CONFLICT
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FixedAsset'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/fixed-assets/{assetId}:
+    servers:
+      - url: https://api.moxton.invalid
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/AssetId'}
+    get:
+      tags: [固定资产]
+      operationId: getFixedAsset
+      summary: asset:read 查询固定资产详情
+      responses:
+        '200':
+          description: 固定资产详情，软删除后返回 404
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FixedAsset'}
+        default: {$ref: '#/components/responses/Error'}
+    patch:
+      tags: [固定资产]
+      operationId: updateFixedAsset
+      summary: asset:admin 按版本修改固定资产
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FixedAssetPatch'}
+      responses:
+        '200':
+          description: 省略字段保留原值，可空字段传 null 清除。版本不符返回 409 VERSION_CONFLICT
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FixedAsset'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      tags: [固定资产]
+      operationId: deleteFixedAsset
+      summary: asset:admin 软删除固定资产
+      parameters:
+        - in: query
+          name: version
+          description: 提供时须匹配当前版本
+          schema: {type: integer, minimum: 1}
+      responses:
+        '204': {description: 已软删除，保留历史引用}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/fixed-assets/{assetId}/report-issue:
+    servers:
+      - url: https://api.moxton.invalid
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/AssetId'}
+    post:
+      tags: [固定资产]
+      operationId: reportFixedAssetIssue
+      summary: asset:operate 登记故障并将状态改为 BROKEN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: {type: integer, minimum: 1}
+                notes: {type: string, maxLength: 2000}
+                photos: {$ref: '#/components/schemas/AssetPhotos'}
+      responses:
+        '200':
+          description: 最近报修记录在 extra_json.last_issue，含 reported_by 和 reported_at。版本过期或已处置返回 409
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FixedAsset'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/flocks/{flockId}/movements:
+    servers:
+      - url: https://api.moxton.invalid
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - in: path
+        name: flockId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    get:
+      tags: [羊群与羊只]
+      operationId: listLivestockMovements
+      summary: asset:read 按业务日期和登记时间倒序查询畜群异动
+      responses:
+        '200':
+          description: 只读审计列表，纠错须追加反向记录
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/LivestockMovement'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [羊群与羊只]
+      operationId: createLivestockMovement
+      summary: asset:operate 登记异动或人工确认数羊仪观测
+      description: |
+        登记与存栏累加、版本递增同事务提交。已有畜群以首笔异动之前的登记数量为期初，当前存栏等于期初加全部异动差额。停用畜群返回 409 FLOCK_INACTIVE。
+        存栏未登记时仅允许 COUNT_ADJUST 建账，手工传入初始头数，确认观测则采用场次总数。其他事件返回 409 HEADCOUNT_UNINITIALIZED。
+        负存栏返回 409 INSUFFICIENT_HEADCOUNT。数羊仪上传不会改变存栏，确认时服务端按有效场次 total 减当前存栏计算差额。
+        场次无计数返回 400，设备或场次不属于当前牧场返回 404。同畜群重复确认同一场次、差额不符或复用幂等键提交不同内容返回 409 CONFLICT。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LivestockMovementInput'}
+      responses:
+        '201':
+          description: 新增异动，返回实际入账差额
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LivestockMovement'}
+        '200':
+          description: 同一操作人以同一 client_uuid 重试原请求，返回原异动
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LivestockMovement'}
+        default: {$ref: '#/components/responses/Error'}
   /ranches/{ranchId}/zones/{zoneId}:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
@@ -998,7 +1165,7 @@ paths:
     patch:
       tags: [牧场与分区]
       operationId: updateZone
-      summary: owner/admin 更新分区名称/边界，校验版本防覆盖
+      summary: owner/admin 更新分区名称、边界或草场属性，校验版本防覆盖
       requestBody:
         required: true
         content:
@@ -1009,6 +1176,10 @@ paths:
               required: [version]
               properties:
                 name: {type: string, minLength: 1, maxLength: 100}
+                area_ha: {$ref: '#/components/schemas/ZoneArea'}
+                land_use: {$ref: '#/components/schemas/LandUse'}
+                enterprise_id: {type: [string, 'null'], format: uuid}
+                extra_json: {type: object}
                 boundary_geojson:
                   anyOf:
                     - {$ref: '#/components/schemas/BoundaryGeoJSON'}
@@ -1017,6 +1188,10 @@ paths:
               anyOf:
                 - required: [name]
                 - required: [boundary_geojson]
+                - required: [area_ha]
+                - required: [land_use]
+                - required: [enterprise_id]
+                - required: [extra_json]
       responses:
         '200':
           description: 版本加一；字段 boundary_geojson 省略时保留现值，显式 null 时清除边界；版本不符返回 VERSION_CONFLICT
@@ -1027,7 +1202,7 @@ paths:
     delete:
       tags: [牧场与分区]
       operationId: deleteZone
-      summary: owner/admin 删除无设备、羊群或批次引用的分区
+      summary: owner/admin 删除无设备、畜群、固定资产或批次引用的分区
       responses:
         '204': {description: 已删除；有引用返回 409，不清除历史关联}
         default: {$ref: '#/components/responses/Error'}
@@ -1089,6 +1264,7 @@ paths:
       tags: [羊群与羊只]
       operationId: updateFlock
       summary: owner/admin 更新羊群；不重写批次历史
+      description: V1 省略的扩展字段保留原值。首笔异动后 quantity 只能回传当前存栏，直接覆盖返回 409 MOVEMENT_REQUIRED。
       requestBody:
         required: true
         content:
@@ -2708,6 +2884,11 @@ components:
       name: ranchId
       required: true
       schema: {$ref: '#/components/schemas/UUID'}
+    AssetId:
+      in: path
+      name: assetId
+      required: true
+      schema: {$ref: '#/components/schemas/UUID'}
     RecordId:
       in: path
       name: recordId
@@ -3059,6 +3240,120 @@ components:
         category: {type: string, enum: [SHEEP, CATTLE, CROP, FODDER, PASTURE, OVERHEAD]}
         unit_basis: {type: string, enum: [HEAD, DSE, HA, NONE]}
         is_active: {type: boolean}
+    PerHeadAmount:
+      type: [number, 'null']
+      minimum: 0
+      maximum: 9999999999.99
+      multipleOf: 0.01
+    AssetAmount:
+      type: [number, 'null']
+      minimum: 0
+      maximum: 999999999999.99
+      multipleOf: 0.01
+    AssetPhotos:
+      type: array
+      description: 照片对象键列表
+      items: {type: string, minLength: 1, maxLength: 1024}
+    FixedAssetFields:
+      type: object
+      properties:
+        asset_group: {type: string, enum: [BUILDING, VEHICLE, STRUCTURE, PLANT, EQUIPMENT]}
+        sub_type: {type: string, maxLength: 40}
+        name: {type: string, minLength: 1, maxLength: 100}
+        identifier: {type: string, maxLength: 64}
+        zone_id: {type: [string, 'null'], format: uuid}
+        status: {type: string, enum: [ACTIVE, MAINTENANCE, BROKEN, DISPOSED], default: ACTIVE}
+        purchase_date: {type: [string, 'null'], format: date}
+        purchase_cost:
+          $ref: '#/components/schemas/AssetAmount'
+          description: 仅 CanSeeFinanceSensitive() 为真时出现在响应中
+        meter_type: {type: string, enum: [NONE, KM, HOURS], default: NONE}
+        meter_reading: {type: [number, 'null'], minimum: 0, maximum: 9999999999.99, multipleOf: 0.01}
+        photos: {$ref: '#/components/schemas/AssetPhotos'}
+        extra_json: {type: object}
+    FixedAssetInput:
+      type: object
+      allOf:
+        - {$ref: '#/components/schemas/FixedAssetFields'}
+      required: [asset_group, name]
+      properties:
+        client_uuid: {type: [string, 'null'], format: uuid}
+      unevaluatedProperties: false
+    FixedAssetPatch:
+      type: object
+      allOf:
+        - {$ref: '#/components/schemas/FixedAssetFields'}
+      required: [version]
+      minProperties: 2
+      properties:
+        version: {type: integer, minimum: 1}
+      unevaluatedProperties: false
+    FixedAsset:
+      type: object
+      allOf:
+        - {$ref: '#/components/schemas/FixedAssetFields'}
+      required: [id, ranch_id, client_uuid, asset_group, sub_type, name, identifier, zone_id, status, purchase_date, meter_type, meter_reading, photos, extra_json, version, created_at, updated_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        client_uuid: {type: [string, 'null'], format: uuid}
+        version: {type: integer, minimum: 1}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+      unevaluatedProperties: false
+    LivestockMovementFields:
+      type: object
+      required: [event_type, event_date]
+      properties:
+        client_uuid: {type: [string, 'null'], format: uuid}
+        event_type: {type: string, enum: [BIRTH, PURCHASE, SALE, DEATH, RECLASS, COUNT_ADJUST]}
+        event_date: {type: string, format: date}
+        headcount_delta:
+          type: integer
+          minimum: -2147483648
+          maximum: 2147483647
+          description: 出生与购买为正，出售与死亡为负，转群非零，盘点可为零。确认数羊仪时可省略
+        unit_price: {$ref: '#/components/schemas/PerHeadAmount'}
+        total_amount: {$ref: '#/components/schemas/AssetAmount'}
+        source_ref_type: {type: string, enum: [MANUAL, CAMERA_SESSION], default: MANUAL}
+        source_ref_id: {type: [string, 'null'], format: uuid, description: 数羊仪的 device_id}
+        source_ref_key: {type: [string, 'null'], minLength: 1, maxLength: 128, description: 上传场次返回的 id，非设备本地 session_id}
+        notes: {type: string, default: ''}
+      oneOf:
+        - required: [headcount_delta]
+          properties:
+            source_ref_type: {const: MANUAL}
+            source_ref_id: {type: 'null'}
+            source_ref_key: {type: 'null'}
+        - required: [source_ref_type, source_ref_id, source_ref_key]
+          properties:
+            event_type: {const: COUNT_ADJUST}
+            source_ref_type: {const: CAMERA_SESSION}
+            source_ref_id: {type: string}
+            source_ref_key: {type: string}
+    LivestockMovementInput:
+      type: object
+      allOf:
+        - {$ref: '#/components/schemas/LivestockMovementFields'}
+        - if: {properties: {event_type: {enum: [BIRTH, PURCHASE]}}}
+          then: {properties: {headcount_delta: {minimum: 1}}}
+        - if: {properties: {event_type: {enum: [SALE, DEATH]}}}
+          then: {properties: {headcount_delta: {maximum: -1}}}
+        - if: {properties: {event_type: {const: RECLASS}}}
+          then: {properties: {headcount_delta: {not: {const: 0}}}}
+      unevaluatedProperties: false
+    LivestockMovement:
+      type: object
+      allOf:
+        - {$ref: '#/components/schemas/LivestockMovementFields'}
+      required: [id, ranch_id, flock_id, client_uuid, headcount_delta, unit_price, total_amount, source_ref_type, source_ref_id, source_ref_key, notes, created_by, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        flock_id: {$ref: '#/components/schemas/UUID'}
+        created_by: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
+      unevaluatedProperties: false
     Invitation:
       type: object
       required: [id, ranch_id, ranch_name, role, expires_at]
@@ -3097,11 +3392,24 @@ components:
                 - {type: number, minimum: -180, maximum: 180}
                 - {type: number, minimum: -90, maximum: 90}
               items: false
+    ZoneArea:
+      type: [number, 'null']
+      minimum: 0
+      maximum: 99999999.9999
+      multipleOf: 0.0001
+    LandUse:
+      type: string
+      enum: [PASTURE, CROP, FODDER, YARD, OTHER]
+      default: PASTURE
     ZoneInput:
       type: object
       required: [name]
       properties:
         name: {type: string, minLength: 1, maxLength: 100}
+        area_ha: {$ref: '#/components/schemas/ZoneArea'}
+        land_use: {$ref: '#/components/schemas/LandUse'}
+        enterprise_id: {type: [string, 'null'], format: uuid}
+        extra_json: {type: object, default: {}}
         boundary_geojson:
           anyOf:
             - {$ref: '#/components/schemas/BoundaryGeoJSON'}
@@ -3110,7 +3418,7 @@ components:
       allOf:
         - {$ref: '#/components/schemas/ZoneInput'}
         - type: object
-          required: [id, ranch_id, version, updated_at]
+          required: [id, ranch_id, version, updated_at, area_ha, land_use, enterprise_id, extra_json]
           properties:
             id: {$ref: '#/components/schemas/UUID'}
             ranch_id: {$ref: '#/components/schemas/UUID'}
@@ -3130,13 +3438,18 @@ components:
         breed: {type: string, minLength: 1, maxLength: 80, examples: [Merino]}
         zone_id: {type: [string, 'null'], format: uuid}
         quantity: {type: [integer, 'null'], minimum: 0, description: 未登记传 null，明确零只传 0}
+        enterprise_id: {type: [string, 'null'], format: uuid}
+        species: {type: string, enum: [SHEEP, CATTLE, OTHER], default: SHEEP}
+        livestock_class: {type: string, maxLength: 40, default: ''}
+        dse_per_head: {type: [number, 'null'], minimum: 0, maximum: 9999.99, multipleOf: 0.01}
+        book_value_per_head: {$ref: '#/components/schemas/PerHeadAmount'}
         health_status: {type: string, enum: [unknown, healthy, attention, quarantine]}
         status: {type: string, enum: [active, inactive]}
     Flock:
       allOf:
         - {$ref: '#/components/schemas/FlockInput'}
         - type: object
-          required: [id, ranch_id, version]
+          required: [id, ranch_id, version, enterprise_id, species, livestock_class, dse_per_head, book_value_per_head]
           properties:
             id: {$ref: '#/components/schemas/UUID'}
             ranch_id: {$ref: '#/components/schemas/UUID'}

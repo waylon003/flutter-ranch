@@ -13,6 +13,7 @@ import (
 	"moxton-ranch/backend/internal/device_camera"
 	"moxton-ranch/backend/internal/device_wool"
 	"moxton-ranch/backend/internal/enterprise"
+	"moxton-ranch/backend/internal/fixed_asset"
 	"moxton-ranch/backend/internal/livestock"
 	p "moxton-ranch/backend/internal/platform"
 	"moxton-ranch/backend/internal/ranch_zone"
@@ -59,10 +60,13 @@ func registerPhase1(router *gin.Engine, opts Options) {
 	g := router.Group("/api/v1")
 	g.Use(auth.Authenticate())
 	(&ranch_zone.Service{App: app, State: state, GoogleMapsAPIKey: opts.GoogleMapsAPIKey, PlacesBaseURL: opts.GooglePlacesBaseURL}).Register(g)
-	(&livestock.Service{App: app}).Register(g)
+	herds := &livestock.Service{App: app}
+	herds.Register(g)
 	v2 := router.Group("/api/v2")
 	v2.Use(auth.Authenticate())
 	(&enterprise.Service{App: app}).Register(v2)
+	(&fixed_asset.Service{App: app}).Register(v2)
+	herds.RegisterMovements(v2)
 	claims := opts.ClaimVerifier
 	if claims == nil {
 		claims = &device_wool.Ed25519ClaimVerifier{PublicKeys: opts.DevicePublicKeys, State: state, Now: opts.Now}
