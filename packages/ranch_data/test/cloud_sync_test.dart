@@ -534,6 +534,8 @@ void main() {
       );
       await db.resumeCloudTasks(scope);
       expect((await db.cloudTasks(scope)).single.status, 'blocked');
+      await db.resumeCloudTasks(scope, includeFailures: true);
+      expect((await db.cloudTasks(scope)).single.errorCode, 'FORBIDDEN');
       await db.resumePermissionBlockedCloudTasks(scope);
       expect((await db.cloudTasks(scope)).single.status, 'pending');
       await db.updateCloudTask(
@@ -1416,6 +1418,64 @@ void main() {
     },
   );
 
+  for (final denied in ['devices', 'wool-batches', 'wool-records:ingest']) {
+    test(
+      'HTTP 403 at $denied persists only this ranch’s pending work',
+      () async {
+        const other = RanchScope(userId: 'account', ranchId: 'other');
+        const otherUser = RanchScope(userId: 'another', ranchId: 'ranch');
+        final conflict = '${recordId.substring(0, 34)}ab';
+        for (final target in [scope, other, otherUser]) {
+          await db.persistBoardImport(boardImport(targetScope: target));
+        }
+        await db.persistBoardImport(boardImport(id: conflict));
+        await db.updateCloudTask(
+          scope,
+          conflict,
+          status: 'conflict',
+          code: 'RECORD_CONFLICT',
+        );
+        var paused = false;
+        final cloud = CloudHttpClient(
+          Uri.parse('https://cloud.invalid'),
+          credentials: const CloudCredential('cloud-token'),
+          onForbidden: (_) => paused = true,
+          transport: MockClient((request) async {
+            expect(paused, isFalse);
+            if (request.url.path.endsWith('/$denied')) {
+              return json({'code': 'FORBIDDEN'}, 403);
+            }
+            if (request.method == 'GET') {
+              return json(
+                request.url.path.endsWith('/devices') ? [device] : [],
+              );
+            }
+            return json({'id': 'permission-batch'});
+          }),
+        );
+        addTearDown(cloud.close);
+        final engine = CloudWoolSyncEngine(
+          database: db,
+          client: cloud,
+          isAuthorized: (_) => !paused,
+        );
+        final progress = await engine.run(scope);
+        expect(paused, isTrue);
+        expect(progress.blocked, 1);
+        await engine.run(scope);
+        final blocked = (await db.cloudTasks(scope, status: 'blocked')).single;
+        expect(blocked.recordId, recordId);
+        expect(blocked.errorCode, 'FORBIDDEN');
+        expect(
+          (await db.cloudTasks(scope, status: 'conflict')).single.recordId,
+          conflict,
+        );
+        expect((await db.cloudTasks(other)).single.status, 'pending');
+        expect((await db.cloudTasks(otherUser)).single.status, 'pending');
+      },
+    );
+  }
+
   test(
     'a per-record FORBIDDEN pauses all remaining ranch writes until membership refresh',
     () async {
@@ -1494,6 +1554,14 @@ void main() {
       '$success alone confirms cloud queue and uses canonical batch id',
       () async {
         await db.persistBoardImport(boardImport());
+        await db.updateCloudTask(
+          scope,
+          recordId,
+          status: 'pending',
+          code: 'network',
+          attempts: 1,
+          retryAt: DateTime.utc(2025),
+        );
         final order = <String>[];
         final cloud = client((r) async {
           order.add(r.url.path.split('/').last);
@@ -1523,7 +1591,11 @@ void main() {
           isAuthorized: (_) => true,
         );
         expect((await engine.run(scope)).synced, 1);
-        expect((await db.cloudTasks(scope)).single.status, 'synced');
+        final task = (await db.cloudTasks(scope)).single;
+        expect(task.status, 'synced');
+        expect(task.errorCode, isNull);
+        expect(task.nextAttemptAt, isNull);
+        expect(task.attempts, 0);
         expect(order, [
           'devices',
           'flocks',

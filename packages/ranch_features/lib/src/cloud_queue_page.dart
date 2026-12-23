@@ -25,6 +25,13 @@ class RanchCloudQueuePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final db = ref.watch(ranchDatabaseProvider);
     final strings = RanchStrings.of(context);
+    final authorized = ref.watch(ranchCloudAuthorizedProvider);
+    final canWrite =
+        authorized &&
+        !ref.watch(ranchCloudPausedRanchesProvider).contains(scope) &&
+        ref
+            .watch(ranchMembershipsProvider)
+            .any((m) => m.id == scope.ranchId && m.role.canImport);
     return Scaffold(
       appBar: AppBar(title: Text(strings.text('cloudQueue'))),
       body: StreamBuilder(
@@ -48,7 +55,10 @@ class RanchCloudQueuePage extends ConsumerWidget {
                 const <PhotoIndexData>[];
             final hasPending = items.isNotEmpty || photos.isNotEmpty;
             final hasRetryable = items.any(
-              (task) => task.status == 'pending' || task.status == 'blocked',
+              (task) =>
+                  task.status == 'pending' ||
+                  (task.status == 'blocked' &&
+                      !_permissionError(task.errorCode)),
             );
             return ListView(
               padding: MoxtonSpacing.pageInsets(context),
@@ -114,19 +124,23 @@ class RanchCloudQueuePage extends ConsumerWidget {
                       icon: Icons.cloud_done_outlined,
                     ),
                   ),
-                if (!ref.watch(ranchCloudAuthorizedProvider) ||
-                    !ref
-                        .watch(ranchMembershipsProvider)
-                        .any(
-                          (m) => m.id == scope.ranchId && m.role.canImport,
-                        )) ...[
+                if (!authorized ||
+                    (!canWrite &&
+                        hasPending &&
+                        !items.any(
+                          (task) => _permissionError(task.errorCode),
+                        ))) ...[
                   const SizedBox(height: MoxtonSpacing.section),
                   MoxtonInlineAlert(
                     type: MoxtonAlertType.warning,
-                    message: strings.text('cloudTaskPermissionHint'),
+                    message: strings.text(
+                      authorized
+                          ? 'permissionDenied'
+                          : 'cloudTaskPermissionHint',
+                    ),
                     description: strings.text('cloudTaskHelp'),
                   ),
-                  if (onRequestAccess != null) ...[
+                  if (!authorized && onRequestAccess != null) ...[
                     const SizedBox(height: MoxtonSpacing.tight),
                     MoxtonButton(
                       variant: MoxtonButtonVariant.secondary,
@@ -237,8 +251,12 @@ class _CloudTaskCard extends ConsumerWidget {
 String _shortRecordRef(String id) =>
     id.length <= 12 ? id : '#${id.substring(0, 8)}';
 
+bool _permissionError(String? code) =>
+    const {'FORBIDDEN', 'PERMISSION_REVOKED'}.contains(code);
+
 String _friendlyCloudError(RanchStrings strings, String code) {
   final upper = code.toUpperCase();
+  if (_permissionError(code)) return strings.text('permissionDenied');
   if (upper.contains('OBJECT_STORAGE') || upper.contains('PHOTO_STORAGE')) {
     return strings.text('cloudErrorStorage');
   }
@@ -262,6 +280,7 @@ String _friendlyCloudError(RanchStrings strings, String code) {
 
 String _cloudTaskHint(RanchStrings strings, CloudQueueData task) {
   final upper = (task.errorCode ?? '').toUpperCase();
+  if (_permissionError(task.errorCode)) return strings.text('cloudTaskHelp');
   if (upper.contains('OBJECT_STORAGE') || upper.contains('PHOTO_STORAGE')) {
     return strings.text('cloudTaskStorageHint');
   }

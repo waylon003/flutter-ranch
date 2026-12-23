@@ -123,11 +123,30 @@ extension RanchCloudStore on RanchDatabase {
             ),
           );
 
+  /// HTTP 403 回调会先暂停网络。仅冻结这个账号在该牧场尚未确认的任务。
+  Future<int> blockPermissionCloudTasks(RanchScope scope) =>
+      (update(cloudQueue)..where(
+            (r) =>
+                r.accountId.equals(scope.userId) &
+                r.ranchId.equals(scope.ranchId) &
+                r.status.equals('pending'),
+          ))
+          .write(
+            const CloudQueueCompanion(
+              status: Value('blocked'),
+              errorCode: Value('FORBIDDEN'),
+              nextAttemptAt: Value(null),
+            ),
+          );
+
   Future<void> resumeCloudTasks(
     RanchScope scope, {
     bool includeFailures = false,
   }) async {
     for (final task in await cloudTasks(scope, status: 'blocked')) {
+      if (const {'FORBIDDEN', 'PERMISSION_REVOKED'}.contains(task.errorCode)) {
+        continue;
+      }
       if (includeFailures ||
           const {
             'UNAUTHORIZED',
@@ -146,17 +165,21 @@ extension RanchCloudStore on RanchDatabase {
 
   /// 只有刷新成员权限后确认重新可写时，才能恢复撤权阻塞项。
   Future<void> resumePermissionBlockedCloudTasks(RanchScope scope) async {
-    for (final task in await cloudTasks(scope, status: 'blocked')) {
-      if (!const {'FORBIDDEN', 'PERMISSION_REVOKED'}.contains(task.errorCode)) {
-        continue;
-      }
-      await updateCloudTask(
-        scope,
-        task.recordId,
-        status: 'pending',
-        attempts: 0,
-      );
-    }
+    await (update(cloudQueue)..where(
+          (r) =>
+              r.accountId.equals(scope.userId) &
+              r.ranchId.equals(scope.ranchId) &
+              r.status.equals('blocked') &
+              r.errorCode.isIn(const ['FORBIDDEN', 'PERMISSION_REVOKED']),
+        ))
+        .write(
+          const CloudQueueCompanion(
+            status: Value('pending'),
+            attempts: Value(0),
+            errorCode: Value(null),
+            nextAttemptAt: Value(null),
+          ),
+        );
   }
 
   Future<LocalBatche?> sourceBatch(RanchScope scope, String sn, int id) =>

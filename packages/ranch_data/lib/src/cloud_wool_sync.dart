@@ -199,6 +199,10 @@ class CloudWoolSyncEngine {
     return options;
   }
 
+  bool _permissionDenied(RanchFailure failure) =>
+      failure.kind == FailureKind.forbidden &&
+      const {'FORBIDDEN', 'PERMISSION_REVOKED'}.contains(failure.code);
+
   Future<CloudSyncProgress> run(RanchScope scope, {DateTime? now}) async {
     if (!isAuthorized(scope) || !_running.add(scope)) {
       return const CloudSyncProgress();
@@ -310,6 +314,7 @@ class CloudWoolSyncEngine {
             _ReadyRecordUpload(task, local, device['id'] as String, cloudId),
           );
         } on RanchFailure catch (failure) {
+          if (_permissionDenied(failure)) rethrow;
           if (!isAuthorized(scope)) break;
           final contextError =
               resolving &&
@@ -404,6 +409,7 @@ class CloudWoolSyncEngine {
                   ? FailureKind.conflict
                   : const {
                       'FORBIDDEN',
+                      'PERMISSION_REVOKED',
                       'UNAUTHORIZED',
                       'SESSION_EXPIRED',
                     }.contains(errorCode)
@@ -424,6 +430,7 @@ class CloudWoolSyncEngine {
             blocked += outcome.$2;
             if (const {
               'FORBIDDEN',
+              'PERMISSION_REVOKED',
               'UNAUTHORIZED',
               'SESSION_EXPIRED',
             }.contains(errorCode)) {
@@ -431,27 +438,13 @@ class CloudWoolSyncEngine {
             }
           }
           if (permissionRevoked) {
-            // The server checks each item independently. Preserve explicit receipts,
-            // then hold every remaining task until membership refresh confirms access.
-            for (final task in await database.cloudTasks(
-              scope,
-              status: 'pending',
-            )) {
-              final local = await database.readRecord(scope, task.recordId);
-              if (local == null || local.isArchived) continue;
-              final outcome = await _persistFailure(
-                scope,
-                task,
-                local,
-                const RanchFailure(FailureKind.forbidden, code: 'FORBIDDEN'),
-                clock,
-              );
-              blocked += outcome.$2;
-            }
+            // 先保留同批成功回执和冲突证据，再冻结其余待传任务。
             onPermissionRevoked?.call(scope);
+            blocked += await database.blockPermissionCloudTasks(scope);
             break;
           }
         } on RanchFailure catch (failure) {
+          if (_permissionDenied(failure)) rethrow;
           if (!isAuthorized(scope)) break;
           for (final candidate in chunk) {
             final outcome = await _persistFailure(
@@ -506,6 +499,14 @@ class CloudWoolSyncEngine {
         synced: synced,
         conflicts: conflicts,
         blocked: blocked,
+      );
+    } on RanchFailure catch (failure) {
+      if (!_permissionDenied(failure)) rethrow;
+      onPermissionRevoked?.call(scope);
+      return CloudSyncProgress(
+        synced: synced,
+        conflicts: conflicts,
+        blocked: blocked + await database.blockPermissionCloudTasks(scope),
       );
     } finally {
       _running.remove(scope);

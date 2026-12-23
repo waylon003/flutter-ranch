@@ -843,7 +843,14 @@ class RanchDatabase extends _$RanchDatabase {
                 row.ranchId.equals(scope.ranchId) &
                 row.recordId.equals(recordId),
           ))
-          .write(const CloudQueueCompanion(status: Value('synced')));
+          .write(
+            const CloudQueueCompanion(
+              status: Value('synced'),
+              errorCode: Value(null),
+              attempts: Value(0),
+              nextAttemptAt: Value(null),
+            ),
+          );
 
   static bool immutableRecordsEqual(
     Map<String, dynamic> left,

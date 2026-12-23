@@ -141,6 +141,7 @@ class RanchIdentityController {
   RanchIdentityController(this.ref);
   final Ref ref;
   int _authEpoch = 0;
+  int _membershipRequest = 0;
   Future<void> _sessionWrites = Future.value();
   Future<void> _serializeSession(Future<void> Function() action) async {
     final previous = _sessionWrites;
@@ -187,9 +188,16 @@ class RanchIdentityController {
         ref.read(ranchUserProvider.notifier).state = user;
       }
       if (ranches is List) {
-        ref.read(ranchMembershipsProvider.notifier).state = ranches
+        final cached = ranches
             .map((r) => RanchMembership.fromJson(r as Map<String, dynamic>))
             .toList();
+        // 离线仍能查看本地牧场。缓存角色不能解除上次撤权留下的阻塞。
+        ref.read(ranchCloudPausedRanchesProvider.notifier).state = {
+          ...ref.read(ranchCloudPausedRanchesProvider),
+          for (final ranch in cached)
+            RanchScope(userId: account, ranchId: ranch.id),
+        };
+        ref.read(ranchMembershipsProvider.notifier).state = cached;
       }
       final cachedActive = await store.readCachedJson(account, 'active-ranch');
       _selectAvailable(
@@ -497,31 +505,58 @@ class RanchIdentityController {
     });
   }
 
-  Future<void> refreshIdentity() async {
+  Future<void> refreshIdentity() => _refreshMemberships(includeProfile: true);
+
+  /// 周期同步只核对成员列表，避免重复下载账号资料和重写未变化的缓存。
+  Future<void> refreshMemberships() =>
+      _refreshMemberships(includeProfile: false);
+
+  Future<void> _refreshMemberships({required bool includeProfile}) async {
     final id = accountId;
-    final user =
-        jsonDecode((await client.accountRequest('GET', '/me')).body)
-            as Map<String, dynamic>;
+    final epoch = _authEpoch;
+    final user = includeProfile
+        ? jsonDecode((await client.accountRequest('GET', '/me')).body)
+              as Map<String, dynamic>
+        : null;
+    bool isCurrent() =>
+        epoch == _authEpoch &&
+        ref.read(ranchAuthSessionProvider)?.userId == id &&
+        ref.read(ranchCloudAuthorizedProvider);
+    if (!isCurrent()) return;
+    final request = ++_membershipRequest;
+    final paused = ref.read(ranchCloudPausedRanchesProvider);
     final ranches =
         (jsonDecode((await client.accountRequest('GET', '/ranches')).body)
                 as List)
             .map((r) => RanchMembership.fromJson(r as Map<String, dynamic>))
             .toList();
-    if (accountId != id) return;
-    ref.read(ranchUserProvider.notifier).state = user;
-    ref.read(ranchMembershipsProvider.notifier).state = ranches;
-    ref.read(ranchCloudPausedRanchesProvider.notifier).state = {
-      ...ref.read(ranchCloudPausedRanchesProvider),
-    }..removeWhere((scope) => scope.userId == id);
+    if (!isCurrent() || request != _membershipRequest) return;
+    if (user != null) ref.read(ranchUserProvider.notifier).state = user;
+    final current = ref.read(ranchMembershipsProvider);
+    final changed = jsonEncode(current) != jsonEncode(ranches);
+    // 请求发出之后新收到的 403 必须由下一次查询确认。
+    final canResume =
+        identical(paused, ref.read(ranchCloudPausedRanchesProvider)) &&
+        paused.any((scope) => scope.userId == id);
+    if (canResume) {
+      ref.read(ranchCloudPausedRanchesProvider.notifier).state = {
+        ...paused.where((scope) => scope.userId != id),
+      };
+    }
+    if (changed || canResume || includeProfile) {
+      ref.read(ranchMembershipsProvider.notifier).state = ranches;
+    }
     _selectAvailable(
-      ref.read(activeRanchIdProvider) ?? user['active_ranch_id'] as String?,
+      ref.read(activeRanchIdProvider) ?? user?['active_ranch_id'] as String?,
     );
-    await store.cacheJson(id, 'user', user);
-    await store.cacheJson(
-      id,
-      'ranches',
-      ranches.map((r) => r.toJson()).toList(),
-    );
+    if (changed || includeProfile) {
+      await store.cacheJson(
+        id,
+        'ranches',
+        ranches.map((r) => r.toJson()).toList(),
+      );
+    }
+    if (user != null) await store.cacheJson(id, 'user', user);
   }
 
   void _selectAvailable(String? preferred) {

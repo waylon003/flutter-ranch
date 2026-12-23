@@ -131,6 +131,87 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('写权被撤回时显示角色提示和求助方式，保留会话失效时的重新验证', (tester) async {
+    const id = '8e23c140-3cd1-4b6a-ab76-212f1af95328';
+    await db.persistBoardImport(
+      const BoardImport(
+        scope: scope,
+        deviceSn: 'WA-001',
+        batchName: 'A3',
+        recordId: id,
+        sourceBatchId: 1,
+        animalId: '000017',
+        record: {
+          'stats': {
+            'bins': [1],
+          },
+          'distribution': {
+            'bin_width_um': 1,
+            'bins': [1],
+          },
+        },
+        availability: {'details_available': false, 'original_count': 0},
+      ),
+    );
+    await db.blockPermissionCloudTasks(scope);
+    final container = ProviderContainer(
+      overrides: [
+        ranchDatabaseProvider.overrideWithValue(db),
+        ranchAuthSessionProvider.overrideWith(
+          (_) => RanchAuthSession(
+            userId: scope.userId,
+            accessToken: 'token',
+            expiresAt: DateTime.utc(2100),
+          ),
+        ),
+        ranchMembershipsProvider.overrideWith(
+          (_) => const [
+            RanchMembership(ranch: {'id': 'ranch-a'}, role: RanchRole.operator),
+          ],
+        ),
+        ranchCloudPausedRanchesProvider.overrideWith((_) => {scope}),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: moxtonTheme(),
+          locale: const Locale('en', 'AU'),
+          supportedLocales: ranchSupportedLocales,
+          localizationsDelegates: ranchLocalizationsDelegates,
+          home: RanchCloudQueuePage(scope: scope, onRequestAccess: () {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Your ranch role does not allow this action'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('contact the ranch administrator'),
+      findsOneWidget,
+    );
+    expect(find.text('Session paused, sign in again'), findsNothing);
+    expect(find.text('Retry paused sync tasks'), findsNothing);
+    expect(find.byType(MoxtonButton), findsNothing);
+    await db.updateCloudTask(
+      scope,
+      id,
+      status: 'blocked',
+      code: 'SESSION_EXPIRED',
+    );
+    container.read(ranchCloudPausedAccountsProvider.notifier).state = {
+      scope.userId,
+    };
+    await tester.pumpAndSettle();
+    expect(find.text('Session paused, sign in again'), findsOneWidget);
+    expect(find.byType(MoxtonButton), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('云端队列空态隐藏无效重试按钮，牧场管理页使用卡片菜单与危险警示样式', (tester) async {
     await tester.pumpWidget(
       ProviderScope(

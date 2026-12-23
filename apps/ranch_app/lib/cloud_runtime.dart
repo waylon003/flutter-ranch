@@ -22,11 +22,15 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
     with WidgetsBindingObserver {
   Timer? _timer;
   bool _running = false;
+  Future<void> _permissionUpdates = Future.value();
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _timer = Timer.periodic(const Duration(seconds: 20), (_) => _tick());
+    _timer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _tick(refreshPermissions: true),
+    );
     Future.microtask(_tick);
   }
 
@@ -39,15 +43,27 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _tick();
+    if (state == AppLifecycleState.resumed) _tick(refreshPermissions: true);
   }
 
-  Future<void> _tick() async {
+  Future<void> _tick({bool refreshPermissions = false}) async {
     if (!mounted || _running || !ref.read(ranchCloudAuthorizedProvider)) return;
     _running = true;
     try {
       final user = ref.read(ranchAuthSessionProvider)?.userId;
       if (user == null) return;
+      if (refreshPermissions) {
+        try {
+          await ref.read(ranchIdentityControllerProvider).refreshMemberships();
+        } on RanchFailure {
+          // 无法核实角色时保留暂停状态，下一轮继续检查。
+          return;
+        }
+      }
+      await _permissionUpdates;
+      if (!mounted || ref.read(ranchAuthSessionProvider)?.userId != user) {
+        return;
+      }
       final memberships = ref.read(ranchMembershipsProvider);
       for (final membership in memberships) {
         if (!mounted ||
@@ -60,8 +76,10 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
         try {
           if (membership.role.canImport) {
             await ref.read(woolDatabaseProvider).resumeCloudTasks(scope);
+            if (!mounted) return;
             await ref.read(woolCloudSyncProvider).run(scope);
           }
+          if (!mounted) return;
           await ref.read(woolCloudReportsProvider)?.refresh(scope);
         } on RanchFailure {
           // 模块保留现有内容与队列；下次网络/会话恢复后再继续。
@@ -72,18 +90,31 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
     }
   }
 
-  Future<void> _resumePermissionsAfterRefresh(
+  Future<void> _applyPermissions(
+    List<RanchMembership> previous,
     List<RanchMembership> current,
   ) async {
     final user = ref.read(ranchAuthSessionProvider)?.userId;
-    if (user == null) return;
-    for (final membership in current) {
-      if (membership.role.canImport) {
-        await ref
-            .read(woolDatabaseProvider)
-            .resumePermissionBlockedCloudTasks(
-              RanchScope(userId: user, ranchId: membership.id),
-            );
+    if (user == null || !ref.read(ranchCloudAuthorizedProvider)) return;
+    final db = ref.read(woolDatabaseProvider);
+    final writable = {
+      for (final m in current)
+        if (m.role.canImport) m.id,
+    };
+    for (final id in {
+      for (final m in [...previous, ...current]) m.id,
+    }) {
+      if (!mounted ||
+          ref.read(ranchAuthSessionProvider)?.userId != user ||
+          !identical(ref.read(ranchMembershipsProvider), current)) {
+        return;
+      }
+      final scope = RanchScope(userId: user, ranchId: id);
+      if (ref.read(ranchCloudPausedRanchesProvider).contains(scope)) continue;
+      if (writable.contains(id)) {
+        await db.resumePermissionBlockedCloudTasks(scope);
+      } else {
+        await db.blockPermissionCloudTasks(scope);
       }
     }
     if (mounted) Future.microtask(_tick);
@@ -94,8 +125,8 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
     ref.listen(ranchCloudAuthorizedProvider, (_, next) {
       if (next) Future.microtask(_tick);
     });
-    ref.listen(ranchMembershipsProvider, (_, next) {
-      unawaited(_resumePermissionsAfterRefresh(next));
+    ref.listen(ranchMembershipsProvider, (previous, next) {
+      _permissionUpdates = _applyPermissions(previous ?? const [], next);
     });
     ref.listen(ranchAuthSessionProvider, (previous, next) {
       if (previous?.userId != next?.userId) {

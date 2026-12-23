@@ -38,6 +38,100 @@ Map<String, dynamic> sessionJson({
 };
 void main() {
   const scope = RanchScope(userId: 'a', ranchId: 'r');
+  const operator = {
+    'ranch': {'id': 'r', 'name': 'Ranch A'},
+    'role': 'operator',
+  };
+  test(
+    'cached role stays offline until a successful membership check',
+    () async {
+      final store = RanchSecureTokenStore(storage: MemoryIdentityStorage());
+      await store.write('a', RanchAuthSession.fromJson(sessionJson()));
+      await store.cacheJson('a', 'ranches', [operator]);
+      var offline = true;
+      final client = CloudHttpClient(
+        Uri.parse('https://cloud.invalid'),
+        credentials: const CloudCredential('token'),
+        transport: MockClient((request) async {
+          if (offline) throw http.ClientException('offline');
+          final response = request.url.path.endsWith('/me')
+              ? {'id': 'a'}
+              : [operator];
+          return http.Response(jsonEncode(response), 200);
+        }),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          ranchSecureTokenStoreProvider.overrideWithValue(store),
+          cloudHttpClientProvider.overrideWithValue(client),
+        ],
+      );
+      addTearDown(container.dispose);
+      addTearDown(client.close);
+      final controller = container.read(ranchIdentityControllerProvider);
+      await controller.restore();
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(activeRanchRoleProvider), RanchRole.operator);
+      expect(container.read(ranchCloudPausedRanchesProvider), contains(scope));
+      offline = false;
+      await controller.refreshIdentity();
+      expect(container.read(ranchCloudPausedRanchesProvider), isEmpty);
+    },
+  );
+
+  test(
+    'an old operator response cannot undo a newer downgrade or 403',
+    () async {
+      final started = Completer<void>();
+      final delayed = Completer<http.Response>();
+      var requests = 0;
+      final client = CloudHttpClient(
+        Uri.parse('https://cloud.invalid'),
+        credentials: const CloudCredential('token'),
+        transport: MockClient((request) async {
+          if (request.url.path.endsWith('/me')) {
+            return http.Response('{"id":"a"}', 200);
+          }
+          if (++requests == 1) {
+            started.complete();
+            return delayed.future;
+          }
+          return http.Response(
+            jsonEncode([
+              {...operator, 'role': 'viewer'},
+            ]),
+            200,
+          );
+        }),
+      );
+      final store = RanchSecureTokenStore(storage: MemoryIdentityStorage());
+      final container = ProviderContainer(
+        overrides: [
+          ranchAuthSessionProvider.overrideWith(
+            (_) => RanchAuthSession.fromJson(sessionJson()),
+          ),
+          ranchSecureTokenStoreProvider.overrideWithValue(store),
+          cloudHttpClientProvider.overrideWithValue(client),
+        ],
+      );
+      addTearDown(container.dispose);
+      addTearDown(client.close);
+      final controller = container.read(ranchIdentityControllerProvider);
+      final first = controller.refreshIdentity();
+      await started.future;
+      await controller.refreshIdentity();
+      container.read(ranchCloudPausedRanchesProvider.notifier).state = {scope};
+      delayed.complete(http.Response(jsonEncode([operator]), 200));
+      await first;
+      expect(container.read(activeRanchRoleProvider), RanchRole.viewer);
+      expect(container.read(ranchCloudPausedRanchesProvider), contains(scope));
+      expect(
+        (await store.readCachedJson('a', 'ranches') as List).single['role'],
+        'viewer',
+      );
+    },
+  );
+
   test(
     'concurrent expired requests rotate one refresh token and persist before replay',
     () async {
