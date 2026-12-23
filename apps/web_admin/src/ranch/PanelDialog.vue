@@ -25,7 +25,7 @@ async function cancel(){if(!props.busy && await check())emit('cancel')}
       </div>
       <div v-if="action || $slots.footer" class="dialog-foot">
         <slot name="footer">
-          <button class="btn" type="button" :disabled="busy" @click="cancel">{{ t('cancel') }}</button>
+          <button class="btn" type="button" data-testid="panel-dialog-cancel-btn" :disabled="busy" @click="cancel">{{ t('cancel') }}</button>
           <button class="btn" :class="danger ? 'destructive' : 'primary'" type="submit" :data-testid="submitTestId" :disabled="busy || disabled">{{ t(busy ? 'loading' : action!) }}</button>
         </slot>
       </div>

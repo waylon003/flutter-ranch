@@ -9,5 +9,5 @@ const {t}=useI18n()
 <template>
 <NSkeleton v-if="busy" height="38px" :repeat="3"/>
 <div v-else class="empty"><IconGlyph :name="icon||'document'"/><p>{{t(filtered?'emptyFilter':label||'emptyList')}}</p>
-<button v-if="filtered" class="btn" @click="$emit('clear')">{{t('clearFilters')}}</button><slot v-else/></div>
+<button v-if="filtered" class="btn" data-testid="empty-clear-filters-btn" @click="$emit('clear')">{{t('clearFilters')}}</button><slot v-else/></div>
 </template>

@@ -149,6 +149,7 @@ extension RanchCloudStore on RanchDatabase {
             (row) =>
                 row.accountId.equals(scope.userId) &
                 row.ranchId.equals(scope.ranchId) &
+                row.kind.isNotValue('task_update') &
                 row.status.equals('failed'),
           ))
           .write(

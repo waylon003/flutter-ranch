@@ -1,26 +1,13 @@
 import 'dart:convert';
-import 'dart:io';
-import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 import 'ranch_database_provider.dart';
 import 'field_mutation_sync.dart';
-
-String _newClientUuid() {
-  final bytes = List<int>.generate(16, (_) => Random.secure().nextInt(256));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  final hex = bytes
-      .map((value) => value.toRadixString(16).padLeft(2, '0'))
-      .join();
-  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
-}
+import 'field_photo.dart';
 
 class FixedAssetsPage extends ConsumerStatefulWidget {
   const FixedAssetsPage({required this.scope, super.key});
@@ -31,7 +18,6 @@ class FixedAssetsPage extends ConsumerStatefulWidget {
 }
 
 class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
-  final _picker = ImagePicker();
   List<Map<String, dynamic>> _assets = [];
   List<Map<String, dynamic>> _flocks = [];
   List<Map<String, dynamic>> _zones = [];
@@ -117,7 +103,11 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
         _flocks = flocks;
         _zones = zones;
         _enterprises = enterprises;
-        _queue = queue.where((item) => item.status != 'synced').toList();
+        _queue = queue
+            .where(
+              (item) => item.kind != 'task_update' && item.status != 'synced',
+            )
+            .toList();
       });
     } on RanchFailure catch (failure) {
       if (mounted) setState(() => _error = failure.code);
@@ -298,8 +288,7 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                             method: asset == null ? 'POST' : 'PATCH',
                             body: {
                               ...payload,
-                              if (asset == null)
-                                'client_uuid': _newClientUuid(),
+                              if (asset == null) 'client_uuid': newFieldUuid(),
                             },
                           );
                           if (!sheet.mounted) {
@@ -335,22 +324,6 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
     reading.dispose();
   }
 
-  Future<List<String>> _capturePhotos() async {
-    final picked = await _picker.pickImage(
-      source: ImageSource.camera,
-      imageQuality: 85,
-    );
-    if (picked == null) return const [];
-    final root = await getApplicationSupportDirectory();
-    final folder = Directory(
-      '${root.path}/ranch-field/${scope.userId}/${scope.ranchId}',
-    );
-    await folder.create(recursive: true);
-    final target = File('${folder.path}/${_newClientUuid()}.jpg');
-    await File(picked.path).copy(target.path);
-    return [target.path];
-  }
-
   Future<void> _reportIssue(Map<String, dynamic> asset) async {
     if (!_canOperate) return;
     final notes = TextEditingController();
@@ -373,7 +346,8 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
             OutlinedButton.icon(
               onPressed: () async {
                 try {
-                  photos.addAll(await _capturePhotos());
+                  final path = await captureFieldPhoto(scope);
+                  if (path != null) photos.add(path);
                   update(() {});
                 } on Object {
                   if (sheet.mounted) {
@@ -411,8 +385,8 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                   child: FilledButton(
                     onPressed: () async {
                       if (notes.text.trim().isEmpty) return;
-                      final clientUuid = _newClientUuid();
-                      final mutationId = _newClientUuid();
+                      final clientUuid = newFieldUuid();
+                      final mutationId = newFieldUuid();
                       try {
                         await ref
                             .read(ranchDatabaseProvider)
@@ -602,7 +576,7 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                 final signed = const {'SALE', 'DEATH'}.contains(type)
                     ? -delta.abs()
                     : delta.abs();
-                final clientUuid = _newClientUuid();
+                final clientUuid = newFieldUuid();
                 final payload = {
                   'client_uuid': clientUuid,
                   'event_type': type,
@@ -617,7 +591,7 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                       .read(ranchDatabaseProvider)
                       .queueFieldMutation(
                         scope,
-                        mutationId: _newClientUuid(),
+                        mutationId: newFieldUuid(),
                         kind: 'livestock_movement',
                         targetId: flock['id'] as String,
                         clientUuid: clientUuid,

@@ -6,6 +6,8 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'ranch_database_provider.dart';
 
+part 'task_sync.dart';
+
 /// 将持久化的资产报修和畜群异动按创建时的牧场范围幂等重放。
 class RanchFieldMutationSync {
   RanchFieldMutationSync(this.database, this.client, this.media);
@@ -13,12 +15,14 @@ class RanchFieldMutationSync {
   final CloudHttpClient client;
   final SignedMediaTransport media;
   final Set<RanchScope> _running = {};
+  final Set<RanchScope> _runningTasks = {};
 
   Future<void> sync(RanchScope scope) async {
     if (!_running.add(scope)) return;
     try {
       final queue = await database.pendingFieldMutations(scope);
       for (final item in queue) {
+        if (item.kind == 'task_update') continue;
         try {
           final payload = (jsonDecode(item.payloadJson) as Map)
               .cast<String, dynamic>();
@@ -100,9 +104,10 @@ class RanchFieldMutationSync {
 
   Future<String> _uploadPhoto(
     RanchScope scope,
-    String assetId,
-    File file,
-  ) async {
+    String targetId,
+    File file, {
+    String resource = 'fixed-assets',
+  }) async {
     if (!await file.exists()) {
       throw const RanchFailure(
         FailureKind.validation,
@@ -124,7 +129,7 @@ class RanchFieldMutationSync {
       _ => 'image/jpeg',
     };
     final prefix =
-        '/ranches/${Uri.encodeComponent(scope.ranchId)}/fixed-assets/${Uri.encodeComponent(assetId)}';
+        '/ranches/${Uri.encodeComponent(scope.ranchId)}/$resource/${Uri.encodeComponent(targetId)}';
     final signed =
         jsonDecode(
               (await client.requestV2(
@@ -139,7 +144,7 @@ class RanchFieldMutationSync {
               )).body,
             )
             as Map<String, dynamic>;
-    await media.put(signed, file);
+    await media.put(signed, file).timeout(const Duration(minutes: 2));
     final completed =
         jsonDecode(
               (await client.requestV2(
@@ -150,7 +155,13 @@ class RanchFieldMutationSync {
               )).body,
             )
             as Map<String, dynamic>;
-    return completed['object_key'] as String;
+    final key = completed['object_key'] as String;
+    if (resource == 'tasks' &&
+        (completed['photo_id'] != signed['upload_id'] ||
+            key != 'verified/tasks/$targetId/${signed['upload_id']}')) {
+      throw const FormatException();
+    }
+    return key;
   }
 }
 

@@ -198,6 +198,17 @@ func TestPairedOIDCFlows(t *testing.T) {
 	if noEmail := login(issue("google", "no-verified-email", "", "web", ""), "login", 409); noEmail["code"] != "VERIFIED_EMAIL_REQUIRED" {
 		t.Fatalf("无已验证邮箱不可自动创建账号: %v", noEmail)
 	}
+	const invitedEmail = "invited-social@example.test"
+	invite := h.call("POST", root(ranch)+"/members", access, gin.H{
+		"identifier": gin.H{"kind": "email", "value": invitedEmail}, "role": "viewer",
+	}, 201)
+	invited := login(issue("google", "invited-social", invitedEmail, "web", ""), "login", 200)
+	invitedToken := p.S(invited, "access_token")
+	pending := h.array("/me/ranch-invitations", invitedToken, "Invitation")
+	if len(pending) != 1 || pending[0].(map[string]any)["id"] != invite["id"] {
+		t.Fatal("首次社交登录应按已验证邮箱回绑邀请并等待确认")
+	}
+	h.call("POST", "/me/ranch-invitations/accept-code", invitedToken, gin.H{"invitation_code": invite["invitation_code"]}, 200)
 	compat := login(issue("google", "legacy-create-action", "legacy@example.test", "web", ""), "create", 200)
 	if p.S(compat["user"].(map[string]any), "active_ranch_id") == "" {
 		t.Fatal("旧 create action 仍应走自动创建及默认牧场初始化")

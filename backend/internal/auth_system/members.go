@@ -62,9 +62,34 @@ func canManageMember(r *p.Request, target, newRole string) error {
 	}
 	return nil
 }
+
+// 只存原始覆盖项，但按合并角色预设后的完整权限检查授权上限。
+func memberGrant(r *p.Request, role string, existing any) ([]byte, error) {
+	raw, provided := r.Body["module_perms"]
+	if !provided {
+		raw = existing
+	}
+	var encoded []byte
+	if raw != nil {
+		encoded = p.JSON(raw)
+	}
+	effective, err := p.ResolvePerms(role, encoded)
+	if err != nil {
+		return nil, p.Validation()
+	}
+	if r.Role != "owner" && !r.Perms.CanGrant(effective) {
+		return nil, p.Forbidden()
+	}
+	return encoded, nil
+}
+
 func (s *Service) invite(r *p.Request) (any, error) {
 	role := p.S(r.Body, "role")
 	if err := canManageMember(r, "", role); err != nil {
+		return nil, err
+	}
+	perms, err := memberGrant(r, role, nil)
+	if err != nil {
 		return nil, err
 	}
 	kind, value := identifier(r.Body)
@@ -104,8 +129,8 @@ func (s *Service) invite(r *p.Request) (any, error) {
 	}
 	id := p.ID()
 	expiry := now.Add(7 * 24 * time.Hour)
-	_, err = r.DB.Exec(r.Context(), `INSERT INTO ranch_members(id,ranch_id,user_id,role,status,invitation_digest,invitation_expires_at,invited_by,invitation_hint)
-        VALUES ($1,$2,NULLIF($3,'')::uuid,$4,'invited',$5,$6,$7,$8)`, id, r.RanchID, uid, role, digest, expiry, r.Identity.UserID, hint)
+	_, err = r.DB.Exec(r.Context(), `INSERT INTO ranch_members(id,ranch_id,user_id,role,status,invitation_digest,invitation_expires_at,invited_by,invitation_hint,module_perms)
+        VALUES ($1,$2,NULLIF($3,'')::uuid,$4,'invited',$5,$6,$7,$8,$9::jsonb)`, id, r.RanchID, uid, role, digest, expiry, r.Identity.UserID, hint, perms)
 	if err != nil {
 		return nil, err
 	}
@@ -134,18 +159,11 @@ func (s *Service) changeRole(r *p.Request) (any, error) {
 	if err := canManageMember(r, targetRole, role); err != nil {
 		return nil, err
 	}
-	if raw, exists := r.Body["module_perms"]; exists {
-		var encoded any
-		if raw != nil {
-			if _, err := p.ResolvePerms(role, p.JSON(raw)); err != nil {
-				return nil, p.Validation()
-			}
-			encoded = p.JSON(raw)
-		}
-		_, err = r.DB.Exec(r.Context(), "UPDATE ranch_members SET role=$3,module_perms=$4::jsonb WHERE ranch_id=$1 AND id=$2", r.RanchID, id, role, encoded)
-	} else {
-		_, err = r.DB.Exec(r.Context(), "UPDATE ranch_members SET role=$3 WHERE ranch_id=$1 AND id=$2", r.RanchID, id, role)
+	perms, err := memberGrant(r, role, m["module_perms"])
+	if err != nil {
+		return nil, err
 	}
+	_, err = r.DB.Exec(r.Context(), "UPDATE ranch_members SET role=$3,module_perms=$4::jsonb WHERE ranch_id=$1 AND id=$2", r.RanchID, id, role, perms)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +191,12 @@ func (s *Service) invitations(r *p.Request) (any, error) {
 	return p.Many(r.Context(), r.DB, `SELECT jsonb_build_object('id',m.id,'ranch_id',m.ranch_id,'ranch_name',r.name,'role',m.role,'expires_at',m.invitation_expires_at) FROM ranch_members m JOIN ranches r ON r.id=m.ranch_id WHERE m.user_id=$1 AND m.status='invited' AND m.invitation_expires_at>$2 ORDER BY m.id`, r.Identity.UserID, s.App.Now())
 }
 func (s *Service) accept(r *p.Request) (any, error) {
-	return s.acceptInvitation(r, r.C.Param("invitationId"))
+	id := r.C.Param("invitationId")
+	var ranch string
+	if err := r.DB.QueryRow(r.Context(), "SELECT ranch_id FROM ranch_members WHERE id=$1 AND user_id=$2", id, r.Identity.UserID).Scan(&ranch); err != nil {
+		return nil, err
+	}
+	return s.acceptInvitation(r, id, ranch, "")
 }
 
 func (s *Service) acceptByCode(r *p.Request) (any, error) {
@@ -195,22 +218,19 @@ func (s *Service) acceptByCode(r *p.Request) (any, error) {
 	if email == "" {
 		return nil, p.Conflict("INVITATION_INVALID")
 	}
-	digest, err := s.lockInviteTarget(r, "email", strings.ToLower(email))
-	if err != nil {
-		return nil, err
-	}
-	rows, err := r.DB.Query(r.Context(), `SELECT id,invitation_expires_at FROM ranch_members
-		WHERE user_id=$1 AND status='invited' AND invitation_digest=$2 AND upper(left(id::text,8))=$3`,
+	email = strings.ToLower(email)
+	digest := s.codeDigest("ranch-invite:email", email)
+	rows, err := r.DB.Query(r.Context(), `SELECT id,ranch_id FROM ranch_members
+		WHERE (user_id=$1 OR user_id IS NULL) AND status='invited' AND invitation_digest=$2 AND upper(left(id::text,8))=$3`,
 		r.Identity.UserID, digest, code)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var id string
-	var expiry time.Time
+	var id, ranch string
 	matches := 0
 	for rows.Next() {
-		if err := rows.Scan(&id, &expiry); err != nil {
+		if err := rows.Scan(&id, &ranch); err != nil {
 			return nil, err
 		}
 		matches++
@@ -221,23 +241,32 @@ func (s *Service) acceptByCode(r *p.Request) (any, error) {
 	if matches != 1 {
 		return nil, p.Conflict("INVITATION_INVALID")
 	}
-	if !expiry.After(s.App.Now()) {
-		return nil, apierror.New(409, "INVITATION_EXPIRED", "邀请已过期。")
-	}
-	return s.acceptInvitation(r, id)
+	return s.acceptInvitation(r, id, ranch, email)
 }
 
-func (s *Service) acceptInvitation(r *p.Request, id string) (any, error) {
-	var ranch string
-	if err := r.DB.QueryRow(r.Context(), "SELECT ranch_id FROM ranch_members WHERE id=$1 AND user_id=$2", id, r.Identity.UserID).Scan(&ranch); err != nil {
-		return nil, err
-	}
+func (s *Service) acceptInvitation(r *p.Request, id, ranch, email string) (any, error) {
 	if err := p.LockRanch(r.Context(), r.DB, ranch); err != nil {
 		return nil, err
 	}
 	var status string
 	var expiry *time.Time
-	if err := r.DB.QueryRow(r.Context(), "SELECT status,invitation_expires_at FROM ranch_members WHERE id=$1 AND user_id=$2 FOR UPDATE", id, r.Identity.UserID).Scan(&status, &expiry); err != nil {
+	if email != "" {
+		// 与发邀保持相同锁顺序。按码认领时复核当前邮箱和邀请归属，过期则整笔回滚。
+		digest, err := s.lockInviteTarget(r, "email", email)
+		if err != nil {
+			return nil, err
+		}
+		err = r.DB.QueryRow(r.Context(), `UPDATE ranch_members SET user_id=$2, invitation_hint=NULL
+			WHERE id=$1 AND (user_id IS NULL OR user_id=$2) AND status='invited' AND invitation_digest=$3
+			AND EXISTS (SELECT 1 FROM users WHERE id=$2 AND lower(email)=$4 AND deleted_at IS NULL FOR UPDATE)
+			RETURNING status, invitation_expires_at`, id, r.Identity.UserID, digest, email).Scan(&status, &expiry)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, p.Conflict("INVITATION_INVALID")
+		}
+		if err != nil {
+			return nil, err
+		}
+	} else if err := r.DB.QueryRow(r.Context(), "SELECT status,invitation_expires_at FROM ranch_members WHERE id=$1 AND user_id=$2 FOR UPDATE", id, r.Identity.UserID).Scan(&status, &expiry); err != nil {
 		return nil, err
 	}
 	if status == "invited" {

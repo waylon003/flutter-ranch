@@ -8,7 +8,7 @@ import (
 )
 
 // ModulePerms holds the effective operation and data permissions for a ranch member.
-// Omitted modules are resolved to the least-privilege none level.
+// Omitted modules inherit the role preset.
 type ModulePerms struct {
 	IoT     ModulePerm  `json:"iot"`
 	Asset   ModulePerm  `json:"asset"`
@@ -199,6 +199,16 @@ func (p ModulePerms) Allows(req PermReq) bool {
 		}
 	}
 	return false
+}
+
+// CanGrant compares resolved permissions, including flags even at level none.
+func (p ModulePerms) CanGrant(target ModulePerms) bool {
+	return p.Allows(PermReq{Module: "iot", MinLevel: target.IoT.Level}) &&
+		p.Allows(PermReq{Module: "asset", MinLevel: target.Asset.Level}) &&
+		p.Allows(PermReq{Module: "task", MinLevel: target.Task.Level}) &&
+		p.Allows(PermReq{Module: "finance", MinLevel: target.Finance.Level}) &&
+		(!target.Finance.Sensitive || p.Finance.Sensitive) &&
+		(target.Task.Scope == "assigned_only" || p.Task.Scope == "all")
 }
 
 // CanSeeFinanceSensitive is independent of operation level, but a member with

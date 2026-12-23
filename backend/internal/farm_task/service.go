@@ -13,6 +13,7 @@ type Service struct{ App *p.App }
 
 func (s *Service) Register(g *gin.RouterGroup) {
 	base := "/ranches/:ranchId/tasks"
+	s.registerPhotos(g, base+"/:taskId")
 	g.GET(base, s.App.HandlePerm("", 200, p.PermReq{Module: "task", MinLevel: "read"}, s.list))
 	g.POST(base, s.App.HandlePerm("createFarmTask", 201, p.PermReq{Module: "task", MinLevel: "admin"}, s.create))
 	g.PATCH(base+"/:taskId", s.App.HandlePerm("patchFarmTask", 200, p.PermReq{Module: "task", MinLevel: "admin"}, s.patch))

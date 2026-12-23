@@ -84,6 +84,33 @@ func TestTaskLevelAndScopeAreIndependent(t *testing.T) {
 	}
 }
 
+func TestCanGrantChecksEveryEffectivePermission(t *testing.T) {
+	caller := DefaultPermsForRole("operator")
+	caller.Finance.Level = "operate"
+	if !caller.CanGrant(caller) || !caller.CanGrant(DefaultPermsForRole("operator")) {
+		t.Fatal("应允许授予相同或更低的权限")
+	}
+	for _, raw := range []string{
+		`{"iot":{"level":"admin"}}`,
+		`{"asset":{"level":"admin"}}`,
+		`{"task":{"level":"admin","scope":"assigned_only"}}`,
+		`{"task":{"level":"read","scope":"all"}}`,
+		`{"finance":{"level":"admin","sensitive":false}}`,
+		`{"finance":{"level":"none","sensitive":true}}`,
+	} {
+		target, err := ResolvePerms("operator", []byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if caller.CanGrant(target) {
+			t.Errorf("不应允许越权授予 %s", raw)
+		}
+		if !DefaultPermsForRole("owner").CanGrant(target) {
+			t.Errorf("完整权限应可授予 %s", raw)
+		}
+	}
+}
+
 func TestPermReqAllowsExplicitAlternativeModules(t *testing.T) {
 	financeAdmin, err := ResolvePerms("viewer", json.RawMessage(`{"finance":{"level":"admin","sensitive":true}}`))
 	if err != nil {

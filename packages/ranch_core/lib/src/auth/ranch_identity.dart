@@ -29,6 +29,17 @@ class RanchMembership {
   final Map<String, dynamic> ranch;
   final RanchRole role;
   final Map<String, dynamic> effectivePerms;
+  Map? get _task =>
+      effectivePerms['task'] is Map ? effectivePerms['task'] as Map : null;
+  bool get canReadTasks =>
+      const {'read', 'operate', 'admin'}.contains(_task?['level']);
+  bool get canOperateTasks =>
+      const {'operate', 'admin'}.contains(_task?['level']);
+  bool canSeeTask(RanchScope scope, Map<String, dynamic> task) =>
+      canReadTasks &&
+      scope.ranchId == id &&
+      task['ranch_id'] == id &&
+      (_task?['scope'] == 'all' || task['assignee_user_id'] == scope.userId);
   String get id => ranch['id'] as String;
   String get name => ranch['name'] as String;
   factory RanchMembership.fromJson(Map<String, dynamic> value) {

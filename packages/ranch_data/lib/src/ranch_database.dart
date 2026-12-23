@@ -180,7 +180,7 @@ class CloudQueue extends Table {
   ];
 }
 
-/// 牧场资产和畜群的离线写入队列。照片文件以应用私有目录路径引用。
+/// 牧场资产、畜群和任务的离线写入队列。照片文件以应用私有目录路径引用。
 class OfflineFieldQueue extends Table {
   TextColumn get accountId => text()();
   TextColumn get ranchId => text()();
@@ -199,7 +199,7 @@ class OfflineFieldQueue extends Table {
   Set<Column<Object>> get primaryKey => {accountId, ranchId, mutationId};
   @override
   List<String> get customConstraints => [
-    "CHECK(kind IN ('fixed_asset_issue','livestock_movement'))",
+    "CHECK(kind IN ('fixed_asset_issue','livestock_movement','task_update'))",
     "CHECK(status IN ('pending','synced','failed'))",
     'UNIQUE(account_id,ranch_id,client_uuid)',
   ];
@@ -303,7 +303,7 @@ class RanchDatabase extends _$RanchDatabase {
       );
   RanchDatabase.open(File file) : super(NativeDatabase(file));
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -321,6 +321,9 @@ class RanchDatabase extends _$RanchDatabase {
         });
       }
       if (from < 3) await migrator.createTable(offlineFieldQueue);
+      if (from == 3) {
+        await migrator.alterTable(TableMigration(offlineFieldQueue));
+      }
     },
     beforeOpen: (_) async => customStatement('PRAGMA foreign_keys = ON'),
   );

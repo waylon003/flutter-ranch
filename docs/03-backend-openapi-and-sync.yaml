@@ -798,7 +798,11 @@ paths:
       tags: [身份与系统]
       operationId: inviteMember
       summary: 按邮箱邀请新用户或邀请已有账号加入牧场
-      description: owner 可邀请 admin/operator/viewer；admin 只能邀请 operator/viewer；重复有效成员返回 409。
+      description: |
+        owner 可邀请 admin、operator 或 viewer。admin 只能邀请 operator 或 viewer。
+        module_perms 省略或为 null 时采用角色预设，部分覆盖时其余模块继承预设。
+        非 owner 授予的最终模块级别、财务敏感可见性和任务范围均不能超过本人，否则返回 403 FORBIDDEN。
+        重复有效成员返回 409。
       requestBody:
         required: true
         content:
@@ -810,6 +814,10 @@ paths:
               properties:
                 identifier: {$ref: '#/components/schemas/Identifier'}
                 role: {type: string, enum: [admin, operator, viewer]}
+                module_perms:
+                  oneOf:
+                    - {$ref: '#/components/schemas/ModulePerms'}
+                    - {type: 'null'}
       responses:
         '201':
           description: 邀请待目标用户接受；通知走邮箱/短信，不引入消息中心
@@ -878,6 +886,9 @@ paths:
       tags: [身份与系统]
       operationId: changeMemberRole
       summary: 按管理权限修改非 owner 成员角色
+      description: |
+        省略 module_perms 保留现有覆盖项，传 null 清除覆盖，传对象则替换覆盖项。未覆盖的模块继承变更后的角色预设。
+        非 owner 授予的最终模块级别、财务敏感可见性和任务范围均不能超过本人，否则返回 403 FORBIDDEN。
       requestBody:
         required: true
         content:
@@ -2957,6 +2968,84 @@ paths:
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskPatch'}}}}
       responses:
         '200': {description: 更新成功, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/tasks/{taskId}/photo-uploads:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {$ref: '#/components/parameters/TaskId'}]
+    post:
+      tags: [任务]
+      operationId: signFarmTaskPhotoUpload
+      summary: task:operate 为可操作任务签发 15 分钟私有桶直传凭据
+      description: assigned_only 仅限当前指派人。任务已完工或已取消返回 409。同一用户在同一任务重传相同图片时复用上传 ID。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [content_type, byte_size, sha256]
+              properties:
+                content_type: {type: string, enum: [image/jpeg, image/png, image/webp]}
+                byte_size: {type: integer, minimum: 1, maximum: 20971520}
+                sha256: {$ref: '#/components/schemas/Sha256'}
+      responses:
+        '201': {description: 仅允许写入临时对象, content: {application/json: {schema: {$ref: '#/components/schemas/SignedUpload'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/tasks/{taskId}/photo-uploads/{uploadId}/complete:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/TaskId'}
+      - {in: path, name: uploadId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    post:
+      tags: [任务]
+      operationId: completeFarmTaskPhotoUpload
+      summary: task:operate 重新检查指派和凭据，校验实际字节的 SHA-256 后幂等追加照片
+      description: 确认凭据绑定上传人、牧场、任务和上传 ID，有效期 24 小时。后续 sync-batch 可省略 photos 以保留其他设备已追加的照片。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [completion_token]
+              properties:
+                completion_token: {type: string, minLength: 32, maxLength: 4096}
+      responses:
+        '200':
+          description: 已确认的任务照片
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [photo_id, object_key]
+                properties:
+                  photo_id: {$ref: '#/components/schemas/UUID'}
+                  object_key: {type: string, pattern: '^verified/tasks/[0-9a-f-]{36}/[0-9a-f-]{36}$'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/tasks/{taskId}/photos/{photoId}/download:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/TaskId'}
+      - {in: path, name: photoId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      tags: [任务]
+      operationId: signFarmTaskPhotoDownload
+      summary: task:read 为当前可见任务的已确认照片签发 5 分钟下载链接
+      responses:
+        '200':
+          description: 仅限任务关联对象，assigned_only 仅限当前指派人
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [download_url, expires_at]
+                properties:
+                  download_url: {type: string, format: uri}
+                  expires_at: {type: string, format: date-time}
         default: {$ref: '#/components/responses/Error'}
   /api/v2/ranches/{ranchId}/tasks/sync-batch:
     servers: [{url: https://api.moxton.invalid}]

@@ -227,6 +227,19 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
+                path: '/tasks',
+                builder: (context, state) => Consumer(
+                  builder: (context, ref, child) {
+                    final scope = ref.watch(appRanchScopeProvider);
+                    return FarmTasksPage(key: ValueKey(scope), scope: scope);
+                  },
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
                 path: '/profile',
                 builder: (context, state) => Consumer(
                   builder: (context, ref, child) => RanchProfilePage(
@@ -571,7 +584,8 @@ class _TabShell extends ConsumerWidget {
     final membership = ref.watch(activeRanchMembershipProvider);
     final assetLevel = (membership?.effectivePerms['asset'] as Map?)?['level'];
     final showAssets = const {'read', 'operate', 'admin'}.contains(assetLevel);
-    final visibleBranches = <int>[0, 1, if (showAssets) 2, 3];
+    final showTasks = membership?.canReadTasks == true;
+    final visibleBranches = <int>[0, 1, if (showAssets) 2, if (showTasks) 3, 4];
     final selectedTab = visibleBranches.indexOf(shell.currentIndex);
     final editingDevices =
         shell.currentIndex == 0 && ref.watch(ranchHomeEditingDevicesProvider);
@@ -609,6 +623,12 @@ class _TabShell extends ConsumerWidget {
                     icon: const Icon(Icons.home_work_outlined),
                     selectedIcon: const Icon(Icons.home_work),
                     label: RanchStrings.of(context).text('fixedAssets'),
+                  ),
+                if (showTasks)
+                  NavigationDestination(
+                    icon: const Icon(Icons.assignment_outlined),
+                    selectedIcon: const Icon(Icons.assignment),
+                    label: RanchStrings.of(context).text('farmTasks'),
                   ),
                 NavigationDestination(
                   icon: const Icon(Icons.person_outline),

@@ -1,0 +1,239 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:ranch_core/ranch_core.dart';
+import 'package:ranch_data/ranch_data.dart';
+import 'package:ranch_features/ranch_features.dart';
+import 'package:ranch_ui/ranch_ui.dart';
+
+const scope = RanchScope(userId: 'a', ranchId: 'r');
+const mine = {
+  'id': 't',
+  'ranch_id': 'r',
+  'assignee_user_id': 'a',
+  'status': 'TODO',
+  'version': 1,
+  'title': 'Inspect the north paddock water trough and repair the inlet valve',
+  'planned_date': '2026-12-23',
+  'planned_qty': 2,
+  'qty_unit': 'm',
+};
+final another = {
+  ...mine,
+  'id': 't2',
+  'assignee_user_id': 'b',
+  'title': 'Hidden task',
+};
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    final font = FontLoader('TaskFont')
+      ..addFont(
+        File(
+          '../plugin_wool_analyzer/assets/fonts/NotoSansSC-Regular.ttf',
+        ).readAsBytes().then((b) => ByteData.sublistView(b)),
+      );
+    await font.load();
+    final sdk = Platform.environment['FLUTTER_ROOT'];
+    final icons = File(
+      '$sdk/bin/cache/artifacts/material_fonts/materialicons-regular.otf',
+    );
+    if (await icons.exists()) {
+      await (FontLoader('MaterialIcons')
+            ..addFont(icons.readAsBytes().then((b) => ByteData.sublistView(b))))
+          .load();
+    }
+  });
+
+  late RanchDatabase db;
+  late GlobalKey capture;
+  Future<void> mount(
+    WidgetTester tester, {
+    String level = 'operate',
+    bool offline = false,
+    bool empty = false,
+  }) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    capture = GlobalKey();
+    db = RanchDatabase.memory();
+    final client = CloudHttpClient(
+      Uri.parse('https://cloud.invalid'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((request) async {
+        if (offline) throw http.ClientException('offline');
+        return http.Response(jsonEncode(empty ? [] : [mine, another]), 200);
+      }),
+    );
+    if (offline) await db.saveTasks(scope, [mine, another]);
+    final container = ProviderContainer(
+      overrides: [
+        ranchDatabaseProvider.overrideWithValue(db),
+        cloudHttpClientProvider.overrideWithValue(client),
+        activeRanchScopeProvider.overrideWithValue(scope),
+        activeRanchMembershipProvider.overrideWithValue(
+          RanchMembership(
+            ranch: const {'id': 'r'},
+            role: RanchRole.admin,
+            effectivePerms: {
+              'task': {'level': level, 'scope': 'assigned_only'},
+            },
+          ),
+        ),
+      ],
+    );
+    addTearDown(() async {
+      container.dispose();
+      client.close();
+      await db.close();
+    });
+    final theme = moxtonTheme();
+    ButtonStyle labelled(ButtonStyle style) => style.copyWith(
+      textStyle: WidgetStatePropertyAll(
+        style.textStyle!.resolve({})!.copyWith(fontFamily: 'TaskFont'),
+      ),
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: RepaintBoundary(
+          key: capture,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: theme.copyWith(
+              textTheme: theme.textTheme.apply(fontFamily: 'TaskFont'),
+              appBarTheme: theme.appBarTheme.copyWith(
+                titleTextStyle: theme.textTheme.titleLarge!.copyWith(
+                  fontFamily: 'TaskFont',
+                ),
+              ),
+              inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+                labelStyle: theme.textTheme.bodyMedium!.copyWith(
+                  fontFamily: 'TaskFont',
+                ),
+              ),
+              filledButtonTheme: FilledButtonThemeData(
+                style: labelled(theme.filledButtonTheme.style!),
+              ),
+              outlinedButtonTheme: OutlinedButtonThemeData(
+                style: labelled(theme.outlinedButtonTheme.style!),
+              ),
+              textButtonTheme: TextButtonThemeData(
+                style: labelled(theme.textButtonTheme.style!),
+              ),
+            ),
+            supportedLocales: ranchSupportedLocales,
+            localizationsDelegates: ranchLocalizationsDelegates,
+            locale: const Locale('en', 'AU'),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(1.3)),
+              child: child!,
+            ),
+            home: const FarmTasksPage(scope: scope),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> checkView(WidgetTester tester, String name) async {
+    expect(tester.takeException(), isNull);
+    if (!const bool.fromEnvironment('TASK_WIDGET_SHOTS')) return;
+    await tester.runAsync(() async {
+      final image =
+          await (capture.currentContext!.findRenderObject()
+                  as RenderRepaintBoundary)
+              .toImage();
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      final dir = Directory('../../.local/m2-task-shots')
+        ..createSync(recursive: true);
+      await File(
+        '${dir.path}/$name.png',
+      ).writeAsBytes(bytes!.buffer.asUint8List());
+      image.dispose();
+    });
+  }
+
+  testWidgets('清单过滤他人任务，长英文与 1.3 倍字体可操作', (tester) async {
+    await mount(tester);
+    expect(find.text('Hidden task'), findsNothing);
+    expect(find.text('Start task'), findsOneWidget);
+    expect((await db.cachedTasks(scope)).single['id'], 't');
+    await checkView(tester, 'list');
+  });
+
+  testWidgets('空清单', (tester) async {
+    await mount(tester, empty: true);
+    expect(find.text('No open tasks'), findsOneWidget);
+    await checkView(tester, 'empty');
+  });
+
+  for (final level in ['read', 'none']) {
+    testWidgets('$level 权限不能操作离线缓存', (tester) async {
+      await mount(tester, level: level, offline: true);
+      expect(find.text('Start task'), findsNothing);
+      expect(find.text('Hidden task'), findsNothing);
+      expect(
+        find.text(mine['title'] as String),
+        level == 'read' ? findsOneWidget : findsNothing,
+      );
+    });
+  }
+
+  testWidgets('离线打卡、填写实际量和外包明细，完工后显示待同步', (tester) async {
+    await mount(tester, offline: true);
+    expect(find.text('Hidden task'), findsNothing);
+    await tester.tap(find.text('Start task'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pending sync'), findsOneWidget);
+    await checkView(tester, 'offline');
+    await tester.tap(find.text('Complete task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '2.5');
+    await tester.tap(find.text('Add supply or service'));
+    await tester.pumpAndSettle();
+    final inputs = ['Fence repair', '2', 'h', '20.005'];
+    for (var i = 0; i < inputs.length; i++) {
+      final field = find.byType(TextFormField).at(i + 1);
+      await tester.ensureVisible(field);
+      await tester.enterText(field, inputs[i]);
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Total 40.01'), findsOneWidget);
+    final submit = find.widgetWithText(FilledButton, 'Complete task');
+    await tester.ensureVisible(submit);
+    await tester.pumpAndSettle();
+    await checkView(tester, 'form');
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    final rows = await db.pendingFieldMutations(scope);
+    expect(rows, hasLength(2));
+    final done = rows
+        .map((r) => jsonDecode(r.payloadJson))
+        .singleWhere((r) => r['status'] == 'DONE');
+    expect(done['actual_qty'], 2.5);
+    expect(done['cost_items'].single, {
+      'item_name': 'Fence repair',
+      'unit': 'h',
+      'quantity': 2,
+      'unit_cost': 20.005,
+      'total_cost': 40.01,
+    });
+    expect(find.text('Completed'), findsOneWidget);
+    expect(find.text('Pending sync'), findsOneWidget);
+  });
+}

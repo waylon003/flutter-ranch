@@ -75,6 +75,15 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
         final scope = RanchScope(userId: user, ranchId: membership.id);
         if (ref.read(ranchCloudPausedRanchesProvider).contains(scope)) continue;
         try {
+          if (membership.canOperateTasks) {
+            await ref
+                .read(ranchFieldMutationSyncProvider)
+                .syncTasks(scope, membership);
+            if (!mounted ||
+                ref.read(ranchAuthSessionProvider)?.userId != user) {
+              return;
+            }
+          }
           if (membership.role.canImport) {
             await ref.read(woolDatabaseProvider).resumeCloudTasks(scope);
             if (!mounted) return;
@@ -120,6 +129,10 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
       }
       final scope = RanchScope(userId: user, ranchId: id);
       if (ref.read(ranchCloudPausedRanchesProvider).contains(scope)) continue;
+      if (previous.any((m) => m.id == id && m.canReadTasks) &&
+          !current.any((m) => m.id == id)) {
+        await db.revokeTaskAccess(scope);
+      }
       if (writable.contains(id)) {
         await db.resumePermissionBlockedCloudTasks(scope);
       } else {
