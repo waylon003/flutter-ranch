@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:plugin_wool_analyzer/plugin_wool_analyzer.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
+import 'package:ranch_features/ranch_features.dart';
 
 final _cloudWorkProvider = StreamProvider.family<LocalSyncSummary, RanchScope>(
   (ref, scope) => ref.watch(woolDatabaseProvider).watchSyncSummary(scope),
@@ -78,6 +79,14 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
             await ref.read(woolDatabaseProvider).resumeCloudTasks(scope);
             if (!mounted) return;
             await ref.read(woolCloudSyncProvider).run(scope);
+          }
+          final assetLevel =
+              (membership.effectivePerms['asset'] as Map?)?['level'];
+          if (assetLevel == 'operate' || assetLevel == 'admin') {
+            await ref
+                .read(woolDatabaseProvider)
+                .retryFailedFieldMutations(scope);
+            await ref.read(ranchFieldMutationSyncProvider).sync(scope);
           }
           if (!mounted) return;
           await ref.read(woolCloudReportsProvider)?.refresh(scope);

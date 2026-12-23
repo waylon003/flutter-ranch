@@ -218,6 +218,15 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
+                path: '/assets',
+                builder: (context, state) =>
+                    FixedAssetsPage(scope: ref.watch(appRanchScopeProvider)),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
                 path: '/profile',
                 builder: (context, state) => Consumer(
                   builder: (context, ref, child) => RanchProfilePage(
@@ -559,6 +568,11 @@ class _TabShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
+    final membership = ref.watch(activeRanchMembershipProvider);
+    final assetLevel = (membership?.effectivePerms['asset'] as Map?)?['level'];
+    final showAssets = const {'read', 'operate', 'admin'}.contains(assetLevel);
+    final visibleBranches = <int>[0, 1, if (showAssets) 2, 3];
+    final selectedTab = visibleBranches.indexOf(shell.currentIndex);
     final editingDevices =
         shell.currentIndex == 0 && ref.watch(ranchHomeEditingDevicesProvider);
     return Scaffold(
@@ -566,16 +580,17 @@ class _TabShell extends ConsumerWidget {
       bottomNavigationBar: editingDevices
           ? null
           : NavigationBar(
-              selectedIndex: shell.currentIndex,
+              selectedIndex: selectedTab < 0 ? 0 : selectedTab,
               onDestinationSelected: (index) {
-                if (index != shell.currentIndex) MoxtonHaptics.selection();
-                if (index != 0 && ref.read(ranchHomeEditingDevicesProvider)) {
+                final branch = visibleBranches[index];
+                if (branch != shell.currentIndex) MoxtonHaptics.selection();
+                if (branch != 0 && ref.read(ranchHomeEditingDevicesProvider)) {
                   ref.read(ranchHomeEditingDevicesProvider.notifier).state =
                       false;
                 }
                 shell.goBranch(
-                  index,
-                  initialLocation: index == shell.currentIndex,
+                  branch,
+                  initialLocation: branch == shell.currentIndex,
                 );
               },
               destinations: [
@@ -589,6 +604,12 @@ class _TabShell extends ConsumerWidget {
                   selectedIcon: const Icon(Icons.bar_chart),
                   label: l10n.reports,
                 ),
+                if (showAssets)
+                  NavigationDestination(
+                    icon: const Icon(Icons.home_work_outlined),
+                    selectedIcon: const Icon(Icons.home_work),
+                    label: RanchStrings.of(context).text('fixedAssets'),
+                  ),
                 NavigationDestination(
                   icon: const Icon(Icons.person_outline),
                   selectedIcon: const Icon(Icons.person),

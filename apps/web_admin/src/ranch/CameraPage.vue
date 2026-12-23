@@ -4,7 +4,7 @@ import Choice from '../Choice.vue'
 import {useRoute,useRouter} from 'vue-router'
 import { nextTick,watch,computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRanch, useAction, usePage, type Device } from './workspace'
+import { useRanch, useAction, usePage, type Device, type Flock } from './workspace'
 import { saveVideo, type SignedDownload } from './media'
 import PanelDialog from './PanelDialog.vue'
 import TablePager from './TablePager.vue'
@@ -13,7 +13,7 @@ interface CameraRef { device_id: string; device_name: string }
 interface Video { id: string; duration_ms: number; count_total: number; byte_size: number; source_video_id: number | string }
 interface Session { id: string; session_id: number | string; started_at_ms: number; ended_at_ms: number; total: number | null; videos: Video[] }
 const { t } = useI18n()
-const { api, date, canImport, ranch } = useRanch()
+const { api, apiV2, date, canImport, canOperateAssets, ranch } = useRanch()
 const { busy, error, run } = useAction()
 const {busy:initial,error:deviceError,run:readDevices}=useAction()
 const { rows, page, next, busy: loading, error: pageError, load, back, forward, refresh:refreshRows } = usePage<Session>(api)
@@ -25,10 +25,22 @@ const selected = ref<Session>()
 const current = ref<Video>()
 const url = ref('')
 const mediaError = ref(false)
+const flocks=ref<Flock[]>([]),countingSession=ref<Session>(),countingFlock=ref<string|null>(null),countingError=ref(''),countingBusy=ref(false)
 const controller = new AbortController()
 const counted = computed(() => rows.value.filter(s => s.total !== null))
 const total = computed(() => counted.value.reduce((sum,s) => sum + s.total!, 0))
 const path = (id: string) => '/devices/' + id + '/camera-sessions'
+function openCount(s:Session){countingSession.value=s;countingFlock.value=flocks.value.find(f=>f.status==='active')?.id??null;countingError.value=''}
+async function confirmCount(){
+ if(!countingSession.value||!countingFlock.value)return
+ countingBusy.value=true;countingError.value=''
+ try{
+  await apiV2('/flocks/'+countingFlock.value+'/movements','POST',{event_type:'COUNT_ADJUST',event_date:new Date().toISOString().slice(0,10),source_ref_type:'CAMERA_SESSION',source_ref_id:device.value,source_ref_key:countingSession.value.id,client_uuid:crypto.randomUUID(),notes:t('cameraCountConfirm')})
+  countingSession.value=undefined
+  await refresh()
+ }catch(e){countingError.value=e instanceof Error && 'status' in e && (e as {status:number}).status===409?'cameraDuplicate':(e instanceof Error&&'code' in e?String((e as {code:string}).code):'loadError')}
+ finally{countingBusy.value=false}
+}
 function duration(ms: number) {
   return [Math.floor(ms / 3600000), Math.floor(ms / 60000) % 60, Math.floor(ms / 1000) % 60]
     .map(v => String(v).padStart(2,'0')).join(':')
@@ -78,7 +90,8 @@ function download(s: Session, v: Video) {
 }
 onUnmounted(() => { controller.abort(); close() })
 const refresh=()=>readDevices(async () => {
-  const [all, dash] = await Promise.all([api<Device[]>('/devices'), api<{recent_camera_sessions: CameraRef[]; camera_archives?: CameraRef[]}>('/dashboard')])
+  const [all, dash, allFlocks] = await Promise.all([api<Device[]>('/devices'), api<{recent_camera_sessions: CameraRef[]; camera_archives?: CameraRef[]}>('/dashboard'),api<Flock[]>('/flocks')])
+  flocks.value=allFlocks
   devices.value = all.filter(d => d.product_type === 'ai_camera').map(d => ({id:d.id,name:d.name+' · '+d.device_sn}))
   for (const s of dash.camera_archives ?? dash.recent_camera_sessions) {
     if (!devices.value.some(d => d.id === s.device_id)) devices.value.push({id:s.device_id, name:s.device_name+' · '+t('historical')})
@@ -113,6 +126,7 @@ onMounted(refresh)
           <td class="num">{{ s.started_at_ms ? duration(s.ended_at_ms - s.started_at_ms) : '—' }}</td>
           <td class="num"><b>{{ s.total ?? t('unknown') }}</b></td>
           <td>
+            <button v-if="canOperateAssets && s.total !== null && !deviceError" class="text-btn" :disabled="busy||loading" @click="openCount(s)">{{t('confirmCount')}}</button>
             <small v-if="!s.videos.length">{{ t('noVideos') }}</small>
             <div v-for="(v,i) in s.videos" :key="v.id" class="cluster">
               <small>{{ t('video',{n:i+1}) }} · {{ duration(v.duration_ms) }} · {{ (v.byte_size / 1048576).toFixed(2) }} MB</small>
@@ -140,5 +154,9 @@ onMounted(refresh)
       <button v-if="mediaError || error" type="button" class="btn" :disabled="busy" @click="play(selected,current)">{{ t('retry') }}</button>
       <button type="button" class="btn" :disabled="busy" @click="download(selected,current)">{{ t('download') }}</button>
     </div>
+  </PanelDialog>
+  <PanelDialog v-else-if="countingSession" :title="t('confirmCount')" :busy="countingBusy" :error="countingError" action="confirmCount" :disabled="!countingFlock" @submit="confirmCount" @cancel="countingSession=undefined;countingError=''">
+    <p>{{t('cameraCountExplain',{count:countingSession.total})}}</p>
+    <label>{{t('flocks')}}<Choice v-model="countingFlock" :items="flocks.filter(f=>f.status==='active').map(f=>({...f,name:f.name+' · '+f.number}))" nullable empty="selectFlock"/></label>
   </PanelDialog>
 </template>

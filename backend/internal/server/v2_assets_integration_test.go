@@ -150,7 +150,18 @@ func TestM1FixedAssetLifecyclePermissionsAndRedaction(t *testing.T) {
 	h.call("POST", path+"/report-issue", reader.token, gin.H{"version": 1}, 403)
 	h.call("DELETE", path, worker.token, nil, 403)
 	h.call("POST", path+"/report-issue", worker.token, gin.H{"version": 1, "purchase_cost": 0}, 400)
-	issue := h.call("POST", path+"/report-issue", worker.token, gin.H{"version": 1, "notes": "Flat tyre", "photos": []string{"tyre.jpg"}}, 200)
+	photo := []byte("verified field photo")
+	upload := h.call("POST", path+"/photo-uploads", worker.token, gin.H{
+		"content_type": "image/jpeg", "byte_size": len(photo), "sha256": p.Digest(string(photo)),
+	}, 201)
+	h.put(upload, photo)
+	uploaded := h.call("POST", path+"/photo-uploads/"+p.S(upload, "upload_id")+"/complete", worker.token, gin.H{
+		"completion_token": upload["completion_token"],
+	}, 200)
+	photoKey := p.S(uploaded, "object_key")
+	clientIssue := p.ID()
+	issueBody := gin.H{"version": 1, "client_uuid": clientIssue, "notes": "Flat tyre", "photos": []string{photoKey}}
+	issue := h.call("POST", path+"/report-issue", worker.token, issueBody, 200)
 	private(issue)
 	extra := issue["extra_json"].(map[string]any)
 	last := extra["last_issue"].(map[string]any)
@@ -158,7 +169,11 @@ func TestM1FixedAssetLifecyclePermissionsAndRedaction(t *testing.T) {
 		last["reported_by"] != worker.id || len(last["photos"].([]any)) != 1 {
 		t.Fatal(issue)
 	}
-	h.call("POST", path+"/report-issue", worker.token, gin.H{"version": 1}, 409)
+	replay := h.call("POST", path+"/report-issue", worker.token, issueBody, 200)
+	if p.I(replay, "version") != 2 {
+		t.Fatal(replay)
+	}
+	h.call("POST", path+"/report-issue", worker.token, gin.H{"version": 1, "client_uuid": p.ID(), "notes": "changed"}, 409)
 	h.call("PATCH", path, manager.token, gin.H{"version": 1, "status": "ACTIVE"}, 409)
 	h.call("PATCH", path, manager.token, gin.H{"version": 2, "client_uuid": p.ID()}, 400)
 	update := h.call("PATCH", path, manager.token, gin.H{"version": 2, "status": "MAINTENANCE", "meter_reading": nil}, 200)

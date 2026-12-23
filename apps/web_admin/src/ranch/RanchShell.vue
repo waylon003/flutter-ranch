@@ -35,7 +35,8 @@ const canManageEnterprises = computed(() => {
   const perms = current.value?.effective_perms
   return perms?.asset.level === 'admin' || perms?.finance.level === 'admin'
 })
-const links = computed(() => ['overview', 'zones', 'devices', 'wool', 'camera', 'livestock', ...(canManageEnterprises.value ? ['enterprises'] : []), ...(canManage.value ? ['members'] : []), 'settings'])
+const assetLevel = computed(() => current.value?.effective_perms?.asset?.level ?? ({ owner: 'admin', admin: 'admin', operator: 'operate', viewer: 'read' } as const)[current.value?.role ?? 'viewer'])
+const links = computed(() => ['overview', 'zones', 'devices', 'wool', 'camera', 'livestock', ...(['read','operate','admin'].includes(assetLevel.value) ? ['assets'] : []), ...(canManageEnterprises.value ? ['enterprises'] : []), ...(canManage.value ? ['members'] : []), 'settings'])
 const section = computed(() => route.path.split('/').at(-1)!)
 const canvas = computed(() => !!current.value && section.value === 'zones')
 const label = (item:string) => t(item === 'settings' ? 'ranchSettings' : 'nav_' + item)

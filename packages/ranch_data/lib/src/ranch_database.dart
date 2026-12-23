@@ -180,6 +180,31 @@ class CloudQueue extends Table {
   ];
 }
 
+/// 牧场资产和畜群的离线写入队列。照片文件以应用私有目录路径引用。
+class OfflineFieldQueue extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get ranchId => text()();
+  TextColumn get mutationId => text()();
+  TextColumn get kind => text()();
+  TextColumn get targetId => text()();
+  TextColumn get clientUuid => text()();
+  TextColumn get payloadJson => text()();
+  TextColumn get photoPathsJson => text().withDefault(const Constant('[]'))();
+  TextColumn get status => text().withDefault(const Constant('pending'))();
+  IntColumn get attempts => integer().withDefault(const Constant(0))();
+  TextColumn get errorCode => text().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+  @override
+  Set<Column<Object>> get primaryKey => {accountId, ranchId, mutationId};
+  @override
+  List<String> get customConstraints => [
+    "CHECK(kind IN ('fixed_asset_issue','livestock_movement'))",
+    "CHECK(status IN ('pending','synced','failed'))",
+    'UNIQUE(account_id,ranch_id,client_uuid)',
+  ];
+}
+
 class PhotoIndex extends Table {
   TextColumn get accountId => text()();
   TextColumn get ranchId => text()();
@@ -221,6 +246,7 @@ class PhotoIndex extends Table {
     WoolRecords,
     AckQueue,
     CloudQueue,
+    OfflineFieldQueue,
     PhotoIndex,
   ],
 )
@@ -246,6 +272,8 @@ class RanchDatabase extends _$RanchDatabase {
       );
     }
   }
+
+  void checkAccountWrite(String userId) => _checkAccountWrite(userId);
 
   Future<void Function()> beginAccountDeparture(String userId) async {
     if (!_leavingAccounts.add(userId)) {
@@ -275,7 +303,7 @@ class RanchDatabase extends _$RanchDatabase {
       );
   RanchDatabase.open(File file) : super(NativeDatabase(file));
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -292,6 +320,7 @@ class RanchDatabase extends _$RanchDatabase {
           );
         });
       }
+      if (from < 3) await migrator.createTable(offlineFieldQueue);
     },
     beforeOpen: (_) async => customStatement('PRAGMA foreign_keys = ON'),
   );

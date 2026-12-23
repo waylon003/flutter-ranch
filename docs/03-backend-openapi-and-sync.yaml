@@ -1098,6 +1098,7 @@ paths:
               required: [version]
               properties:
                 version: {type: integer, minimum: 1}
+                client_uuid: {type: [string, 'null'], format: uuid, description: 离线报修的稳定幂等键}
                 notes: {type: string, maxLength: 2000}
                 photos: {$ref: '#/components/schemas/AssetPhotos'}
       responses:
@@ -1106,6 +1107,71 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/FixedAsset'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/fixed-assets/{assetId}/photo-uploads:
+    servers:
+      - url: https://api.moxton.invalid
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/AssetId'}
+    post:
+      tags: [固定资产]
+      operationId: signFixedAssetPhotoUpload
+      summary: asset:operate 为现场报修图片签发短时直传凭据
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [content_type, byte_size, sha256]
+              properties:
+                content_type: {type: string, enum: [image/jpeg, image/png, image/webp]}
+                byte_size: {type: integer, minimum: 1, maximum: 20971520}
+                sha256: {$ref: '#/components/schemas/Sha256'}
+      responses:
+        '201':
+          description: 上传凭据只允许写入服务端分配的临时对象
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SignedUpload'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/fixed-assets/{assetId}/photo-uploads/{uploadId}/complete:
+    servers:
+      - url: https://api.moxton.invalid
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/AssetId'}
+      - in: path
+        name: uploadId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    post:
+      tags: [固定资产]
+      operationId: completeFixedAssetPhotoUpload
+      summary: 校验真实字节摘要后将照片附加到固定资产
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [completion_token]
+              properties:
+                completion_token: {type: string, minLength: 32, maxLength: 4096}
+      responses:
+        '200':
+          description: 已完成确认依上传凭据幂等返回
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [photo_id, object_key]
+                properties:
+                  photo_id: {$ref: '#/components/schemas/UUID'}
+                  object_key: {type: string, minLength: 1, maxLength: 1024}
         default: {$ref: '#/components/responses/Error'}
   /api/v2/ranches/{ranchId}/flocks/{flockId}/movements:
     servers:

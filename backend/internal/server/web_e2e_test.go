@@ -148,15 +148,17 @@ func TestWebWorkspace(t *testing.T) {
 	start := time.Now().Add(-time.Hour).UnixMilli()
 	h.call("POST", sessions, owner.token, gin.H{"session_id": 26, "started_at_ms": 0, "ended_at_ms": 0, "total": nil}, 200)
 	session := h.call("POST", sessions, owner.token, gin.H{"session_id": 27, "started_at_ms": start, "ended_at_ms": start + 3000, "total": 18}, 200)
-	video, err := os.ReadFile(filepath.Join(dir, "fixture.mp4"))
-	if err != nil {
-		t.Fatal(err)
+	if os.Getenv("MOXTON_WEB_SUITE") != "m1" {
+		video, err := os.ReadFile(filepath.Join(dir, "fixture.mp4"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(video)
+		videos := sessions + "/" + p.S(session, "id") + "/video-uploads"
+		signed := h.call("POST", videos, owner.token, gin.H{"source_video_id": 1, "duration_ms": 3000, "count_total": 18, "byte_size": len(video), "sha256": hex.EncodeToString(sum[:])}, 200)
+		h.put(signed, video)
+		h.call("POST", videos+"/"+p.S(signed, "upload_id")+"/complete", owner.token, gin.H{"completion_token": signed["completion_token"]}, 200)
 	}
-	sum := sha256.Sum256(video)
-	videos := sessions + "/" + p.S(session, "id") + "/video-uploads"
-	signed := h.call("POST", videos, owner.token, gin.H{"source_video_id": 1, "duration_ms": 3000, "count_total": 18, "byte_size": len(video), "sha256": hex.EncodeToString(sum[:])}, 200)
-	h.put(signed, video)
-	h.call("POST", videos+"/"+p.S(signed, "upload_id")+"/complete", owner.token, gin.H{"completion_token": signed["completion_token"]}, 200)
 	if operations {
 		feedback := h.call("POST", "/me/feedback-uploads", owner.token, gin.H{"content_type": "image/png", "sha256": p.Digest(string(data)), "byte_size": len(data)}, 201)
 		h.put(feedback, data)
@@ -209,7 +211,7 @@ func TestWebWorkspace(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, "browser-passed")); err == nil {
 				if operations {
 					checkOperations(h, base, h.adminLogin("manager@example.com"))
-				} else if !livestock {
+				} else if !livestock && os.Getenv("MOXTON_WEB_SUITE") != "m1" {
 					checkWebWrites(h, base)
 				}
 			}

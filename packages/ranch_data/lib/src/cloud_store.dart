@@ -36,6 +36,137 @@ class CloudBackupSummary {
 
 /// 所有缓存与队列操作均锁定创建任务时的账号和牧场。
 extension RanchCloudStore on RanchDatabase {
+  Future<void> queueFieldMutation(
+    RanchScope scope, {
+    required String mutationId,
+    required String kind,
+    required String targetId,
+    required String clientUuid,
+    required Map<String, dynamic> payload,
+    List<String> photoPaths = const [],
+  }) {
+    checkAccountWrite(scope.userId);
+    final now = DateTime.now().toUtc();
+    return into(offlineFieldQueue).insert(
+      OfflineFieldQueueCompanion.insert(
+        accountId: scope.userId,
+        ranchId: scope.ranchId,
+        mutationId: mutationId,
+        kind: kind,
+        targetId: targetId,
+        clientUuid: clientUuid,
+        payloadJson: jsonEncode(payload),
+        photoPathsJson: Value(jsonEncode(photoPaths)),
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+  }
+
+  Future<List<OfflineFieldQueueData>> pendingFieldMutations(RanchScope scope) =>
+      (select(offlineFieldQueue)
+            ..where(
+              (row) =>
+                  row.accountId.equals(scope.userId) &
+                  row.ranchId.equals(scope.ranchId) &
+                  row.status.equals('pending'),
+            )
+            ..orderBy([(row) => OrderingTerm.asc(row.createdAt)]))
+          .get();
+
+  Future<void> finishFieldMutation(
+    RanchScope scope,
+    String mutationId, {
+    required String status,
+    String? errorCode,
+  }) =>
+      (update(offlineFieldQueue)..where(
+            (row) =>
+                row.accountId.equals(scope.userId) &
+                row.ranchId.equals(scope.ranchId) &
+                row.mutationId.equals(mutationId),
+          ))
+          .write(
+            OfflineFieldQueueCompanion(
+              status: Value(status),
+              errorCode: Value(errorCode),
+              attempts: const Value.absent(),
+              updatedAt: Value(DateTime.now().toUtc()),
+            ),
+          );
+
+  Future<void> updateFieldPayload(
+    RanchScope scope,
+    String mutationId, {
+    required Map<String, dynamic> payload,
+    required List<String> photoPaths,
+  }) =>
+      (update(offlineFieldQueue)..where(
+            (row) =>
+                row.accountId.equals(scope.userId) &
+                row.ranchId.equals(scope.ranchId) &
+                row.mutationId.equals(mutationId),
+          ))
+          .write(
+            OfflineFieldQueueCompanion(
+              payloadJson: Value(jsonEncode(payload)),
+              photoPathsJson: Value(jsonEncode(photoPaths)),
+              updatedAt: Value(DateTime.now().toUtc()),
+            ),
+          );
+
+  Future<void> recordFieldRetry(
+    RanchScope scope,
+    String mutationId,
+    String errorCode,
+  ) async {
+    final row =
+        await (select(offlineFieldQueue)..where(
+              (item) =>
+                  item.accountId.equals(scope.userId) &
+                  item.ranchId.equals(scope.ranchId) &
+                  item.mutationId.equals(mutationId),
+            ))
+            .getSingleOrNull();
+    if (row == null) return;
+    await (update(offlineFieldQueue)..where(
+          (item) =>
+              item.accountId.equals(scope.userId) &
+              item.ranchId.equals(scope.ranchId) &
+              item.mutationId.equals(mutationId),
+        ))
+        .write(
+          OfflineFieldQueueCompanion(
+            attempts: Value(row.attempts + 1),
+            errorCode: Value(errorCode),
+            updatedAt: Value(DateTime.now().toUtc()),
+          ),
+        );
+  }
+
+  Future<int> retryFailedFieldMutations(RanchScope scope) =>
+      (update(offlineFieldQueue)..where(
+            (row) =>
+                row.accountId.equals(scope.userId) &
+                row.ranchId.equals(scope.ranchId) &
+                row.status.equals('failed'),
+          ))
+          .write(
+            OfflineFieldQueueCompanion(
+              status: const Value('pending'),
+              errorCode: const Value(null),
+              updatedAt: Value(DateTime.now().toUtc()),
+            ),
+          );
+
+  Future<List<OfflineFieldQueueData>> fieldMutationHistory(RanchScope scope) =>
+      (select(offlineFieldQueue)..where(
+            (row) =>
+                row.accountId.equals(scope.userId) &
+                row.ranchId.equals(scope.ranchId),
+          ))
+          .get();
+
   Future<void> putCloudCache(RanchScope scope, String key, Object value) =>
       into(contractCache).insertOnConflictUpdate(
         ContractCacheCompanion.insert(

@@ -9,5 +9,6 @@
   "profileHome": "个人中心",
   "signInRequired": "请先登录",
   "ranchRequired": "请先选择牧场",
-  "deviceReconnect": "请扫描测毛仪重新连接"
+  "deviceReconnect": "请扫描测毛仪重新连接",
+  "fixedAssets": "资产"
 }

@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   flutter_riverpod: ^2.6.1
   google_maps_flutter: ^2.14.2
+  image_picker: ^1.2.1
+  path_provider: ^2.1.5
   ranch_core: ^0.1.0
   ranch_data: ^0.1.0
   ranch_device_api: ^0.1.0

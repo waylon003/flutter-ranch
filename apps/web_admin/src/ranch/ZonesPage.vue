@@ -5,12 +5,12 @@ import {useDirty} from '../guard'
 import BoundaryMap from './BoundaryMap.vue'
 import { area, boundaryIssue } from './geometry'
 import { zoneColorMap } from './zoneColors'
-import { useRanch, useAction, type Device,type Flock,type Point, type Zone } from './workspace'
+import { useRanch, useAction, type Device,type Enterprise,type Flock,type Point, type Zone } from './workspace'
 import PanelDialog from './PanelDialog.vue'
 import IconGlyph from './IconGlyph.vue'
 
 const { t, locale } = useI18n()
-const { api, maintain, ranch } = useRanch()
+const { api, apiV2, maintain, ranch } = useRanch()
 const { run, busy, error } = useAction()
 const filter=ref(''), devices=ref<Device[]>([]),flocks=ref<Flock[]>([])
 const redo=ref<Point[][]>([])
@@ -24,11 +24,12 @@ function shortcut(e:KeyboardEvent){
 }
 onMounted(()=>window.addEventListener('keydown',shortcut))
 onUnmounted(()=>window.removeEventListener('keydown',shortcut))
-const zones = ref<Zone[]>([])
+const zones = ref<Zone[]>([]), enterprises = ref<Enterprise[]>([])
 const selected = ref<Zone>()
 const editing = ref(false)
 const removing = ref(false)
 const name = ref('')
+const areaHa = ref<number | null>(null), landUse = ref('PASTURE'), enterpriseId = ref<string | null>(null)
 const points = ref<Point[]>([])
 const history = ref<Point[][]>([])
 const map = ref<InstanceType<typeof BoundaryMap>>()
@@ -55,6 +56,9 @@ function choose(zone?: Zone, edit = false, showDrawer = !edit) {
   selected.value = zone
   editing.value = edit
   name.value = zone?.name ?? ''
+  areaHa.value = zone?.area_ha ?? null
+  landUse.value = zone?.land_use ?? 'PASTURE'
+  enterpriseId.value = zone?.enterprise_id ?? null
   points.value = original()
   redo.value=[];history.value = []
   drawer.value = showDrawer
@@ -70,7 +74,8 @@ function save() {
   void run(async () => {
     const current = selected.value
     const body = {
-      name: name.value.trim(), version: current?.version,
+      name: name.value.trim(), version: current?.version, area_ha: areaHa.value,
+      land_use: landUse.value, enterprise_id: enterpriseId.value,
       boundary_geojson: JSON.stringify(original()) === JSON.stringify(points.value) ? undefined
         : points.value.length ? { type: 'Polygon', coordinates: [[...points.value, points.value[0]]] } : null,
     }
@@ -89,6 +94,7 @@ function remove() {
 }
 onMounted(() => run(async () => {
   ;[zones.value,devices.value,flocks.value]=await Promise.all([api<Zone[]>('/zones'),api<Device[]>('/devices'),api<Flock[]>('/flocks')])
+  enterprises.value = await apiV2<Enterprise[]>('/enterprises').catch(() => [])
   choose(zones.value[0], false, drawer.value)
 }))
 </script>
@@ -132,6 +138,9 @@ onMounted(() => run(async () => {
       <section v-if="editing" class="float-panel edit-dock">
         <div class="dock-info">
           <input v-model="name" class="field" maxlength="100" :disabled="busy" :aria-label="t('zoneName')" :placeholder="t('zoneName')">
+          <label class="meta-field">{{t('areaHa')}}<input v-model.number="areaHa" class="field" type="number" min="0" step="0.0001" :disabled="busy"></label>
+          <label class="meta-field">{{t('landUse')}}<select v-model="landUse" class="field" :disabled="busy"><option v-for="value in ['PASTURE','CROP','FODDER','YARD','OTHER']" :key="value" :value="value">{{t('landUse_'+value)}}</option></select></label>
+          <label v-if="enterprises.length" class="meta-field">{{t('enterprise')}}<select v-model="enterpriseId" class="field" :disabled="busy"><option :value="null">{{t('unassigned')}}</option><option v-for="item in enterprises.filter(v=>v.is_active)" :key="item.id" :value="item.id">{{item.name}}</option></select></label>
           <div class="area-pill" :class="{risk:issue}">
             <span v-if="issue" role="alert">{{t(issue)}}</span>
             <template v-else>
@@ -173,7 +182,8 @@ onMounted(() => run(async () => {
 .zone-actions a{display:grid;place-items:center;min-height:44px;font-size:13px}
 .edit-dock{padding:10px 14px;display:grid;gap:7px;width:min(756px,100%)}
 .dock-buttons,.dock-info{display:flex;align-items:center;gap:7px}
-.dock-info .field{flex:1;min-width:100px;width:100%}
+.dock-info>.field{flex:1;min-width:100px;width:100%}
+.meta-field{display:grid;gap:2px;font-size:11px;color:var(--text-secondary);min-width:90px}.meta-field .field{height:32px;padding:4px 7px}
 .area-pill{font-size:13px;padding:6px 10px;border-radius:14px;background:var(--brand-accent-soft);color:var(--accent-text)}
 .area-pill.risk{color:var(--danger);background:var(--danger-bg)}
 .extra-area{font-size:12px}
@@ -184,7 +194,7 @@ onMounted(() => run(async () => {
 @container (width < 680px){
  .zone-list,.zone-pill{top:72px;max-height:calc(100% - 100px)}
  .edit-dock{padding:8px}
- .dock-info{flex-direction:column}
+ .dock-info{flex-direction:column;align-items:stretch}
  .dock-buttons{gap:3px;flex-wrap:wrap}
  .dock-buttons .btn{padding-inline:7px;font-size:13px}
  .edit-dock small{font-size:12px}

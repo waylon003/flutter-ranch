@@ -5365,6 +5365,770 @@ class CloudQueueCompanion extends UpdateCompanion<CloudQueueData> {
   }
 }
 
+class $OfflineFieldQueueTable extends OfflineFieldQueue
+    with TableInfo<$OfflineFieldQueueTable, OfflineFieldQueueData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OfflineFieldQueueTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+    'account_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ranchIdMeta = const VerificationMeta(
+    'ranchId',
+  );
+  @override
+  late final GeneratedColumn<String> ranchId = GeneratedColumn<String>(
+    'ranch_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _mutationIdMeta = const VerificationMeta(
+    'mutationId',
+  );
+  @override
+  late final GeneratedColumn<String> mutationId = GeneratedColumn<String>(
+    'mutation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetIdMeta = const VerificationMeta(
+    'targetId',
+  );
+  @override
+  late final GeneratedColumn<String> targetId = GeneratedColumn<String>(
+    'target_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _clientUuidMeta = const VerificationMeta(
+    'clientUuid',
+  );
+  @override
+  late final GeneratedColumn<String> clientUuid = GeneratedColumn<String>(
+    'client_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadJsonMeta = const VerificationMeta(
+    'payloadJson',
+  );
+  @override
+  late final GeneratedColumn<String> payloadJson = GeneratedColumn<String>(
+    'payload_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _photoPathsJsonMeta = const VerificationMeta(
+    'photoPathsJson',
+  );
+  @override
+  late final GeneratedColumn<String> photoPathsJson = GeneratedColumn<String>(
+    'photo_paths_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('pending'),
+  );
+  static const VerificationMeta _attemptsMeta = const VerificationMeta(
+    'attempts',
+  );
+  @override
+  late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
+    'attempts',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _errorCodeMeta = const VerificationMeta(
+    'errorCode',
+  );
+  @override
+  late final GeneratedColumn<String> errorCode = GeneratedColumn<String>(
+    'error_code',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    accountId,
+    ranchId,
+    mutationId,
+    kind,
+    targetId,
+    clientUuid,
+    payloadJson,
+    photoPathsJson,
+    status,
+    attempts,
+    errorCode,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'offline_field_queue';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<OfflineFieldQueueData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('ranch_id')) {
+      context.handle(
+        _ranchIdMeta,
+        ranchId.isAcceptableOrUnknown(data['ranch_id']!, _ranchIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ranchIdMeta);
+    }
+    if (data.containsKey('mutation_id')) {
+      context.handle(
+        _mutationIdMeta,
+        mutationId.isAcceptableOrUnknown(data['mutation_id']!, _mutationIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_mutationIdMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('target_id')) {
+      context.handle(
+        _targetIdMeta,
+        targetId.isAcceptableOrUnknown(data['target_id']!, _targetIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_targetIdMeta);
+    }
+    if (data.containsKey('client_uuid')) {
+      context.handle(
+        _clientUuidMeta,
+        clientUuid.isAcceptableOrUnknown(data['client_uuid']!, _clientUuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_clientUuidMeta);
+    }
+    if (data.containsKey('payload_json')) {
+      context.handle(
+        _payloadJsonMeta,
+        payloadJson.isAcceptableOrUnknown(
+          data['payload_json']!,
+          _payloadJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadJsonMeta);
+    }
+    if (data.containsKey('photo_paths_json')) {
+      context.handle(
+        _photoPathsJsonMeta,
+        photoPathsJson.isAcceptableOrUnknown(
+          data['photo_paths_json']!,
+          _photoPathsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('attempts')) {
+      context.handle(
+        _attemptsMeta,
+        attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta),
+      );
+    }
+    if (data.containsKey('error_code')) {
+      context.handle(
+        _errorCodeMeta,
+        errorCode.isAcceptableOrUnknown(data['error_code']!, _errorCodeMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, ranchId, mutationId};
+  @override
+  OfflineFieldQueueData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OfflineFieldQueueData(
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      ranchId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ranch_id'],
+      )!,
+      mutationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mutation_id'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      targetId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_id'],
+      )!,
+      clientUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}client_uuid'],
+      )!,
+      payloadJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload_json'],
+      )!,
+      photoPathsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}photo_paths_json'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      attempts: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}attempts'],
+      )!,
+      errorCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}error_code'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $OfflineFieldQueueTable createAlias(String alias) {
+    return $OfflineFieldQueueTable(attachedDatabase, alias);
+  }
+}
+
+class OfflineFieldQueueData extends DataClass
+    implements Insertable<OfflineFieldQueueData> {
+  final String accountId;
+  final String ranchId;
+  final String mutationId;
+  final String kind;
+  final String targetId;
+  final String clientUuid;
+  final String payloadJson;
+  final String photoPathsJson;
+  final String status;
+  final int attempts;
+  final String? errorCode;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  const OfflineFieldQueueData({
+    required this.accountId,
+    required this.ranchId,
+    required this.mutationId,
+    required this.kind,
+    required this.targetId,
+    required this.clientUuid,
+    required this.payloadJson,
+    required this.photoPathsJson,
+    required this.status,
+    required this.attempts,
+    this.errorCode,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['ranch_id'] = Variable<String>(ranchId);
+    map['mutation_id'] = Variable<String>(mutationId);
+    map['kind'] = Variable<String>(kind);
+    map['target_id'] = Variable<String>(targetId);
+    map['client_uuid'] = Variable<String>(clientUuid);
+    map['payload_json'] = Variable<String>(payloadJson);
+    map['photo_paths_json'] = Variable<String>(photoPathsJson);
+    map['status'] = Variable<String>(status);
+    map['attempts'] = Variable<int>(attempts);
+    if (!nullToAbsent || errorCode != null) {
+      map['error_code'] = Variable<String>(errorCode);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  OfflineFieldQueueCompanion toCompanion(bool nullToAbsent) {
+    return OfflineFieldQueueCompanion(
+      accountId: Value(accountId),
+      ranchId: Value(ranchId),
+      mutationId: Value(mutationId),
+      kind: Value(kind),
+      targetId: Value(targetId),
+      clientUuid: Value(clientUuid),
+      payloadJson: Value(payloadJson),
+      photoPathsJson: Value(photoPathsJson),
+      status: Value(status),
+      attempts: Value(attempts),
+      errorCode: errorCode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(errorCode),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory OfflineFieldQueueData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OfflineFieldQueueData(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      ranchId: serializer.fromJson<String>(json['ranchId']),
+      mutationId: serializer.fromJson<String>(json['mutationId']),
+      kind: serializer.fromJson<String>(json['kind']),
+      targetId: serializer.fromJson<String>(json['targetId']),
+      clientUuid: serializer.fromJson<String>(json['clientUuid']),
+      payloadJson: serializer.fromJson<String>(json['payloadJson']),
+      photoPathsJson: serializer.fromJson<String>(json['photoPathsJson']),
+      status: serializer.fromJson<String>(json['status']),
+      attempts: serializer.fromJson<int>(json['attempts']),
+      errorCode: serializer.fromJson<String?>(json['errorCode']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'ranchId': serializer.toJson<String>(ranchId),
+      'mutationId': serializer.toJson<String>(mutationId),
+      'kind': serializer.toJson<String>(kind),
+      'targetId': serializer.toJson<String>(targetId),
+      'clientUuid': serializer.toJson<String>(clientUuid),
+      'payloadJson': serializer.toJson<String>(payloadJson),
+      'photoPathsJson': serializer.toJson<String>(photoPathsJson),
+      'status': serializer.toJson<String>(status),
+      'attempts': serializer.toJson<int>(attempts),
+      'errorCode': serializer.toJson<String?>(errorCode),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  OfflineFieldQueueData copyWith({
+    String? accountId,
+    String? ranchId,
+    String? mutationId,
+    String? kind,
+    String? targetId,
+    String? clientUuid,
+    String? payloadJson,
+    String? photoPathsJson,
+    String? status,
+    int? attempts,
+    Value<String?> errorCode = const Value.absent(),
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) => OfflineFieldQueueData(
+    accountId: accountId ?? this.accountId,
+    ranchId: ranchId ?? this.ranchId,
+    mutationId: mutationId ?? this.mutationId,
+    kind: kind ?? this.kind,
+    targetId: targetId ?? this.targetId,
+    clientUuid: clientUuid ?? this.clientUuid,
+    payloadJson: payloadJson ?? this.payloadJson,
+    photoPathsJson: photoPathsJson ?? this.photoPathsJson,
+    status: status ?? this.status,
+    attempts: attempts ?? this.attempts,
+    errorCode: errorCode.present ? errorCode.value : this.errorCode,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  OfflineFieldQueueData copyWithCompanion(OfflineFieldQueueCompanion data) {
+    return OfflineFieldQueueData(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      ranchId: data.ranchId.present ? data.ranchId.value : this.ranchId,
+      mutationId: data.mutationId.present
+          ? data.mutationId.value
+          : this.mutationId,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      targetId: data.targetId.present ? data.targetId.value : this.targetId,
+      clientUuid: data.clientUuid.present
+          ? data.clientUuid.value
+          : this.clientUuid,
+      payloadJson: data.payloadJson.present
+          ? data.payloadJson.value
+          : this.payloadJson,
+      photoPathsJson: data.photoPathsJson.present
+          ? data.photoPathsJson.value
+          : this.photoPathsJson,
+      status: data.status.present ? data.status.value : this.status,
+      attempts: data.attempts.present ? data.attempts.value : this.attempts,
+      errorCode: data.errorCode.present ? data.errorCode.value : this.errorCode,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OfflineFieldQueueData(')
+          ..write('accountId: $accountId, ')
+          ..write('ranchId: $ranchId, ')
+          ..write('mutationId: $mutationId, ')
+          ..write('kind: $kind, ')
+          ..write('targetId: $targetId, ')
+          ..write('clientUuid: $clientUuid, ')
+          ..write('payloadJson: $payloadJson, ')
+          ..write('photoPathsJson: $photoPathsJson, ')
+          ..write('status: $status, ')
+          ..write('attempts: $attempts, ')
+          ..write('errorCode: $errorCode, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    accountId,
+    ranchId,
+    mutationId,
+    kind,
+    targetId,
+    clientUuid,
+    payloadJson,
+    photoPathsJson,
+    status,
+    attempts,
+    errorCode,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OfflineFieldQueueData &&
+          other.accountId == this.accountId &&
+          other.ranchId == this.ranchId &&
+          other.mutationId == this.mutationId &&
+          other.kind == this.kind &&
+          other.targetId == this.targetId &&
+          other.clientUuid == this.clientUuid &&
+          other.payloadJson == this.payloadJson &&
+          other.photoPathsJson == this.photoPathsJson &&
+          other.status == this.status &&
+          other.attempts == this.attempts &&
+          other.errorCode == this.errorCode &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class OfflineFieldQueueCompanion
+    extends UpdateCompanion<OfflineFieldQueueData> {
+  final Value<String> accountId;
+  final Value<String> ranchId;
+  final Value<String> mutationId;
+  final Value<String> kind;
+  final Value<String> targetId;
+  final Value<String> clientUuid;
+  final Value<String> payloadJson;
+  final Value<String> photoPathsJson;
+  final Value<String> status;
+  final Value<int> attempts;
+  final Value<String?> errorCode;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const OfflineFieldQueueCompanion({
+    this.accountId = const Value.absent(),
+    this.ranchId = const Value.absent(),
+    this.mutationId = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.targetId = const Value.absent(),
+    this.clientUuid = const Value.absent(),
+    this.payloadJson = const Value.absent(),
+    this.photoPathsJson = const Value.absent(),
+    this.status = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.errorCode = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OfflineFieldQueueCompanion.insert({
+    required String accountId,
+    required String ranchId,
+    required String mutationId,
+    required String kind,
+    required String targetId,
+    required String clientUuid,
+    required String payloadJson,
+    this.photoPathsJson = const Value.absent(),
+    this.status = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.errorCode = const Value.absent(),
+    required DateTime createdAt,
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : accountId = Value(accountId),
+       ranchId = Value(ranchId),
+       mutationId = Value(mutationId),
+       kind = Value(kind),
+       targetId = Value(targetId),
+       clientUuid = Value(clientUuid),
+       payloadJson = Value(payloadJson),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<OfflineFieldQueueData> custom({
+    Expression<String>? accountId,
+    Expression<String>? ranchId,
+    Expression<String>? mutationId,
+    Expression<String>? kind,
+    Expression<String>? targetId,
+    Expression<String>? clientUuid,
+    Expression<String>? payloadJson,
+    Expression<String>? photoPathsJson,
+    Expression<String>? status,
+    Expression<int>? attempts,
+    Expression<String>? errorCode,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (ranchId != null) 'ranch_id': ranchId,
+      if (mutationId != null) 'mutation_id': mutationId,
+      if (kind != null) 'kind': kind,
+      if (targetId != null) 'target_id': targetId,
+      if (clientUuid != null) 'client_uuid': clientUuid,
+      if (payloadJson != null) 'payload_json': payloadJson,
+      if (photoPathsJson != null) 'photo_paths_json': photoPathsJson,
+      if (status != null) 'status': status,
+      if (attempts != null) 'attempts': attempts,
+      if (errorCode != null) 'error_code': errorCode,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OfflineFieldQueueCompanion copyWith({
+    Value<String>? accountId,
+    Value<String>? ranchId,
+    Value<String>? mutationId,
+    Value<String>? kind,
+    Value<String>? targetId,
+    Value<String>? clientUuid,
+    Value<String>? payloadJson,
+    Value<String>? photoPathsJson,
+    Value<String>? status,
+    Value<int>? attempts,
+    Value<String?>? errorCode,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return OfflineFieldQueueCompanion(
+      accountId: accountId ?? this.accountId,
+      ranchId: ranchId ?? this.ranchId,
+      mutationId: mutationId ?? this.mutationId,
+      kind: kind ?? this.kind,
+      targetId: targetId ?? this.targetId,
+      clientUuid: clientUuid ?? this.clientUuid,
+      payloadJson: payloadJson ?? this.payloadJson,
+      photoPathsJson: photoPathsJson ?? this.photoPathsJson,
+      status: status ?? this.status,
+      attempts: attempts ?? this.attempts,
+      errorCode: errorCode ?? this.errorCode,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (ranchId.present) {
+      map['ranch_id'] = Variable<String>(ranchId.value);
+    }
+    if (mutationId.present) {
+      map['mutation_id'] = Variable<String>(mutationId.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (targetId.present) {
+      map['target_id'] = Variable<String>(targetId.value);
+    }
+    if (clientUuid.present) {
+      map['client_uuid'] = Variable<String>(clientUuid.value);
+    }
+    if (payloadJson.present) {
+      map['payload_json'] = Variable<String>(payloadJson.value);
+    }
+    if (photoPathsJson.present) {
+      map['photo_paths_json'] = Variable<String>(photoPathsJson.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (attempts.present) {
+      map['attempts'] = Variable<int>(attempts.value);
+    }
+    if (errorCode.present) {
+      map['error_code'] = Variable<String>(errorCode.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OfflineFieldQueueCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('ranchId: $ranchId, ')
+          ..write('mutationId: $mutationId, ')
+          ..write('kind: $kind, ')
+          ..write('targetId: $targetId, ')
+          ..write('clientUuid: $clientUuid, ')
+          ..write('payloadJson: $payloadJson, ')
+          ..write('photoPathsJson: $photoPathsJson, ')
+          ..write('status: $status, ')
+          ..write('attempts: $attempts, ')
+          ..write('errorCode: $errorCode, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $PhotoIndexTable extends PhotoIndex
     with TableInfo<$PhotoIndexTable, PhotoIndexData> {
   @override
@@ -6056,6 +6820,8 @@ abstract class _$RanchDatabase extends GeneratedDatabase {
   late final $WoolRecordsTable woolRecords = $WoolRecordsTable(this);
   late final $AckQueueTable ackQueue = $AckQueueTable(this);
   late final $CloudQueueTable cloudQueue = $CloudQueueTable(this);
+  late final $OfflineFieldQueueTable offlineFieldQueue =
+      $OfflineFieldQueueTable(this);
   late final $PhotoIndexTable photoIndex = $PhotoIndexTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
@@ -6072,6 +6838,7 @@ abstract class _$RanchDatabase extends GeneratedDatabase {
     woolRecords,
     ackQueue,
     cloudQueue,
+    offlineFieldQueue,
     photoIndex,
   ];
 }
@@ -6258,16 +7025,7 @@ class $$ContractCacheTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$ContractCacheTable, ContractCacheData>(table),
-                  BaseReferences<
-                    _$RanchDatabase,
-                    $ContractCacheTable,
-                    ContractCacheData
-                  >(db, table, e),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -6507,16 +7265,7 @@ class $$LocalZonesTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$LocalZonesTable, LocalZone>(table),
-                  BaseReferences<_$RanchDatabase, $LocalZonesTable, LocalZone>(
-                    db,
-                    table,
-                    e,
-                  ),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -6848,16 +7597,7 @@ class $$LocalFlocksTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$LocalFlocksTable, LocalFlock>(table),
-                  BaseReferences<
-                    _$RanchDatabase,
-                    $LocalFlocksTable,
-                    LocalFlock
-                  >(db, table, e),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -7116,16 +7856,7 @@ class $$LocalDevicesTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$LocalDevicesTable, LocalDevice>(table),
-                  BaseReferences<
-                    _$RanchDatabase,
-                    $LocalDevicesTable,
-                    LocalDevice
-                  >(db, table, e),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -7386,16 +8117,7 @@ class $$LocalBatchesTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$LocalBatchesTable, LocalBatche>(table),
-                  BaseReferences<
-                    _$RanchDatabase,
-                    $LocalBatchesTable,
-                    LocalBatche
-                  >(db, table, e),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -7618,16 +8340,7 @@ class $$LocalSheepTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$LocalSheepTable, LocalSheepData>(table),
-                  BaseReferences<
-                    _$RanchDatabase,
-                    $LocalSheepTable,
-                    LocalSheepData
-                  >(db, table, e),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -7858,18 +8571,7 @@ class $$ArchivedWoolBatchesTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$ArchivedWoolBatchesTable, ArchivedWoolBatche>(
-                    table,
-                  ),
-                  BaseReferences<
-                    _$RanchDatabase,
-                    $ArchivedWoolBatchesTable,
-                    ArchivedWoolBatche
-                  >(db, table, e),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -8241,16 +8943,7 @@ class $$WoolRecordsTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$WoolRecordsTable, WoolRecord>(table),
-                  BaseReferences<
-                    _$RanchDatabase,
-                    $WoolRecordsTable,
-                    WoolRecord
-                  >(db, table, e),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -8551,16 +9244,7 @@ class $$AckQueueTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$AckQueueTable, AckQueueData>(table),
-                  BaseReferences<_$RanchDatabase, $AckQueueTable, AckQueueData>(
-                    db,
-                    table,
-                    e,
-                  ),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -8800,16 +9484,7 @@ class $$CloudQueueTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$CloudQueueTable, CloudQueueData>(table),
-                  BaseReferences<
-                    _$RanchDatabase,
-                    $CloudQueueTable,
-                    CloudQueueData
-                  >(db, table, e),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -8831,6 +9506,379 @@ typedef $$CloudQueueTableProcessedTableManager =
         BaseReferences<_$RanchDatabase, $CloudQueueTable, CloudQueueData>,
       ),
       CloudQueueData,
+      PrefetchHooks Function()
+    >;
+typedef $$OfflineFieldQueueTableCreateCompanionBuilder =
+    OfflineFieldQueueCompanion Function({
+      required String accountId,
+      required String ranchId,
+      required String mutationId,
+      required String kind,
+      required String targetId,
+      required String clientUuid,
+      required String payloadJson,
+      Value<String> photoPathsJson,
+      Value<String> status,
+      Value<int> attempts,
+      Value<String?> errorCode,
+      required DateTime createdAt,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$OfflineFieldQueueTableUpdateCompanionBuilder =
+    OfflineFieldQueueCompanion Function({
+      Value<String> accountId,
+      Value<String> ranchId,
+      Value<String> mutationId,
+      Value<String> kind,
+      Value<String> targetId,
+      Value<String> clientUuid,
+      Value<String> payloadJson,
+      Value<String> photoPathsJson,
+      Value<String> status,
+      Value<int> attempts,
+      Value<String?> errorCode,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$OfflineFieldQueueTableFilterComposer
+    extends Composer<_$RanchDatabase, $OfflineFieldQueueTable> {
+  $$OfflineFieldQueueTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ranchId => $composableBuilder(
+    column: $table.ranchId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mutationId => $composableBuilder(
+    column: $table.mutationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetId => $composableBuilder(
+    column: $table.targetId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get clientUuid => $composableBuilder(
+    column: $table.clientUuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get photoPathsJson => $composableBuilder(
+    column: $table.photoPathsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get errorCode => $composableBuilder(
+    column: $table.errorCode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$OfflineFieldQueueTableOrderingComposer
+    extends Composer<_$RanchDatabase, $OfflineFieldQueueTable> {
+  $$OfflineFieldQueueTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ranchId => $composableBuilder(
+    column: $table.ranchId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mutationId => $composableBuilder(
+    column: $table.mutationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetId => $composableBuilder(
+    column: $table.targetId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get clientUuid => $composableBuilder(
+    column: $table.clientUuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get photoPathsJson => $composableBuilder(
+    column: $table.photoPathsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get errorCode => $composableBuilder(
+    column: $table.errorCode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$OfflineFieldQueueTableAnnotationComposer
+    extends Composer<_$RanchDatabase, $OfflineFieldQueueTable> {
+  $$OfflineFieldQueueTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get ranchId =>
+      $composableBuilder(column: $table.ranchId, builder: (column) => column);
+
+  GeneratedColumn<String> get mutationId => $composableBuilder(
+    column: $table.mutationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get targetId =>
+      $composableBuilder(column: $table.targetId, builder: (column) => column);
+
+  GeneratedColumn<String> get clientUuid => $composableBuilder(
+    column: $table.clientUuid,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get photoPathsJson => $composableBuilder(
+    column: $table.photoPathsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => column);
+
+  GeneratedColumn<String> get errorCode =>
+      $composableBuilder(column: $table.errorCode, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$OfflineFieldQueueTableTableManager
+    extends
+        RootTableManager<
+          _$RanchDatabase,
+          $OfflineFieldQueueTable,
+          OfflineFieldQueueData,
+          $$OfflineFieldQueueTableFilterComposer,
+          $$OfflineFieldQueueTableOrderingComposer,
+          $$OfflineFieldQueueTableAnnotationComposer,
+          $$OfflineFieldQueueTableCreateCompanionBuilder,
+          $$OfflineFieldQueueTableUpdateCompanionBuilder,
+          (
+            OfflineFieldQueueData,
+            BaseReferences<
+              _$RanchDatabase,
+              $OfflineFieldQueueTable,
+              OfflineFieldQueueData
+            >,
+          ),
+          OfflineFieldQueueData,
+          PrefetchHooks Function()
+        > {
+  $$OfflineFieldQueueTableTableManager(
+    _$RanchDatabase db,
+    $OfflineFieldQueueTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$OfflineFieldQueueTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$OfflineFieldQueueTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$OfflineFieldQueueTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> accountId = const Value.absent(),
+                Value<String> ranchId = const Value.absent(),
+                Value<String> mutationId = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> targetId = const Value.absent(),
+                Value<String> clientUuid = const Value.absent(),
+                Value<String> payloadJson = const Value.absent(),
+                Value<String> photoPathsJson = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<String?> errorCode = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => OfflineFieldQueueCompanion(
+                accountId: accountId,
+                ranchId: ranchId,
+                mutationId: mutationId,
+                kind: kind,
+                targetId: targetId,
+                clientUuid: clientUuid,
+                payloadJson: payloadJson,
+                photoPathsJson: photoPathsJson,
+                status: status,
+                attempts: attempts,
+                errorCode: errorCode,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String accountId,
+                required String ranchId,
+                required String mutationId,
+                required String kind,
+                required String targetId,
+                required String clientUuid,
+                required String payloadJson,
+                Value<String> photoPathsJson = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<String?> errorCode = const Value.absent(),
+                required DateTime createdAt,
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => OfflineFieldQueueCompanion.insert(
+                accountId: accountId,
+                ranchId: ranchId,
+                mutationId: mutationId,
+                kind: kind,
+                targetId: targetId,
+                clientUuid: clientUuid,
+                payloadJson: payloadJson,
+                photoPathsJson: photoPathsJson,
+                status: status,
+                attempts: attempts,
+                errorCode: errorCode,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$OfflineFieldQueueTableProcessedTableManager =
+    ProcessedTableManager<
+      _$RanchDatabase,
+      $OfflineFieldQueueTable,
+      OfflineFieldQueueData,
+      $$OfflineFieldQueueTableFilterComposer,
+      $$OfflineFieldQueueTableOrderingComposer,
+      $$OfflineFieldQueueTableAnnotationComposer,
+      $$OfflineFieldQueueTableCreateCompanionBuilder,
+      $$OfflineFieldQueueTableUpdateCompanionBuilder,
+      (
+        OfflineFieldQueueData,
+        BaseReferences<
+          _$RanchDatabase,
+          $OfflineFieldQueueTable,
+          OfflineFieldQueueData
+        >,
+      ),
+      OfflineFieldQueueData,
       PrefetchHooks Function()
     >;
 typedef $$PhotoIndexTableCreateCompanionBuilder =
@@ -9129,16 +10177,7 @@ class $$PhotoIndexTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$PhotoIndexTable, PhotoIndexData>(table),
-                  BaseReferences<
-                    _$RanchDatabase,
-                    $PhotoIndexTable,
-                    PhotoIndexData
-                  >(db, table, e),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -9186,6 +10225,8 @@ class $RanchDatabaseManager {
       $$AckQueueTableTableManager(_db, _db.ackQueue);
   $$CloudQueueTableTableManager get cloudQueue =>
       $$CloudQueueTableTableManager(_db, _db.cloudQueue);
+  $$OfflineFieldQueueTableTableManager get offlineFieldQueue =>
+      $$OfflineFieldQueueTableTableManager(_db, _db.offlineFieldQueue);
   $$PhotoIndexTableTableManager get photoIndex =>
       $$PhotoIndexTableTableManager(_db, _db.photoIndex);
 }

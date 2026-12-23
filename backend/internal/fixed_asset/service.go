@@ -24,6 +24,8 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.PATCH(item, a.HandlePerm("updateFixedAsset", 200, admin, s.update))
 	g.DELETE(item, a.HandlePerm("", 204, admin, s.remove))
 	g.POST(item+"/report-issue", a.HandlePerm("reportFixedAssetIssue", 200, operate, s.reportIssue))
+	g.POST(item+"/photo-uploads", a.HandlePerm("signFixedAssetPhotoUpload", 201, operate, s.signPhoto))
+	g.POST(item+"/photo-uploads/:uploadId/complete", a.HandlePerm("completeFixedAssetPhotoUpload", 200, operate, s.completePhoto))
 }
 
 // 查询及所有写操作的 RETURNING 共用投影，敏感字段在数据库返回前移除。
@@ -111,6 +113,51 @@ func (s *Service) remove(r *p.Request) (any, error) {
 }
 
 func (s *Service) reportIssue(r *p.Request) (any, error) {
+	if id := p.S(r.Body, "client_uuid"); id != "" {
+		old, err := p.One(r.Context(), r.DB, "SELECT jsonb_build_object('asset',"+assetJSON(r)+",'issue',extra_json->'last_issue') FROM fixed_assets a WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL AND extra_json#>>'{last_issue,client_uuid}'=$3", r.RanchID, r.C.Param("assetId"), id)
+		if err == nil {
+			previous, _ := old["issue"].(map[string]any)
+			for key, value := range r.Body {
+				if key == "version" {
+					continue
+				}
+				if previous == nil || string(p.JSON(previous[key])) != string(p.JSON(value)) {
+					return nil, p.Conflict("CONFLICT")
+				}
+			}
+			p.Status(r, 200)
+			return old["asset"], nil
+		}
+		if err != pgx.ErrNoRows {
+			return nil, err
+		}
+	}
+	if raw, ok := r.Body["photos"]; ok {
+		values, valid := raw.([]any)
+		if !valid {
+			return nil, p.Validation()
+		}
+		var stored []string
+		if err := r.DB.QueryRow(r.Context(), "SELECT photos FROM fixed_assets WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL", r.RanchID, r.C.Param("assetId")).Scan(&stored); err != nil {
+			return nil, err
+		}
+		for _, value := range values {
+			key, ok := value.(string)
+			if !ok {
+				return nil, p.Validation()
+			}
+			found := false
+			for _, candidate := range stored {
+				if candidate == key {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return nil, p.Validation()
+			}
+		}
+	}
 	// 报修只写故障状态和最近一次报修信息，不向操作员开放通用 PATCH。
 	out, err := p.One(r.Context(), r.DB, `UPDATE fixed_assets AS a SET status='BROKEN',
 		extra_json=jsonb_set(extra_json,'{last_issue}',($4::jsonb-'version') ||
@@ -122,4 +169,27 @@ func (s *Service) reportIssue(r *p.Request) (any, error) {
 		return nil, p.Conflict("CONFLICT")
 	}
 	return out, err
+}
+
+func (s *Service) signPhoto(r *p.Request) (any, error)     { return s.signPhotoUpload(r) }
+func (s *Service) completePhoto(r *p.Request) (any, error) { return s.completePhotoUpload(r) }
+func photoKeys(r *p.Request) ([]string, error) {
+	var keys []string
+	err := r.DB.QueryRow(r.Context(), "SELECT photos FROM fixed_assets WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL", r.RanchID, r.C.Param("assetId")).Scan(&keys)
+	return keys, err
+}
+
+func addPhotoKey(r *p.Request, key string) error {
+	keys, err := photoKeys(r)
+	if err != nil {
+		return err
+	}
+	for _, existing := range keys {
+		if existing == key {
+			return nil
+		}
+	}
+	keys = append(keys, key)
+	_, err = r.DB.Exec(r.Context(), "UPDATE fixed_assets SET photos=$3::jsonb,updated_at=clock_timestamp() WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL", r.RanchID, r.C.Param("assetId"), p.JSON(keys))
+	return err
 }

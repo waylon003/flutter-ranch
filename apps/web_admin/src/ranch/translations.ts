@@ -326,6 +326,19 @@ const labels: Record<string, [string, string]> = {
   seeAll: ["查看全部","View all"],
   addressSearchPlaceholder: ["输入牧场地址可自动联想并填充坐标","Type ranch address for autocomplete & coordinates"],
   zoneDeviceBadge: ["{n} 台设备","{n} devices"],
+  nav_assets: ["固定资产","Fixed assets"],
+  enterprise: ["业务线","Enterprise"],
+  landUse: ["土地用途","Land use"],
+  landUse_PASTURE: ["牧草地","Pasture"], landUse_CROP: ["作物","Crop"], landUse_FODDER: ["饲料地","Fodder"], landUse_YARD: ["院场","Yard"], landUse_OTHER: ["其他","Other"],
+  species: ["畜种","Species"], livestockClass: ["畜群类别","Livestock class"], dsePerHead: ["每头 DSE","DSE per head"], bookValuePerHead: ["每头账面价值","Book value per head"],
+  movementAudit: ["异动审计","Movement audit"], newMovement: ["登记异动","Record movement"], movementType: ["异动类型","Movement type"], eventDate: ["业务日期","Event date"], headcountDelta: ["头数变化","Headcount change"], unitPrice: ["单价","Unit price"], totalAmount: ["总金额","Total amount"], notes: ["备注","Notes"], noMovements: ["暂无异动记录","No movements recorded"],
+  movement_BIRTH: ["出生","Birth"], movement_PURCHASE: ["购入","Purchase"], movement_SALE: ["出售","Sale"], movement_DEATH: ["死亡","Death"], movement_RECLASS: ["转群","Reclass"], movement_COUNT_ADJUST: ["盘点调整","Count adjustment"],
+  movementRequiredHint: ["已有异动记录。请通过新增畜群异动调整存栏，不能直接编辑存栏数。","This flock has movement history. Record a movement to adjust its headcount."],
+  confirmCount: ["确认盘点","Confirm count"], cameraCountExplain: ["数羊仪观测到 {count} 只。请选择对应畜群，确认后会按观测数生成盘点调整。","The counter observed {count} animals. Choose a flock to record a count adjustment."], selectFlock: ["选择畜群","Select a flock"], cameraDuplicate: ["该数羊场次已确认，存栏没有重复更新。","This camera session was already confirmed. Headcount was not changed again."], cameraCountConfirm: ["数羊仪人工确认盘点","Counter observation confirmed by a user"],
+  assetCreate: ["新增固定资产","Add fixed asset"], assetEdit: ["编辑固定资产","Edit fixed asset"], assetDelete: ["删除固定资产","Delete fixed asset"], assetDeleteHint: ["确定删除“{name}”？","Delete “{name}”?"],
+  assetName: ["资产名称","Asset name"], assetGroup: ["资产类别","Asset group"], assetSubType: ["子类别","Subtype"], identifier: ["编号","Identifier"], meterType: ["计量类型","Meter type"], meterReading: ["仪表读数","Meter reading"], purchaseDate: ["购置日期","Purchase date"], purchaseCost: ["购置成本","Purchase cost"],
+  allAssetGroups: ["全部资产类别","All asset groups"], assetGroup_BUILDING: ["建筑","Building"], assetGroup_VEHICLE: ["车辆","Vehicle"], assetGroup_STRUCTURE: ["构筑物","Structure"], assetGroup_PLANT: ["农机","Plant"], assetGroup_EQUIPMENT: ["设备","Equipment"],
+  assetStatus_ACTIVE: ["在用","Active"], assetStatus_MAINTENANCE: ["维护中","Maintenance"], assetStatus_BROKEN: ["故障","Broken"], assetStatus_DISPOSED: ["已处置","Disposed"], reportIssue: ["现场报修","Report an issue"], issueNotes: ["故障描述","Issue details"], issuePhotoWebHint: ["Web 端可登记文字报修。移动端支持离线拍照排队。","Web reports can include details. The mobile app queues photos for upload when online."],
 }
 export const ranchZh = Object.fromEntries(Object.entries(labels).map(([key, value]) => [key, value[0]]))
 export const ranchEn = Object.fromEntries(Object.entries(labels).map(([key, value]) => [key, value[1]]))

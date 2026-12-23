@@ -5,6 +5,8 @@ export 'src/device_binding.dart';
 export 'src/add_device_hub.dart';
 export 'src/device_management.dart';
 export 'src/cloud_queue_page.dart';
+export 'src/field_mutation_sync.dart';
+export 'src/fixed_assets_page.dart';
 export 'src/ranch_maps.dart';
 export 'src/zone_geometry.dart';
 export 'src/zone_repository.dart';

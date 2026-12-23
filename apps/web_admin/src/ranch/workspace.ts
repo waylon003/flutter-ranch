@@ -26,10 +26,13 @@ export interface Device {
 export interface Zone {
   id: string; name: string; version: number
   boundary_geojson: { type: 'Polygon'; coordinates: [Point[]] } | null
+  area_ha?: number | null; land_use?: string; enterprise_id?: string | null
 }
 export interface Flock {
   id: string; name: string; number: string; breed: string; flock_type: string; zone_id: string | null
   quantity: number | null; tag_count?: number; test_count?: number; status: Status; health_status: string; version: number
+  enterprise_id?: string | null; species?: string; livestock_class?: string
+  dse_per_head?: number | null; book_value_per_head?: number | null; has_movements?: boolean
 }
 export interface Enterprise {
   id: string; ranch_id: string; name: string
@@ -51,8 +54,12 @@ export function useRanch() {
   const api: Get = (path, method, body,signal) => session.api('ranch', '/ranches/' + ranch.id + path, method, body,signal)
   const apiV2: Get = (path, method, body, signal) => session.api('ranch', '/api/v2/ranches/' + ranch.id + path, method, body, signal)
   const maintain = role === 'owner' || role === 'admin'
+  const assetLevel = current.effective_perms?.asset?.level ?? ({ owner: 'admin', admin: 'admin', operator: 'operate', viewer: 'read' } as const)[role]
+  const canReadAssets = ['read', 'operate', 'admin'].includes(assetLevel)
+  const canOperateAssets = ['operate', 'admin'].includes(assetLevel)
+  const canAdminAssets = assetLevel === 'admin'
   const date=(value:string|number|null)=>formatDate(value,ranch.time_zone,locale.value)
-  return { ranch, role, api, apiV2, maintain, effectivePerms: current.effective_perms, canImport: role !== 'viewer', date }
+  return { ranch, role, api, apiV2, maintain, effectivePerms: current.effective_perms, canReadAssets, canOperateAssets, canAdminAssets, canImport: role !== 'viewer', date }
 }
 
 export function errorKey(e: unknown) {

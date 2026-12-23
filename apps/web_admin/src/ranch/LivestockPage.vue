@@ -10,16 +10,17 @@ import { useI18n } from 'vue-i18n'
 import PanelDialog from './PanelDialog.vue'
 import TablePager from './TablePager.vue'
 import IconGlyph from './IconGlyph.vue'
-import { useRanch, useAction, usePage, byId, query, type Flock, type Zone } from './workspace'
+import { useRanch, useAction, usePage, byId, query, type Enterprise, type Flock, type Zone } from './workspace'
 
 interface Sheep {
   sources: number[]; test_count: number
   id: string; animal_id: string; flock_id: string | null; version: number; first_seen_at: string; last_seen_at: string
 }
 const { t } = useI18n()
-const { api, maintain, date } = useRanch()
+const { api, apiV2, maintain, date, canReadAssets, canOperateAssets } = useRanch()
 const { busy, error, run } = useAction()
 const zones = ref<Zone[]>([])
+const enterprises = ref<Enterprise[]>([])
 const flocks = ref<Flock[]>([])
 const tab = ref('flocks')
 const q = ref(''), zone = ref(''), flockId = ref(''), animal = ref('')
@@ -35,10 +36,14 @@ const selected=ref<string[]>([]),unassigned=ref(false)
 const flockOptions=computed(()=>flocks.value.map(f=>({...f,name:f.name+' · '+f.number})))
 watch(rows,()=>{selected.value=[]})
 const modal = ref('')
+interface Movement { id:string; event_type:string; event_date:string; headcount_delta:number; notes:string; source_ref_type:string; source_ref_id:string|null; source_ref_key:string|null; total_amount:number|null; created_at:string }
+const movements=ref<Movement[]>([]),movementFlock=ref<Flock>()
+const movementForm=ref({event_type:'BIRTH',event_date:new Date().toISOString().slice(0,10),headcount_delta:1,notes:'',unit_price:null as number|null,total_amount:null as number|null})
+const isCountLocked=ref(false)
 
 const assigned = ref<string | null>(null)
 const blank = (): Flock => ({ id: '', number: '', name: '', zone_id: null, breed: '', flock_type: 'mixed',
-  quantity: null, health_status: 'unknown', status: 'active', version: 1 })
+  quantity: null, health_status: 'unknown', status: 'active', version: 1,species:'SHEEP',livestock_class:'',enterprise_id:null,dse_per_head:null,book_value_per_head:null })
 const form = ref(blank())
 
 const route=useRoute(),router=useRouter()
@@ -65,10 +70,17 @@ function showSheep(id = '') {
   animal.value = ''
   void search()
 }
-function open(f?: Flock) {
+async function open(f?: Flock) {
   error.value = ''
   form.value = f ? { ...f } : blank()
+  isCountLocked.value = !!f && await apiV2<Movement[]>('/flocks/'+f.id+'/movements').then(v=>v.length>0).catch(()=>false)
   modal.value = f ? 'editFlock' : 'addFlock'
+}
+async function showMovements(f:Flock){ movementFlock.value=f;modal.value='movements';await run(async()=>{movements.value=await apiV2<Movement[]>('/flocks/'+f.id+'/movements')}) }
+function openMovement(){movementForm.value={event_type:'BIRTH',event_date:new Date().toISOString().slice(0,10),headcount_delta:1,notes:'',unit_price:null,total_amount:null};modal.value='newMovement'}
+async function saveMovement(){
+ const signed=['SALE','DEATH'].includes(movementForm.value.event_type)?-Math.abs(movementForm.value.headcount_delta):Math.abs(movementForm.value.headcount_delta)
+ await run(async()=>{await apiV2('/flocks/'+movementFlock.value!.id+'/movements','POST',{...movementForm.value,headcount_delta:signed,client_uuid:crypto.randomUUID(),source_ref_type:'MANUAL'});modal.value='';await refresh()})
 }
 function changeStatus(f: Flock) {
   error.value = ''
@@ -109,9 +121,9 @@ function save() {
       await refresh()
       return
     }
-    const { id, version, number, name, breed, flock_type, zone_id, quantity, health_status, status } = form.value
+    const { id, version, number, name, breed, flock_type, zone_id, quantity, health_status, status, species, livestock_class, enterprise_id, dse_per_head, book_value_per_head } = form.value
     await api<Flock>(id ? '/flocks/' + id : '/flocks', id ? 'PUT' : 'POST',
-      { number, name, breed, flock_type, zone_id, quantity: String(quantity)===''?null:quantity, health_status, status, version: id ? version : undefined })
+      { number, name, breed, flock_type, zone_id, quantity: isCountLocked.value ? form.value.quantity : (String(quantity)===''?null:quantity), health_status, status, species, livestock_class, enterprise_id, dse_per_head, book_value_per_head, version: id ? version : undefined })
     await refresh()
     modal.value = ''
   })
@@ -120,6 +132,7 @@ const {busy:initial,run:read,error:readError}=useAction()
 
 const refresh=() => read(async () => {
   ;[flocks.value, zones.value] = await Promise.all([api<Flock[]>('/flocks'), api<Zone[]>('/zones')])
+  enterprises.value=await apiV2<Enterprise[]>('/enterprises').catch(()=>[])
   if (tab.value==='sheep')await (listError.value?fetchRows():refreshRows())
 })
 onMounted(refresh)
@@ -146,7 +159,7 @@ onMounted(refresh)
           <tbody><tr v-for="f in filtered" :key="f.id">
             <td><button class="text-btn" @click="form=f;modal='flockDetails'">{{ f.name }}</button><div class="muted mono">{{ f.number }}</div><small>{{[types.includes(f.flock_type)?t(f.flock_type):f.flock_type,f.breed].filter(Boolean).join(' · ')}}</small></td>
             <td>{{ byId(zones,f.zone_id) }}</td><td :data-label="t('quantity')" class="num">{{ f.quantity ?? t('undeclared') }}</td><td :data-label="t('currentTags')" class="num">{{f.tag_count}}</td><td :data-label="t('testTimes')" class="num">{{f.test_count}}</td><td><span class="badge" :class="f.health_status">{{ t('health_'+f.health_status) }}</span><br><span class="badge" :class="f.status">{{ t(f.status) }}</span></td>
-            <td><button class="text-btn" :disabled="loading" @click="showSheep(f.id)">{{ t('taggedSheep') }}</button>
+            <td><button class="text-btn" :disabled="loading" @click="showSheep(f.id)">{{ t('taggedSheep') }}</button><button v-if="canReadAssets" class="text-btn" :disabled="loading" @click="showMovements(f)">{{t('movementAudit')}}</button>
               <RowActions v-if="maintain" :disabled="busy" :items="['edit',f.status==='active'?'deactivateFlock':'restoreFlock']"
                 :danger="['deactivateFlock']" @select="key=>key==='edit'?open(f):changeStatus(f)"/>
             </td>
@@ -201,7 +214,7 @@ onMounted(refresh)
     <b>{{ form.name }} · {{ form.number }}</b>
     <p>{{ t(modal === 'deactivateFlock' ? 'deactivationHint' : 'restoreHint') }}</p>
   </PanelDialog>
-  <PanelDialog v-else-if="modal" :title="t(modal)" :busy="busy" :error="error" action="save"
+  <PanelDialog v-else-if="['changeFlock','bulkMove','addFlock','editFlock'].includes(modal)" :title="t(modal)" :busy="busy" :error="error" action="save"
     :disabled="(modal==='changeFlock'||modal==='bulkMove') && moving.every(s=>s.flock_id===assigned)" @submit="save" @cancel="modal='';error=''">
     <div v-if="modal==='changeFlock'||modal==='bulkMove'" class="fields">
       <b v-if="modal==='bulkMove'" class="span-all">{{t('pickSheep',{n:selected.length})}}</b>
@@ -220,11 +233,25 @@ onMounted(refresh)
       <label>{{ t('flockType') }}<Choice v-model="form.flock_type" :items="types" tag/></label>
       <label>{{ t('breed') }}<input v-model.trim="form.breed" maxlength="80" placeholder="Merino" required></label>
       <label>{{ t('zones') }}<Choice v-model="form.zone_id" :items="zones" empty="unassigned" nullable/></label>
-      <label>{{ t('quantity') }}<input v-model.number="form.quantity" type="number" min="0" max="9007199254740991" step="1" :placeholder="t('undeclared')"></label>
+      <label>{{ t('species') }}<Choice v-model="form.species" :items="['SHEEP','CATTLE','OTHER']" raw /></label>
+      <label>{{ t('livestockClass') }}<input v-model.trim="form.livestock_class" maxlength="40"></label>
+      <label>{{ t('enterprise') }}<Choice v-model="form.enterprise_id" :items="enterprises.filter(v=>v.is_active).map(v=>({...v,name:v.name}))" empty="unassigned" nullable /></label>
+      <label>{{ t('dsePerHead') }}<input v-model.number="form.dse_per_head" type="number" min="0" step="0.01"></label>
+      <label>{{ t('bookValuePerHead') }}<input v-model.number="form.book_value_per_head" type="number" min="0" step="0.01"></label>
+      <label>{{ t('quantity') }}<input v-model.number="form.quantity" type="number" min="0" max="9007199254740991" step="1" :placeholder="t('undeclared')" :disabled="isCountLocked"></label>
+      <small v-if="isCountLocked" class="span-all hint">{{t('movementRequiredHint')}}</small>
       <label>{{ t('health') }}<Choice v-model="form.health_status" :items="['healthy','unknown','attention','quarantine']" prefix="health_" /></label>
       <label>{{ t('status') }}<Choice v-model="form.status" :items="['active','inactive']" /></label>
       <small class="span-all">{{ t('flockHint') }}</small>
     </div>
+  </PanelDialog>
+  <PanelDialog v-else-if="modal==='movements'" :title="t('movementAudit')" :busy="busy" @cancel="modal='';error=''">
+    <div class="split"><b>{{movementFlock?.name}} · {{t('quantity')}} {{movementFlock?.quantity??t('undeclared')}}</b><button v-if="canOperateAssets" class="btn primary" @click="openMovement">{{t('newMovement')}}</button></div>
+    <div class="table-wrap"><table><thead><tr><th>{{t('movementType')}}</th><th>{{t('eventDate')}}</th><th>{{t('headcountDelta')}}</th><th>{{t('notes')}}</th></tr></thead><tbody><tr v-for="item in movements" :key="item.id"><td>{{t('movement_'+item.event_type)}}</td><td>{{item.event_date}}</td><td>{{item.headcount_delta>0?'+':''}}{{item.headcount_delta}}</td><td>{{item.notes}}</td></tr></tbody></table></div>
+    <p v-if="!movements.length" class="muted">{{t('noMovements')}}</p>
+  </PanelDialog>
+  <PanelDialog v-else-if="modal==='newMovement'" :title="t('newMovement')" :busy="busy" :error="error" action="save" @submit="saveMovement" @cancel="modal='';error=''">
+    <div class="fields"><label>{{t('movementType')}}<Choice v-model="movementForm.event_type" :items="['BIRTH','PURCHASE','SALE','DEATH','RECLASS','COUNT_ADJUST']" prefix="movement_" /></label><label>{{t('eventDate')}}<input v-model="movementForm.event_date" type="date" required></label><label>{{t('headcountDelta')}}<input v-model.number="movementForm.headcount_delta" type="number" step="1" required></label><label>{{t('unitPrice')}}<input v-model.number="movementForm.unit_price" type="number" min="0" step="0.01"></label><label>{{t('totalAmount')}}<input v-model.number="movementForm.total_amount" type="number" min="0" step="0.01"></label><label class="span-all">{{t('notes')}}<textarea v-model="movementForm.notes" maxlength="2000"></textarea></label></div>
   </PanelDialog>
 </template>
 

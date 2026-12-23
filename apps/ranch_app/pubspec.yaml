@@ -8,6 +8,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  http: ^1.7.0
   ranch_core: ^0.1.0
   ranch_device_api: ^0.1.0
   ranch_data: ^0.1.0
