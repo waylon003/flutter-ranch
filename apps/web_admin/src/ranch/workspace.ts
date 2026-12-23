@@ -70,7 +70,7 @@ export function errorKey(e: unknown) {
     MEMBER_EXISTS: 'memberExists', INVITATION_EXPIRED: 'inviteExpired', INVITATION_INVALID: 'inviteInvalid', FORBIDDEN: 'denied',
     VALIDATION_FAILED: 'invalid', NOT_FOUND: 'notFound', CONFLICT: 'duplicate', RATE_LIMITED: 'limited',
     PHOTO_NOT_AVAILABLE: 'noPhoto', INVITATION_DELIVERY_UNAVAILABLE: 'inviteUnavailable',
-    OBJECT_STORAGE_UNAVAILABLE: 'mediaError',
+    OBJECT_STORAGE_UNAVAILABLE: 'mediaError', TASK_CANCELLED: 'taskCancelled',
   }
   return messages[e.code] || (e.status === 403 ? 'denied' : 'loadError')
 }

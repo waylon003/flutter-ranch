@@ -194,12 +194,12 @@ async function submit() {
             @click="mode(method)">{{ t(method ? 'byCode' : 'byPassword') }}</button>
         </div>
         <label for="account">{{ t(sms ? 'identifier' : 'loginEmail') }}</label>
-        <n-input v-model:value="account" size="large" :input-props="{ id: 'account', autocomplete: 'username' }"
-          :placeholder="!sms ? 'name@example.com' : 'name@example.com / +61…'" />
+        <div data-testid="login-account-field"><n-input v-model:value="account" size="large" :input-props="{ id: 'account', autocomplete: 'username' }"
+          :placeholder="!sms ? 'name@example.com' : 'name@example.com / +61…'" /></div>
         <template v-if="!codeLogin">
           <label for="password">{{ t('password') }}</label>
-          <n-input v-model:value="password" size="large" type="password" :placeholder="t('enterPass')"
-            show-password-on="click" :input-props="{ id: 'password', autocomplete: 'current-password' }" />
+          <div data-testid="login-password-field"><n-input v-model:value="password" size="large" type="password" :placeholder="t('enterPass')"
+            show-password-on="click" :input-props="{ id: 'password', autocomplete: 'current-password' }" /></div>
           <button v-if="!linking" class="text-btn mt-2" type="button" @click="mode(true,true)">{{ t('forgot') }}</button>
         </template>
         <template v-else>
@@ -238,7 +238,7 @@ async function submit() {
         <p v-if="error || (consent&&!document)" role="alert" class="error">{{ t(error || 'loading') }}
           <button v-if="!document" class="link" type="button" @click="error = ''; legal()">{{ t('retry') }}</button>
         </p>
-        <n-button v-if="!pending||consent" attr-type="submit" type="primary" size="large" block :loading="loading" :disabled="!canSubmit">
+        <n-button v-if="!pending||consent" data-testid="login-submit-btn" attr-type="submit" type="primary" size="large" block :loading="loading" :disabled="!canSubmit">
           {{ t(reset?'resetPass':register?'createAccount':pending?'socialContinue':linking?'socialConfirm':'signin') }}
         </n-button>
         <div v-if="enabledProviders.length&&!ticket&&!reset&&!register" class="social-options">

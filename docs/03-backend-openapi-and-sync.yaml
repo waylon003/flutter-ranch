@@ -2929,6 +2929,57 @@ paths:
             image/png:
               schema: {type: string, format: binary}
         default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/tasks:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    get:
+      tags: [任务]
+      operationId: listFarmTasks
+      summary: task:read 查询任务，assigned_only 仅返回本人任务
+      responses:
+        '200': {description: 任务列表, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/FarmTask'}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [任务]
+      operationId: createFarmTask
+      summary: task:admin 新建任务并校验目标与成员归属
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskInput'}}}}
+      responses:
+        '201': {description: 创建成功, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/tasks/{taskId}:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {$ref: '#/components/parameters/TaskId'}]
+    patch:
+      tags: [任务]
+      operationId: patchFarmTask
+      summary: task:admin 按版本更新任务并校验目标与成员归属
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskPatch'}}}}
+      responses:
+        '200': {description: 更新成功, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/tasks/sync-batch:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    post:
+      tags: [任务]
+      operationId: syncFarmTasks
+      summary: task:operate 幂等同步本人任务，返回条目级结果
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskSyncBatch'}}}}
+      responses:
+        '200': {description: 批次结果, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskSyncResult'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/tasks/{taskId}/complete:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {$ref: '#/components/parameters/TaskId'}]
+    post:
+      tags: [任务]
+      operationId: completeFarmTask
+      summary: task:operate 完工并落库耗材明细，重复完工幂等
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskComplete'}}}}
+      responses:
+        '200': {description: 已完工, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
+        default: {$ref: '#/components/responses/Error'}
 components:
   securitySchemes:
     AdminBearer:
@@ -2953,6 +3004,11 @@ components:
     AssetId:
       in: path
       name: assetId
+      required: true
+      schema: {$ref: '#/components/schemas/UUID'}
+    TaskId:
+      in: path
+      name: taskId
       required: true
       schema: {$ref: '#/components/schemas/UUID'}
     RecordId:
@@ -2982,6 +3038,83 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ApiError'}
   schemas:
+    FarmTaskCostItem:
+      type: object
+      additionalProperties: false
+      required: [item_name, quantity, unit_cost, total_cost]
+      properties:
+        item_name: {type: string, minLength: 1, maxLength: 100}
+        quantity: {type: number, minimum: 0}
+        unit: {type: string, maxLength: 16}
+        unit_cost: {type: number, minimum: 0}
+        total_cost: {type: number, minimum: 0}
+    FarmTaskInput:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        client_uuid: {$ref: '#/components/schemas/UUID'}
+        enterprise_id: {$ref: '#/components/schemas/UUID'}
+        task_category: {type: string, enum: [LIVESTOCK, PADDOCK, MAINTENANCE, GENERAL]}
+        activity_code: {type: string, maxLength: 40}
+        title: {type: string, minLength: 1, maxLength: 120}
+        target_type: {type: string, enum: [ZONE, FLOCK, FIXED_ASSET, DEVICE, NONE]}
+        target_id: {$ref: '#/components/schemas/UUID'}
+        assignee_user_id: {$ref: '#/components/schemas/UUID'}
+        planned_date: {type: string, format: date}
+        planned_qty: {type: number, minimum: 0}
+        qty_unit: {type: string, maxLength: 16}
+        weather_sensitive: {type: boolean}
+        photos: {type: array, items: {type: string}}
+        notes: {type: string}
+    FarmTaskPatch:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {type: integer, minimum: 1}
+        title: {type: string, minLength: 1, maxLength: 120}
+        enterprise_id: {$ref: '#/components/schemas/UUID'}
+        task_category: {type: string, enum: [LIVESTOCK, PADDOCK, MAINTENANCE, GENERAL]}
+        activity_code: {type: string, maxLength: 40}
+        target_type: {type: string, enum: [ZONE, FLOCK, FIXED_ASSET, DEVICE, NONE]}
+        target_id: {$ref: '#/components/schemas/UUID'}
+        assignee_user_id: {$ref: '#/components/schemas/UUID'}
+        planned_date: {type: string, format: date}
+        planned_qty: {type: number, minimum: 0}
+        qty_unit: {type: string, maxLength: 16}
+        weather_sensitive: {type: boolean}
+        photos: {type: array, items: {type: string}}
+        notes: {type: string}
+    FarmTaskComplete:
+      type: object
+      additionalProperties: false
+      properties:
+        actual_qty: {type: number, minimum: 0}
+        photos: {type: array, items: {type: string}}
+        cost_items: {type: array, items: {$ref: '#/components/schemas/FarmTaskCostItem'}}
+    FarmTaskSyncBatch:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 100, items: {type: object}}
+    FarmTaskSyncResult:
+      type: object
+      additionalProperties: false
+      required: [results]
+      properties: {results: {type: array, items: {type: object}}}
+    FarmTask:
+      type: object
+      additionalProperties: true
+      required: [id, ranch_id, title, target_type, status, version]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        title: {type: string}
+        target_type: {type: string}
+        status: {type: string}
+        version: {type: integer}
     HealthResponse:
       type: object
       additionalProperties: false

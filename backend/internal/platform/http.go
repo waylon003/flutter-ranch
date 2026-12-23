@@ -217,7 +217,7 @@ func (a *App) handle(operation string, status int, roles []string, authorize fun
 func NormalizeReferences(b map[string]any) {
 	for _, k := range []string{
 		"active_ranch_id", "device_id", "cloud_batch_id", "zone_id", "flock_id", "enterprise_id",
-		"asset_id", "client_uuid", "source_ref_id", "challenge_id", "client_id",
+		"asset_id", "task_id", "assignee_user_id", "target_id", "client_uuid", "source_ref_id", "challenge_id", "client_id",
 	} {
 		if v, ok := b[k].(string); ok && ValidUUID(v) {
 			b[k] = strings.ToLower(v)
@@ -228,7 +228,7 @@ func pathResources(r *Request) error {
 	for key, table := range map[string]string{
 		"zoneId": "zones", "flockId": "flocks", "deviceId": "devices", "batchId": "wool_batches",
 		"sheepId": "sheep", "memberId": "ranch_members", "recordId": "wool_records",
-		"enterpriseId": "enterprises", "assetId": "fixed_assets",
+		"enterpriseId": "enterprises", "assetId": "fixed_assets", "taskId": "farm_tasks",
 	} {
 		if value := r.C.Param(key); value != "" {
 			column := "id"

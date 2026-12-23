@@ -3,7 +3,7 @@ import {ref} from 'vue'
 import {NModal,NDrawer} from 'naive-ui'
 import {useI18n} from 'vue-i18n'
 import {useDirty} from '../guard'
-const props=withDefaults(defineProps<{title:string;busy?:boolean;error?:string;action?:string;danger?:boolean;wide?:boolean;drawer?:boolean;disabled?:boolean;dirty?:boolean}>(),{dirty:undefined})
+const props=withDefaults(defineProps<{title:string;busy?:boolean;error?:string;action?:string;danger?:boolean;wide?:boolean;drawer?:boolean;disabled?:boolean;dirty?:boolean;submitTestId?:string}>(),{dirty:undefined})
 const emit = defineEmits<{ cancel: []; submit: [] }>()
 const {t}=useI18n()
 const changed=ref(false)
@@ -17,7 +17,7 @@ async function cancel(){if(!props.busy && await check())emit('cancel')}
     <form @submit.prevent="!busy && !disabled && action && emit('submit')">
       <div class="dialog-head">
         <h2>{{ title }}</h2>
-        <button type="button" class="icon-btn" :aria-label="t('close')" :disabled="busy" @click="cancel">×</button>
+        <button type="button" data-testid="panel-dialog-close-btn" class="icon-btn" :aria-label="t('close')" :disabled="busy" @click="cancel">×</button>
       </div>
       <div class="dialog-content">
         <slot />
@@ -26,7 +26,7 @@ async function cancel(){if(!props.busy && await check())emit('cancel')}
       <div v-if="action || $slots.footer" class="dialog-foot">
         <slot name="footer">
           <button class="btn" type="button" :disabled="busy" @click="cancel">{{ t('cancel') }}</button>
-          <button class="btn" :class="danger ? 'destructive' : 'primary'" type="submit" :disabled="busy || disabled">{{ t(busy ? 'loading' : action!) }}</button>
+          <button class="btn" :class="danger ? 'destructive' : 'primary'" type="submit" :data-testid="submitTestId" :disabled="busy || disabled">{{ t(busy ? 'loading' : action!) }}</button>
         </slot>
       </div>
     </form>

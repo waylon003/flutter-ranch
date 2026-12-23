@@ -1,0 +1,240 @@
+package farm_task
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+	p "moxton-ranch/backend/internal/platform"
+)
+
+type Service struct{ App *p.App }
+
+func (s *Service) Register(g *gin.RouterGroup) {
+	base := "/ranches/:ranchId/tasks"
+	g.GET(base, s.App.HandlePerm("", 200, p.PermReq{Module: "task", MinLevel: "read"}, s.list))
+	g.POST(base, s.App.HandlePerm("createFarmTask", 201, p.PermReq{Module: "task", MinLevel: "admin"}, s.create))
+	g.PATCH(base+"/:taskId", s.App.HandlePerm("patchFarmTask", 200, p.PermReq{Module: "task", MinLevel: "admin"}, s.patch))
+	g.POST(base+"/sync-batch", s.App.HandlePerm("syncFarmTasks", 200, p.PermReq{Module: "task", MinLevel: "operate"}, s.syncBatch))
+	g.POST(base+"/:taskId/complete", s.App.HandlePerm("completeFarmTask", 200, p.PermReq{Module: "task", MinLevel: "operate"}, s.complete))
+}
+
+const projection = `to_jsonb(t)-'deleted_at' || jsonb_build_object('cost_items',coalesce((SELECT jsonb_agg(to_jsonb(c)-'ranch_id') FROM task_cost_items c WHERE c.ranch_id=t.ranch_id AND c.task_id=t.id),'[]'::jsonb))`
+
+func taskScope(r *p.Request) string {
+	if r.Perms.Task.Scope == "assigned_only" {
+		return " AND t.assignee_user_id='" + strings.ReplaceAll(r.Identity.UserID, "'", "") + "'::uuid"
+	}
+	return ""
+}
+func (s *Service) list(r *p.Request) (any, error) {
+	return p.Many(r.Context(), r.DB, "SELECT "+projection+" FROM farm_tasks t WHERE t.ranch_id=$1 AND t.deleted_at IS NULL"+taskScope(r)+" ORDER BY t.planned_date NULLS LAST,t.created_at DESC,t.id", r.RanchID)
+}
+func (s *Service) validateRefs(r *p.Request) error {
+	if id := p.S(r.Body, "enterprise_id"); id != "" {
+		if err := p.Ref(r, "enterprises", id); err != nil {
+			return err
+		}
+	}
+	if id := p.S(r.Body, "assignee_user_id"); id != "" {
+		var ok bool
+		err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM ranch_members WHERE ranch_id=$1 AND user_id=$2 AND status='active')", r.RanchID, id).Scan(&ok)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return p.NotFound()
+		}
+	}
+	typ, id := p.S(r.Body, "target_type"), p.S(r.Body, "target_id")
+	if typ == "" || typ == "NONE" {
+		if id != "" {
+			return p.Validation()
+		}
+		return nil
+	}
+	tables := map[string]string{"ZONE": "zones", "FLOCK": "flocks", "FIXED_ASSET": "fixed_assets", "DEVICE": "devices"}
+	table, ok := tables[typ]
+	if !ok || id == "" {
+		return p.Validation()
+	}
+	where := "ranch_id=$1 AND id=$2"
+	if typ == "FIXED_ASSET" {
+		where += " AND deleted_at IS NULL"
+	}
+	if typ == "DEVICE" {
+		where += " AND unbound_at IS NULL"
+	}
+	var found bool
+	err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE "+where+")", r.RanchID, id).Scan(&found)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return p.NotFound()
+	}
+	return nil
+}
+
+func (s *Service) validatePatchRefs(r *p.Request, current map[string]any) error {
+	merged := make(map[string]any, len(current)+len(r.Body))
+	for key, value := range current {
+		merged[key] = value
+	}
+	for key, value := range r.Body {
+		merged[key] = value
+	}
+	if p.S(r.Body, "target_type") == "NONE" && p.S(r.Body, "target_id") == "" {
+		merged["target_id"] = nil
+	}
+	body := r.Body
+	r.Body = merged
+	err := s.validateRefs(r)
+	r.Body = body
+	return err
+}
+func (s *Service) create(r *p.Request) (any, error) {
+	if err := s.validateRefs(r); err != nil {
+		return nil, err
+	}
+	return p.One(r.Context(), r.DB, `INSERT INTO farm_tasks AS t(ranch_id,client_uuid,enterprise_id,task_category,activity_code,title,target_type,target_id,assignee_user_id,planned_date,planned_qty,qty_unit,weather_sensitive,photos,notes)
+ SELECT $1,(b->>'client_uuid')::uuid,(b->>'enterprise_id')::uuid,coalesce(b->>'task_category','GENERAL'),coalesce(b->>'activity_code',''),b->>'title',coalesce(b->>'target_type','NONE'),(b->>'target_id')::uuid,(b->>'assignee_user_id')::uuid,(b->>'planned_date')::date,(b->>'planned_qty')::numeric,coalesce(b->>'qty_unit',''),coalesce((b->>'weather_sensitive')::boolean,false),coalesce(b->'photos','[]'),coalesce(b->>'notes','') FROM (SELECT $2::jsonb b) x RETURNING `+projection, r.RanchID, p.JSON(r.Body))
+}
+func (s *Service) visible(r *p.Request) (map[string]any, error) {
+	q := `SELECT ` + projection + ` FROM farm_tasks t WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL` + taskScope(r)
+	return p.One(r.Context(), r.DB, q, r.RanchID, r.C.Param("taskId"))
+}
+func (s *Service) patch(r *p.Request) (any, error) {
+	current, err := s.visible(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.validatePatchRefs(r, current); err != nil {
+		return nil, err
+	}
+	out, err := p.One(r.Context(), r.DB, `UPDATE farm_tasks t SET title=coalesce(b->>'title',title),task_category=coalesce(b->>'task_category',task_category),activity_code=coalesce(b->>'activity_code',activity_code),enterprise_id=CASE WHEN b?'enterprise_id' THEN (b->>'enterprise_id')::uuid ELSE enterprise_id END,target_type=coalesce(b->>'target_type',target_type),target_id=CASE WHEN b->>'target_type'='NONE' THEN NULL WHEN b?'target_id' THEN (b->>'target_id')::uuid ELSE target_id END,assignee_user_id=CASE WHEN b?'assignee_user_id' THEN (b->>'assignee_user_id')::uuid ELSE assignee_user_id END,planned_date=CASE WHEN b?'planned_date' THEN (b->>'planned_date')::date ELSE planned_date END,planned_qty=CASE WHEN b?'planned_qty' THEN (b->>'planned_qty')::numeric ELSE planned_qty END,qty_unit=coalesce(b->>'qty_unit',qty_unit),weather_sensitive=coalesce((b->>'weather_sensitive')::boolean,weather_sensitive),photos=coalesce(b->'photos',photos),notes=coalesce(b->>'notes',notes),version=version+1,updated_at=clock_timestamp() FROM (SELECT $4::jsonb b)x WHERE t.ranch_id=$1 AND t.id=$2 AND t.version=$3 AND t.deleted_at IS NULL RETURNING `+projection, r.RanchID, r.C.Param("taskId"), p.I(r.Body, "version"), p.JSON(r.Body))
+	if err == pgx.ErrNoRows {
+		return nil, p.Conflict("VERSION_CONFLICT")
+	}
+	return out, err
+}
+
+func (s *Service) taskForWrite(r *p.Request, id string) (string, error) {
+	var assignee *string
+	var status string
+	err := r.DB.QueryRow(r.Context(), "SELECT assignee_user_id::text,status FROM farm_tasks WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL", r.RanchID, id).Scan(&assignee, &status)
+	if err != nil {
+		return "", err
+	}
+	if r.Perms.Task.Scope == "assigned_only" && (assignee == nil || *assignee != r.Identity.UserID) {
+		return "", p.NotFound()
+	}
+	var active bool
+	err = r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM ranch_members WHERE ranch_id=$1 AND user_id=$2 AND status='active')", r.RanchID, r.Identity.UserID).Scan(&active)
+	if err != nil {
+		return "", err
+	}
+	if !active {
+		return "", p.Forbidden()
+	}
+	return status, nil
+}
+func (s *Service) saveCosts(r *p.Request, id string, raw any) error {
+	if raw == nil {
+		return nil
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return p.Validation()
+	}
+	if _, err := r.DB.Exec(r.Context(), "DELETE FROM task_cost_items WHERE ranch_id=$1 AND task_id=$2 AND synced_tx_id IS NULL", r.RanchID, id); err != nil {
+		return err
+	}
+	for _, v := range items {
+		item, ok := v.(map[string]any)
+		if !ok {
+			return p.Validation()
+		}
+		name := p.S(item, "item_name")
+		if strings.TrimSpace(name) == "" {
+			return p.Validation()
+		}
+		_, err := r.DB.Exec(r.Context(), `INSERT INTO task_cost_items(ranch_id,task_id,item_name,quantity,unit,unit_cost,total_cost,account_id) VALUES($1,$2,$3,$4::numeric,$5,$6::numeric,$7::numeric,NULL)`, r.RanchID, id, name, fmt.Sprint(item["quantity"]), p.S(item, "unit"), fmt.Sprint(item["unit_cost"]), fmt.Sprint(item["total_cost"]))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (s *Service) complete(r *p.Request) (any, error) {
+	id := r.C.Param("taskId")
+	status, err := s.taskForWrite(r, id)
+	if err != nil {
+		return nil, err
+	}
+	if status == "DONE" {
+		return s.visible(r)
+	}
+	if status == "CANCELLED" {
+		return nil, p.Conflict("TASK_CANCELLED")
+	}
+	if err = s.saveCosts(r, id, r.Body["cost_items"]); err != nil {
+		return nil, err
+	}
+	return p.One(r.Context(), r.DB, "UPDATE farm_tasks t SET status='DONE',completed_at=clock_timestamp(),actual_qty=CASE WHEN $3::jsonb?'actual_qty' THEN ($3::jsonb->>'actual_qty')::numeric ELSE actual_qty END,version=version+1,updated_at=clock_timestamp() WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING "+projection, r.RanchID, id, p.JSON(r.Body))
+}
+
+func (s *Service) syncBatch(r *p.Request) (any, error) {
+	items, ok := r.Body["items"].([]any)
+	if !ok {
+		return nil, p.Validation()
+	}
+	results := make([]gin.H, 0, len(items))
+	for i, v := range items {
+		item, ok := v.(map[string]any)
+		id := p.S(item, "id")
+		if !ok || id == "" {
+			results = append(results, gin.H{"index": i, "error": "VALIDATION_FAILED"})
+			continue
+		}
+		sp := fmt.Sprintf("task_item_%d", i)
+		if _, err := r.DB.Exec(r.Context(), "SAVEPOINT "+sp); err != nil {
+			return nil, err
+		}
+		fail := func(code string) {
+			_, _ = r.DB.Exec(r.Context(), "ROLLBACK TO SAVEPOINT "+sp)
+			_, _ = r.DB.Exec(r.Context(), "RELEASE SAVEPOINT "+sp)
+			results = append(results, gin.H{"index": i, "id": id, "error": code})
+		}
+		status, err := s.taskForWrite(r, id)
+		if err != nil {
+			fail("FORBIDDEN")
+			continue
+		}
+		if status == "DONE" || status == "CANCELLED" {
+			fail("TASK_STATE_CONFLICT")
+			continue
+		}
+		if err = s.saveCosts(r, id, item["cost_items"]); err != nil {
+			fail("VALIDATION_FAILED")
+			continue
+		}
+		out, err := p.One(r.Context(), r.DB, "UPDATE farm_tasks t SET status=coalesce(nullif($3,''),status),actual_qty=coalesce(($4::jsonb->>'actual_qty')::numeric,actual_qty),photos=coalesce($4::jsonb->'photos',photos),version=version+1,updated_at=clock_timestamp() WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING "+projection, r.RanchID, id, p.S(item, "status"), p.JSON(item))
+		if err != nil {
+			fail("VALIDATION_FAILED")
+			continue
+		}
+		out, err = s.visibleTask(r, id)
+		if err != nil {
+			fail("NOT_FOUND")
+			continue
+		}
+		_, _ = r.DB.Exec(r.Context(), "RELEASE SAVEPOINT "+sp)
+		results = append(results, gin.H{"index": i, "id": id, "task": out})
+	}
+	return gin.H{"results": results}, nil
+}
+func (s *Service) visibleTask(r *p.Request, id string) (map[string]any, error) {
+	return p.One(r.Context(), r.DB, "SELECT "+projection+" FROM farm_tasks t WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL", r.RanchID, id)
+}

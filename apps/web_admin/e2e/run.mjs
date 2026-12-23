@@ -7,12 +7,14 @@ import { createServer, preview } from 'vite'
 import { chromium } from 'playwright'
 import { checkWorkspace } from './workspace.mjs'
 import { checkM1Assets } from './m1-assets.mjs'
+import { checkM2Tasks } from './m2-tasks.mjs'
 
 import { checkOperations } from './operations.mjs'
 
 const admin = process.argv.includes('--admin')
 const dist = admin && process.argv.includes('--dist')
 const m1Only = process.env.MOXTON_E2E_M1_ONLY === '1'
+const m2Only = process.env.MOXTON_E2E_M2_ONLY === '1'
 const output = resolve('output/playwright')
 await mkdir(output, {recursive: true})
 const dir = await mkdtemp(join(tmpdir(), 'moxton-web-'))
@@ -28,14 +30,14 @@ async function waitForFile(filename) {
 }
 try {
   if (!process.env.TEST_DATABASE_URL) throw new Error('请设置独立测试库 TEST_DATABASE_URL')
-  if (!m1Only) {
+  if (!m1Only && !m2Only) {
     const encoders = execFileSync('ffmpeg', ['-hide_banner', '-encoders'], {encoding:'utf8',windowsHide:true})
     const encoder = encoders.includes('libx264 ') ? 'libx264' : 'h264_mf'
     execFileSync('ffmpeg', ['-loglevel','error','-f','lavfi','-i','testsrc2=size=480x270:rate=15',
       '-t','3','-an','-c:v',encoder,'-pix_fmt','yuv420p','-movflags','+faststart',join(dir,'fixture.mp4')], {windowsHide:true})
   }
   backend = spawn('go', ['test','-tags','web_e2e','-count=1','-timeout=45m','-v','-run','^TestWebWorkspace$','./internal/server'], {
-    cwd:resolve('../../backend'), stdio:'inherit',windowsHide:true,env:{...process.env,MOXTON_WEB_FIXTURE_DIR:dir,MOXTON_WEB_SUITE:admin?'admin':m1Only?'m1':'ranch'},
+    cwd:resolve('../../backend'), stdio:'inherit',windowsHide:true,env:{...process.env,MOXTON_WEB_FIXTURE_DIR:dir,MOXTON_WEB_SUITE:admin?'admin':(m1Only||m2Only)?'m1':'ranch'},
   })
   finished = new Promise(resolve => {
     backend.once('error', () => resolve(1))
@@ -51,6 +53,7 @@ try {
   }
   browser = await chromium.launch({channel:'chrome'})
   if (admin) await checkOperations({browser,output,dir,dist,waitForFile})
+  else if (m2Only) await checkM2Tasks({browser,output})
   else if(m1Only) await checkM1Assets({browser,output})
   else await checkWorkspace({browser,output,dir,waitForFile})
   await writeFile(join(dir, 'browser-passed'), '')
