@@ -1,119 +1,515 @@
 <script setup lang="ts">
-import PageActions from '../PageActions.vue'
-import RowActions from '../RowActions.vue'
-import Choice from "../Choice.vue"
-import EmptyState from '../EmptyState.vue'
-import {useMessage} from 'naive-ui'
-import {useRoute,useRouter} from 'vue-router'
-import { watch,computed, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
+import { NButton, NInput, NSkeleton, NTag, useMessage, type DataTableColumns } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import PanelDialog from './PanelDialog.vue'
-import TablePager from './TablePager.vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import Choice from '../Choice.vue'
+import EmptyState from '../EmptyState.vue'
+import RowActions from '../RowActions.vue'
+import {
+  MConfirmModal,
+  MDataTable,
+  MFormDrawer,
+  MPageShell,
+  MStatusTag,
+  inputTestAttrs,
+  renderCellStack,
+  renderNumCell,
+  type PageKpiItem,
+} from '../components/ui'
+import { area } from './geometry'
 import IconGlyph from './IconGlyph.vue'
-import { useRanch, useAction, usePage, byId, query, type Enterprise, type Flock, type Zone } from './workspace'
+import TablePager from './TablePager.vue'
+import { hexAlpha, zoneColorMap } from './zoneColors'
+import {
+  byId,
+  query,
+  useAction,
+  usePage,
+  useRanch,
+  type Enterprise,
+  type Flock,
+  type Zone,
+} from './workspace'
 
 interface Sheep {
-  sources: number[]; test_count: number
-  id: string; animal_id: string; flock_id: string | null; version: number; first_seen_at: string; last_seen_at: string
+  sources: number[]
+  test_count: number
+  id: string
+  animal_id: string
+  flock_id: string | null
+  version: number
+  first_seen_at: string
+  last_seen_at: string
 }
-const { t } = useI18n()
+
+interface Movement {
+  id: string
+  event_type: string
+  event_date: string
+  headcount_delta: number
+  notes: string
+  source_ref_type: string
+  source_ref_id: string | null
+  source_ref_key: string | null
+  total_amount: number | null
+  created_at: string
+}
+
+interface PaddockMovement extends Movement {
+  flockName: string
+  flockNumber: string
+}
+
+interface PaddockCard {
+  id: string
+  zone: Zone | null
+  name: string
+  color: string
+  landUse: string | null
+  areaHa: number | null
+  flocks: Flock[]
+  totalHead: number
+  totalDse: number
+  hasDse: boolean
+  stockingLabel: string
+  loadPercent: number
+  loadTone: 'normal' | 'warning' | 'danger'
+  attentionCount: number
+}
+
+const { t, locale } = useI18n()
 const { api, apiV2, maintain, date, canReadAssets, canOperateAssets } = useRanch()
 const { busy, error, run } = useAction()
+const toast = useMessage()
+const route = useRoute()
+const router = useRouter()
+
 const zones = ref<Zone[]>([])
 const enterprises = ref<Enterprise[]>([])
 const flocks = ref<Flock[]>([])
-const tab = ref('flocks')
-const q = ref(''), zone = ref(''), flockId = ref(''), animal = ref('')
-const statusFilter = ref('')
-const filtered = computed(() => flocks.value.filter(f => (!zone.value || f.zone_id === zone.value)
-  && (!statusFilter.value || f.status === statusFilter.value)
-  && [f.number, f.name, f.breed].some(v => v.toLowerCase().includes(q.value.trim().toLowerCase()))))
-const { total, rows, page, next, busy: loading, error: listError, refresh:refreshRows, load, forward, back } = usePage<Sheep>(api)
-const types=['mixed','breeding','lambs','wethers','rams']
-const toast=useMessage()
-const selected=ref<string[]>([]),unassigned=ref(false)
+const tab = ref<'flocks' | 'sheep'>('flocks')
+const viewMode = ref<'cards' | 'table'>('cards')
 
-const flockOptions=computed(()=>flocks.value.map(f=>({...f,name:f.name+' · '+f.number})))
-watch(rows,()=>{selected.value=[]})
+const q = ref('')
+const zone = ref('')
+const statusFilter = ref('')
+const attentionOnly = ref(false)
+const flockId = ref('')
+const animal = ref('')
+const unassigned = ref(false)
+const selected = ref<string[]>([])
+
+const types = ['mixed', 'breeding', 'lambs', 'wethers', 'rams']
+const zoneColors = computed(() => zoneColorMap(zones.value))
+
+const hasFlockFilters = computed(() => !!(q.value.trim() || zone.value || statusFilter.value || attentionOnly.value))
+
+const filtered = computed(() =>
+  flocks.value.filter(f => {
+    if (zone.value && f.zone_id !== zone.value) return false
+    if (statusFilter.value && f.status !== statusFilter.value) return false
+    if (attentionOnly.value && !['attention', 'quarantine'].includes(f.health_status)) return false
+    const term = q.value.trim().toLowerCase()
+    if (!term) return true
+    return [f.number, f.name, f.breed].some(v => v.toLowerCase().includes(term))
+  }),
+)
+
+const {
+  total,
+  rows,
+  page,
+  next,
+  busy: loading,
+  error: listError,
+  refresh: refreshRows,
+  load,
+  forward,
+  back,
+} = usePage<Sheep>(api)
+
+const flockOptions = computed(() => flocks.value.map(f => ({ ...f, name: f.name + ' · ' + f.number })))
+watch(rows, () => {
+  selected.value = []
+})
+
 const modal = ref('')
-interface Movement { id:string; event_type:string; event_date:string; headcount_delta:number; notes:string; source_ref_type:string; source_ref_id:string|null; source_ref_key:string|null; total_amount:number|null; created_at:string }
-const movements=ref<Movement[]>([]),movementFlock=ref<Flock>()
-const movementForm=ref({event_type:'BIRTH',event_date:new Date().toISOString().slice(0,10),headcount_delta:1,notes:'',unit_price:null as number|null,total_amount:null as number|null})
-const isCountLocked=ref(false)
+const movements = ref<Movement[]>([])
+const movementFlock = ref<Flock>()
+const movementForm = ref({
+  event_type: 'BIRTH',
+  event_date: new Date().toISOString().slice(0, 10),
+  headcount_delta: 1,
+  notes: '',
+  unit_price: null as number | null,
+  total_amount: null as number | null,
+})
+const isCountLocked = ref(false)
+
+const selectedPaddockId = ref<string | null>(null)
+const paddockMovements = ref<PaddockMovement[]>([])
+const paddockMovementsLoading = ref(false)
 
 const assigned = ref<string | null>(null)
-const blank = (): Flock => ({ id: '', number: '', name: '', zone_id: null, breed: '', flock_type: 'mixed',
-  quantity: null, health_status: 'unknown', status: 'active', version: 1,species:'SHEEP',livestock_class:'',enterprise_id:null,dse_per_head:null,book_value_per_head:null })
-const form = ref(blank())
+const moving = ref<Sheep[]>([])
 
-const route=useRoute(),router=useRouter()
-watch([q,zone,statusFilter],()=>{
- if(tab.value==='flocks')void router.replace({query:{tab:'flocks',q:q.value||undefined,zone_id:zone.value||undefined,status:statusFilter.value||undefined}})
+const blank = (): Flock => ({
+  id: '',
+  number: '',
+  name: '',
+  zone_id: null,
+  breed: '',
+  flock_type: 'mixed',
+  quantity: null,
+  health_status: 'unknown',
+  status: 'active',
+  version: 1,
+  species: 'SHEEP',
+  livestock_class: '',
+  enterprise_id: null,
+  dse_per_head: null,
+  book_value_per_head: null,
 })
-watch(()=>route.query,params=>{
- tab.value=params.tab==='sheep'||params.animal_id?'sheep':'flocks'
- zone.value=String(params.zone_id||'');q.value=String(params.q||'');statusFilter.value=String(params.status||'')
- unassigned.value=params.unassigned==='true'
- animal.value=String(params.animal_id||'');flockId.value=String(params.flock_id||'')
- if(tab.value==='sheep')void fetchRows()
-},{immediate:true})
-async function search(){
- if(await router.push({query:{tab:'sheep',animal_id:animal.value.trim()||undefined,flock_id:unassigned.value?undefined:flockId.value||undefined,unassigned:unassigned.value?'true':undefined}}))await fetchRows()
+const form = ref<Flock>(blank())
+
+function zoneAreaHa(z: Zone): number | null {
+  if (z.area_ha != null && z.area_ha > 0) return z.area_ha
+  if (z.boundary_geojson?.coordinates[0]?.length) {
+    const computedHa = area(z.boundary_geojson.coordinates[0]) / 10000
+    return computedHa > 0 ? computedHa : null
+  }
+  return null
 }
+
+function formatNum(value: number, maxFractionDigits = 1) {
+  return value.toLocaleString(locale.value, { maximumFractionDigits: maxFractionDigits })
+}
+
+const paddockCards = computed<PaddockCard[]>(() => {
+  const activeFlocksSource = filtered.value
+  const totalRanchHead = Math.max(
+    1,
+    flocks.value.reduce((sum, f) => sum + (f.quantity ?? 0), 0),
+  )
+
+  const rawZones = zones.value.map(z => {
+    const zFlocks = activeFlocksSource.filter(f => f.zone_id === z.id)
+    const areaHa = zoneAreaHa(z)
+    const totalHead = zFlocks.reduce((sum, f) => sum + (f.quantity ?? 0), 0)
+    const hasDse = zFlocks.some(f => f.dse_per_head != null && f.dse_per_head > 0)
+    const totalDse = zFlocks.reduce((sum, f) => sum + (f.quantity ?? 0) * (f.dse_per_head ?? 1), 0)
+    const rate = areaHa && areaHa > 0 ? (hasDse ? totalDse / areaHa : totalHead / areaHa) : null
+    return { z, zFlocks, areaHa, totalHead, totalDse, hasDse, rate }
+  })
+
+  const maxRate = Math.max(
+    10,
+    ...rawZones.map(item => item.rate ?? 0),
+  )
+
+  const cards: PaddockCard[] = []
+  for (const item of rawZones) {
+    if (zone.value && item.z.id !== zone.value) continue
+    if ((q.value.trim() || statusFilter.value || attentionOnly.value) && !item.zFlocks.length) continue
+
+    let loadPercent = 0
+    let stockingLabel = t('areaPending')
+    let loadTone: 'normal' | 'warning' | 'danger' = 'normal'
+
+    if (item.areaHa && item.areaHa > 0 && item.rate != null) {
+      loadPercent = Math.min(100, Math.round((item.rate / maxRate) * 100))
+      if (item.rate >= maxRate) loadTone = 'danger'
+      else if (item.rate >= maxRate * 0.8) loadTone = 'warning'
+      stockingLabel = item.hasDse
+        ? t('stockingDsePerHa', { n: formatNum(item.rate, 1) })
+        : t('stockingHeadPerHa', { n: formatNum(item.rate, 1) })
+    } else if (item.totalHead > 0) {
+      loadPercent = Math.min(100, Math.round((item.totalHead / totalRanchHead) * 100))
+      stockingLabel = `${formatNum(item.totalHead, 0)} ${t('headUnit')}`
+    }
+
+    cards.push({
+      id: item.z.id,
+      zone: item.z,
+      name: item.z.name,
+      color: zoneColors.value[item.z.id] ?? '#F39A50',
+      landUse: item.z.land_use ?? null,
+      areaHa: item.areaHa,
+      flocks: item.zFlocks,
+      totalHead: item.totalHead,
+      totalDse: item.totalDse,
+      hasDse: item.hasDse,
+      stockingLabel,
+      loadPercent,
+      loadTone,
+      attentionCount: item.zFlocks.filter(f => ['attention', 'quarantine'].includes(f.health_status)).length,
+    })
+  }
+
+  if (!zone.value) {
+    const unassignedFlocks = activeFlocksSource.filter(f => !f.zone_id)
+    if (unassignedFlocks.length) {
+      const totalHead = unassignedFlocks.reduce((sum, f) => sum + (f.quantity ?? 0), 0)
+      const totalDse = unassignedFlocks.reduce((sum, f) => sum + (f.quantity ?? 0) * (f.dse_per_head ?? 1), 0)
+      cards.push({
+        id: '__unassigned__',
+        zone: null,
+        name: t('unassignedPaddock'),
+        color: '#A8A29E',
+        landUse: null,
+        areaHa: null,
+        flocks: unassignedFlocks,
+        totalHead,
+        totalDse,
+        hasDse: unassignedFlocks.some(f => f.dse_per_head != null && f.dse_per_head > 0),
+        stockingLabel: `${formatNum(totalHead, 0)} ${t('headUnit')}`,
+        loadPercent: Math.min(100, Math.round((totalHead / totalRanchHead) * 100)),
+        loadTone: 'normal',
+        attentionCount: unassignedFlocks.filter(f => ['attention', 'quarantine'].includes(f.health_status)).length,
+      })
+    }
+  }
+
+  return cards
+})
+
+const activePaddock = computed(() =>
+  selectedPaddockId.value ? paddockCards.value.find(c => c.id === selectedPaddockId.value) ?? null : null,
+)
+
+const kpis = computed<PageKpiItem[]>(() => {
+  if (tab.value !== 'flocks') return []
+  const activeCount = flocks.value.filter(f => f.status === 'active').length
+  const totalStock = flocks.value.reduce((sum, f) => sum + (f.quantity ?? 0), 0)
+  const attnCount = flocks.value.filter(f => ['attention', 'quarantine'].includes(f.health_status)).length
+  return [
+    {
+      key: 'paddocks',
+      label: t('paddockTotal'),
+      value: zones.value.length,
+      tone: 'default',
+      active: !statusFilter.value && !attentionOnly.value && !zone.value,
+      testId: 'livestock-kpi-paddocks',
+    },
+    {
+      key: 'active',
+      label: t('activeFlocks'),
+      value: activeCount,
+      tone: 'success',
+      active: statusFilter.value === 'active' && !attentionOnly.value,
+      testId: 'livestock-kpi-active',
+    },
+    {
+      key: 'stock',
+      label: t('declaredStockTotal'),
+      value: formatNum(totalStock, 0),
+      tone: 'accent',
+      clickable: false,
+      testId: 'livestock-kpi-stock',
+    },
+    {
+      key: 'attention',
+      label: t('attentionFlocks'),
+      value: attnCount,
+      tone: attnCount > 0 ? 'warning' : 'default',
+      active: attentionOnly.value,
+      testId: 'livestock-kpi-attention',
+    },
+  ]
+})
+
+function handleKpiClick(item: PageKpiItem) {
+  if (item.key === 'paddocks') {
+    zone.value = ''
+    statusFilter.value = ''
+    attentionOnly.value = false
+  } else if (item.key === 'active') {
+    attentionOnly.value = false
+    statusFilter.value = statusFilter.value === 'active' ? '' : 'active'
+  } else if (item.key === 'attention') {
+    statusFilter.value = ''
+    attentionOnly.value = !attentionOnly.value
+  }
+}
+
+function clearFlockFilters() {
+  q.value = ''
+  zone.value = ''
+  statusFilter.value = ''
+  attentionOnly.value = false
+}
+
+async function openPaddock(card: PaddockCard) {
+  selectedPaddockId.value = card.id
+  modal.value = 'paddockDetail'
+  paddockMovements.value = []
+  if (!canReadAssets || !card.flocks.length) return
+  paddockMovementsLoading.value = true
+  try {
+    const lists = await Promise.all(
+      card.flocks.slice(0, 6).map(async f => {
+        const items = await apiV2<Movement[]>('/flocks/' + f.id + '/movements').catch(() => [])
+        return items.map(item => ({ ...item, flockName: f.name, flockNumber: f.number }))
+      }),
+    )
+    paddockMovements.value = lists
+      .flat()
+      .sort((a, b) => (b.event_date + b.created_at).localeCompare(a.event_date + a.created_at))
+      .slice(0, 10)
+  } finally {
+    paddockMovementsLoading.value = false
+  }
+}
+
+watch([q, zone, statusFilter], () => {
+  if (tab.value === 'flocks') {
+    void router.replace({
+      query: {
+        tab: 'flocks',
+        q: q.value || undefined,
+        zone_id: zone.value || undefined,
+        status: statusFilter.value || undefined,
+      },
+    })
+  }
+})
+
+watch(
+  () => route.query,
+  params => {
+    tab.value = params.tab === 'sheep' || params.animal_id ? 'sheep' : 'flocks'
+    zone.value = String(params.zone_id || '')
+    q.value = String(params.q || '')
+    statusFilter.value = String(params.status || '')
+    unassigned.value = params.unassigned === 'true'
+    animal.value = String(params.animal_id || '')
+    flockId.value = String(params.flock_id || '')
+    if (tab.value === 'sheep') void fetchRows()
+  },
+  { immediate: true },
+)
+
+async function search() {
+  if (
+    await router.push({
+      query: {
+        tab: 'sheep',
+        animal_id: animal.value.trim() || undefined,
+        flock_id: unassigned.value ? undefined : flockId.value || undefined,
+        unassigned: unassigned.value ? 'true' : undefined,
+      },
+    })
+  ) {
+    await fetchRows()
+  }
+}
+
 function fetchRows() {
-  return load(query('/sheep', { flock_id: unassigned.value?'':flockId.value, unassigned:unassigned.value?'true':'', animal_id: animal.value.trim() }))
+  return load(
+    query('/sheep', {
+      flock_id: unassigned.value ? '' : flockId.value,
+      unassigned: unassigned.value ? 'true' : '',
+      animal_id: animal.value.trim(),
+    }),
+  )
 }
+
 function showSheep(id = '') {
-  unassigned.value=false
+  unassigned.value = false
   tab.value = 'sheep'
   flockId.value = id
   animal.value = ''
   void search()
 }
-async function open(f?: Flock) {
+
+async function open(f?: Flock, presetZoneId?: string | null) {
   error.value = ''
-  form.value = f ? { ...f } : blank()
-  isCountLocked.value = !!f && await apiV2<Movement[]>('/flocks/'+f.id+'/movements').then(v=>v.length>0).catch(()=>false)
+  form.value = f ? { ...f } : { ...blank(), zone_id: presetZoneId ?? null }
+  isCountLocked.value =
+    !!f &&
+    (await apiV2<Movement[]>('/flocks/' + f.id + '/movements')
+      .then(v => v.length > 0)
+      .catch(() => false))
   modal.value = f ? 'editFlock' : 'addFlock'
 }
-async function showMovements(f:Flock){ movementFlock.value=f;modal.value='movements';await run(async()=>{movements.value=await apiV2<Movement[]>('/flocks/'+f.id+'/movements')}) }
-function openMovement(){movementForm.value={event_type:'BIRTH',event_date:new Date().toISOString().slice(0,10),headcount_delta:1,notes:'',unit_price:null,total_amount:null};modal.value='newMovement'}
-async function saveMovement(){
- const signed=['SALE','DEATH'].includes(movementForm.value.event_type)?-Math.abs(movementForm.value.headcount_delta):Math.abs(movementForm.value.headcount_delta)
- await run(async()=>{await apiV2('/flocks/'+movementFlock.value!.id+'/movements','POST',{...movementForm.value,headcount_delta:signed,client_uuid:crypto.randomUUID(),source_ref_type:'MANUAL'});modal.value='';await refresh()})
+
+async function showMovements(f: Flock) {
+  movementFlock.value = f
+  modal.value = 'movements'
+  await run(async () => {
+    movements.value = await apiV2<Movement[]>('/flocks/' + f.id + '/movements')
+  })
 }
+
+function openMovement(f?: Flock) {
+  if (f) movementFlock.value = f
+  movementForm.value = {
+    event_type: 'BIRTH',
+    event_date: new Date().toISOString().slice(0, 10),
+    headcount_delta: 1,
+    notes: '',
+    unit_price: null,
+    total_amount: null,
+  }
+  modal.value = 'newMovement'
+}
+
+async function saveMovement() {
+  const signed = ['SALE', 'DEATH'].includes(movementForm.value.event_type)
+    ? -Math.abs(movementForm.value.headcount_delta)
+    : Math.abs(movementForm.value.headcount_delta)
+  await run(async () => {
+    await apiV2('/flocks/' + movementFlock.value!.id + '/movements', 'POST', {
+      ...movementForm.value,
+      headcount_delta: signed,
+      client_uuid: crypto.randomUUID(),
+      source_ref_type: 'MANUAL',
+    })
+    modal.value = ''
+    await refresh()
+  })
+}
+
 function changeStatus(f: Flock) {
   error.value = ''
   const deactivate = f.status === 'active'
   form.value = { ...f, status: deactivate ? 'inactive' : 'active' }
   modal.value = deactivate ? 'deactivateFlock' : 'restoreFlock'
 }
-const moving=ref<Sheep[]>([])
-function flockName(id:string|null){
- return id ? byId(flockOptions.value,id) : t('noFlock')
+
+function flockName(id: string | null) {
+  return id ? byId(flockOptions.value, id) : t('noFlock')
 }
-function bulk(){
- moving.value=rows.value.filter(s=>selected.value.includes(s.id))
- modal.value='bulkMove'
- assigned.value=null
- error.value=''
+
+function bulk() {
+  moving.value = rows.value.filter(s => selected.value.includes(s.id))
+  modal.value = 'bulkMove'
+  assigned.value = null
+  error.value = ''
 }
-async function submitBulk(){
- const items=moving.value.map(({id,version})=>({id,version}))
- const {updated}=await api<{updated:number}>('/sheep','PATCH',{flock_id:assigned.value,items})
- modal.value=''
- toast.success(t('moveProgress',{done:updated,total:items.length,ok:updated,failed:0}))
- await refresh()
+
+async function submitBulk() {
+  const items = moving.value.map(({ id, version }) => ({ id, version }))
+  const { updated } = await api<{ updated: number }>('/sheep', 'PATCH', { flock_id: assigned.value, items })
+  modal.value = ''
+  toast.success(t('moveProgress', { done: updated, total: items.length, ok: updated, failed: 0 }))
+  await refresh()
 }
+
 function move(s: Sheep) {
   error.value = ''
-  moving.value=[s]
+  moving.value = [s]
   assigned.value = s.flock_id
   modal.value = 'changeFlock'
 }
+
 function save() {
   void run(async () => {
-    if(modal.value==='bulkMove'){await submitBulk();return}
+    if (modal.value === 'bulkMove') {
+      await submitBulk()
+      return
+    }
     if (modal.value === 'changeFlock') {
       const s = moving.value[0]!
       await api('/sheep/' + s.id, 'PATCH', { flock_id: assigned.value, version: s.version })
@@ -121,167 +517,1204 @@ function save() {
       await refresh()
       return
     }
-    const { id, version, number, name, breed, flock_type, zone_id, quantity, health_status, status, species, livestock_class, enterprise_id, dse_per_head, book_value_per_head } = form.value
-    await api<Flock>(id ? '/flocks/' + id : '/flocks', id ? 'PUT' : 'POST',
-      { number, name, breed, flock_type, zone_id, quantity: isCountLocked.value ? form.value.quantity : (String(quantity)===''?null:quantity), health_status, status, species, livestock_class, enterprise_id, dse_per_head, book_value_per_head, version: id ? version : undefined })
+    const {
+      id,
+      version,
+      number,
+      name,
+      breed,
+      flock_type,
+      zone_id,
+      quantity,
+      health_status,
+      status,
+      species,
+      livestock_class,
+      enterprise_id,
+      dse_per_head,
+      book_value_per_head,
+    } = form.value
+    await api<Flock>(id ? '/flocks/' + id : '/flocks', id ? 'PUT' : 'POST', {
+      number,
+      name,
+      breed,
+      flock_type,
+      zone_id,
+      quantity: isCountLocked.value ? form.value.quantity : String(quantity) === '' ? null : quantity,
+      health_status,
+      status,
+      species,
+      livestock_class,
+      enterprise_id,
+      dse_per_head,
+      book_value_per_head,
+      version: id ? version : undefined,
+    })
     await refresh()
     modal.value = ''
   })
 }
-const {busy:initial,run:read,error:readError}=useAction()
 
-const refresh=() => read(async () => {
-  ;[flocks.value, zones.value] = await Promise.all([api<Flock[]>('/flocks'), api<Zone[]>('/zones')])
-  enterprises.value=await apiV2<Enterprise[]>('/enterprises').catch(()=>[])
-  if (tab.value==='sheep')await (listError.value?fetchRows():refreshRows())
+const flockColumns = computed<DataTableColumns<Flock>>(() => [
+  {
+    key: 'name',
+    title: t('flockName'),
+    minWidth: 210,
+    render: f =>
+      renderCellStack(
+        f.name,
+        [f.number, types.includes(f.flock_type) ? t(f.flock_type) : f.flock_type, f.breed].filter(Boolean).join(' · '),
+        {
+          onClick: () => {
+            form.value = f
+            modal.value = 'flockDetails'
+          },
+          testId: 'flock-detail-' + f.id,
+        },
+      ),
+  },
+  {
+    key: 'zone',
+    title: t('zones'),
+    minWidth: 140,
+    render: f => {
+      if (!f.zone_id) return h('span', { class: 'm-cell-secondary' }, '—')
+      return h('span', { class: 'zone-label-inline' }, [
+        h('span', { class: 'zone-dot', style: { background: zoneColors.value[f.zone_id] ?? '#F39A50' } }),
+        h('span', byId(zones.value, f.zone_id)),
+      ])
+    },
+  },
+  {
+    key: 'quantity',
+    title: t('quantity'),
+    align: 'right',
+    width: 120,
+    render: f => renderNumCell(f.quantity, { empty: t('undeclared') }),
+  },
+  {
+    key: 'metrics',
+    title: `${t('currentTags')} / ${t('testTimes')}`,
+    align: 'right',
+    width: 132,
+    render: f =>
+      h('div', { class: 'flock-dual-num' }, [
+        h('span', { class: 'm-cell-num' }, String(f.tag_count ?? 0)),
+        h('span', { class: 'm-cell-secondary' }, ` / ${f.test_count ?? 0}`),
+      ]),
+  },
+  {
+    key: 'status',
+    title: t('health'),
+    width: 156,
+    render: f =>
+      h('div', { class: 'flock-status-stack' }, [
+        h(MStatusTag, { status: f.health_status, domain: 'health', size: 'tiny' }),
+        h(MStatusTag, { status: f.status, size: 'tiny' }),
+      ]),
+  },
+  {
+    key: 'actions',
+    title: t('actions'),
+    align: 'right',
+    width: 210,
+    render: f =>
+      h('div', { class: 'flock-actions-cell' }, [
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'text-btn',
+            disabled: loading.value,
+            onClick: () => showSheep(f.id),
+          },
+          t('taggedSheep'),
+        ),
+        canReadAssets
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'text-btn',
+                disabled: loading.value,
+                onClick: () => void showMovements(f),
+              },
+              t('movementAudit'),
+            )
+          : null,
+        maintain
+          ? h(RowActions, {
+              disabled: busy.value,
+              items: ['edit', f.status === 'active' ? 'deactivateFlock' : 'restoreFlock'],
+              danger: ['deactivateFlock'],
+              onSelect: (key: string) => (key === 'edit' ? void open(f) : changeStatus(f)),
+            })
+          : null,
+      ]),
+  },
+])
+
+const sheepColumns = computed<DataTableColumns<Sheep>>(() => {
+  const cols: DataTableColumns<Sheep> = []
+  if (maintain) {
+    cols.push({
+      key: 'select',
+      width: 44,
+      title: () =>
+        h('input', {
+          type: 'checkbox',
+          'aria-label': t('bulkMove'),
+          disabled: loading.value || !!listError.value,
+          checked: rows.value.length > 0 && selected.value.length === rows.value.length,
+          onChange: () => {
+            selected.value = selected.value.length === rows.value.length ? [] : rows.value.map(s => s.id)
+          },
+        }),
+      render: s =>
+        h('input', {
+          type: 'checkbox',
+          'aria-label': s.animal_id,
+          checked: selected.value.includes(s.id),
+          onChange: () => {
+            if (selected.value.includes(s.id)) selected.value = selected.value.filter(id => id !== s.id)
+            else selected.value = [...selected.value, s.id]
+          },
+        }),
+    })
+  }
+  cols.push(
+    {
+      key: 'animal',
+      title: t('animal'),
+      minWidth: 180,
+      render: s =>
+        renderCellStack(
+          s.animal_id,
+          s.sources.map(v => t(v === 0 ? 'scanTag' : 'manualTag')).join(' · '),
+          { mono: true },
+        ),
+    },
+    {
+      key: 'flock',
+      title: t('currentFlock'),
+      minWidth: 160,
+      render: s => h('span', flockName(s.flock_id)),
+    },
+    {
+      key: 'seen',
+      title: `${t('firstSeen')} / ${t('lastSeen')}`,
+      minWidth: 170,
+      render: s => renderCellStack(date(s.last_seen_at), date(s.first_seen_at)),
+    },
+    {
+      key: 'tests',
+      title: t('testTimes'),
+      align: 'right',
+      width: 100,
+      render: s => renderNumCell(s.test_count),
+    },
+    {
+      key: 'actions',
+      title: t('actions'),
+      align: 'right',
+      width: 140,
+      render: s =>
+        h('div', { class: 'flock-actions-cell' }, [
+          h(
+            RouterLink,
+            {
+              class: 'text-btn',
+              to: { path: '/ranch/wool', query: { tab: 'records', identity: 'tagged', animal_id: s.animal_id } },
+            },
+            { default: () => t('records') },
+          ),
+          maintain
+            ? h(RowActions, {
+                items: ['changeFlock'],
+                disabled: loading.value,
+                onSelect: () => move(s),
+              })
+            : null,
+        ]),
+    },
+  )
+  return cols
 })
+
+const movementColumns = computed<DataTableColumns<Movement>>(() => [
+  {
+    key: 'type',
+    title: t('movementType'),
+    width: 120,
+    render: item => h('span', { class: 'm-cell-primary' }, t('movement_' + item.event_type)),
+  },
+  {
+    key: 'date',
+    title: t('eventDate'),
+    width: 118,
+    render: item => h('span', { class: 'm-cell-num' }, item.event_date),
+  },
+  {
+    key: 'delta',
+    title: t('headcountDelta'),
+    align: 'right',
+    width: 100,
+    render: item =>
+      renderNumCell(`${item.headcount_delta > 0 ? '+' : ''}${item.headcount_delta}`, {
+        tone: item.headcount_delta > 0 ? 'success' : item.headcount_delta < 0 ? 'danger' : 'default',
+      }),
+  },
+  {
+    key: 'notes',
+    title: t('notes'),
+    render: item => h('span', { class: 'm-cell-secondary' }, item.notes || '—'),
+  },
+])
+
+const { busy: initial, run: read, error: readError } = useAction()
+const refresh = () =>
+  read(async () => {
+    ;[flocks.value, zones.value] = await Promise.all([api<Flock[]>('/flocks'), api<Zone[]>('/zones')])
+    enterprises.value = await apiV2<Enterprise[]>('/enterprises').catch(() => [])
+    if (tab.value === 'sheep') await (listError.value ? fetchRows() : refreshRows())
+  })
+
 onMounted(refresh)
 </script>
 
 <template>
-  <PageActions :busy="initial||busy" @refresh="refresh"><button v-if="maintain && tab==='flocks'" class="btn primary" :disabled="busy" @click="open()"><IconGlyph name="plus" />{{ t('addFlock') }}</button></PageActions>
-  <section class="card">
-    <div class="tabs">
-      <button :aria-pressed="tab === 'flocks'" @click="router.push({query:{tab:'flocks'}})">{{ t('flocks') }} · {{ flocks.length }}</button>
-      <button :aria-pressed="tab === 'sheep'" :disabled="loading" @click="showSheep()">{{ t('taggedSheep') }}</button>
-    </div>
-    <p v-if="(error||readError) && !modal" role="alert" class="alert">{{ t(error||readError) }}</p>
-    <template v-if="tab === 'flocks'">
-      <div class="toolbar">
-        <input v-model="q" class="field" type="search" :aria-label="t('flockName')" :placeholder="t('flockName') + ' / ' + t('number')">
-        <Choice v-model="zone" :items="zones" empty="allZones" :aria-label="t('zones')" />
-        <Choice v-model="statusFilter" :items="['active','inactive']" empty="allStatus" :aria-label="t('status')" />
-
-      </div>
-      <div class="table-wrap" :aria-busy="initial||loading">
-        <table class="flock-table">
-          <thead><tr><th :class="{num:key==='quantity'}" v-for="key in ['flockName','zones','quantity','currentTags','testTimes','health','actions']" :key="key">{{ t(key) }}</th></tr></thead>
-          <tbody><tr v-for="f in filtered" :key="f.id">
-            <td><button class="text-btn" @click="form=f;modal='flockDetails'">{{ f.name }}</button><div class="muted mono">{{ f.number }}</div><small>{{[types.includes(f.flock_type)?t(f.flock_type):f.flock_type,f.breed].filter(Boolean).join(' · ')}}</small></td>
-            <td>{{ byId(zones,f.zone_id) }}</td><td :data-label="t('quantity')" class="num">{{ f.quantity ?? t('undeclared') }}</td><td :data-label="t('currentTags')" class="num">{{f.tag_count}}</td><td :data-label="t('testTimes')" class="num">{{f.test_count}}</td><td><span class="badge" :class="f.health_status">{{ t('health_'+f.health_status) }}</span><br><span class="badge" :class="f.status">{{ t(f.status) }}</span></td>
-            <td><button class="text-btn" :disabled="loading" @click="showSheep(f.id)">{{ t('taggedSheep') }}</button><button v-if="canReadAssets" class="text-btn" :disabled="loading" @click="showMovements(f)">{{t('movementAudit')}}</button>
-              <RowActions v-if="maintain" :disabled="busy" :items="['edit',f.status==='active'?'deactivateFlock':'restoreFlock']"
-                :danger="['deactivateFlock']" @select="key=>key==='edit'?open(f):changeStatus(f)"/>
-            </td>
-          </tr></tbody>
-        </table>
-      </div>
-      <EmptyState v-if="!filtered.length" :filtered="!!(q||zone||statusFilter)" :busy="initial" @clear="q=zone=statusFilter=''"><button v-if="maintain" class="btn" @click="open()">{{t('addFlock')}}</button></EmptyState>
-      <p class="muted">{{ t('flockHint') }}</p>
+  <MPageShell
+    :busy="initial || busy"
+    :error="!modal ? (error || readError) : ''"
+    :kpis="kpis"
+    :frameless="tab === 'flocks' && viewMode === 'cards'"
+    refresh-test-id="livestock-refresh-btn"
+    @refresh="refresh"
+    @kpi-click="handleKpiClick"
+  >
+    <template #actions>
+      <NButton
+        v-if="maintain && tab === 'flocks'"
+        type="primary"
+        data-testid="livestock-add-flock-btn"
+        :disabled="busy"
+        @click="open()"
+      >
+        <template #icon><IconGlyph name="plus" /></template>
+        {{ t('addFlock') }}
+      </NButton>
     </template>
+
+    <template #tabs>
+      <div class="tabs livestock-tabs">
+        <button
+          type="button"
+          data-testid="livestock-tab-flocks"
+          :aria-pressed="tab === 'flocks'"
+          @click="router.push({ query: { tab: 'flocks' } })"
+        >
+          {{ t('flocks') }} · {{ flocks.length }}
+        </button>
+        <button
+          type="button"
+          data-testid="livestock-tab-sheep"
+          :aria-pressed="tab === 'sheep'"
+          :disabled="loading"
+          @click="showSheep()"
+        >
+          {{ t('taggedSheep') }}
+        </button>
+      </div>
+    </template>
+
+    <template v-if="tab === 'flocks'" #filters>
+      <NInput
+        v-model:value="q"
+        clearable
+        class="livestock-search"
+        :placeholder="t('flockName') + ' / ' + t('number')"
+        :input-props="inputTestAttrs('livestock-search-input', { type: 'search', 'aria-label': t('flockName') })"
+      />
+      <Choice
+        v-model="zone"
+        :items="zones"
+        empty="allZones"
+        data-testid="livestock-zone-filter"
+        :aria-label="t('zones')"
+      />
+      <Choice
+        v-model="statusFilter"
+        :items="['active', 'inactive']"
+        empty="allStatus"
+        data-testid="livestock-status-filter"
+        :aria-label="t('status')"
+      />
+    </template>
+
+    <template v-if="tab === 'flocks'" #toolbar-end>
+      <NButton
+        v-if="hasFlockFilters"
+        size="small"
+        quaternary
+        data-testid="livestock-clear-filters-btn"
+        @click="clearFlockFilters"
+      >
+        {{ t('clearFilters') }}
+      </NButton>
+      <div class="view-toggle" role="group" :aria-label="t('viewPaddockCards')">
+        <button
+          type="button"
+          class="view-toggle__btn"
+          :class="{ 'is-active': viewMode === 'cards' }"
+          :aria-pressed="viewMode === 'cards'"
+          data-testid="livestock-view-cards-btn"
+          @click="viewMode = 'cards'"
+        >
+          {{ t('viewPaddockCards') }}
+        </button>
+        <button
+          type="button"
+          class="view-toggle__btn"
+          :class="{ 'is-active': viewMode === 'table' }"
+          :aria-pressed="viewMode === 'table'"
+          data-testid="livestock-view-table-btn"
+          @click="viewMode = 'table'"
+        >
+          {{ t('viewCompactTable') }}
+        </button>
+      </div>
+    </template>
+
+    <!-- TAB 1: Flocks & Paddocks -->
+    <template v-if="tab === 'flocks'">
+      <!-- 8-Color Paddock Card Grid -->
+      <template v-if="viewMode === 'cards'">
+        <div v-if="initial && !paddockCards.length" class="paddock-grid">
+          <div v-for="idx in 4" :key="idx" class="paddock-card paddock-card--skeleton">
+            <NSkeleton height="18px" width="52%" :sharp="false" />
+            <NSkeleton height="32px" width="100%" :sharp="false" />
+            <NSkeleton height="8px" width="100%" round />
+          </div>
+        </div>
+
+        <div v-else-if="paddockCards.length" class="paddock-grid">
+          <article
+            v-for="card in paddockCards"
+            :key="card.id"
+            class="paddock-card"
+            :style="{ '--paddock-color': card.color, '--paddock-tint': hexAlpha(card.color, 0.14) }"
+            :data-testid="'paddock-card-' + card.id"
+            tabindex="0"
+            role="button"
+            @click="openPaddock(card)"
+            @keydown.enter.prevent="openPaddock(card)"
+            @keydown.space.prevent="openPaddock(card)"
+          >
+            <span class="paddock-card__bar" aria-hidden="true" />
+            <div class="paddock-card__body">
+              <header class="paddock-card__head">
+                <div class="paddock-card__title-wrap">
+                  <h3>{{ card.name }}</h3>
+                  <span v-if="card.landUse" class="paddock-card__use">{{ t('landUse_' + card.landUse) }}</span>
+                </div>
+                <span v-if="card.attentionCount > 0" class="paddock-card__alert-dot" :title="t('attentionFlocks')" />
+              </header>
+
+              <!-- Strictly max 3 core metrics per card -->
+              <dl class="paddock-metrics">
+                <div>
+                  <dt>{{ t('areaHa') }}</dt>
+                  <dd>{{ card.areaHa != null ? formatNum(card.areaHa, 1) + ' ha' : '—' }}</dd>
+                </div>
+                <div>
+                  <dt>{{ t('quantity') }}</dt>
+                  <dd>{{ formatNum(card.totalHead, 0) }} <small>{{ t('headUnit') }}</small></dd>
+                </div>
+                <div>
+                  <dt>{{ t('flocks') }}</dt>
+                  <dd>{{ t('flockCountUnit', { n: card.flocks.length }) }}</dd>
+                </div>
+              </dl>
+
+              <!-- Stocking rate progress bar -->
+              <div class="paddock-load">
+                <div class="paddock-load__head">
+                  <span>{{ t('stockingRate') }}</span>
+                  <strong class="paddock-load__val" :class="'is-' + card.loadTone">{{ card.stockingLabel }}</strong>
+                </div>
+                <div class="paddock-load__track" role="progressbar" :aria-valuenow="card.loadPercent" aria-valuemin="0" aria-valuemax="100">
+                  <span
+                    class="paddock-load__fill"
+                    :class="'is-' + card.loadTone"
+                    :style="{ width: card.loadPercent + '%' }"
+                  />
+                </div>
+              </div>
+
+              <!-- Compact flock preview chips -->
+              <div v-if="card.flocks.length" class="paddock-chips">
+                <span v-for="f in card.flocks.slice(0, 3)" :key="f.id" class="paddock-chip">
+                  {{ f.name }}
+                </span>
+                <span v-if="card.flocks.length > 3" class="paddock-chip paddock-chip--more">
+                  +{{ card.flocks.length - 3 }}
+                </span>
+              </div>
+              <p v-else class="paddock-empty-hint">{{ t('noFlocksInPaddock') }}</p>
+            </div>
+          </article>
+        </div>
+
+        <section v-else class="m-surface-card">
+          <EmptyState :filtered="hasFlockFilters" :busy="initial" icon="flocks" @clear="clearFlockFilters">
+            <NButton v-if="maintain" size="small" type="primary" @click="open()">{{ t('addFlock') }}</NButton>
+          </EmptyState>
+        </section>
+
+        <p class="paddock-footnote">{{ t('flockHint') }}</p>
+      </template>
+
+      <!-- Compact Table View -->
+      <template v-else>
+        <MDataTable
+          :columns="flockColumns"
+          :data="filtered"
+          :row-key="row => row.id"
+          :row-props="row => ({ 'data-testid': 'flock-row-' + row.id })"
+          :loading="initial || loading"
+          :filtered="hasFlockFilters"
+          empty-icon="flocks"
+          :scroll-x="760"
+          @clear="clearFlockFilters"
+        >
+          <template #empty-action>
+            <NButton v-if="maintain" size="small" type="primary" @click="open()">{{ t('addFlock') }}</NButton>
+          </template>
+        </MDataTable>
+        <p class="paddock-footnote">{{ t('flockHint') }}</p>
+      </template>
+    </template>
+
+    <!-- TAB 2: Tagged Sheep -->
     <template v-else>
-      <form class="toolbar" @submit.prevent="search">
-        <input v-model="animal" type="search" class="field" :aria-label="t('tagExact')" maxlength="64" :placeholder="t('tagExact')">
-        <Choice v-model="flockId" :disabled="unassigned" :items="flockOptions" empty="allFlocks" :aria-label="t('flocks')" />
-        <label><input v-model="unassigned" type="checkbox">{{t('noFlock')}}</label>
-        <button class="btn" :disabled="loading">{{ t('search') }}</button>
-        <button class="btn" type="button" :disabled="loading" @click="showSheep()">{{ t('reset') }}</button>
+      <form class="sheep-toolbar" @submit.prevent="search">
+        <NInput
+          v-model:value="animal"
+          clearable
+          class="livestock-search"
+          :placeholder="t('tagExact')"
+          :input-props="inputTestAttrs('sheep-search-input', { type: 'search', maxlength: 64, 'aria-label': t('tagExact') })"
+        />
+        <Choice
+          v-model="flockId"
+          :disabled="unassigned"
+          :items="flockOptions"
+          empty="allFlocks"
+          :aria-label="t('flocks')"
+        />
+        <label class="sheep-unassigned-check">
+          <input v-model="unassigned" type="checkbox">
+          <span>{{ t('noFlock') }}</span>
+        </label>
+        <NButton attr-type="submit" :disabled="loading">{{ t('search') }}</NButton>
+        <NButton type="default" quaternary :disabled="loading" @click="showSheep()">{{ t('reset') }}</NButton>
       </form>
-      <div v-if="maintain && selected.length && !loading && !listError" class="cluster hint mb-3"><b>{{t('pickSheep',{n:selected.length})}}</b><button class="btn primary" :disabled="busy" @click="bulk">{{t('bulkMove')}}</button></div>
-      <p class="muted" v-if="!listError">{{ loading?t('loading'):t('matchesSheep',{n:total}) }}</p>
-      <p v-if="listError"  class="alert" role="alert">{{ t(listError) }}</p>
-      <div class="table-wrap" :aria-busy="initial||loading">
-        <table>
-          <thead><tr><th v-if="maintain"><input type="checkbox" :aria-label="t('bulkMove')" :disabled="loading||!!listError" :checked="rows.length>0&&selected.length===rows.length" @change="selected=selected.length===rows.length?[]:rows.map(s=>s.id)"></th><th v-for="key in ['animal','currentFlock','firstSeen','lastSeen','testTimes']" :key="key">{{ t(key) }}</th><th>{{ t('actions') }}</th></tr></thead>
-          <tbody><tr v-for="s in (listError||loading?[]:rows)" :key="s.id">
-            <td v-if="maintain"><input v-model="selected" type="checkbox" :aria-label="s.animal_id" :value="s.id"></td>
-            <td class="mono"><span>{{ s.animal_id }}</span><div class="muted">{{s.sources.map(v=>t(v===0?'scanTag':'manualTag')).join(' · ')}}</div></td><td>{{ flockName(s.flock_id) }}</td>
-            <td>{{ date(s.first_seen_at) }}</td><td>{{ date(s.last_seen_at) }}</td><td>{{s.test_count}}</td>
-            <td><router-link class="text-btn" :to="{path:'/ranch/wool',query:{tab:'records',identity:'tagged',animal_id:s.animal_id}}">{{t('records')}}</router-link><RowActions v-if="maintain" :items="['changeFlock']" :disabled="loading" @select="move(s)"/></td>
-          </tr></tbody>
-        </table>
+
+      <div v-if="maintain && selected.length && !loading && !listError" class="bulk-bar">
+        <b>{{ t('pickSheep', { n: selected.length }) }}</b>
+        <NButton type="primary" size="small" :disabled="busy" @click="bulk">{{ t('bulkMove') }}</NButton>
       </div>
-      <div v-if="!rows.length&&!loading&&!listError" class="hint">
-        {{t('noTags')}} <router-link class="text-btn" to="/ranch/wool?tab=records">{{t('viewTests')}}</router-link>
-      </div>
+
+      <p v-if="!listError" class="sheep-count muted">
+        {{ loading ? t('loading') : t('matchesSheep', { n: total }) }}
+      </p>
+      <p v-if="listError" class="alert" role="alert">{{ t(listError) }}</p>
+
+      <MDataTable
+        :columns="sheepColumns"
+        :data="listError || loading ? [] : rows"
+        :row-key="row => row.id"
+        :loading="initial || loading"
+        empty-icon="sheep"
+        empty-label="noTags"
+        :scroll-x="720"
+      >
+        <template #empty-action>
+          <RouterLink class="text-btn" to="/ranch/wool?tab=records">{{ t('viewTests') }}</RouterLink>
+        </template>
+      </MDataTable>
+
       <TablePager :page="page" :busy="loading" :next="next" @back="back" @forward="forward" />
     </template>
-  </section>
-  <PanelDialog v-if="modal==='flockDetails'" :title="t(modal)" @cancel="modal=''">
-    <h3>{{form.name}} · {{form.number}}</h3>
-    <p>{{byId(zones,form.zone_id)}} · {{form.breed}} · {{t('health_'+form.health_status)}} · {{t(form.status)}}</p>
-    <p>{{t('quantity')}} · {{form.quantity ?? t('undeclared')}}</p>
-    <p>{{t('currentTags')}} · {{form.tag_count}}</p>
-    <p>{{t('testTimes')}} · {{form.test_count}}</p>
-    <p class="muted">{{t('flockHint')}}</p>
-    <template #footer>
-      <button type="button" class="btn" @click="modal='';showSheep(form.id)">{{t('taggedSheep')}}</button>
-      <router-link class="btn primary" :to="{path:'/ranch/wool',query:{tab:'records',flock_id:form.id}}">{{t('viewTests')}}</router-link>
+  </MPageShell>
+
+  <!-- Paddock Detail Right Drawer -->
+  <MFormDrawer
+    :show="modal === 'paddockDetail' && !!activePaddock"
+    :title="activePaddock?.name || t('paddockDetail')"
+    :subtitle="activePaddock?.landUse ? t('landUse_' + activePaddock.landUse) : t('paddockDetail')"
+    wide
+    @cancel="modal = ''"
+  >
+    <template v-if="activePaddock" #header-extra>
+      <span class="paddock-drawer-dot" :style="{ background: activePaddock.color }" />
+      <NTag size="small" round :bordered="false">
+        {{ activePaddock.areaHa != null ? formatNum(activePaddock.areaHa, 1) + ' ha' : t('areaPending') }}
+      </NTag>
     </template>
-  </PanelDialog>
-  <PanelDialog v-else-if="modal === 'deactivateFlock' || modal === 'restoreFlock'" :title="t(modal)" :busy="busy" :error="error"
-    :action="modal" :danger="modal === 'deactivateFlock'" @submit="save" @cancel="modal='';error=''">
-    <b>{{ form.name }} · {{ form.number }}</b>
-    <p>{{ t(modal === 'deactivateFlock' ? 'deactivationHint' : 'restoreHint') }}</p>
-  </PanelDialog>
-  <PanelDialog v-else-if="['changeFlock','bulkMove','addFlock','editFlock'].includes(modal)" :title="t(modal)" :busy="busy" :error="error" action="save"
-    :disabled="(modal==='changeFlock'||modal==='bulkMove') && moving.every(s=>s.flock_id===assigned)" @submit="save" @cancel="modal='';error=''">
-    <div v-if="modal==='changeFlock'||modal==='bulkMove'" class="fields">
-      <b v-if="modal==='bulkMove'" class="span-all">{{t('pickSheep',{n:selected.length})}}</b>
-      <b v-else class="span-all">{{ t('animal') }} · {{ moving[0]?.animal_id }}</b>
-      <label class="span-all">{{ t('targetFlock') }}
-        <Choice :disabled="busy" v-model="assigned" :items="flockOptions.filter(f=>f.status==='active')" nullable empty="unassigned" />
-      </label>
-      <div class="span-all">
-        <p v-for="s in moving" :key="s.id">{{s.animal_id}} · {{flockName(s.flock_id)}} → <b>{{flockName(assigned)}}</b></p>
+
+    <div v-if="activePaddock" class="paddock-drawer-body">
+      <div class="paddock-drawer-summary">
+        <div>
+          <span>{{ t('quantity') }}</span>
+          <strong>{{ formatNum(activePaddock.totalHead, 0) }} {{ t('headUnit') }}</strong>
+        </div>
+        <div>
+          <span>{{ t('flocks') }}</span>
+          <strong>{{ activePaddock.flocks.length }}</strong>
+        </div>
+        <div>
+          <span>{{ t('stockingRate') }}</span>
+          <strong>{{ activePaddock.stockingLabel }}</strong>
+        </div>
       </div>
-      <small class="span-all">{{ t('moveHint') }}</small>
+
+      <section class="drawer-section">
+        <div class="drawer-section__head">
+          <h3>{{ t('paddockFlocks') }}</h3>
+          <NButton
+            v-if="maintain"
+            size="small"
+            @click="open(undefined, activePaddock.zone?.id ?? null)"
+          >
+            {{ t('addFlockHere') }}
+          </NButton>
+        </div>
+
+        <div v-if="activePaddock.flocks.length" class="paddock-flock-list">
+          <div
+            v-for="f in activePaddock.flocks"
+            :key="f.id"
+            class="paddock-flock-item"
+            :data-testid="'paddock-drawer-flock-' + f.id"
+          >
+            <div class="paddock-flock-item__top">
+              <div class="m-cell-stack">
+                <button type="button" class="m-cell-link" @click="form = f; modal = 'flockDetails'">
+                  {{ f.name }}
+                </button>
+                <span class="m-cell-secondary">
+                  {{ [f.number, types.includes(f.flock_type) ? t(f.flock_type) : f.flock_type, f.breed].filter(Boolean).join(' · ') }}
+                </span>
+              </div>
+              <div class="flock-status-stack">
+                <MStatusTag :status="f.health_status" domain="health" size="tiny" />
+                <MStatusTag :status="f.status" size="tiny" />
+              </div>
+            </div>
+
+            <div class="paddock-flock-item__stats">
+              <span>{{ t('quantity') }} <b>{{ f.quantity ?? t('undeclared') }}</b></span>
+              <span>{{ t('currentTags') }} <b>{{ f.tag_count ?? 0 }}</b></span>
+              <span>{{ t('testTimes') }} <b>{{ f.test_count ?? 0 }}</b></span>
+            </div>
+
+            <div class="paddock-flock-item__actions">
+              <button type="button" class="text-btn" @click="modal = ''; showSheep(f.id)">{{ t('taggedSheep') }}</button>
+              <button v-if="canReadAssets" type="button" class="text-btn" @click="showMovements(f)">{{ t('movementAudit') }}</button>
+              <button v-if="canOperateAssets" type="button" class="text-btn" @click="openMovement(f)">{{ t('newMovement') }}</button>
+              <button v-if="maintain" type="button" class="text-btn" @click="open(f)">{{ t('edit') }}</button>
+            </div>
+          </div>
+        </div>
+        <p v-else class="muted">{{ t('noFlocksInPaddock') }}</p>
+      </section>
+
+      <section v-if="canReadAssets" class="drawer-section">
+        <div class="drawer-section__head">
+          <h3>{{ t('recentMovements') }}</h3>
+        </div>
+        <NSkeleton v-if="paddockMovementsLoading" height="32px" :repeat="3" />
+        <div v-else-if="paddockMovements.length" class="movement-timeline">
+          <div v-for="item in paddockMovements" :key="item.id" class="movement-item">
+            <div class="m-cell-stack">
+              <span class="m-cell-primary">
+                {{ t('movement_' + item.event_type) }} · {{ item.flockName }}
+              </span>
+              <span class="m-cell-secondary">
+                {{ item.event_date }}{{ item.notes ? ' · ' + item.notes : '' }}
+              </span>
+            </div>
+            <span
+              class="m-cell-num"
+              :class="item.headcount_delta > 0 ? 'is-success' : item.headcount_delta < 0 ? 'is-danger' : ''"
+            >
+              {{ item.headcount_delta > 0 ? '+' : '' }}{{ item.headcount_delta }}
+            </span>
+          </div>
+        </div>
+        <p v-else class="muted">{{ t('noMovements') }}</p>
+      </section>
     </div>
+
+    <template #footer>
+      <RouterLink v-if="activePaddock?.zone" class="btn" to="/ranch/zones">{{ t('openZoneMap') }}</RouterLink>
+      <NButton @click="modal = ''">{{ t('close') }}</NButton>
+    </template>
+  </MFormDrawer>
+
+  <!-- Flock Detail Drawer -->
+  <MFormDrawer
+    :show="modal === 'flockDetails'"
+    :title="t('flockDetails')"
+    :subtitle="`${form.name} · ${form.number}`"
+    @cancel="modal = ''"
+  >
+    <template #header-extra>
+      <MStatusTag :status="form.health_status" domain="health" size="small" />
+      <MStatusTag :status="form.status" size="small" />
+    </template>
+
+    <div class="detail-kv-grid">
+      <div><span>{{ t('zones') }}</span><b>{{ byId(zones, form.zone_id) }}</b></div>
+      <div><span>{{ t('breed') }}</span><b>{{ form.breed || '—' }}</b></div>
+      <div><span>{{ t('quantity') }}</span><b class="m-cell-num">{{ form.quantity ?? t('undeclared') }}</b></div>
+      <div><span>{{ t('currentTags') }}</span><b class="m-cell-num">{{ form.tag_count ?? 0 }}</b></div>
+      <div><span>{{ t('testTimes') }}</span><b class="m-cell-num">{{ form.test_count ?? 0 }}</b></div>
+      <div><span>{{ t('dsePerHead') }}</span><b class="m-cell-num">{{ form.dse_per_head ?? '—' }}</b></div>
+    </div>
+    <p class="paddock-footnote">{{ t('flockHint') }}</p>
+
+    <template #footer>
+      <NButton @click="modal = ''; showSheep(form.id)">{{ t('taggedSheep') }}</NButton>
+      <RouterLink class="btn primary" :to="{ path: '/ranch/wool', query: { tab: 'records', flock_id: form.id } }">
+        {{ t('viewTests') }}
+      </RouterLink>
+    </template>
+  </MFormDrawer>
+
+  <!-- Deactivate / Restore Flock Confirm Modal -->
+  <MConfirmModal
+    :show="modal === 'deactivateFlock' || modal === 'restoreFlock'"
+    :title="modal ? t(modal) : ''"
+    :subject="`${form.name} · ${form.number}`"
+    :description="t(modal === 'deactivateFlock' ? 'deactivationHint' : 'restoreHint')"
+    :action="modal || 'save'"
+    :danger="modal === 'deactivateFlock'"
+    :busy="busy"
+    :error="error"
+    @cancel="modal = ''; error = ''"
+    @confirm="save"
+  />
+
+  <!-- Create / Edit Flock & Move Sheep Drawer -->
+  <MFormDrawer
+    :show="['changeFlock', 'bulkMove', 'addFlock', 'editFlock'].includes(modal)"
+    :title="modal ? t(modal) : ''"
+    wide
+    :busy="busy"
+    :error="error"
+    action="save"
+    :disabled="(modal === 'changeFlock' || modal === 'bulkMove') && moving.every(s => s.flock_id === assigned)"
+    @cancel="modal = ''; error = ''"
+    @submit="save"
+  >
+    <div v-if="modal === 'changeFlock' || modal === 'bulkMove'" class="fields">
+      <b v-if="modal === 'bulkMove'" class="span-all">{{ t('pickSheep', { n: selected.length }) }}</b>
+      <b v-else class="span-all">{{ t('animal') }} · {{ moving[0]?.animal_id }}</b>
+      <label class="span-all">
+        {{ t('targetFlock') }}
+        <Choice
+          v-model="assigned"
+          :disabled="busy"
+          :items="flockOptions.filter(f => f.status === 'active')"
+          nullable
+          empty="unassigned"
+        />
+      </label>
+      <div class="span-all move-preview">
+        <p v-for="s in moving" :key="s.id">
+          <span class="mono">{{ s.animal_id }}</span> · {{ flockName(s.flock_id) }} → <b>{{ flockName(assigned) }}</b>
+        </p>
+      </div>
+      <small class="span-all muted">{{ t('moveHint') }}</small>
+    </div>
+
     <div v-else class="fields">
       <label>{{ t('number') }}<input v-model.trim="form.number" maxlength="64" required></label>
       <label>{{ t('flockName') }}<input v-model.trim="form.name" maxlength="120" required></label>
-      <label>{{ t('flockType') }}<Choice v-model="form.flock_type" :items="types" tag/></label>
+      <label>{{ t('flockType') }}<Choice v-model="form.flock_type" :items="types" tag /></label>
       <label>{{ t('breed') }}<input v-model.trim="form.breed" maxlength="80" placeholder="Merino" required></label>
-      <label>{{ t('zones') }}<Choice v-model="form.zone_id" :items="zones" empty="unassigned" nullable/></label>
-      <label>{{ t('species') }}<Choice v-model="form.species" :items="['SHEEP','CATTLE','OTHER']" raw /></label>
+      <label>{{ t('zones') }}<Choice v-model="form.zone_id" :items="zones" empty="unassigned" nullable /></label>
+      <label>{{ t('species') }}<Choice v-model="form.species" :items="['SHEEP', 'CATTLE', 'OTHER']" raw /></label>
       <label>{{ t('livestockClass') }}<input v-model.trim="form.livestock_class" maxlength="40"></label>
-      <label>{{ t('enterprise') }}<Choice v-model="form.enterprise_id" :items="enterprises.filter(v=>v.is_active).map(v=>({...v,name:v.name}))" empty="unassigned" nullable /></label>
+      <label>{{ t('enterprise') }}<Choice v-model="form.enterprise_id" :items="enterprises.filter(v => v.is_active).map(v => ({ ...v, name: v.name }))" empty="unassigned" nullable /></label>
       <label>{{ t('dsePerHead') }}<input v-model.number="form.dse_per_head" type="number" min="0" step="0.01"></label>
       <label>{{ t('bookValuePerHead') }}<input v-model.number="form.book_value_per_head" type="number" min="0" step="0.01"></label>
       <label>{{ t('quantity') }}<input v-model.number="form.quantity" type="number" min="0" max="9007199254740991" step="1" :placeholder="t('undeclared')" :disabled="isCountLocked"></label>
-      <small v-if="isCountLocked" class="span-all hint">{{t('movementRequiredHint')}}</small>
-      <label>{{ t('health') }}<Choice v-model="form.health_status" :items="['healthy','unknown','attention','quarantine']" prefix="health_" /></label>
-      <label>{{ t('status') }}<Choice v-model="form.status" :items="['active','inactive']" /></label>
-      <small class="span-all">{{ t('flockHint') }}</small>
+      <small v-if="isCountLocked" class="span-all hint">{{ t('movementRequiredHint') }}</small>
+      <label>{{ t('health') }}<Choice v-model="form.health_status" :items="['healthy', 'unknown', 'attention', 'quarantine']" prefix="health_" /></label>
+      <label>{{ t('status') }}<Choice v-model="form.status" :items="['active', 'inactive']" /></label>
+      <small class="span-all muted">{{ t('flockHint') }}</small>
     </div>
-  </PanelDialog>
-  <PanelDialog v-else-if="modal==='movements'" :title="t('movementAudit')" :busy="busy" @cancel="modal='';error=''">
-    <div class="split"><b>{{movementFlock?.name}} · {{t('quantity')}} {{movementFlock?.quantity??t('undeclared')}}</b><button v-if="canOperateAssets" class="btn primary" @click="openMovement">{{t('newMovement')}}</button></div>
-    <div class="table-wrap"><table><thead><tr><th>{{t('movementType')}}</th><th>{{t('eventDate')}}</th><th>{{t('headcountDelta')}}</th><th>{{t('notes')}}</th></tr></thead><tbody><tr v-for="item in movements" :key="item.id"><td>{{t('movement_'+item.event_type)}}</td><td>{{item.event_date}}</td><td>{{item.headcount_delta>0?'+':''}}{{item.headcount_delta}}</td><td>{{item.notes}}</td></tr></tbody></table></div>
-    <p v-if="!movements.length" class="muted">{{t('noMovements')}}</p>
-  </PanelDialog>
-  <PanelDialog v-else-if="modal==='newMovement'" :title="t('newMovement')" :busy="busy" :error="error" action="save" @submit="saveMovement" @cancel="modal='';error=''">
-    <div class="fields"><label>{{t('movementType')}}<Choice v-model="movementForm.event_type" :items="['BIRTH','PURCHASE','SALE','DEATH','RECLASS','COUNT_ADJUST']" prefix="movement_" /></label><label>{{t('eventDate')}}<input v-model="movementForm.event_date" type="date" required></label><label>{{t('headcountDelta')}}<input v-model.number="movementForm.headcount_delta" type="number" step="1" required></label><label>{{t('unitPrice')}}<input v-model.number="movementForm.unit_price" type="number" min="0" step="0.01"></label><label>{{t('totalAmount')}}<input v-model.number="movementForm.total_amount" type="number" min="0" step="0.01"></label><label class="span-all">{{t('notes')}}<textarea v-model="movementForm.notes" maxlength="2000"></textarea></label></div>
-  </PanelDialog>
+  </MFormDrawer>
+
+  <!-- Movement Audit Drawer -->
+  <MFormDrawer
+    :show="modal === 'movements'"
+    :title="t('movementAudit')"
+    :subtitle="movementFlock ? `${movementFlock.name} · ${t('quantity')} ${movementFlock.quantity ?? t('undeclared')}` : undefined"
+    wide
+    :busy="busy"
+    @cancel="modal = ''; error = ''"
+  >
+    <template v-if="canOperateAssets" #header-extra>
+      <NButton type="primary" size="small" @click="openMovement()">{{ t('newMovement') }}</NButton>
+    </template>
+
+    <MDataTable
+      :columns="movementColumns"
+      :data="movements"
+      :row-key="row => row.id"
+      :loading="busy"
+      empty-label="noMovements"
+      size="small"
+    />
+  </MFormDrawer>
+
+  <!-- Record New Movement Drawer -->
+  <MFormDrawer
+    :show="modal === 'newMovement'"
+    :title="t('newMovement')"
+    :subtitle="movementFlock?.name"
+    :busy="busy"
+    :error="error"
+    action="save"
+    @cancel="modal = ''; error = ''"
+    @submit="saveMovement"
+  >
+    <div class="fields">
+      <label>{{ t('movementType') }}<Choice v-model="movementForm.event_type" :items="['BIRTH', 'PURCHASE', 'SALE', 'DEATH', 'RECLASS', 'COUNT_ADJUST']" prefix="movement_" /></label>
+      <label>{{ t('eventDate') }}<input v-model="movementForm.event_date" type="date" required></label>
+      <label>{{ t('headcountDelta') }}<input v-model.number="movementForm.headcount_delta" type="number" step="1" required></label>
+      <label>{{ t('unitPrice') }}<input v-model.number="movementForm.unit_price" type="number" min="0" step="0.01"></label>
+      <label>{{ t('totalAmount') }}<input v-model.number="movementForm.total_amount" type="number" min="0" step="0.01"></label>
+      <label class="span-all">{{ t('notes') }}<textarea v-model="movementForm.notes" class="drawer-textarea" maxlength="2000" /></label>
+    </div>
+  </MFormDrawer>
 </template>
 
-
 <style scoped>
-@media (max-width: 680px) {
-  .flock-table thead { display:none }
-  .flock-table tbody { display:block }
-  .flock-table tr {
-    display:grid;
-    grid-template-columns:repeat(3,minmax(0,1fr));
-    border-bottom:1px solid var(--line);
-    padding:10px 0;
+.livestock-tabs {
+  margin-bottom: 0;
+}
+.livestock-search {
+  width: min(250px, 100%);
+}
+.view-toggle {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+}
+.view-toggle__btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 550;
+  padding: 6px 12px;
+  border-radius: 6px;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.view-toggle__btn.is-active {
+  background: var(--bg-surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+}
+
+.paddock-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(292px, 1fr));
+  gap: 16px;
+}
+.paddock-card {
+  position: relative;
+  display: flex;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+.paddock-card:hover,
+.paddock-card:focus-visible {
+  border-color: var(--paddock-color, var(--brand-accent));
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(28, 25, 23, 0.06);
+  outline: none;
+}
+.paddock-card--skeleton {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  cursor: default;
+}
+.paddock-card__bar {
+  width: 5px;
+  flex: none;
+  background: var(--paddock-color, var(--brand-accent));
+}
+.paddock-card__body {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 18px;
+  display: grid;
+  gap: 14px;
+}
+.paddock-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.paddock-card__title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.paddock-card__title-wrap h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.paddock-card__use {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 550;
+  background: var(--paddock-tint, var(--bg-subtle));
+  color: var(--ink);
+}
+.paddock-card__alert-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-bg);
+  flex: none;
+  margin-top: 5px;
+}
+
+.paddock-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--nav);
+}
+.paddock-metrics dt {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+.paddock-metrics dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.paddock-metrics dd small {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.paddock-load {
+  display: grid;
+  gap: 6px;
+}
+.paddock-load__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.paddock-load__val {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ink);
+}
+.paddock-load__val.is-warning { color: var(--warning); }
+.paddock-load__val.is-danger { color: var(--danger); }
+.paddock-load__track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--neutral-bg);
+  overflow: hidden;
+}
+.paddock-load__fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--paddock-color, var(--brand-accent));
+  transition: width 0.25s ease;
+}
+.paddock-load__fill.is-warning { background: var(--warning); }
+.paddock-load__fill.is-danger { background: var(--danger); }
+
+.paddock-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.paddock-chip {
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paddock-chip--more {
+  font-weight: 600;
+  color: var(--ink);
+}
+.paddock-empty-hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.paddock-footnote {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.sheep-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.sheep-toolbar :deep(.n-select) {
+  width: 210px;
+  max-width: 100%;
+}
+.sheep-unassigned-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: var(--brand-accent-soft);
+  color: var(--accent-text);
+  margin-bottom: 12px;
+}
+.sheep-count {
+  margin: 0 0 10px;
+}
+
+:deep(.zone-label-inline) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+:deep(.flock-dual-num) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+:deep(.flock-status-stack) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+:deep(.flock-actions-cell) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.paddock-drawer-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+.paddock-drawer-body {
+  display: grid;
+  gap: 20px;
+}
+.paddock-drawer-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--nav);
+  border: 1px solid var(--border-hairline);
+}
+.paddock-drawer-summary span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.paddock-drawer-summary strong {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.drawer-section {
+  display: grid;
+  gap: 12px;
+}
+.drawer-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.drawer-section__head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.paddock-flock-list {
+  display: grid;
+  gap: 10px;
+}
+.paddock-flock-item {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+.paddock-flock-item__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.paddock-flock-item__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.paddock-flock-item__stats b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  margin-left: 4px;
+}
+.paddock-flock-item__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+}
+.paddock-flock-item__actions .text-btn {
+  margin-left: 0;
+  font-size: 13px;
+}
+
+.movement-timeline {
+  display: grid;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.movement-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-hairline);
+}
+.movement-item:last-child {
+  border-bottom: none;
+}
+
+.detail-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.detail-kv-grid > div {
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--nav);
+  border: 1px solid var(--border-hairline);
+}
+.detail-kv-grid span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.detail-kv-grid b {
+  font-size: 15px;
+  color: var(--ink);
+}
+.move-preview p {
+  margin: 6px 0;
+  font-size: 13.5px;
+}
+.drawer-textarea {
+  width: 100%;
+  min-height: 92px;
+  padding: 10px 12px;
+  font: inherit;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--ink);
+  resize: vertical;
+}
+.drawer-textarea:focus {
+  outline: none;
+  border-color: var(--brand-accent);
+  box-shadow: var(--focus);
+}
+
+@media (max-width: 640px) {
+  .paddock-drawer-summary,
+  .detail-kv-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .table-wrap .flock-table td {
-    min-width:0;
-    max-width:none;
-    padding:6px;
-    border:0;
-    text-align:left;
-    position:static;
-    box-shadow:none;
-  }
-  .flock-table td:first-child,.flock-table td:last-child { grid-column:span 2 }
-  .flock-table td[data-label]::before {
-    display:block;
-    content:attr(data-label);
-    color:var(--text-secondary);
-    font-size:12px;
-  }
-  .table-wrap .flock-table td:last-child { text-align:right; white-space:normal }
 }
 </style>
