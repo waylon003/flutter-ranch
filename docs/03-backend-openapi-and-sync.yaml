@@ -984,6 +984,77 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Enterprise'}
         default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/notes:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    get:
+      operationId: listFarmNotes
+      summary: 读取牧场场务备忘
+      responses:
+        '200': {description: 备忘列表, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/FarmNote'}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createFarmNote
+      summary: 新建场务备忘
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmNoteInput'}}}}
+      responses:
+        '201': {description: 已创建, content: {application/json: {schema: {$ref: '#/components/schemas/FarmNote'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/calendar:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    get:
+      operationId: getRanchCalendar
+      summary: 查询牧场聚合日历
+      parameters:
+        - {in: query, name: from, required: true, schema: {type: string, format: date}}
+        - {in: query, name: to, required: true, schema: {type: string, format: date}}
+        - {in: query, name: types, schema: {type: string, pattern: '^(TASK|MOVEMENT|NOTE|LEAVE|RAINFALL)(,(TASK|MOVEMENT|NOTE|LEAVE|RAINFALL))*$'}}
+        - {in: query, name: user_id, schema: {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200': {description: 聚合事件, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/CalendarEvent'}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/flocks:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    get:
+      operationId: listHistoricalFlocks
+      summary: 查询当前或指定日期的羊群存栏快照
+      parameters:
+        - {in: query, name: as_of, schema: {type: string, format: date}}
+      responses:
+        '200': {description: 羊群与存栏快照, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/HistoricalFlock'}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/notes/{noteId}:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {in: path, name: noteId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    patch:
+      operationId: patchFarmNote
+      summary: 更新场务备忘
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmNotePatch'}}}}
+      responses:
+        '200': {description: 已更新, content: {application/json: {schema: {$ref: '#/components/schemas/FarmNote'}}}}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteFarmNoteRecord
+      summary: 软删除场务备忘
+      responses: {'204': {description: 已删除}, default: {$ref: '#/components/responses/Error'}}
+  /api/v2/ranches/{ranchId}/reports/livestock-reconciliation:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    get:
+      operationId: getLivestockReconciliation
+      summary: 查询存栏对账报表
+      parameters:
+        - {in: query, name: from, required: true, schema: {type: string, format: date}}
+        - {in: query, name: to, required: true, schema: {type: string, format: date}}
+        - {in: query, name: enterprise_id, schema: {$ref: '#/components/schemas/UUID'}}
+        - {in: query, name: format, schema: {type: string, enum: [json, csv]}}
+      responses:
+        '200': {description: JSON 或 UTF-8 BOM CSV 对账报表, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ReconciliationRow'}}}, text/csv: {schema: {type: string}}}}
+        default: {$ref: '#/components/responses/Error'}
   /api/v2/ranches/{ranchId}/enterprises/{enterpriseId}:
     servers:
       - url: https://api.moxton.invalid
@@ -3299,6 +3370,71 @@ components:
         unit_cost: {type: number, minimum: 0}
         total_cost: {type: number, minimum: 0}
         account_id: {$ref: '#/components/schemas/UUID'}
+    FarmNoteInput:
+      type: object
+      additionalProperties: false
+      required: [note_date, note_type]
+      properties:
+        note_date: {type: string, format: date}
+        note_type: {type: string, enum: [NOTE, LEAVE, RAINFALL]}
+        title: {type: string, maxLength: 120}
+        content: {type: string, maxLength: 500}
+        rainfall_mm: {type: [number, 'null'], minimum: 0, maximum: 99999.9}
+        related_user_id: {type: [string, 'null'], format: uuid}
+    FarmNotePatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        note_date: {type: string, format: date}
+        note_type: {type: string, enum: [NOTE, LEAVE, RAINFALL]}
+        title: {type: string, maxLength: 120}
+        content: {type: string, maxLength: 500}
+        rainfall_mm: {type: [number, 'null'], minimum: 0, maximum: 99999.9}
+        related_user_id: {type: [string, 'null'], format: uuid}
+    FarmNote:
+      type: object
+      additionalProperties: true
+      required: [id, ranch_id, note_date, note_type, title, content]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        note_date: {type: string, format: date}
+        note_type: {type: string, enum: [NOTE, LEAVE, RAINFALL]}
+        title: {type: string, maxLength: 120}
+        content: {type: string, maxLength: 500}
+        rainfall_mm: {type: [number, 'null'], minimum: 0, maximum: 99999.9}
+        related_user_id: {type: [string, 'null'], format: uuid}
+    CalendarEvent:
+      type: object
+      required: [type, date, item]
+      properties:
+        type: {type: string, enum: [TASK, MOVEMENT, NOTE, LEAVE, RAINFALL]}
+        date: {type: string, format: date}
+        item: {type: object}
+    HistoricalFlock:
+      allOf:
+        - {$ref: '#/components/schemas/Flock'}
+        - type: object
+          properties:
+            quantity: {type: [integer, 'null'], minimum: 0}
+            total_dse: {type: number, minimum: 0}
+    ReconciliationRow:
+      type: object
+      required: [id, name, opening_head, births, purchases, transfers_in, sales, deaths, transfers_out, adjustments, closing_head, check_difference]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        name: {type: string}
+        opening_head: {type: integer}
+        births: {type: integer}
+        purchases: {type: integer}
+        transfers_in: {type: integer}
+        sales: {type: integer}
+        deaths: {type: integer}
+        transfers_out: {type: integer}
+        adjustments: {type: integer}
+        closing_head: {type: integer}
+        check_difference: {type: integer}
     FarmTaskInput:
       type: object
       additionalProperties: false
@@ -3369,6 +3505,7 @@ components:
         actual_qty: {type: [number, 'null'], minimum: 0}
         camera_source_ref_id: {type: [string, 'null'], format: uuid}
         camera_source_ref_key: {type: [string, 'null'], maxLength: 128}
+        created_by: {type: [string, 'null'], format: uuid, description: 创建该任务的牧场成员}
     ZoneMapSummary:
       type: object
       required: [zones, devices, recent_transfers]

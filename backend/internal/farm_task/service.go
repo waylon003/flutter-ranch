@@ -121,8 +121,8 @@ func (s *Service) create(r *p.Request) (any, error) {
 	if err := s.validateRefs(r); err != nil {
 		return nil, err
 	}
-	return p.One(r.Context(), r.DB, `INSERT INTO farm_tasks AS t(ranch_id,client_uuid,enterprise_id,task_category,activity_code,title,target_type,target_id,assignee_user_id,planned_date,planned_qty,qty_unit,weather_sensitive,photos,notes)
- SELECT $1,(b->>'client_uuid')::uuid,(b->>'enterprise_id')::uuid,coalesce(b->>'task_category','GENERAL'),coalesce(b->>'activity_code',''),b->>'title',coalesce(b->>'target_type','NONE'),(b->>'target_id')::uuid,(b->>'assignee_user_id')::uuid,(b->>'planned_date')::date,(b->>'planned_qty')::numeric,coalesce(b->>'qty_unit',''),coalesce((b->>'weather_sensitive')::boolean,false),coalesce(b->'photos','[]'),coalesce(b->>'notes','') FROM (SELECT $2::jsonb b) x RETURNING `+projection, r.RanchID, p.JSON(r.Body))
+	return p.One(r.Context(), r.DB, `INSERT INTO farm_tasks AS t(ranch_id,client_uuid,enterprise_id,task_category,activity_code,title,target_type,target_id,assignee_user_id,planned_date,planned_qty,qty_unit,weather_sensitive,photos,notes,created_by)
+ SELECT $1,(b->>'client_uuid')::uuid,(b->>'enterprise_id')::uuid,coalesce(b->>'task_category','GENERAL'),coalesce(b->>'activity_code',''),b->>'title',coalesce(b->>'target_type','NONE'),(b->>'target_id')::uuid,(b->>'assignee_user_id')::uuid,(b->>'planned_date')::date,(b->>'planned_qty')::numeric,coalesce(b->>'qty_unit',''),coalesce((b->>'weather_sensitive')::boolean,false),coalesce(b->'photos','[]'),coalesce(b->>'notes',''),$3::uuid FROM (SELECT $2::jsonb b) x RETURNING `+projection, r.RanchID, p.JSON(r.Body), r.Identity.UserID)
 }
 func (s *Service) visible(r *p.Request) (map[string]any, error) {
 	q := `SELECT ` + projection + ` FROM farm_tasks t WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL` + taskScope(r)

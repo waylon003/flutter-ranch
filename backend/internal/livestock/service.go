@@ -2,6 +2,7 @@ package livestock
 
 import (
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -21,6 +22,10 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.PATCH("/ranches/:ranchId/sheep/:sheepId", a.Handle("updateSheepFlock", 200, p.Maintain, s.updateSheep))
 }
 
+func (s *Service) RegisterV2Snapshot(g *gin.RouterGroup) {
+	g.GET("/ranches/:ranchId/flocks", s.App.HandlePerm("", 200, p.PermReq{Module: "asset", MinLevel: "read"}, s.listFlocks))
+}
+
 const flockQuery = `SELECT to_jsonb(f) || jsonb_build_object(
  'tag_count',(SELECT count(*) FROM sheep s WHERE s.ranch_id=f.ranch_id AND s.flock_id=f.id AND ` + p.VisibleSheepSQL + `),
  'test_count',(SELECT count(*) FROM wool_batches b JOIN wool_records w ON w.ranch_id=b.ranch_id AND w.batch_id=b.id WHERE b.ranch_id=f.ranch_id AND b.flock_id=f.id)
@@ -34,11 +39,23 @@ func quantity(b map[string]any) any {
 }
 
 func (s *Service) listFlocks(r *p.Request) (any, error) {
+	if raw, ok := r.C.GetQuery("as_of"); ok {
+		if _, err := time.Parse("2006-01-02", raw); err != nil {
+			return nil, p.Validation()
+		}
+		return p.Many(r.Context(), r.DB, `SELECT `+flockProjection+` FROM flocks f WHERE ranch_id=$1 AND ($3::uuid IS NULL OR enterprise_id=$3) ORDER BY id`, r.RanchID, raw, nullableQuery(r, "enterprise_id"))
+	}
 	if err := p.QueryRef(r, "zone_id", "zones"); err != nil {
 		return nil, err
 	}
 	return p.Many(r.Context(), r.DB, flockQuery+"($2::uuid IS NULL OR zone_id=$2) ORDER BY id", r.RanchID, nullableQuery(r, "zone_id"))
 }
+
+const flockProjection = `to_jsonb(f) || jsonb_build_object(
+	'quantity',CASE WHEN f.quantity IS NULL THEN NULL ELSE f.quantity-coalesce((SELECT sum(m.headcount_delta) FROM livestock_movements m WHERE m.ranch_id=f.ranch_id AND m.flock_id=f.id AND m.event_date>$2::date),0) END,
+	'total_dse',CASE WHEN f.quantity IS NULL OR f.dse_per_head IS NULL THEN NULL ELSE (f.quantity-coalesce((SELECT sum(m.headcount_delta) FROM livestock_movements m WHERE m.ranch_id=f.ranch_id AND m.flock_id=f.id AND m.event_date>$2::date),0))*f.dse_per_head END,
+	'zone_id',coalesce((SELECT m.from_zone_id FROM livestock_movements m WHERE m.ranch_id=f.ranch_id AND m.flock_id=f.id AND m.event_date>$2::date AND m.to_zone_id IS NOT NULL ORDER BY m.event_date,m.created_at,m.id LIMIT 1),f.zone_id))`
+
 func nullableQuery(r *p.Request, key string) any {
 	if v, ok := r.C.GetQuery(key); ok {
 		return v

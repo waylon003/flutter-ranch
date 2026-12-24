@@ -46,6 +46,7 @@ type Request struct {
 	RanchID, Role string
 	Perms         ModulePerms
 	CommitOnError bool
+	RawResponse   bool
 }
 
 func (r *Request) Context() context.Context { return r.C.Request.Context() }
@@ -207,7 +208,9 @@ func (a *App) handle(operation string, status int, roles []string, authorize fun
 		if changed, ok := c.Get("response_status"); ok {
 			responseStatus = changed.(int)
 		}
-		if responseStatus == 204 {
+		if r.RawResponse {
+			return
+		} else if responseStatus == 204 {
 			c.Status(responseStatus)
 		} else {
 			c.JSON(responseStatus, data)
