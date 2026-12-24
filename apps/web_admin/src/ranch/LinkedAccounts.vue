@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue'
-import {useI18n} from 'vue-i18n'
+import { computed, onMounted, ref } from 'vue'
+import { NButton, NForm, NFormItem, NInput } from 'naive-ui'
+import { useI18n } from 'vue-i18n'
+import { inputTestAttrs } from '../components/ui'
 import {publicApi,useSession} from '../session'
 import {providers as allProviders,authorize,socialError,type Identity,type Provider,type Ticket} from '../social'
 import PanelDialog from './PanelDialog.vue'
@@ -53,18 +55,23 @@ function confirm(){
     <div v-for="provider in visibleProviders" :key="provider" class="mb-4">
      <div class="split">
       <strong>{{t(provider==='apple'?'socialAppleName':'socialGoogleName')}}</strong>
-      <button type="button" class="btn" :disabled="busy||!!operation||find(provider)?.can_unlink===false" @click="start(provider)">
+      <NButton size="small" :disabled="busy||!!operation||find(provider)?.can_unlink===false" @click="start(provider)">
         {{t(find(provider)?'socialRemove':'socialBind')}}
-      </button>
+      </NButton>
      </div>
      <p>{{find(provider)?.provider_email}}</p>
      <small v-if="find(provider)?.can_unlink===false">{{t('socialLast')}}</small>
-     <div v-if="operation?.provider===provider">
-      <label>{{t('socialVerify')}} {{email}}
-       <input v-model="code" class="field w-full" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
-      </label>
-      <button type="button" class="btn primary mt-2" :disabled="busy||!/^\d{6}$/.test(code)" @click="confirm">{{t(find(provider)?'socialRemove':'socialConfirm')}}</button>
-     </div>
+     <NForm v-if="operation?.provider===provider" label-placement="top" :show-feedback="false" @submit.prevent="confirm">
+      <NFormItem :label="`${t('socialVerify')} ${email}`" required>
+       <NInput
+         v-model:value="code"
+         clearable
+         :maxlength="6"
+         :input-props="inputTestAttrs('social-verify-code-input', { inputmode: 'numeric', autocomplete: 'one-time-code', 'aria-label': t('socialVerify') })"
+       />
+      </NFormItem>
+      <NButton type="primary" class="mt-2" :disabled="busy||!/^\d{6}$/.test(code)" @click="confirm">{{t(find(provider)?'socialRemove':'socialConfirm')}}</NButton>
+     </NForm>
     </div>
    </template>
  </PanelDialog>

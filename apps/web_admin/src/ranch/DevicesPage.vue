@@ -2,9 +2,10 @@
 import PageActions from '../PageActions.vue'
 import RowActions from '../RowActions.vue'
 import Choice from "../Choice.vue"
-import {useMessage} from 'naive-ui'
-import {useRoute} from 'vue-router'
+import { NButton, NForm, NFormItem, NInput, useMessage } from 'naive-ui'
+import { useRoute } from 'vue-router'
 import EmptyState from '../EmptyState.vue'
+import { inputTestAttrs } from '../components/ui'
 import { h,computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PanelDialog from './PanelDialog.vue'
@@ -83,10 +84,21 @@ onMounted(async()=>{await refresh();if(maintain&&route.query.add)open('addDevice
 </script>
 
 <template>
-  <PageActions :busy="initial||busy" @refresh="refresh"><button v-if="maintain" class="btn primary" :disabled="busy" @click="open('addDevice')"><IconGlyph name="plus" />{{ t('addDevice') }}</button></PageActions>
+  <PageActions :busy="initial || busy" @refresh="refresh">
+    <NButton v-if="maintain" type="primary" :disabled="busy" data-testid="device-add-btn" @click="open('addDevice')">
+      <template #icon><IconGlyph name="plus" /></template>
+      {{ t('addDevice') }}
+    </NButton>
+  </PageActions>
   <section class="card">
     <div class="toolbar">
-      <input v-model="q" class="field" type="search" :placeholder="t('findDevice')" :aria-label="t('findDevice')">
+      <NInput
+        v-model:value="q"
+        clearable
+        class="device-search"
+        :placeholder="t('findDevice')"
+        :input-props="inputTestAttrs('device-search-input', { type: 'search', 'aria-label': t('findDevice') })"
+      />
       <Choice v-model="type" :items="products" empty="allTypes" :aria-label="t('product')" />
       <Choice v-model="zone" :items="[{id:'__unassigned__',name:t('unassigned')},...zones]" empty="allZones" :aria-label="t('zones')" />
       <Choice v-model="status" :items="['active','inactive']" empty="allStatus" :aria-label="t('status')" />
@@ -108,7 +120,9 @@ onMounted(async()=>{await refresh();if(maintain&&route.query.add)open('addDevice
         </tr></tbody>
       </table>
     </div>
-    <EmptyState v-if="!filtered.length" icon="devices" :busy="initial" :filtered="!!(q||type||status||zone)" @clear="clear"><button v-if="maintain" class="btn" @click="open('addDevice')">{{t('addDevice')}}</button></EmptyState>
+    <EmptyState v-if="!filtered.length" icon="devices" :busy="initial" :filtered="!!(q || type || status || zone)" @clear="clear">
+      <NButton v-if="maintain" size="small" type="primary" @click="open('addDevice')">{{ t('addDevice') }}</NButton>
+    </EmptyState>
   </section>
   <PanelDialog v-if="confirmation" :title="t(confirmation.status==='active'?'inactive':'active')" :error="error" :busy="busy"
     :danger="confirmation.status==='active'" :action="confirmation.status==='active'?'inactive':'active'" @submit="toggle(confirmation)" @cancel="confirmation=undefined;error=''">
@@ -120,13 +134,38 @@ onMounted(async()=>{await refresh();if(maintain&&route.query.add)open('addDevice
     <template v-if="modal === 'deleteDevice'">
       <b>{{ form.name }} · {{ form.device_sn }}</b><p>{{ t('emptyDevicesOnly') }}</p>
     </template>
-    <div v-else class="fields">
-      <label class="span-all">{{ t('sn') }}<input v-model="form.device_sn" @input="inferProduct" maxlength="128" :disabled="!!form.id" required></label>
+    <NForm v-else label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="submit">
+      <NFormItem :label="t('sn')" class="span-all" required>
+        <NInput
+          v-model:value="form.device_sn"
+          clearable
+          :maxlength="128"
+          :disabled="!!form.id"
+          :input-props="inputTestAttrs('device-sn-input', { required: true, 'aria-label': t('sn') })"
+          @update:value="inferProduct"
+        />
+      </NFormItem>
       <small v-if="badSN && !form.id" class="error span-all">{{ t('invalidSN') }}</small>
-      <label>{{ t('product') }}<Choice v-model="form.product_type" @change="manualType=true" :items="products" :disabled="!!form.id"/></label>
-      <label>{{ t('deviceName') }}<input v-model="form.name" maxlength="100" required></label>
-      <label>{{ t('zones') }}<Choice v-model="form.zone_id" :items="zones" empty="unassigned" nullable/></label>
-      <label v-if="form.id">{{ t('status') }}<Choice v-model="form.status" :items="['active','inactive']" /></label>
-    </div>
+      <NFormItem :label="t('product')">
+        <Choice v-model="form.product_type" :items="products" :disabled="!!form.id" data-testid="device-product-select" @change="manualType = true" />
+      </NFormItem>
+      <NFormItem :label="t('deviceName')" required>
+        <NInput
+          v-model:value="form.name"
+          clearable
+          :maxlength="100"
+          :input-props="inputTestAttrs('device-name-input', { required: true, 'aria-label': t('deviceName') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('zones')">
+        <Choice v-model="form.zone_id" :items="zones" empty="unassigned" nullable data-testid="device-zone-select" />
+      </NFormItem>
+      <NFormItem v-if="form.id" :label="t('status')">
+        <Choice v-model="form.status" :items="['active', 'inactive']" data-testid="device-status-select" />
+      </NFormItem>
+    </NForm>
   </PanelDialog>
 </template>
+<style scoped>
+.device-search { width: min(240px, 100%); }
+</style>

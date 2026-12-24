@@ -42,6 +42,12 @@ h2 { font-size: 18px; margin: 0; font-weight: 600 }
 .muted, .empty { color: var(--text-secondary); font-size: 14px }
 .empty { padding: 48px 12px; text-align: center }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; margin-bottom: 18px }
+.n-input-number { width: 100% }
+.n-input-number input { font-variant-numeric: tabular-nums; text-align: right }
+.n-date-picker { width: 100% }
+.m-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px }
+.m-form-grid .span-all { grid-column: 1 / -1 }
+@media (max-width: 640px) { .m-form-grid { grid-template-columns: minmax(0, 1fr) } }
 @media (max-width: 800px) {
   .login { display: block; min-height: 100dvh; padding-top: 66px }
   .landscape { height: clamp(174px, 50vw, 340px); background-position: center, 62% 78% }

@@ -58,8 +58,18 @@ export function useRanch() {
   const canReadAssets = ['read', 'operate', 'admin'].includes(assetLevel)
   const canOperateAssets = ['operate', 'admin'].includes(assetLevel)
   const canAdminAssets = assetLevel === 'admin'
+  const financeLevel = current.effective_perms?.finance?.level ?? ({ owner: 'admin', admin: 'operate', operator: 'none', viewer: 'none' } as const)[role]
+  const canReadFinance = ['read', 'operate', 'admin'].includes(financeLevel)
+  const canOperateFinance = ['operate', 'admin'].includes(financeLevel)
+  const canAdminFinance = financeLevel === 'admin'
+  const canSeeFinanceSensitive = current.effective_perms?.finance?.sensitive ?? (role === 'owner')
   const date=(value:string|number|null)=>formatDate(value,ranch.time_zone,locale.value)
-  return { ranch, role, api, apiV2, maintain, effectivePerms: current.effective_perms, canReadAssets, canOperateAssets, canAdminAssets, canImport: role !== 'viewer', date }
+  return {
+    ranch, role, api, apiV2, maintain, effectivePerms: current.effective_perms,
+    canReadAssets, canOperateAssets, canAdminAssets,
+    canReadFinance, canOperateFinance, canAdminFinance, canSeeFinanceSensitive,
+    canImport: role !== 'viewer', date,
+  }
 }
 
 export function errorKey(e: unknown) {
@@ -71,6 +81,7 @@ export function errorKey(e: unknown) {
     VALIDATION_FAILED: 'invalid', NOT_FOUND: 'notFound', CONFLICT: 'duplicate', RATE_LIMITED: 'limited',
     PHOTO_NOT_AVAILABLE: 'noPhoto', INVITATION_DELIVERY_UNAVAILABLE: 'inviteUnavailable',
     OBJECT_STORAGE_UNAVAILABLE: 'mediaError', TASK_CANCELLED: 'taskCancelled',
+    TEMPLATE_ALREADY_APPLIED: 'financeTemplateApplied', TRANSACTION_STATE_CONFLICT: 'financeTxStateConflict',
   }
   return messages[e.code] || (e.status === 403 ? 'denied' : 'loadError')
 }

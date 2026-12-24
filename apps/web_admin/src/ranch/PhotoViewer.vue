@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import {ref} from 'vue'
-import {NModal} from 'naive-ui'
-import {useI18n} from 'vue-i18n'
+import { ref } from 'vue'
+import { NButton, NModal } from 'naive-ui'
+import { useI18n } from 'vue-i18n'
 defineProps<{url:string;bytes:number}>()
 defineEmits<{error:[]}>()
 const {t}=useI18n()
@@ -17,7 +17,7 @@ function drag(e:PointerEvent){if(e.buttons===1){x.value+=e.movementX;y.value+=e.
 </button>
 <NModal v-model:show="visible"><div class="lightbox" @wheel.prevent="zoom($event.deltaY<0?1.15:1/1.15)">
 <img :src="url" :alt="t('photo')" draggable="false" :style="{transform:'translate('+x+'px,'+y+'px) scale('+scale+')'}" @pointerdown="($event.target as HTMLElement).setPointerCapture($event.pointerId)" @pointermove="drag">
-<div class="cluster"><button type="button" class="btn" :aria-label="t('zoomOut')" @click="zoom(.8)">−</button>{{Math.round(scale*100)}}%<button type="button" class="btn" :aria-label="t('zoomIn')" @click="zoom(1.25)">＋</button><button type="button" class="btn" @click="visible=false">{{t('close')}}</button></div>
+<div class="cluster"><NButton size="small" :aria-label="t('zoomOut')" @click="zoom(.8)">−</NButton>{{Math.round(scale*100)}}%<NButton size="small" :aria-label="t('zoomIn')" @click="zoom(1.25)">＋</NButton><NButton size="small" @click="visible=false">{{t('close')}}</NButton></div>
 </div></NModal>
 </template>
 <style scoped>.preview{background:none;border:none;cursor:zoom-in;display:block;margin:auto}.preview img{width:auto;max-width:100%;max-height:30vh}.lightbox{position:relative;height:100dvh;width:100vw;background:var(--ops);display:grid;place-items:center;overflow:hidden}.lightbox img{max-width:98vw;max-height:90vh;cursor:grab;touch-action:none}.lightbox .cluster{position:absolute;bottom:25px;background:var(--glass);color:white;padding:8px;border-radius:12px}</style>

@@ -25,6 +25,7 @@ const router = createRouter({
     { path: '/ranch/tasks', component: () => import('./ranch/TasksPage.vue') },
     { path: '/ranch/assets', component: () => import('./ranch/FixedAssetsPage.vue') },
     { path: '/ranch/enterprises', component: () => import('./ranch/EnterprisesPage.vue') },
+    { path: '/ranch/finance', component: () => import('./ranch/FinancePage.vue') },
     { path: '/ranch/settings', component: () => import('./ranch/RanchSettingsPage.vue') },
     { path: '/ranch/members', component: () => import('./ranch/MembersPage.vue') },
     { path: '/admin', redirect: '/admin/device-registry' },

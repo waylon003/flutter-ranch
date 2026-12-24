@@ -91,7 +91,7 @@ async function handleSubmit() {
       @input="changed = true"
       @change="changed = true"
     >
-      <form class="m-form-drawer__form" @submit.prevent="handleSubmit">
+      <div class="m-form-drawer__form">
         <header class="m-form-drawer__head">
           <div class="m-form-drawer__title-group">
             <div class="m-form-drawer__title-row">
@@ -127,17 +127,17 @@ async function handleSubmit() {
               {{ t('cancel') }}
             </NButton>
             <NButton
-              attr-type="submit"
               :type="danger ? 'error' : 'primary'"
               :loading="busy"
               :disabled="busy || disabled"
               :data-testid="submitTestId"
+              @click="handleSubmit"
             >
               {{ actionText ?? t(busy ? 'loading' : action!) }}
             </NButton>
           </slot>
         </footer>
-      </form>
+      </div>
     </div>
   </NDrawer>
 </template>

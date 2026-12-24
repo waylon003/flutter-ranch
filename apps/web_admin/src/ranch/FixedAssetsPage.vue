@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref } from 'vue'
-import { NButton, NInput, NSkeleton, type DataTableColumns } from 'naive-ui'
+import {
+  NButton,
+  NDatePicker,
+  NForm,
+  NFormItem,
+  NInput,
+  NInputNumber,
+  NSkeleton,
+  type DataTableColumns,
+} from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
@@ -138,7 +147,13 @@ function edit(asset?: FixedAsset) {
 }
 
 async function save() {
-  const payload = { ...form.value, ...(canSeeCost.value ? {} : { purchase_cost: undefined }) }
+  const payload = {
+    ...form.value,
+    name: form.value.name.trim(),
+    sub_type: form.value.sub_type.trim(),
+    identifier: form.value.identifier.trim(),
+    ...(canSeeCost.value ? {} : { purchase_cost: undefined }),
+  }
   await run(async () => {
     if (selected.value && modal.value === 'edit') {
       await apiV2('/fixed-assets/' + selected.value.id, 'PATCH', { ...payload, version: selected.value.version })
@@ -684,18 +699,81 @@ onMounted(refresh)
     @cancel="modal = ''"
     @submit="save"
   >
-    <div class="fields">
-      <label>{{ t('assetName') }}<input v-model.trim="form.name" data-testid="asset-name-input" maxlength="100" required></label>
-      <label>{{ t('assetGroup') }}<Choice v-model="form.asset_group" data-testid="asset-group-select" :items="['BUILDING', 'VEHICLE', 'STRUCTURE', 'PLANT', 'EQUIPMENT']" prefix="assetGroup_" /></label>
-      <label>{{ t('assetSubType') }}<input v-model.trim="form.sub_type" data-testid="asset-subtype-input" maxlength="40"></label>
-      <label>{{ t('identifier') }}<input v-model.trim="form.identifier" data-testid="asset-identifier-input" maxlength="64"></label>
-      <label>{{ t('zones') }}<Choice v-model="form.zone_id" data-testid="asset-zone-select" :items="zones" empty="unassigned" nullable /></label>
-      <label>{{ t('status') }}<Choice v-model="form.status" data-testid="asset-status-select" :items="['ACTIVE', 'MAINTENANCE', 'BROKEN', 'DISPOSED']" prefix="assetStatus_" /></label>
-      <label>{{ t('purchaseDate') }}<input v-model="form.purchase_date" data-testid="asset-purchase-date-input" type="date"></label>
-      <label v-if="canSeeCost">{{ t('purchaseCost') }}<input v-model.number="form.purchase_cost" data-testid="asset-purchase-cost-input" type="number" min="0" step="0.01"></label>
-      <label>{{ t('meterType') }}<Choice v-model="form.meter_type" data-testid="asset-meter-type-select" :items="['NONE', 'KM', 'HOURS']" raw /></label>
-      <label>{{ t('meterReading') }}<input v-model.number="form.meter_reading" data-testid="asset-meter-reading-input" type="number" min="0" step="0.01"></label>
-    </div>
+    <NForm label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="save">
+      <NFormItem :label="t('assetName')" required>
+        <NInput
+          v-model:value="form.name"
+          clearable
+          :maxlength="100"
+          :input-props="inputTestAttrs('asset-name-input', { required: true, 'aria-label': t('assetName') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('assetGroup')">
+        <Choice
+          v-model="form.asset_group"
+          data-testid="asset-group-select"
+          :items="['BUILDING', 'VEHICLE', 'STRUCTURE', 'PLANT', 'EQUIPMENT']"
+          prefix="assetGroup_"
+        />
+      </NFormItem>
+      <NFormItem :label="t('assetSubType')">
+        <NInput
+          v-model:value="form.sub_type"
+          clearable
+          :maxlength="40"
+          :input-props="inputTestAttrs('asset-subtype-input', { 'aria-label': t('assetSubType') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('identifier')">
+        <NInput
+          v-model:value="form.identifier"
+          clearable
+          :maxlength="64"
+          :input-props="inputTestAttrs('asset-identifier-input', { 'aria-label': t('identifier') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('zones')">
+        <Choice v-model="form.zone_id" data-testid="asset-zone-select" :items="zones" empty="unassigned" nullable />
+      </NFormItem>
+      <NFormItem :label="t('status')">
+        <Choice
+          v-model="form.status"
+          data-testid="asset-status-select"
+          :items="['ACTIVE', 'MAINTENANCE', 'BROKEN', 'DISPOSED']"
+          prefix="assetStatus_"
+        />
+      </NFormItem>
+      <NFormItem :label="t('purchaseDate')">
+        <NDatePicker
+          v-model:formatted-value="form.purchase_date"
+          type="date"
+          value-format="yyyy-MM-dd"
+          clearable
+          data-testid="asset-purchase-date-input"
+        />
+      </NFormItem>
+      <NFormItem v-if="canSeeCost" :label="t('purchaseCost')">
+        <NInputNumber
+          v-model:value="form.purchase_cost"
+          :show-button="false"
+          :min="0"
+          :step="0.01"
+          :input-props="inputTestAttrs('asset-purchase-cost-input', { 'aria-label': t('purchaseCost') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('meterType')">
+        <Choice v-model="form.meter_type" data-testid="asset-meter-type-select" :items="['NONE', 'KM', 'HOURS']" raw />
+      </NFormItem>
+      <NFormItem :label="t('meterReading')">
+        <NInputNumber
+          v-model:value="form.meter_reading"
+          :show-button="false"
+          :min="0"
+          :step="0.01"
+          :input-props="inputTestAttrs('asset-meter-reading-input', { 'aria-label': t('meterReading') })"
+        />
+      </NFormItem>
+    </NForm>
   </MFormDrawer>
 
   <!-- Report Issue Drawer -->
@@ -710,23 +788,22 @@ onMounted(refresh)
     @cancel="modal = ''"
     @submit="submitIssue"
   >
-    <div class="issue-stack">
+    <NForm label-placement="top" :show-feedback="false" class="issue-stack" @submit.prevent="submitIssue">
       <div v-if="selected" class="issue-subject">
         <b>{{ selected.name }}</b>
         <MStatusTag :status="selected.status" domain="asset" size="small" />
       </div>
-      <label class="issue-notes">
-        <span>{{ t('issueNotes') }}</span>
-        <textarea
-          v-model="issue.notes"
-          class="drawer-textarea"
-          data-testid="asset-issue-notes-input"
-          maxlength="2000"
-          required
+      <NFormItem :label="t('issueNotes')" required>
+        <NInput
+          v-model:value="issue.notes"
+          type="textarea"
+          :rows="4"
+          :maxlength="2000"
+          :input-props="inputTestAttrs('asset-issue-notes-input', { required: true, 'aria-label': t('issueNotes') })"
         />
-      </label>
+      </NFormItem>
       <p class="hint">{{ t('issuePhotoWebHint') }}</p>
-    </div>
+    </NForm>
   </MFormDrawer>
 
   <!-- Delete Confirm Modal -->

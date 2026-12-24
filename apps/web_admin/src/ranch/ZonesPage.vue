@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { onUnmounted,computed, nextTick, onMounted, ref } from 'vue'
+import { onUnmounted, computed, nextTick, onMounted, ref } from 'vue'
+import { NButton, NInput, NInputNumber } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import {useDirty} from '../guard'
+import Choice from '../Choice.vue'
+import { useDirty } from '../guard'
+import { inputTestAttrs } from '../components/ui'
 import BoundaryMap from './BoundaryMap.vue'
 import { area, boundaryIssue } from './geometry'
 import { zoneColorMap } from './zoneColors'
@@ -105,14 +108,26 @@ onMounted(() => run(async () => {
     :initial-zoom="ranch.longitude != null && ranch.latitude != null ? 15 : 4" :editing="editing && !busy"
     @change="change" @choose="!busy && !editing && choose($event)">
     <template #drawer>
-      <button v-if="!drawer && !editing" class="btn float-panel zone-pill" @click="drawer=true">{{ t('zones') }} ({{ zones.length }}) ▾</button>
+      <NButton v-if="!drawer && !editing" class="float-panel zone-pill" @click="drawer = true">
+        {{ t('zones') }} ({{ zones.length }}) ▾
+      </NButton>
       <section v-if="drawer" class="float-panel zone-list">
         <div class="split">
           <h2>{{ t('zones') }} · {{ zones.length }}</h2>
-          <button v-if="maintain" class="btn primary push" :disabled="busy" @click="choose(undefined,true)"><IconGlyph name="plus"/>{{ t('addZone') }}</button>
-          <button class="icon-btn" :aria-label="t('collapse')" @click="drawer=false"><IconGlyph name="collapse"/></button>
+          <NButton v-if="maintain" type="primary" size="small" class="push" :disabled="busy" data-testid="zone-add-btn" @click="choose(undefined, true)">
+            <template #icon><IconGlyph name="plus" /></template>
+            {{ t('addZone') }}
+          </NButton>
+          <button class="icon-btn" :aria-label="t('collapse')" @click="drawer = false"><IconGlyph name="collapse" /></button>
         </div>
-        <input v-if="zones.length>8" class="field" type="search" v-model="filter" :placeholder="t('zoneName')">
+        <NInput
+          v-if="zones.length > 8"
+          v-model:value="filter"
+          clearable
+          size="small"
+          :placeholder="t('zoneName')"
+          :input-props="inputTestAttrs('zone-filter-input', { type: 'search', 'aria-label': t('zoneName') })"
+        />
         <div class="zone-scroll">
           <p v-if="!zones.length" class="muted">{{ t(busy ? 'loading' : 'noZones') }}</p>
           <button v-for="z in zones.filter(v=>v.name.toLowerCase().includes(filter.toLowerCase()))" :key="z.id"
@@ -127,8 +142,8 @@ onMounted(() => run(async () => {
           <router-link :to="{path:'/ranch/devices',query:{zone_id:selected.id}}">{{t('nav_devices')}} · {{deviceCounts[selected.id]??0}} ↗</router-link>
           <router-link :to="{path:'/ranch/livestock',query:{zone_id:selected.id}}">{{t('flocks')}} · {{flocks.filter(d=>d.zone_id===selected?.id).length}} ↗</router-link>
           <template v-if="maintain">
-            <button class="btn" :disabled="busy" @click="choose(selected,true)">{{ t('editZone') }}</button>
-            <button class="btn danger" :disabled="busy" @click="error=''; removing=true">{{ t('remove') }}</button>
+            <NButton size="small" :disabled="busy" data-testid="zone-edit-btn" @click="choose(selected, true)">{{ t('editZone') }}</NButton>
+            <NButton size="small" type="error" ghost :disabled="busy" data-testid="zone-remove-btn" @click="error = ''; removing = true">{{ t('remove') }}</NButton>
           </template>
         </div>
       </section>
@@ -137,10 +152,50 @@ onMounted(() => run(async () => {
       <p v-if="error && !removing" role="alert" class="alert">{{ t(error) }}</p>
       <section v-if="editing" class="float-panel edit-dock">
         <div class="dock-info">
-          <input v-model="name" class="field" maxlength="100" :disabled="busy" :aria-label="t('zoneName')" :placeholder="t('zoneName')">
-          <label class="meta-field">{{t('areaHa')}}<input v-model.number="areaHa" class="field" type="number" min="0" step="0.0001" :disabled="busy"></label>
-          <label class="meta-field">{{t('landUse')}}<select v-model="landUse" class="field" :disabled="busy"><option v-for="value in ['PASTURE','CROP','FODDER','YARD','OTHER']" :key="value" :value="value">{{t('landUse_'+value)}}</option></select></label>
-          <label v-if="enterprises.length" class="meta-field">{{t('enterprise')}}<select v-model="enterpriseId" class="field" :disabled="busy"><option :value="null">{{t('unassigned')}}</option><option v-for="item in enterprises.filter(v=>v.is_active)" :key="item.id" :value="item.id">{{item.name}}</option></select></label>
+          <NInput
+            v-model:value="name"
+            clearable
+            class="dock-name-input"
+            :maxlength="100"
+            :disabled="busy"
+            :placeholder="t('zoneName')"
+            :input-props="inputTestAttrs('zone-name-input', { 'aria-label': t('zoneName') })"
+          />
+          <div class="meta-field">
+            <span>{{ t('areaHa') }}</span>
+            <NInputNumber
+              v-model:value="areaHa"
+              size="small"
+              :show-button="false"
+              :min="0"
+              :step="0.0001"
+              :disabled="busy"
+              :input-props="inputTestAttrs('zone-area-input', { 'aria-label': t('areaHa') })"
+            />
+          </div>
+          <div class="meta-field">
+            <span>{{ t('landUse') }}</span>
+            <Choice
+              v-model="landUse"
+              size="small"
+              :disabled="busy"
+              :items="['PASTURE', 'CROP', 'FODDER', 'YARD', 'OTHER']"
+              prefix="landUse_"
+              data-testid="zone-land-use-select"
+            />
+          </div>
+          <div v-if="enterprises.length" class="meta-field">
+            <span>{{ t('enterprise') }}</span>
+            <Choice
+              v-model="enterpriseId"
+              size="small"
+              :disabled="busy"
+              :items="enterprises.filter(v => v.is_active)"
+              empty="unassigned"
+              nullable
+              data-testid="zone-enterprise-select"
+            />
+          </div>
           <div class="area-pill" :class="{risk:issue}">
             <span v-if="issue" role="alert">{{t(issue)}}</span>
             <template v-else>
@@ -156,9 +211,11 @@ onMounted(() => run(async () => {
             @click="action==='clearBoundary'?change([]):undoChange(action==='redo')">
             <IconGlyph :name="action"/><span>{{t(action)}}</span>
           </button>
-          <button class="btn" :disabled="points.length>=999||busy" :aria-pressed="adding" @click="toggleCoordinate">＋ {{t('coordinate')}}</button>
-          <button class="btn push" :disabled="busy" @click="cancel">{{ t('cancel') }}</button>
-          <button class="btn primary" :disabled="busy || !name.trim() || !!issue" @click="save">{{ t('save') }}</button>
+          <NButton size="small" :disabled="points.length >= 999 || busy" :type="adding ? 'warning' : 'default'" :aria-pressed="adding" @click="toggleCoordinate">
+            ＋ {{ t('coordinate') }}
+          </NButton>
+          <NButton size="small" class="push" :disabled="busy" @click="cancel">{{ t('cancel') }}</NButton>
+          <NButton size="small" type="primary" :disabled="busy || !name.trim() || !!issue" data-testid="zone-save-btn" @click="save">{{ t('save') }}</NButton>
         </div>
         <small>{{ t('drawTip') }}</small>
       </section>
@@ -182,8 +239,8 @@ onMounted(() => run(async () => {
 .zone-actions a{display:grid;place-items:center;min-height:44px;font-size:13px}
 .edit-dock{padding:10px 14px;display:grid;gap:7px;width:min(756px,100%)}
 .dock-buttons,.dock-info{display:flex;align-items:center;gap:7px}
-.dock-info>.field{flex:1;min-width:100px;width:100%}
-.meta-field{display:grid;gap:2px;font-size:11px;color:var(--text-secondary);min-width:90px}.meta-field .field{height:32px;padding:4px 7px}
+.dock-info>.dock-name-input{flex:1;min-width:120px}
+.meta-field{display:grid;gap:2px;font-size:11px;color:var(--text-secondary);min-width:110px}
 .area-pill{font-size:13px;padding:6px 10px;border-radius:14px;background:var(--brand-accent-soft);color:var(--accent-text)}
 .area-pill.risk{color:var(--danger);background:var(--danger-bg)}
 .extra-area{font-size:12px}

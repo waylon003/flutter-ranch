@@ -28,6 +28,10 @@ const strokes: Record<string, string> = {
   collapse: 'M14 6l-6 6 6 6',
   expand: 'M10 6l6 6-6 6',
   plus: 'M12 4v16 M4 12h16',
+  tasks: 'M9 6h11 M9 12h11 M9 18h11 M4 6l1 1 2-2 M4 12l1 1 2-2 M4 18h2',
+  assets: 'M3 10l9-6 9 6v10H3V10z M9 20v-6h6v6',
+  enterprises: 'M4 19h16 M6 19V9h4v10 M14 19V5h4v14',
+  finance: 'M4 5h16v14H4z M4 10h16 M9 15h2 M13 15h3',
 }
 </script>
 

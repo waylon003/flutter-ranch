@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref } from 'vue'
-import { NButton, NInput, NTag, type DataTableColumns } from 'naive-ui'
+import { NButton, NCheckbox, NForm, NFormItem, NInput, NTag, type DataTableColumns } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import Choice from '../Choice.vue'
 import RowActions from '../RowActions.vue'
@@ -443,7 +443,7 @@ onMounted(refresh)
       <MStatusTag :status="state(target)" dot />
     </template>
 
-    <div class="drawer-stack">
+    <NForm label-placement="top" :show-feedback="false" class="drawer-stack" @submit.prevent="submit">
       <div v-if="target && modal !== 'inviteAgain'" class="member-identity-card">
         <span class="member-avatar is-lg" :class="'is-' + target.role" aria-hidden="true">{{ initials(target) }}</span>
         <div class="m-cell-stack">
@@ -454,52 +454,55 @@ onMounted(refresh)
 
       <template v-else>
         <p v-if="modal === 'inviteAgain'" class="drawer-callout">{{ t('retryInvite') }}</p>
-        <label class="drawer-field">
-          <span class="drawer-field__label">{{ t('inviteEmail') }}</span>
-          <NInput
-            v-model:value="email"
-            :placeholder="t('inviteEmail')"
-            :input-props="inputTestAttrs('member-email-input', { type: 'email', maxlength: 254, required: true })"
-          />
-          <small class="drawer-field__hint">{{ t('inviteEmailHint') }}</small>
-        </label>
+        <NFormItem :label="t('inviteEmail')" required>
+          <div class="drawer-field-wrap">
+            <NInput
+              v-model:value="email"
+              clearable
+              :placeholder="t('inviteEmail')"
+              :input-props="inputTestAttrs('member-email-input', { type: 'email', maxlength: 254, required: true, 'aria-label': t('inviteEmail') })"
+            />
+            <small class="drawer-field__hint">{{ t('inviteEmailHint') }}</small>
+          </div>
+        </NFormItem>
       </template>
 
-      <label class="drawer-field">
-        <span class="drawer-field__label">{{ t('role') }}</span>
-        <Choice
-          :model-value="selected"
-          data-testid="member-role-select"
-          :node-props="optionIds('role')"
-          :items="roles"
-          prefix="role_"
-          @update:model-value="selectPreset"
-        />
-        <small v-if="actor?.role !== 'owner'" class="drawer-field__hint">{{ t('grantLimitHint') }}</small>
-      </label>
+      <NFormItem :label="t('role')">
+        <div class="drawer-field-wrap">
+          <Choice
+            :model-value="selected"
+            data-testid="member-role-select"
+            :node-props="optionIds('role')"
+            :items="roles"
+            prefix="role_"
+            @update:model-value="selectPreset"
+          />
+          <small v-if="actor?.role !== 'owner'" class="drawer-field__hint">{{ t('grantLimitHint') }}</small>
+        </div>
+      </NFormItem>
 
       <p v-if="limitedTarget" class="alert" role="alert">{{ t('grantReductionHint') }}</p>
 
       <div class="perm-matrix-box">
         <div class="perm-matrix-head">
           <span class="perm-matrix-title">{{ t('permissionMatrix') }}</span>
-          <button
-            type="button"
-            class="text-btn perm-matrix-toggle"
+          <NButton
+            text
+            size="small"
+            class="perm-matrix-toggle"
             data-testid="member-permissions-toggle"
             :aria-expanded="expanded"
             @click="expanded = !expanded"
           >
             {{ t(expanded ? 'collapsePermissions' : 'adjustPermissions') }}
-          </button>
+          </NButton>
         </div>
 
         <div v-if="expanded" class="perm-matrix-body">
           <p class="perm-matrix-hint">{{ t('modulePermissionsHint') }}</p>
 
           <div class="perm-matrix-grid">
-            <label v-for="key in ['iot', 'asset', 'task'] as const" :key="key" class="perm-row">
-              <span class="perm-row__label">{{ t('module_' + key) }}</span>
+            <NFormItem v-for="key in ['iot', 'asset', 'task'] as const" :key="key" :label="t('module_' + key)" class="perm-row">
               <Choice
                 v-model="selectedPerms[key].level"
                 :data-testid="'member-' + key + '-select'"
@@ -507,10 +510,9 @@ onMounted(refresh)
                 :items="availableLevels(key)"
                 prefix="permission_"
               />
-            </label>
+            </NFormItem>
 
-            <label class="perm-row">
-              <span class="perm-row__label">{{ t('taskScope') }}</span>
+            <NFormItem :label="t('taskScope')" class="perm-row">
               <Choice
                 v-model="selectedPerms.task.scope"
                 data-testid="member-task-scope-select"
@@ -518,10 +520,9 @@ onMounted(refresh)
                 :items="scopes"
                 prefix="scope_"
               />
-            </label>
+            </NFormItem>
 
-            <label class="perm-row perm-row--full">
-              <span class="perm-row__label">{{ t('module_finance') }}</span>
+            <NFormItem :label="t('module_finance')" class="perm-row perm-row--full">
               <Choice
                 :model-value="selectedPerms.finance.level"
                 data-testid="member-finance-select"
@@ -530,21 +531,21 @@ onMounted(refresh)
                 prefix="permission_"
                 @update:model-value="setFinanceLevel"
               />
-            </label>
+            </NFormItem>
           </div>
 
-          <label class="sensitive-box" :class="{ 'is-disabled': !limit?.finance.sensitive || selectedPerms.finance.level === 'none' }">
-            <input
-              v-model="selectedPerms.finance.sensitive"
-              type="checkbox"
+          <div class="sensitive-box" :class="{ 'is-disabled': !limit?.finance.sensitive || selectedPerms.finance.level === 'none' }">
+            <NCheckbox
+              v-model:checked="selectedPerms.finance.sensitive"
               data-testid="member-finance-sensitive-checkbox"
               :disabled="!limit?.finance.sensitive || selectedPerms.finance.level === 'none'"
             >
-            <span>{{ t('sensitiveFinance') }}</span>
-          </label>
+              {{ t('sensitiveFinance') }}
+            </NCheckbox>
+          </div>
         </div>
       </div>
-    </div>
+    </NForm>
   </MFormDrawer>
 
   <MConfirmModal
@@ -667,14 +668,10 @@ onMounted(refresh)
   font-size: 13px;
   line-height: 1.5;
 }
-.drawer-field {
+.drawer-field-wrap {
+  width: 100%;
   display: grid;
-  gap: 7px;
-}
-.drawer-field__label {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink);
+  gap: 6px;
 }
 .drawer-field__hint {
   font-size: 12.5px;

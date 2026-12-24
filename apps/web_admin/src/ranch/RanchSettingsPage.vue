@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import PageActions from '../PageActions.vue'
 import { onMounted, ref } from 'vue'
+import { NButton, NForm, NFormItem, NInput } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import { inputTestAttrs } from '../components/ui'
 import { allowExit } from '../guard'
 import RanchEditor from './RanchEditor.vue'
 import PanelDialog from './PanelDialog.vue'
@@ -49,11 +51,14 @@ function remove(){
     <section class="card">
       <div class="split mb-4">
         <h2>{{t('allRanches')}} · {{members.length}}</h2>
-        <button class="btn primary" :disabled="busy" @click="emit('change')"><IconGlyph name="plus"/>{{t('newRanch')}}</button>
+        <NButton type="primary" :disabled="busy" data-testid="ranch-create-btn" @click="emit('change')">
+          <template #icon><IconGlyph name="plus" /></template>
+          {{ t('newRanch') }}
+        </NButton>
       </div>
       <div v-for="invite in invitations" :key="invite.id" class="hint split mb-3">
         <div><b>{{invite.ranch_name}}</b> · {{t('role_'+invite.role)}}<br>{{t('expires')}} {{new Date(invite.expires_at).toLocaleDateString(locale)}}</div>
-        <button class="btn primary" :disabled="busy" @click="emit('accept',invite)">{{t('acceptInvite')}}</button>
+        <NButton type="primary" :disabled="busy" @click="emit('accept',invite)">{{t('acceptInvite')}}</NButton>
       </div>
       <div class="ranch-grid">
         <button v-for="m in members" :key="m.ranch.id" class="zone-choice" :aria-pressed="m.ranch.id===current.ranch.id"
@@ -65,13 +70,21 @@ function remove(){
     </section>
     <section v-if="role==='owner'" class="card danger split">
       <div><h2>{{t('deleteRanch')}}</h2><small>{{t('emptyOnly')}}</small></div>
-      <button class="btn danger" :disabled="busy" @click="confirmRemoval">{{t('deleteRanch')}}</button>
+      <NButton type="error" ghost :disabled="busy" data-testid="ranch-delete-btn" @click="confirmRemoval">{{t('deleteRanch')}}</NButton>
     </section>
   </div>
   <PanelDialog v-if="removing" :title="t('deleteRanch')" :error="error" :busy="deleting" danger action="remove"
     :dirty="false" :disabled="confirmation!==current.ranch.name" @submit="remove" @cancel="removing=false">
     <p>{{t('confirmRemove',{name:current.ranch.name})}}</p>
-    <label>{{t('confirmName')}}<input v-model="confirmation" class="field w-full" autocomplete="off" required></label>
+    <NForm label-placement="top" :show-feedback="false" @submit.prevent="remove">
+      <NFormItem :label="t('confirmName')" required>
+        <NInput
+          v-model:value="confirmation"
+          clearable
+          :input-props="inputTestAttrs('ranch-delete-confirm-input', { autocomplete: 'off', required: true, 'aria-label': t('confirmName') })"
+        />
+      </NFormItem>
+    </NForm>
   </PanelDialog>
 </template>
 <style scoped>
