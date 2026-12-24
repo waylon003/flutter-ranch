@@ -34,6 +34,13 @@ func TestFarmTasksTenantScopeSyncAndCompletion(t *testing.T) {
 	if got := h.array(base, worker.token, "FarmTask"); len(got) != 1 {
 		t.Fatalf("assigned_only leaked tasks: %#v", got)
 	}
+	camera := h.call("POST", root(ranch)+"/devices", owner.token, gin.H{"name": "Task camera", "device_sn": "TASK-CAM", "product_type": "ai_camera"}, 201)
+	session := h.call("POST", root(ranch)+"/devices/"+p.S(camera, "id")+"/camera-sessions", owner.token,
+		gin.H{"session_id": 31, "started_at_ms": 100, "ended_at_ms": 200, "total": 19}, 200)
+	h.call("POST", base+"/"+id+"/apply-camera-count", worker.token,
+		gin.H{"source_ref_id": camera["id"], "source_ref_key": session["id"]}, 200)
+	h.call("POST", base+"/"+p.S(otherTask, "id")+"/apply-camera-count", worker.token,
+		gin.H{"source_ref_id": camera["id"], "source_ref_key": session["id"]}, 404)
 	h.call("POST", base+"/"+p.S(otherTask, "id")+"/complete", worker.token, gin.H{}, 404)
 
 	batch := gin.H{"items": []any{gin.H{"id": id, "actual_qty": 2, "cost_items": []any{gin.H{"item_name": "Drench", "quantity": 1, "unit": "L", "unit_cost": 12, "total_cost": 12}}}, gin.H{"id": p.ID(), "actual_qty": 4}}}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
+	"moxton-ranch/backend/internal/device_camera"
 	p "moxton-ranch/backend/internal/platform"
 )
 
@@ -19,6 +20,27 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.PATCH(base+"/:taskId", s.App.HandlePerm("patchFarmTask", 200, p.PermReq{Module: "task", MinLevel: "admin"}, s.patch))
 	g.POST(base+"/sync-batch", s.App.HandlePerm("syncFarmTasks", 200, p.PermReq{Module: "task", MinLevel: "operate"}, s.syncBatch))
 	g.POST(base+"/:taskId/complete", s.App.HandlePerm("completeFarmTask", 200, p.PermReq{Module: "task", MinLevel: "operate"}, s.complete))
+	g.POST(base+"/:taskId/apply-camera-count", s.App.HandlePerm("applyCameraCount", 200, p.PermReq{Module: "task", MinLevel: "operate"}, s.applyCameraCount))
+}
+
+func (s *Service) applyCameraCount(r *p.Request) (any, error) {
+	id := r.C.Param("taskId")
+	status, err := s.taskForWrite(r, id)
+	if err != nil {
+		return nil, err
+	}
+	if status == "CANCELLED" {
+		return nil, p.Conflict("TASK_CANCELLED")
+	}
+	total, err := device_camera.SessionTotal(r)
+	if err != nil {
+		return nil, err
+	}
+	return p.One(r.Context(), r.DB, `UPDATE farm_tasks t SET actual_qty=$3,
+		camera_source_ref_id=$4::uuid,camera_source_ref_key=$5,
+		version=version+1,updated_at=clock_timestamp()
+		WHERE t.ranch_id=$1 AND t.id=$2 AND t.deleted_at IS NULL AND t.status<>'CANCELLED'
+		RETURNING `+projection, r.RanchID, id, total, r.Body["source_ref_id"], p.S(r.Body, "source_ref_key"))
 }
 
 const projection = `to_jsonb(t)-'deleted_at' || jsonb_build_object('cost_items',coalesce((SELECT jsonb_agg(to_jsonb(c)-'ranch_id') FROM task_cost_items c WHERE c.ranch_id=t.ranch_id AND c.task_id=t.id),'[]'::jsonb))`
@@ -61,7 +83,7 @@ func (s *Service) validateRefs(r *p.Request) error {
 		return p.Validation()
 	}
 	where := "ranch_id=$1 AND id=$2"
-	if typ == "FIXED_ASSET" {
+	if typ == "FIXED_ASSET" || typ == "ZONE" {
 		where += " AND deleted_at IS NULL"
 	}
 	if typ == "DEVICE" {
@@ -124,7 +146,7 @@ func (s *Service) patch(r *p.Request) (any, error) {
 func (s *Service) taskForWrite(r *p.Request, id string) (string, error) {
 	var assignee *string
 	var status string
-	err := r.DB.QueryRow(r.Context(), "SELECT assignee_user_id::text,status FROM farm_tasks WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL", r.RanchID, id).Scan(&assignee, &status)
+	err := r.DB.QueryRow(r.Context(), "SELECT assignee_user_id::text,status FROM farm_tasks WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE", r.RanchID, id).Scan(&assignee, &status)
 	if err != nil {
 		return "", err
 	}

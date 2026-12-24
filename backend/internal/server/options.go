@@ -61,7 +61,8 @@ func registerPhase1(router *gin.Engine, opts Options) {
 	auth.Register(router)
 	g := router.Group("/api/v1")
 	g.Use(auth.Authenticate())
-	(&ranch_zone.Service{App: app, State: state, GoogleMapsAPIKey: opts.GoogleMapsAPIKey, PlacesBaseURL: opts.GooglePlacesBaseURL}).Register(g)
+	ranchZones := &ranch_zone.Service{App: app, State: state, GoogleMapsAPIKey: opts.GoogleMapsAPIKey, PlacesBaseURL: opts.GooglePlacesBaseURL}
+	ranchZones.Register(g)
 	herds := &livestock.Service{App: app}
 	herds.Register(g)
 	v2 := router.Group("/api/v2")
@@ -69,6 +70,7 @@ func registerPhase1(router *gin.Engine, opts Options) {
 	(&enterprise.Service{App: app}).Register(v2)
 	(&fixed_asset.Service{App: app}).Register(v2)
 	(&farm_task.Service{App: app}).Register(v2)
+	ranchZones.RegisterMapSummary(v2)
 	(&finance.Service{App: app}).Register(v2)
 	herds.RegisterMovements(v2)
 	claims := opts.ClaimVerifier

@@ -4,6 +4,7 @@ package device_camera
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -20,6 +21,23 @@ func Register(g *gin.RouterGroup, a *p.App) {
 	g.POST(root+"/video-uploads", a.Handle("signCameraVideo", 200, p.Import, sign))
 	g.POST(root+"/video-uploads/:uploadId/complete", a.Handle("completeCameraVideo", 200, p.Import, complete))
 	g.GET(root+"/videos/:videoId/download", a.Handle("", 200, p.Import, Download))
+}
+
+// SessionTotal 只读取当前牧场已绑定且启用的数羊仪场次，供异动和任务回填共用。
+func SessionTotal(r *p.Request) (int64, error) {
+	var total *int64
+	err := r.DB.QueryRow(r.Context(), `SELECT (camera_sessions->$3::text->>'total')::numeric::bigint
+		FROM devices WHERE ranch_id=$1 AND id=$2 AND product_type='ai_camera'
+		AND status='active' AND unbound_at IS NULL AND camera_sessions ? $3 FOR SHARE`,
+		r.RanchID, r.Body["source_ref_id"], r.Body["source_ref_key"]).Scan(&total)
+	if err != nil {
+		return 0, err
+	}
+	// 无计数的采集场次不能被当成零头盘点。
+	if total == nil || *total < 0 || *total > math.MaxInt32 {
+		return 0, p.Validation()
+	}
+	return *total, nil
 }
 
 func check(r *p.Request, write bool) error {

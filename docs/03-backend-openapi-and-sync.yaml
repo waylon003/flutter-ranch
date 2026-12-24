@@ -1184,6 +1184,20 @@ paths:
                   photo_id: {$ref: '#/components/schemas/UUID'}
                   object_key: {type: string, minLength: 1, maxLength: 1024}
         default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/zones/map-summary:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    get:
+      tags: [牧场与分区]
+      operationId: getZoneMapSummary
+      summary: asset:read 获取草场畜群、设备点位与最近 72 小时转场
+      description: |
+        按有效草场汇总启用畜群，缺失头数或每头 DSE 的畜群不计入总 DSE。面积缺失或为零时 dse_per_ha 为 null。
+        设备以保留绑定、状态 active 且已关联有效草场为准，点位以 zone_id 定位，online 仅代表启用状态，无实时心跳。
+        近期转场按 created_at 倒序，包含最近 72 小时所有带 to_zone_id 的异动。
+      responses:
+        '200': {description: 地图聚合态势, content: {application/json: {schema: {$ref: '#/components/schemas/ZoneMapSummary'}}}}
+        default: {$ref: '#/components/responses/Error'}
   /api/v2/ranches/{ranchId}/flocks/{flockId}/movements:
     servers:
       - url: https://api.moxton.invalid
@@ -1211,9 +1225,10 @@ paths:
       operationId: createLivestockMovement
       summary: asset:operate 登记异动或人工确认数羊仪观测
       description: |
-        登记与存栏累加、版本递增同事务提交。已有畜群以首笔异动之前的登记数量为期初，当前存栏等于期初加全部异动差额。停用畜群返回 409 FLOCK_INACTIVE。
+        登记与存栏累加、版本递增及转区同事务提交。已有畜群以首笔异动之前的登记数量为期初。TRANSFER 必须提供有效 to_zone_id，from_zone_id 缺省时取畜群当前草场。
         存栏未登记时仅允许 COUNT_ADJUST 建账，手工传入初始头数，确认观测则采用场次总数。其他事件返回 409 HEADCOUNT_UNINITIALIZED。
-        负存栏返回 409 INSUFFICIENT_HEADCOUNT。数羊仪上传不会改变存栏，确认时服务端按有效场次 total 减当前存栏计算差额。
+        数羊仪 COUNT_ADJUST/TRANSFER 使用 total-current_quantity 校准，SALE 使用 -total，PURCHASE 使用 +total。SALE 库存不足返回 409 INSUFFICIENT_HEADCOUNT，SALE/PURCHASE 带 total_amount 时自动生成 PENDING_REVIEW 财务流水。
+        传入 to_zone_id 时同步转区，缺省来源取原草场。跨牧场或已删除的草场返回 404。停用畜群返回 409 FLOCK_INACTIVE。
         场次无计数返回 400，设备或场次不属于当前牧场返回 404。同畜群重复确认同一场次、差额不符或复用幂等键提交不同内容返回 409 CONFLICT。
       requestBody:
         required: true
@@ -3069,6 +3084,28 @@ paths:
       responses:
         '200': {description: 已完工, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
         default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/tasks/{taskId}/apply-camera-count:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {$ref: '#/components/parameters/TaskId'}]
+    post:
+      tags: [任务]
+      operationId: applyCameraCount
+      summary: task:operate 从当前牧场有效数羊仪场次回填任务实干头数
+      description: assigned_only 仅允许任务指派人操作。设备需为当前牧场 active 的 ai_camera，任务不得为 CANCELLED。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source_ref_id, source_ref_key]
+              properties:
+                source_ref_id: {$ref: '#/components/schemas/UUID'}
+                source_ref_key: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200': {description: actual_qty 与数羊来源已原子保存, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
+        default: {$ref: '#/components/responses/Error'}
   /api/v2/ranches/{ranchId}/finance/templates/apply:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
@@ -3329,6 +3366,64 @@ components:
         target_type: {type: string}
         status: {type: string}
         version: {type: integer}
+        actual_qty: {type: [number, 'null'], minimum: 0}
+        camera_source_ref_id: {type: [string, 'null'], format: uuid}
+        camera_source_ref_key: {type: [string, 'null'], maxLength: 128}
+    ZoneMapSummary:
+      type: object
+      required: [zones, devices, recent_transfers]
+      properties:
+        zones:
+          type: array
+          items:
+            type: object
+            required: [id, name, total_head, total_dse, dse_per_ha, flocks]
+            properties:
+              id: {$ref: '#/components/schemas/UUID'}
+              name: {type: string}
+              area_ha: {type: [number, 'null']}
+              total_head: {type: integer}
+              total_dse: {type: number}
+              dse_per_ha: {type: [number, 'null']}
+              flocks:
+                type: array
+                items:
+                  type: object
+                  required: [id, name, quantity, dse_per_head]
+                  properties:
+                    id: {$ref: '#/components/schemas/UUID'}
+                    name: {type: string}
+                    quantity: {type: [integer, 'null'], minimum: 0}
+                    dse_per_head: {type: [number, 'null'], minimum: 0}
+        devices:
+          type: array
+          items:
+            type: object
+            required: [id, name, product_type, status, zone_id, online]
+            properties:
+              id: {$ref: '#/components/schemas/UUID'}
+              name: {type: string}
+              product_type: {type: string}
+              status: {type: string}
+              zone_id: {type: [string, 'null'], format: uuid}
+              online: {type: boolean}
+        recent_transfers:
+          type: array
+          items:
+            type: object
+            required: [id, from_zone_id, to_zone_id, flock_id, flock_name, headcount_delta, source_ref_type, source_ref_id, source_ref_key, event_date, created_at]
+            properties:
+              id: {$ref: '#/components/schemas/UUID'}
+              from_zone_id: {type: [string, 'null'], format: uuid}
+              to_zone_id: {$ref: '#/components/schemas/UUID'}
+              flock_id: {$ref: '#/components/schemas/UUID'}
+              flock_name: {type: string}
+              headcount_delta: {type: integer}
+              source_ref_type: {type: string}
+              source_ref_id: {type: [string, 'null'], format: uuid}
+              source_ref_key: {type: [string, 'null']}
+              event_date: {type: string, format: date}
+              created_at: {type: string, format: date-time}
     HealthResponse:
       type: object
       additionalProperties: false
@@ -3562,6 +3657,7 @@ components:
             id: {$ref: '#/components/schemas/UUID'}
             created_at: {type: string, format: date-time}
             updated_at: {type: string, format: date-time}
+            pic: {type: string, maxLength: 16, readOnly: true, description: 预留澳洲牧场识别码，未设置时为空串}
     RanchMembership:
       type: object
       required: [ranch, role, effective_perms]
@@ -3719,28 +3815,32 @@ components:
       required: [event_type, event_date]
       properties:
         client_uuid: {type: [string, 'null'], format: uuid}
-        event_type: {type: string, enum: [BIRTH, PURCHASE, SALE, DEATH, RECLASS, COUNT_ADJUST]}
+        event_type: {type: string, enum: [BIRTH, PURCHASE, SALE, DEATH, RECLASS, COUNT_ADJUST, TRANSFER]}
         event_date: {type: string, format: date}
         headcount_delta:
           type: integer
           minimum: -2147483648
           maximum: 2147483647
-          description: 出生与购买为正，出售与死亡为负，转群非零，盘点可为零。确认数羊仪时可省略
+          description: 出生与购买为正，出售与死亡为负，RECLASS 非零。手动 TRANSFER 省略时为零。数羊仪确认时可省略，传入则须与计算结果一致
         unit_price: {$ref: '#/components/schemas/PerHeadAmount'}
         total_amount: {$ref: '#/components/schemas/AssetAmount'}
         source_ref_type: {type: string, enum: [MANUAL, CAMERA_SESSION], default: MANUAL}
+        from_zone_id: {type: [string, 'null'], format: uuid}
+        to_zone_id: {type: [string, 'null'], format: uuid}
+        target_task_id: {type: [string, 'null'], format: uuid, description: 关联回填数羊场次的任务}
         source_ref_id: {type: [string, 'null'], format: uuid, description: 数羊仪的 device_id}
         source_ref_key: {type: [string, 'null'], minLength: 1, maxLength: 128, description: 上传场次返回的 id，非设备本地 session_id}
         notes: {type: string, default: ''}
       oneOf:
-        - required: [headcount_delta]
-          properties:
-            source_ref_type: {const: MANUAL}
+        - properties:
+            source_ref_type: {type: string, const: MANUAL}
             source_ref_id: {type: 'null'}
             source_ref_key: {type: 'null'}
+          if: {properties: {event_type: {not: {const: TRANSFER}}}}
+          then: {required: [headcount_delta]}
         - required: [source_ref_type, source_ref_id, source_ref_key]
           properties:
-            event_type: {const: COUNT_ADJUST}
+            event_type: {enum: [COUNT_ADJUST, TRANSFER, SALE, PURCHASE]}
             source_ref_type: {const: CAMERA_SESSION}
             source_ref_id: {type: string}
             source_ref_key: {type: string}
@@ -3748,6 +3848,8 @@ components:
       type: object
       allOf:
         - {$ref: '#/components/schemas/LivestockMovementFields'}
+        - if: {properties: {event_type: {const: TRANSFER}}}
+          then: {required: [to_zone_id], properties: {to_zone_id: {type: string}}}
         - if: {properties: {event_type: {enum: [BIRTH, PURCHASE]}}}
           then: {properties: {headcount_delta: {minimum: 1}}}
         - if: {properties: {event_type: {enum: [SALE, DEATH]}}}
@@ -3759,11 +3861,14 @@ components:
       type: object
       allOf:
         - {$ref: '#/components/schemas/LivestockMovementFields'}
-      required: [id, ranch_id, flock_id, client_uuid, headcount_delta, unit_price, total_amount, source_ref_type, source_ref_id, source_ref_key, notes, created_by, created_at]
+      required: [id, ranch_id, flock_id, client_uuid, from_zone_id, to_zone_id, target_task_id, headcount_delta, unit_price, total_amount, source_ref_type, source_ref_id, source_ref_key, notes, created_by, created_at]
       properties:
         id: {$ref: '#/components/schemas/UUID'}
         ranch_id: {$ref: '#/components/schemas/UUID'}
         flock_id: {$ref: '#/components/schemas/UUID'}
+        from_zone_id: {type: [string, 'null'], format: uuid}
+        to_zone_id: {type: [string, 'null'], format: uuid}
+        target_task_id: {type: [string, 'null'], format: uuid, readOnly: true}
         created_by: {$ref: '#/components/schemas/UUID'}
         created_at: {type: string, format: date-time}
       unevaluatedProperties: false

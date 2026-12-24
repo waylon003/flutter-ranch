@@ -380,7 +380,7 @@ func TestM1CameraObservationConfirmationRace(t *testing.T) {
 	h.call("POST", path, owner.token, b, 400)
 	b["source_ref_key"] = obs["id"]
 	b["event_type"], b["headcount_delta"] = "SALE", -7
-	h.call("POST", path, owner.token, b, 400)
+	h.call("POST", path, owner.token, b, 409)
 	b["event_type"], b["headcount_delta"] = "COUNT_ADJUST", 35
 	h.call("POST", path, owner.token, b, 409)
 	delete(b, "headcount_delta")
@@ -436,4 +436,77 @@ func TestM1CameraObservationConfirmationRace(t *testing.T) {
 	}
 	b["source_ref_key"] = zero["id"]
 	h.call("POST", otherPath, owner.token, b, 404)
+}
+
+func TestM5CameraTransferFinanceTaskAndMapSummary(t *testing.T) {
+	h := newHarness(t)
+	owner := h.login("m5-camera@example.com")
+	ranch, other := h.ranch(owner), h.ranch(owner)
+	zoneA := h.call("POST", root(ranch)+"/zones", owner.token, gin.H{"name": "A", "area_ha": 10}, 201)
+	zoneB := h.call("POST", root(ranch)+"/zones", owner.token, gin.H{"name": "B", "area_ha": 20}, 201)
+	foreignZone := h.call("POST", root(other)+"/zones", owner.token, gin.H{"name": "Foreign"}, 201)
+	deletedZone := h.call("POST", root(ranch)+"/zones", owner.token, gin.H{"name": "Deleted"}, 201)
+	if _, err := h.pool.Exec(t.Context(), "UPDATE zones SET deleted_at=clock_timestamp() WHERE id=$1", deletedZone["id"]); err != nil {
+		t.Fatal(err)
+	}
+	flock := h.call("POST", root(ranch)+"/flocks", owner.token, gin.H{
+		"number": "M5", "name": "Mob", "flock_type": "mixed", "breed": "Merino", "zone_id": zoneA["id"],
+		"quantity": 50, "health_status": "healthy", "status": "active", "species": "SHEEP", "dse_per_head": 1.5,
+	}, 201)
+	flockID := p.S(flock, "id")
+	device := h.call("POST", root(ranch)+"/devices", owner.token, gin.H{"name": "Camera", "device_sn": "M5-CAM", "product_type": "ai_camera", "zone_id": zoneA["id"]}, 201)
+	foreignDevice := h.call("POST", root(other)+"/devices", owner.token, gin.H{"name": "Other", "device_sn": "M5-OTHER", "product_type": "ai_camera"}, 201)
+	cameraID := p.S(device, "id")
+	sessions := root(ranch) + "/devices/" + cameraID + "/camera-sessions"
+	ingest := func(session, total int64) map[string]any {
+		return h.call("POST", sessions, owner.token, gin.H{"session_id": session, "started_at_ms": session * 10, "ended_at_ms": session*10 + 1, "total": total}, 200)
+	}
+	path := assetRoot(ranch) + "/flocks/" + flockID + "/movements"
+	transferSession := ingest(1, 12)
+	move := h.call("POST", path, owner.token, gin.H{"event_type": "TRANSFER", "event_date": "2026-03-01", "source_ref_type": "CAMERA_SESSION", "source_ref_id": cameraID, "source_ref_key": transferSession["id"], "to_zone_id": zoneB["id"]}, 201)
+	if p.I(move, "headcount_delta") != -38 || move["from_zone_id"] != zoneA["id"] {
+		t.Fatalf("bad camera transfer %v", move)
+	}
+	if p.S(h.call("GET", root(ranch)+"/flocks/"+flockID, owner.token, nil, 200), "zone_id") != p.S(zoneB, "id") {
+		t.Fatal("transfer did not update flock zone")
+	}
+	saleSession := ingest(2, 5)
+	saleBody := gin.H{"event_type": "SALE", "event_date": "2026-03-01", "source_ref_type": "CAMERA_SESSION", "source_ref_id": cameraID, "source_ref_key": saleSession["id"], "total_amount": 500}
+	sale := h.call("POST", path, owner.token, saleBody, 201)
+	purchaseSession := ingest(3, 3)
+	purchase := h.call("POST", path, owner.token, map[string]any{"event_type": "PURCHASE", "event_date": "2026-03-01", "source_ref_type": "CAMERA_SESSION", "source_ref_id": cameraID, "source_ref_key": purchaseSession["id"], "total_amount": json.Number("300")}, 201)
+	if p.I(sale, "headcount_delta") != -5 || p.I(purchase, "headcount_delta") != 3 {
+		t.Fatalf("bad load/unload deltas: %v %v", sale, purchase)
+	}
+	var pending int
+	if err := h.pool.QueryRow(t.Context(), "SELECT count(*) FROM finance_transactions WHERE ranch_id=$1 AND status='PENDING_REVIEW' AND source_type='LIVESTOCK_MOVEMENT'", ranch).Scan(&pending); err != nil || pending != 2 {
+		t.Fatalf("camera finance pending=%d err=%v", pending, err)
+	}
+	h.call("POST", path, owner.token, gin.H{"event_type": "TRANSFER", "event_date": "2026-03-01", "to_zone_id": foreignZone["id"]}, 404)
+	h.call("POST", path, owner.token, gin.H{"event_type": "TRANSFER", "event_date": "2026-03-01", "to_zone_id": deletedZone["id"]}, 404)
+	h.call("POST", path, owner.token, gin.H{"event_type": "COUNT_ADJUST", "event_date": "2026-03-01", "source_ref_type": "CAMERA_SESSION", "source_ref_id": foreignDevice["id"], "source_ref_key": transferSession["id"]}, 404)
+
+	task := h.call("POST", taskRoot(ranch), owner.token, gin.H{"title": "Camera count", "assignee_user_id": owner.id}, 201)
+	h.call("POST", taskRoot(ranch)+"/"+p.S(task, "id")+"/apply-camera-count", owner.token, gin.H{"source_ref_id": cameraID, "source_ref_key": purchaseSession["id"]}, 200)
+	var actual int
+	if err := h.pool.QueryRow(t.Context(), "SELECT actual_qty::int FROM farm_tasks WHERE id=$1", task["id"]).Scan(&actual); err != nil || actual != 3 {
+		t.Fatalf("camera task actual=%d err=%v", actual, err)
+	}
+	summary := h.call("GET", "/api/v2/ranches/"+ranch+"/zones/map-summary", owner.token, nil, 200)
+	zones := summary["zones"].([]any)
+	foundDSE := false
+	for _, raw := range zones {
+		z := raw.(map[string]any)
+		if z["id"] == zoneB["id"] {
+			foundDSE = p.I(z, "total_dse") == 15
+		}
+	}
+	if !foundDSE || len(summary["recent_transfers"].([]any)) != 1 {
+		t.Fatalf("bad map summary %v", summary)
+	}
+	manual := h.call("POST", path, owner.token, gin.H{"event_type": "TRANSFER", "event_date": "2026-03-01", "to_zone_id": zoneA["id"]}, 201)
+	if p.I(manual, "headcount_delta") != 0 || manual["from_zone_id"] != zoneB["id"] {
+		t.Fatalf("bad manual zone-only transfer %v", manual)
+	}
+	h.call("POST", path, owner.token, gin.H{"event_type": "TRANSFER", "event_date": "2026-03-01", "headcount_delta": 1, "to_zone_id": zoneB["id"]}, 400)
 }

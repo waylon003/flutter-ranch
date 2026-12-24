@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
+	"moxton-ranch/backend/internal/device_camera"
 	p "moxton-ranch/backend/internal/platform"
 )
 
@@ -30,7 +31,7 @@ func replayMovement(r *p.Request) (map[string]any, error) {
 	}
 	// jsonb 按数值比较单价与总价，避免 12 与 12.00 被视作不同请求。
 	old, err := p.One(r.Context(), r.DB, `SELECT CASE WHEN flock_id=$3 AND created_by=$4
-		AND to_jsonb(m) @> ('{"unit_price":null,"total_amount":null}'::jsonb || $5::jsonb)
+		AND to_jsonb(m) @> ('{"unit_price":null,"total_amount":null,"to_zone_id":null}'::jsonb || $5::jsonb)
 		THEN `+movementJSON+` ELSE '{}'::jsonb END FROM livestock_movements m
 		WHERE ranch_id=$1 AND client_uuid=$2`, r.RanchID, b["client_uuid"], r.C.Param("flockId"), r.Identity.UserID, p.JSON(b))
 	if err == pgx.ErrNoRows {
@@ -46,20 +47,24 @@ func replayMovement(r *p.Request) (map[string]any, error) {
 	return old, nil
 }
 
-func cameraDelta(r *p.Request, base int64) (int64, error) {
-	var total *int64
-	err := r.DB.QueryRow(r.Context(), `SELECT (camera_sessions->$3::text->>'total')::numeric::bigint
-		FROM devices WHERE ranch_id=$1 AND id=$2 AND product_type='ai_camera'
-		AND status='active' AND unbound_at IS NULL AND camera_sessions ? $3`,
-		r.RanchID, r.Body["source_ref_id"], r.Body["source_ref_key"]).Scan(&total)
-	if err != nil {
-		return 0, err
-	}
-	// 无计数的采集场次不能被当成零头盘点。
-	if total == nil || *total < 0 || *total > math.MaxInt32 || *total-base < math.MinInt32 {
+func cameraDelta(event string, total, base int64) (int64, error) {
+	switch event {
+	case "COUNT_ADJUST", "TRANSFER":
+		if total-base < math.MinInt32 {
+			return 0, p.Validation()
+		}
+		return total - base, nil
+	case "SALE", "PURCHASE":
+		if total == 0 {
+			return 0, p.Validation()
+		}
+		if event == "SALE" {
+			return -total, nil
+		}
+		return total, nil
+	default:
 		return 0, p.Validation()
 	}
-	return *total - base, nil
 }
 
 func (s *Service) createMovement(r *p.Request) (any, error) {
@@ -68,6 +73,13 @@ func (s *Service) createMovement(r *p.Request) (any, error) {
 		b["source_ref_type"] = "MANUAL"
 	}
 	b["notes"] = p.S(b, "notes")
+	eventType := p.S(b, "event_type")
+	if b["from_zone_id"] == nil {
+		delete(b, "from_zone_id")
+	}
+	if eventType == "TRANSFER" && b["to_zone_id"] == nil {
+		return nil, p.Validation()
+	}
 	if old, err := replayMovement(r); err != nil || old != nil {
 		return old, err
 	}
@@ -76,8 +88,9 @@ func (s *Service) createMovement(r *p.Request) (any, error) {
 	flock := r.C.Param("flockId")
 	var quantity *int64
 	var active bool
-	if err := r.DB.QueryRow(r.Context(), `SELECT quantity,status='active' FROM flocks
-		WHERE ranch_id=$1 AND id=$2 FOR UPDATE`, r.RanchID, flock).Scan(&quantity, &active); err != nil {
+	var currentZone *string
+	if err := r.DB.QueryRow(r.Context(), `SELECT quantity,status='active',zone_id::text FROM flocks
+		WHERE ranch_id=$1 AND id=$2 FOR UPDATE`, r.RanchID, flock).Scan(&quantity, &active, &currentZone); err != nil {
 		return nil, err
 	}
 	if !active {
@@ -91,8 +104,33 @@ func (s *Service) createMovement(r *p.Request) (any, error) {
 	}
 
 	delta := p.I(b, "headcount_delta")
+	fromZone, toZone := b["from_zone_id"], b["to_zone_id"]
+	if toZone != nil && fromZone == nil && currentZone != nil {
+		fromZone = *currentZone
+	}
+	for _, zone := range []any{fromZone, toZone} {
+		if zone == nil {
+			continue
+		}
+		var found bool
+		if err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM zones WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL)", r.RanchID, zone).Scan(&found); err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, p.NotFound()
+		}
+	}
+	if taskID := p.S(b, "target_task_id"); taskID != "" {
+		if err := p.Ref(r, "farm_tasks", taskID); err != nil {
+			return nil, err
+		}
+	}
 	if b["source_ref_type"] == "CAMERA_SESSION" {
-		observed, err := cameraDelta(r, base)
+		total, err := device_camera.SessionTotal(r)
+		if err != nil {
+			return nil, err
+		}
+		observed, err := cameraDelta(eventType, total, base)
 		if err != nil {
 			return nil, err
 		}
@@ -101,26 +139,33 @@ func (s *Service) createMovement(r *p.Request) (any, error) {
 		}
 		delta = observed
 	}
+	if eventType == "TRANSFER" && b["source_ref_type"] == "MANUAL" {
+		if b["headcount_delta"] != nil && delta != 0 {
+			return nil, p.Validation()
+		}
+		delta = 0
+	}
 	if delta < -base {
 		return nil, p.Conflict("INSUFFICIENT_HEADCOUNT")
 	}
 	row, err := p.One(r.Context(), r.DB, `INSERT INTO livestock_movements AS m
 		(ranch_id,flock_id,client_uuid,event_type,event_date,headcount_delta,unit_price,total_amount,
-		 source_ref_type,source_ref_id,source_ref_key,notes,created_by)
-		VALUES ($1,$2,$3,$4,$5::text::date,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING `+movementJSON,
-		r.RanchID, flock, b["client_uuid"], b["event_type"], b["event_date"], delta, b["unit_price"], b["total_amount"],
-		b["source_ref_type"], b["source_ref_id"], b["source_ref_key"], b["notes"], r.Identity.UserID)
+		 source_ref_type,source_ref_id,source_ref_key,notes,created_by,from_zone_id,to_zone_id,target_task_id)
+		VALUES ($1,$2,$3,$4,$5::text::date,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16,'')::uuid) RETURNING `+movementJSON,
+		r.RanchID, flock, b["client_uuid"], eventType, b["event_date"], delta, b["unit_price"], b["total_amount"],
+		b["source_ref_type"], b["source_ref_id"], b["source_ref_key"], b["notes"], r.Identity.UserID, fromZone, toZone, p.S(b, "target_task_id"))
 	if err != nil {
 		return nil, err
 	}
-	_, err = r.DB.Exec(r.Context(), `UPDATE flocks SET quantity=coalesce(quantity,0)+$3,version=version+1
-		WHERE ranch_id=$1 AND id=$2`, r.RanchID, flock, delta)
+	_, err = r.DB.Exec(r.Context(), `UPDATE flocks SET quantity=coalesce(quantity,0)+$3,
+   zone_id=coalesce($4::uuid,zone_id),version=version+1
+   WHERE ranch_id=$1 AND id=$2`, r.RanchID, flock, delta, toZone)
 	if err != nil {
 		return nil, err
 	}
-	if b["event_type"] == "PURCHASE" || b["event_type"] == "SALE" {
+	if eventType == "PURCHASE" || eventType == "SALE" {
 		direction := "IN"
-		if b["event_type"] == "PURCHASE" {
+		if eventType == "PURCHASE" {
 			direction = "OUT"
 		}
 		_, err = r.DB.Exec(r.Context(), `INSERT INTO finance_transactions(ranch_id,client_uuid,tx_date,direction,amount,status,source_type,source_id,asset_type,asset_id,description,created_by)

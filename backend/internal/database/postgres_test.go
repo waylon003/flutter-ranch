@@ -145,7 +145,7 @@ func TestMigrationsKeepContractTablesAndEnforceTenantConstraints(t *testing.T) {
 		tableNames = append(tableNames, tableName)
 	}
 	rows.Close()
-	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "budget_lines", "budget_plans", "device_registry", "devices", "enterprises", "farm_tasks", "feedback_tickets", "finance_accounts", "finance_transactions", "fixed_assets", "flocks", "legal_documents", "livestock_movements", "ranch_members", "ranches", "sheep", "task_cost_items", "user_identities", "users", "wool_batches", "wool_records", "zones"}
+	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "budget_lines", "budget_plans", "device_registry", "devices", "enterprises", "farm_notes", "farm_tasks", "feedback_tickets", "finance_accounts", "finance_transactions", "fixed_assets", "flocks", "legal_documents", "livestock_movements", "ranch_members", "ranches", "sheep", "task_cost_items", "user_identities", "users", "wool_batches", "wool_records", "zones"}
 	if err := rows.Err(); err != nil {
 		t.Fatal("read migrated tables", err)
 	}
@@ -255,6 +255,41 @@ func TestMigrationsKeepContractTablesAndEnforceTenantConstraints(t *testing.T) {
 	}
 	if _, err := testPool.Exec(ctx, "INSERT INTO zones (ranch_id, name, boundary_geojson) VALUES ($1, 'self-intersecting', '{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[2,2],[0,2],[2,0],[0,0]]]}')", ranchOne); err == nil {
 		t.Fatal("self-intersecting zone polygon was accepted")
+	}
+}
+
+func TestV21MovementZoneAndTaskDeleteConstraints(t *testing.T) {
+	ctx, pool := migrationPool(t)
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	ranch := createOwnedRanch(t, ctx, pool, "v21-movement")
+	actor := createUser(t, ctx, pool, "v21-movement-actor")
+	var zone, flock, task, movement string
+	if err := pool.QueryRow(ctx, "INSERT INTO zones(ranch_id,name) VALUES($1,'A') RETURNING id", ranch).Scan(&zone); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO flocks(ranch_id,number,name,flock_type,breed,zone_id,quantity,health_status,status)
+		VALUES($1,'V21','V21','mixed','Merino',$2,12,'healthy','active') RETURNING id`, ranch, zone).Scan(&flock); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, "INSERT INTO farm_tasks(ranch_id,title) VALUES($1,'Camera count') RETURNING id", ranch).Scan(&task); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO livestock_movements(ranch_id,flock_id,event_type,event_date,headcount_delta,
+		source_ref_type,source_ref_id,source_ref_key,created_by,from_zone_id,to_zone_id,target_task_id)
+		VALUES($1,$2,'TRANSFER',current_date,0,'MANUAL',NULL,NULL,$3,$4,$4,$5) RETURNING id`,
+		ranch, flock, actor, zone, task).Scan(&movement); err != nil {
+		t.Fatal(err)
+	}
+	_, err := pool.Exec(ctx, "DELETE FROM zones WHERE ranch_id=$1 AND id=$2", ranch, zone)
+	assertPostgreSQLConstraint(t, err, "23503", "zone referenced by flock and movement")
+	if _, err := pool.Exec(ctx, "DELETE FROM farm_tasks WHERE ranch_id=$1 AND id=$2", ranch, task); err != nil {
+		t.Fatal("delete linked task", err)
+	}
+	var cleared bool
+	if err := pool.QueryRow(ctx, "SELECT target_task_id IS NULL FROM livestock_movements WHERE ranch_id=$1 AND id=$2", ranch, movement).Scan(&cleared); err != nil || !cleared {
+		t.Fatalf("task delete did not clear only target_task_id: %v", err)
 	}
 }
 

@@ -216,7 +216,7 @@ func (a *App) handle(operation string, status int, roles []string, authorize fun
 }
 func NormalizeReferences(b map[string]any) {
 	for _, k := range []string{
-		"active_ranch_id", "device_id", "cloud_batch_id", "zone_id", "flock_id", "enterprise_id",
+		"active_ranch_id", "device_id", "cloud_batch_id", "zone_id", "from_zone_id", "to_zone_id", "flock_id", "enterprise_id",
 		"asset_id", "task_id", "assignee_user_id", "target_id", "client_uuid", "source_ref_id", "challenge_id", "client_id",
 	} {
 		if v, ok := b[k].(string); ok && ValidUUID(v) {
@@ -237,7 +237,7 @@ func pathResources(r *Request) error {
 				column = "record_id"
 			}
 			where := "ranch_id=$1 AND " + column + "=$2"
-			if key == "assetId" {
+			if key == "assetId" || key == "zoneId" {
 				where += " AND deleted_at IS NULL"
 			}
 			var found bool
@@ -360,7 +360,11 @@ func Ref(r *Request, table string, id any) error {
 	}
 	// table 只由服务端调用点提供。
 	var found bool
-	err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE ranch_id=$1 AND id=$2)", r.RanchID, v).Scan(&found)
+	where := "ranch_id=$1 AND id=$2"
+	if table == "zones" {
+		where += " AND deleted_at IS NULL"
+	}
+	err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE "+where+")", r.RanchID, v).Scan(&found)
 	if err != nil {
 		return err
 	}
