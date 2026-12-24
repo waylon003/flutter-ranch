@@ -97,6 +97,11 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
                 .retryFailedFieldMutations(scope);
             await ref.read(ranchFieldMutationSyncProvider).sync(scope);
           }
+          final financeLevel =
+              (membership.effectivePerms['finance'] as Map?)?['level'];
+          if (financeLevel == 'operate' || financeLevel == 'admin') {
+            await ref.read(ranchFieldMutationSyncProvider).sync(scope);
+          }
           if (!mounted) return;
           await ref.read(woolCloudReportsProvider)?.refresh(scope);
         } on RanchFailure {

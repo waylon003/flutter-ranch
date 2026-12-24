@@ -218,6 +218,17 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
+                path: '/finance',
+                builder: (context, state) => FinancePage(
+                  key: ValueKey(ref.watch(appRanchScopeProvider)),
+                  scope: ref.watch(appRanchScopeProvider),
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
                 path: '/assets',
                 builder: (context, state) =>
                     FixedAssetsPage(scope: ref.watch(appRanchScopeProvider)),
@@ -584,8 +595,22 @@ class _TabShell extends ConsumerWidget {
     final membership = ref.watch(activeRanchMembershipProvider);
     final assetLevel = (membership?.effectivePerms['asset'] as Map?)?['level'];
     final showAssets = const {'read', 'operate', 'admin'}.contains(assetLevel);
+    final financeLevel =
+        (membership?.effectivePerms['finance'] as Map?)?['level'];
+    final showFinance = const {
+      'read',
+      'operate',
+      'admin',
+    }.contains(financeLevel);
     final showTasks = membership?.canReadTasks == true;
-    final visibleBranches = <int>[0, 1, if (showAssets) 2, if (showTasks) 3, 4];
+    final visibleBranches = <int>[
+      0,
+      1,
+      if (showFinance) 2,
+      if (showAssets) 3,
+      if (showTasks) 4,
+      5,
+    ];
     final selectedTab = visibleBranches.indexOf(shell.currentIndex);
     final editingDevices =
         shell.currentIndex == 0 && ref.watch(ranchHomeEditingDevicesProvider);
@@ -618,6 +643,12 @@ class _TabShell extends ConsumerWidget {
                   selectedIcon: const Icon(Icons.bar_chart),
                   label: l10n.reports,
                 ),
+                if (showFinance)
+                  NavigationDestination(
+                    icon: const Icon(Icons.account_balance_outlined),
+                    selectedIcon: const Icon(Icons.account_balance),
+                    label: RanchStrings.of(context).text('financeTitle'),
+                  ),
                 if (showAssets)
                   NavigationDestination(
                     icon: const Icon(Icons.home_work_outlined),

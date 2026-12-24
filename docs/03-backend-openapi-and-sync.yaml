@@ -3174,17 +3174,25 @@ paths:
       tags: [财务]
       operationId: signFinanceReceiptUpload
       summary: 获取私有收据上传签名
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [object_key], properties: {object_key: {type: string}}}}}}
-      responses: {'200': {description: 上传签名, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
-  /api/v2/ranches/{ranchId}/finance/receipts/sign-download:
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [content_type, byte_size, sha256], properties: {content_type: {type: string, enum: [image/jpeg, image/png, image/webp]}, byte_size: {type: integer, minimum: 1, maximum: 20971520}, sha256: {$ref: '#/components/schemas/Sha256'}}}}}}
+      responses: {'201': {description: 上传签名，客户端使用返回的 PUT URL 和 headers 直传临时对象, content: {application/json: {schema: {$ref: '#/components/schemas/SignedUpload'}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v2/ranches/{ranchId}/finance/receipts/{uploadId}/complete:
     servers: [{url: https://api.moxton.invalid}]
-    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {name: uploadId, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}]
     post:
       tags: [财务]
+      operationId: completeFinanceReceiptUpload
+      summary: 校验上传内容并确认私有收据
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [completion_token], properties: {completion_token: {type: string, minLength: 32, maxLength: 4096}}}}}}
+      responses: {'200': {description: 已校验对象键, content: {application/json: {schema: {type: object, required: [photo_id, object_key], properties: {photo_id: {$ref: '#/components/schemas/UUID'}, object_key: {type: string}}}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v2/ranches/{ranchId}/finance/transactions/{txId}/receipts/{photoId}/download:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {name: txId, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}, {name: photoId, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}]
+    get:
+      tags: [财务]
       operationId: signFinanceReceiptDownload
-      summary: 获取私有收据下载签名
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [object_key], properties: {object_key: {type: string}}}}}}
-      responses: {'200': {description: 下载签名, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+      summary: 为流水中已关联的私有收据签发短时下载地址
+      responses: {'200': {description: 私有对象下载签名, content: {application/json: {schema: {type: object, required: [download_url, expires_at], properties: {download_url: {type: string, format: uri}, expires_at: {type: string, format: date-time}}}}}}, default: {$ref: '#/components/responses/Error'}}
 components:
   securitySchemes:
     AdminBearer:

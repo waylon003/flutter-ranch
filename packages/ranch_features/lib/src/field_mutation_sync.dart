@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'ranch_database_provider.dart';
+import 'finance_page.dart' show syncFinanceTransactions;
 
 part 'task_sync.dart';
 
@@ -22,6 +23,15 @@ class RanchFieldMutationSync {
     try {
       final queue = await database.pendingFieldMutations(scope);
       for (final item in queue) {
+        if (item.kind == 'finance_transaction') {
+          await syncFinanceTransactions(
+            database: database,
+            client: client,
+            media: media,
+            scope: scope,
+          );
+          continue;
+        }
         if (item.kind == 'task_update') continue;
         try {
           final payload = (jsonDecode(item.payloadJson) as Map)

@@ -1,11 +1,39 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_features/src/field_mutation_sync.dart';
+import 'package:ranch_features/src/finance_page.dart';
+import 'package:ranch_features/src/ranch_database_provider.dart';
+import 'package:ranch_ui/ranch_ui.dart';
+
+class _TestFinanceStrings extends LocalizationsDelegate<RanchStrings> {
+  const _TestFinanceStrings();
+  @override
+  bool isSupported(Locale locale) => locale.languageCode == 'en';
+  @override
+  Future<RanchStrings> load(Locale locale) async => const RanchStrings({
+    'financeTitle': 'Finance',
+    'financeCashOnly': 'Cash only',
+    'financeThisMonth': 'This month',
+    'financeIncome': 'Income',
+    'financeDirectCost': 'Direct costs',
+    'financeOverhead': 'Overheads',
+    'financeFiscalYear': 'Financial year',
+    'financeFiscalYearNet': 'Financial year operating net',
+    'financeOperatingNet': 'Operating net',
+    'financeExcludesStock': 'Operating results exclude stock valuation.',
+    'financeNoPlan': 'No budget plan is available.',
+    'financeAddTransaction': 'Add transaction',
+  });
+  @override
+  bool shouldReload(_TestFinanceStrings old) => false;
+}
 
 void main() {
   const scope = RanchScope(userId: 'user-a', ranchId: 'ranch-a');
@@ -131,5 +159,241 @@ void main() {
       'synced',
     );
     expect(await photo.exists(), isFalse);
+  });
+
+  test(
+    'offline finance entry replays once with its stable client UUID',
+    () async {
+      final database = RanchDatabase.memory();
+      addTearDown(database.close);
+      final bodies = <Map<String, dynamic>>[];
+      final client = CloudHttpClient(
+        Uri.parse('https://api.example.test'),
+        credentials: const CloudCredential('access'),
+        transport: MockClient((request) async {
+          expect(
+            request.url.path,
+            '/api/v2/ranches/ranch-a/finance/transactions',
+          );
+          bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return http.Response('{}', 201);
+        }),
+      );
+      addTearDown(client.close);
+      final media = SignedMediaTransport(
+        transport: MockClient((_) async => http.Response('', 200)),
+      );
+      addTearDown(media.close);
+      const clientUuid = 'stable-finance-client-uuid';
+      await database.queueFieldMutation(
+        scope,
+        mutationId: 'finance-queue-a',
+        kind: 'finance_transaction',
+        targetId: clientUuid,
+        clientUuid: clientUuid,
+        payload: const {
+          'client_uuid': clientUuid,
+          'tx_date': '2026-12-24',
+          'direction': 'OUT',
+          'amount': 23.5,
+          'account_id': 'account-a',
+          'receipt_photos': <String>[],
+        },
+      );
+      final sync = RanchFieldMutationSync(database, client, media);
+      await sync.sync(scope);
+      await sync.sync(scope);
+      expect(bodies, hasLength(1));
+      expect(bodies.single['client_uuid'], clientUuid);
+      expect(
+        (await database.fieldMutationHistory(scope)).single.status,
+        'synced',
+      );
+    },
+  );
+
+  test(
+    'finance receipt uploads, completes, then attaches before transaction',
+    () async {
+      final database = RanchDatabase.memory();
+      addTearDown(database.close);
+      final temp = await Directory.systemTemp.createTemp('finance-receipt-');
+      addTearDown(() => temp.delete(recursive: true));
+      final photo = File('${temp.path}/invoice.jpg');
+      await photo.writeAsBytes([1, 3, 5, 7]);
+      final calls = <String>[];
+      final client = CloudHttpClient(
+        Uri.parse('https://api.example.test'),
+        credentials: const CloudCredential('access'),
+        transport: MockClient((request) async {
+          calls.add(request.url.path);
+          if (request.url.path.endsWith('/receipts/sign-upload')) {
+            return http.Response(
+              jsonEncode({
+                'upload_id': 'receipt-a',
+                'upload_url': 'https://storage.example.test/put',
+                'method': 'PUT',
+                'headers': {'Content-Type': 'image/jpeg'},
+                'expires_at': '2026-12-24T00:00:00Z',
+                'completion_token': 'completion-token-a',
+              }),
+              201,
+            );
+          }
+          if (request.url.path.endsWith('/receipts/receipt-a/complete')) {
+            expect(
+              jsonDecode(request.body)['completion_token'],
+              'completion-token-a',
+            );
+            return http.Response(
+              jsonEncode({
+                'photo_id': 'receipt-a',
+                'object_key': 'verified/finance/ranch-a/receipt-a',
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/finance/transactions')) {
+            expect(jsonDecode(request.body)['receipt_photos'], [
+              'verified/finance/ranch-a/receipt-a',
+            ]);
+            return http.Response('{}', 201);
+          }
+          fail('Unexpected ${request.url.path}');
+        }),
+      );
+      addTearDown(client.close);
+      final media = SignedMediaTransport(
+        transport: MockClient((request) async {
+          expect(request.url.host, 'storage.example.test');
+          expect(request.bodyBytes, [1, 3, 5, 7]);
+          calls.add('/object-put');
+          return http.Response('', 200);
+        }),
+      );
+      addTearDown(media.close);
+      await database.queueFieldMutation(
+        scope,
+        mutationId: 'finance-photo-queue',
+        kind: 'finance_transaction',
+        targetId: 'stable-photo-tx',
+        clientUuid: 'stable-photo-tx',
+        payload: const {
+          'client_uuid': 'stable-photo-tx',
+          'tx_date': '2026-12-24',
+          'direction': 'OUT',
+          'amount': 4,
+          'account_id': 'account-a',
+          'receipt_photos': <String>[],
+        },
+        photoPaths: [photo.path],
+      );
+      await RanchFieldMutationSync(database, client, media).sync(scope);
+      expect(calls, [
+        '/api/v2/ranches/ranch-a/finance/receipts/sign-upload',
+        '/object-put',
+        '/api/v2/ranches/ranch-a/finance/receipts/receipt-a/complete',
+        '/api/v2/ranches/ranch-a/finance/transactions',
+      ]);
+      expect(
+        (await database.fieldMutationHistory(scope)).single.status,
+        'synced',
+      );
+      expect(await photo.exists(), isFalse);
+    },
+  );
+
+  test('sensitive false redacts labour and all operating net values', () {
+    final report = redactFinanceReport({
+      'operating_net': 200,
+      'budget': {'INCOME': 300, 'LABOUR': 40},
+      'actual': {'LABOUR': 30},
+      'months': [
+        {
+          'operating_net': 20,
+          'budget': {'LABOUR': 4},
+          'actual': {'LABOUR': 3},
+        },
+      ],
+    }, sensitive: false);
+    expect(report, isNot(contains('operating_net')));
+    expect(report['budget'], {'INCOME': 300});
+    expect(report['actual'], isEmpty);
+    expect(report['months'], [
+      {'budget': <String, dynamic>{}, 'actual': <String, dynamic>{}},
+    ]);
+  });
+
+  test('read finance permission cannot write', () {
+    expect(canWriteFinance({'level': 'read'}), isFalse);
+    expect(canWriteFinance({'level': 'operate'}), isTrue);
+  });
+
+  testWidgets('read-only budget card renders progress without write action', (
+    tester,
+  ) async {
+    final client = CloudHttpClient(
+      Uri.parse('https://api.example.test'),
+      credentials: const CloudCredential('access'),
+      transport: MockClient((request) async {
+        if (request.url.path.endsWith('/finance/plans')) {
+          return http.Response(
+            jsonEncode([
+              {'id': 'plan-a', 'name': 'Current year'},
+            ]),
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/operating-bva')) {
+          return http.Response(
+            jsonEncode({
+              'excludes_stock_valuation': true,
+              'budget': {'INCOME': 1200},
+              'actual': {'INCOME': 600},
+              'months': [
+                {
+                  'month_date': '2026-12-01',
+                  'budget': {'INCOME': 100},
+                  'actual': {'INCOME': 50},
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        fail('Unexpected ${request.url}');
+      }),
+    );
+    addTearDown(client.close);
+    const membership = RanchMembership(
+      ranch: {'id': 'ranch-a', 'name': 'Ranch'},
+      role: RanchRole.viewer,
+      effectivePerms: {
+        'finance': {'level': 'read', 'sensitive': false},
+      },
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ranchDatabaseProvider.overrideWith(
+            (ref) => throw StateError('not used in read-only test'),
+          ),
+          cloudHttpClientProvider.overrideWithValue(client),
+          activeRanchMembershipProvider.overrideWith((ref) => membership),
+        ],
+        child: MaterialApp(
+          theme: moxtonTheme(),
+          localizationsDelegates: const [_TestFinanceStrings()],
+          supportedLocales: const [Locale('en')],
+          home: FinancePage(scope: scope),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('This month'), findsOneWidget);
+    expect(find.text('Financial year'), findsOneWidget);
+    expect(find.textContaining('50.00 / 100.00'), findsOneWidget);
+    expect(find.text('Add transaction'), findsNothing);
+    expect(find.byType(FloatingActionButton), findsNothing);
   });
 }

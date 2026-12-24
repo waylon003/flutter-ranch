@@ -1,6 +1,8 @@
 package finance
 
 import (
+	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -8,7 +10,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"moxton-ranch/backend/internal/apierror"
 	p "moxton-ranch/backend/internal/platform"
 )
 
@@ -33,8 +37,9 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.POST(base+"/transactions", a.HandlePerm("createFinanceTransaction", 201, write, s.createTransaction))
 	g.POST(base+"/transactions/:txId/review", a.HandlePerm("reviewFinanceTransaction", 200, write, s.review))
 	g.GET(base+"/reports/operating-bva", a.HandlePerm("", 200, read, s.report))
-	g.POST(base+"/receipts/sign-upload", a.HandlePerm("signFinanceReceiptUpload", 200, write, s.receiptUpload))
-	g.POST(base+"/receipts/sign-download", a.HandlePerm("signFinanceReceiptDownload", 200, read, s.receiptDownload))
+	g.POST(base+"/receipts/sign-upload", a.HandlePerm("signFinanceReceiptUpload", 201, write, s.signReceiptUpload))
+	g.POST(base+"/receipts/:uploadId/complete", a.HandlePerm("completeFinanceReceiptUpload", 200, write, s.completeReceiptUpload))
+	g.GET(base+"/transactions/:txId/receipts/:photoId/download", a.HandlePerm("", 200, read, s.downloadReceipt))
 }
 
 func (s *Service) accounts(r *p.Request) (any, error) {
@@ -316,7 +321,7 @@ func (s *Service) createTransaction(r *p.Request) (any, error) {
 			return nil, p.Forbidden()
 		}
 	}
-	return p.One(r.Context(), r.DB, `INSERT INTO finance_transactions(ranch_id,client_uuid,tx_date,enterprise_id,account_id,direction,amount,is_cash,status,source_type,description,counterparty,invoice_no,receipt_photos,created_by) VALUES($1,NULLIF($2,'')::uuid,$3::date,NULLIF($4,'')::uuid,NULLIF($5,'')::uuid,$6,$7::numeric,coalesce(($8::jsonb->>'is_cash')::boolean,true),'PENDING_REVIEW','MANUAL',coalesce($8::jsonb->>'description',''),coalesce($8::jsonb->>'counterparty',''),coalesce($8::jsonb->>'invoice_no',''),coalesce($8::jsonb->'receipt_photos','[]'),$9::uuid) RETURNING to_jsonb(finance_transactions)`, r.RanchID, p.S(b, "client_uuid"), p.S(b, "tx_date"), p.S(b, "enterprise_id"), p.S(b, "account_id"), p.S(b, "direction"), b["amount"], p.JSON(b), r.Identity.UserID)
+	return p.One(r.Context(), r.DB, `INSERT INTO finance_transactions(ranch_id,client_uuid,tx_date,enterprise_id,account_id,direction,amount,is_cash,status,source_type,description,counterparty,invoice_no,receipt_photos,created_by) VALUES($1,NULLIF($2,'')::uuid,$3::date,NULLIF($4,'')::uuid,NULLIF($5,'')::uuid,$6,$7::numeric,coalesce(($8::jsonb->>'is_cash')::boolean,true),'PENDING_REVIEW','MANUAL',coalesce($8::jsonb->>'description',''),coalesce($8::jsonb->>'counterparty',''),coalesce($8::jsonb->>'invoice_no',''),coalesce($8::jsonb->'receipt_photos','[]'),$9::uuid) ON CONFLICT(ranch_id,client_uuid) WHERE client_uuid IS NOT NULL DO UPDATE SET client_uuid=excluded.client_uuid RETURNING to_jsonb(finance_transactions)`, r.RanchID, p.S(b, "client_uuid"), p.S(b, "tx_date"), p.S(b, "enterprise_id"), p.S(b, "account_id"), p.S(b, "direction"), b["amount"], p.JSON(b), r.Identity.UserID)
 }
 func validDirection(v string) bool { return v == "IN" || v == "OUT" }
 func (s *Service) review(r *p.Request) (any, error) {
@@ -403,17 +408,73 @@ func (s *Service) report(r *p.Request) (any, error) {
 	}
 	return p.One(r.Context(), r.DB, `WITH pl AS (SELECT fiscal_year_start,fiscal_year_end FROM budget_plans WHERE ranch_id=$1 AND id=$2), months AS (SELECT generate_series(date_trunc('month',fiscal_year_start)::date,date_trunc('month',fiscal_year_end)::date,interval '1 month')::date month_date FROM pl), budget AS (SELECT l.month_date,a.section,sum(l.budget_amount)::numeric amount FROM budget_lines l JOIN finance_accounts a ON a.ranch_id=l.ranch_id AND a.id=l.account_id WHERE l.ranch_id=$1 AND l.plan_id=$2 AND (NULLIF($4,'') IS NULL OR l.enterprise_id=$4::uuid) AND (NOT $5::boolean OR l.is_cash) AND (a.section<>'LABOUR' OR $3::boolean) GROUP BY l.month_date,a.section), actual AS (SELECT date_trunc('month',t.tx_date)::date month_date,a.section,sum(t.amount)::numeric amount FROM finance_transactions t JOIN finance_accounts a ON a.ranch_id=t.ranch_id AND a.id=t.account_id CROSS JOIN pl WHERE t.ranch_id=$1 AND t.status='CONFIRMED' AND t.deleted_at IS NULL AND t.tx_date BETWEEN pl.fiscal_year_start AND pl.fiscal_year_end AND (NULLIF($4,'') IS NULL OR t.enterprise_id=$4::uuid) AND (NOT $5::boolean OR t.is_cash) AND (a.section<>'LABOUR' OR $3::boolean) GROUP BY 1,a.section), data AS (SELECT month_date,'budget'::text kind,section,amount FROM budget UNION ALL SELECT month_date,'actual',section,amount FROM actual), monthly AS (SELECT m.month_date,coalesce(jsonb_object_agg(d.section,d.amount) FILTER(WHERE d.kind='budget'),'{}'::jsonb) budget,coalesce(jsonb_object_agg(d.section,d.amount) FILTER(WHERE d.kind='actual'),'{}'::jsonb) actual,coalesce(sum(CASE WHEN d.kind='actual' AND d.section='INCOME' THEN d.amount WHEN d.kind='actual' THEN -d.amount ELSE 0 END),0)::numeric net FROM months m LEFT JOIN data d ON d.month_date=m.month_date GROUP BY m.month_date), totals AS (SELECT kind,section,sum(amount)::numeric amount FROM data GROUP BY kind,section), summary AS (SELECT coalesce(jsonb_object_agg(section,amount) FILTER(WHERE kind='budget'),'{}'::jsonb) budget,coalesce(jsonb_object_agg(section,amount) FILTER(WHERE kind='actual'),'{}'::jsonb) actual,coalesce(sum(CASE WHEN kind='actual' AND section='INCOME' THEN amount WHEN kind='actual' THEN -amount ELSE 0 END),0)::numeric net FROM totals) SELECT jsonb_build_object('budget',summary.budget,'actual',summary.actual,'months',coalesce((SELECT jsonb_agg(jsonb_build_object('month_date',month_date,'budget',budget,'actual',actual)||CASE WHEN $3 THEN jsonb_build_object('operating_net',round(net,2)) ELSE '{}'::jsonb END ORDER BY month_date) FROM monthly),'[]'::jsonb),'excludes_stock_valuation',true)||CASE WHEN $3 THEN jsonb_build_object('operating_net',round(summary.net,2)) ELSE '{}'::jsonb END FROM summary`, r.RanchID, plan, r.Perms.CanSeeFinanceSensitive(), enterpriseID, cashOnly)
 }
-func (s *Service) receiptUpload(r *p.Request) (any, error) {
-	key := p.S(r.Body, "object_key")
-	if key == "" || strings.Contains(key, "..") || strings.HasPrefix(key, "/") {
-		return nil, p.Validation()
-	}
-	return gin.H{"object_key": key, "method": "PUT", "expires_at": r.App.Now().Add(15 * 60 * 1000000000), "signature": r.App.Sign(gin.H{"ranch": r.RanchID, "user": r.Identity.UserID, "key": key, "action": "upload"})}, nil
+
+type receiptTicket struct {
+	UserID, RanchID, UploadID, ContentType, SHA256 string
+	ByteSize                                       int64
+	ExpiresAt                                      time.Time
 }
-func (s *Service) receiptDownload(r *p.Request) (any, error) {
-	key := p.S(r.Body, "object_key")
-	if key == "" || strings.Contains(key, "..") || strings.HasPrefix(key, "/") {
+
+const maxReceiptBytes = 20 << 20
+
+func (s *Service) signReceiptUpload(r *p.Request) (any, error) {
+	contentType, digest, size := p.S(r.Body, "content_type"), p.S(r.Body, "sha256"), p.I(r.Body, "byte_size")
+	if contentType != "image/jpeg" && contentType != "image/png" && contentType != "image/webp" {
 		return nil, p.Validation()
 	}
-	return gin.H{"object_key": key, "method": "GET", "expires_at": r.App.Now().Add(15 * 60 * 1000000000), "signature": r.App.Sign(gin.H{"ranch": r.RanchID, "user": r.Identity.UserID, "key": key, "action": "download"})}, nil
+	raw, err := hex.DecodeString(digest)
+	if err != nil || len(raw) != 32 || size < 1 || size > maxReceiptBytes {
+		return nil, p.Validation()
+	}
+	if s.App.Storage == nil {
+		return nil, apierror.New(503, "OBJECT_STORAGE_UNAVAILABLE", "对象存储未配置。")
+	}
+	ticket := receiptTicket{UserID: r.Identity.UserID, RanchID: r.RanchID, UploadID: uuid.NewString(), ContentType: contentType, SHA256: digest, ByteSize: size, ExpiresAt: s.App.Now().Add(24 * time.Hour)}
+	url, headers, err := s.App.Storage.PresignPut(r.Context(), "staging/"+ticket.UploadID, contentType, size, digest, 15*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	return gin.H{"upload_id": ticket.UploadID, "upload_url": url, "method": "PUT", "headers": headers, "expires_at": s.App.Now().Add(15 * time.Minute).UTC(), "completion_token": s.App.Sign(ticket)}, nil
+}
+
+func receiptKey(ranch, photo string) string { return "verified/finance/" + ranch + "/" + photo }
+
+func (s *Service) completeReceiptUpload(r *p.Request) (any, error) {
+	var ticket receiptTicket
+	if s.App.Verify(p.S(r.Body, "completion_token"), &ticket) != nil || ticket.UserID != r.Identity.UserID || ticket.RanchID != r.RanchID || ticket.UploadID != r.C.Param("uploadId") || !ticket.ExpiresAt.After(s.App.Now()) {
+		return nil, p.NotFound()
+	}
+	if s.App.Storage == nil {
+		return nil, apierror.New(503, "OBJECT_STORAGE_UNAVAILABLE", "对象存储未配置。")
+	}
+	key := receiptKey(ticket.RanchID, ticket.UploadID)
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	if err := p.ValidateObject(ctx, s.App.Storage, "staging/"+ticket.UploadID, key, ticket.ContentType, ticket.ByteSize, ticket.SHA256); err != nil {
+		return nil, err
+	}
+	return gin.H{"photo_id": ticket.UploadID, "object_key": key}, nil
+}
+
+func (s *Service) downloadReceipt(r *p.Request) (any, error) {
+	txID, photoID := r.C.Param("txId"), r.C.Param("photoId")
+	key := receiptKey(r.RanchID, photoID)
+	var attached bool
+	var section string
+	if err := r.DB.QueryRow(r.Context(), "SELECT t.receipt_photos ? $3,coalesce(a.section,'') FROM finance_transactions t LEFT JOIN finance_accounts a ON a.ranch_id=t.ranch_id AND a.id=t.account_id WHERE t.ranch_id=$1 AND t.id=$2 AND t.deleted_at IS NULL", r.RanchID, txID, key).Scan(&attached, &section); err != nil || !attached || (section == "LABOUR" && !r.Perms.CanSeeFinanceSensitive()) {
+		return nil, p.NotFound()
+	}
+	if s.App.Storage == nil {
+		return nil, apierror.New(503, "OBJECT_STORAGE_UNAVAILABLE", "对象存储未配置。")
+	}
+	body, _, err := s.App.Storage.Open(r.Context(), key)
+	if err != nil {
+		return nil, p.NotFound()
+	}
+	_ = body.Close()
+	url, err := s.App.Storage.PresignGet(r.Context(), key, 5*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	return gin.H{"download_url": url, "expires_at": s.App.Now().Add(5 * time.Minute).UTC()}, nil
 }
