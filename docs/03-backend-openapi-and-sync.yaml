@@ -1081,6 +1081,80 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Enterprise'}
         default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/inventories:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    get:
+      tags: [兽药饲料与农资库存]
+      operationId: listInventories
+      summary: asset:read 查询库存，缺少 finance:read 时省略 cost_per_unit 与 total_value
+      responses:
+        '200': {description: 当前牧场库存, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/FarmInventory'}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [兽药饲料与农资库存]
+      operationId: inventoryCreate
+      summary: asset:admin 新建库存
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmInventoryInput'}}}}
+      responses:
+        '201': {description: 已创建, content: {application/json: {schema: {$ref: '#/components/schemas/FarmInventory'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/inventories/{invId}:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - in: path
+        name: invId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    patch:
+      tags: [兽药饲料与农资库存]
+      operationId: inventoryPatch
+      summary: asset:admin 修改库存
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmInventoryPatch'}}}}
+      responses:
+        '200': {description: 已更新, content: {application/json: {schema: {$ref: '#/components/schemas/FarmInventory'}}}}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      tags: [兽药饲料与农资库存]
+      operationId: inventoryDelete
+      summary: asset:admin 删除无施用记录的库存
+      responses:
+        '204': {description: 已删除}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/inventories/{invId}/applications:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - in: path
+        name: invId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    get:
+      tags: [兽药饲料与农资库存]
+      operationId: listInventoryApplications
+      summary: asset:read 查询施用流水，缺少 finance:read 时省略 total_cost
+      responses:
+        '200': {description: 施用流水, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/InventoryApplication'}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/inventories/{invId}/apply:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - in: path
+        name: invId
+        required: true
+        schema: {$ref: '#/components/schemas/UUID'}
+    post:
+      tags: [兽药饲料与农资库存]
+      operationId: inventoryApply
+      summary: asset:operate 原子施用扣库、计算停药期并建立待审财务流水
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/InventoryApplicationInput'}}}}
+      responses:
+        '201': {description: 已登记，重复 client_uuid 返回既有记录, content: {application/json: {schema: {$ref: '#/components/schemas/InventoryApplication'}}}}
+        '200': {description: 幂等重放, content: {application/json: {schema: {$ref: '#/components/schemas/InventoryApplication'}}}}
+        '409': {description: 库存不足, content: {application/json: {schema: {$ref: '#/components/schemas/ApiError'}}}}
+        default: {$ref: '#/components/responses/Error'}
   /api/v2/ranches/{ranchId}/fixed-assets:
     servers:
       - url: https://api.moxton.invalid
@@ -3526,12 +3600,14 @@ components:
                 type: array
                 items:
                   type: object
-                  required: [id, name, quantity, dse_per_head]
+                  required: [id, name, quantity, dse_per_head, in_withholding, withholding_until]
                   properties:
                     id: {$ref: '#/components/schemas/UUID'}
                     name: {type: string}
                     quantity: {type: [integer, 'null'], minimum: 0}
                     dse_per_head: {type: [number, 'null'], minimum: 0}
+                    in_withholding: {type: boolean}
+                    withholding_until: {type: [string, 'null'], format: date}
         devices:
           type: array
           items:
@@ -3917,6 +3993,73 @@ components:
         meter_reading: {type: [number, 'null'], minimum: 0, maximum: 9999999999.99, multipleOf: 0.01}
         photos: {$ref: '#/components/schemas/AssetPhotos'}
         extra_json: {type: object}
+    FarmInventoryFields:
+      type: object
+      properties:
+        category: {type: string, enum: [LIVESTOCK_TREATMENT, FEED, PADDOCK_INPUT]}
+        name: {type: string, minLength: 1, maxLength: 120}
+        batch_no: {type: [string, 'null'], maxLength: 64}
+        expiry_date: {type: [string, 'null'], format: date}
+        container_size: {type: [number, 'null'], minimum: 0}
+        unit: {type: string, maxLength: 16}
+        remaining_qty: {type: number, minimum: 0}
+        low_stock_threshold: {type: [number, 'null'], minimum: 0}
+        cost_per_unit: {type: [number, 'null'], minimum: 0, description: 缺少 finance:read 时省略}
+        total_value: {type: number, minimum: 0, description: 缺少 finance:read 时省略}
+        meat_whp_days: {type: integer, minimum: 0, default: 0}
+        esi_days: {type: integer, minimum: 0, default: 0}
+        is_active: {type: boolean, default: true}
+    FarmInventoryInput:
+      allOf:
+        - {$ref: '#/components/schemas/FarmInventoryFields'}
+      required: [category, name, unit, remaining_qty]
+      unevaluatedProperties: false
+    FarmInventoryPatch:
+      allOf:
+        - {$ref: '#/components/schemas/FarmInventoryFields'}
+      minProperties: 1
+      unevaluatedProperties: false
+    FarmInventory:
+      allOf:
+        - {$ref: '#/components/schemas/FarmInventoryFields'}
+      required: [id, ranch_id, category, name, unit, remaining_qty, meat_whp_days, esi_days, is_active, created_at, updated_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+      unevaluatedProperties: false
+    InventoryApplicationInput:
+      type: object
+      required: [target_type, target_id, applied_date, quantity_used]
+      properties:
+        client_uuid: {type: [string, 'null'], format: uuid}
+        target_type: {type: string, enum: [FLOCK, ZONE]}
+        target_id: {$ref: '#/components/schemas/UUID'}
+        applied_date: {type: string, format: date}
+        quantity_used: {type: number, exclusiveMinimum: 0}
+        notes: {type: [string, 'null'], maxLength: 255}
+      unevaluatedProperties: false
+    InventoryApplication:
+      type: object
+      required: [id, ranch_id, inventory_id, client_uuid, target_type, target_id, applied_date, quantity_used, whp_expires_at, esi_expires_at, synced_tx_id, notes, created_by, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        inventory_id: {$ref: '#/components/schemas/UUID'}
+        client_uuid: {type: [string, 'null'], format: uuid}
+        target_type: {type: string, enum: [FLOCK, ZONE]}
+        target_id: {$ref: '#/components/schemas/UUID'}
+        applied_date: {type: string, format: date}
+        quantity_used: {type: number, exclusiveMinimum: 0}
+        total_cost: {type: [number, 'null'], description: 缺少 finance:read 时省略}
+        whp_expires_at: {type: [string, 'null'], format: date}
+        esi_expires_at: {type: [string, 'null'], format: date}
+        synced_tx_id: {type: [string, 'null'], format: uuid}
+        notes: {type: [string, 'null']}
+        created_by: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
+      unevaluatedProperties: false
     FixedAssetInput:
       type: object
       allOf:
@@ -4110,6 +4253,8 @@ components:
             ranch_id: {$ref: '#/components/schemas/UUID'}
             tag_count: {type: integer, minimum: 0, description: 当前有效耳标数}
             test_count: {type: integer, minimum: 0, description: 按历史批次归属的检测次数}
+            in_withholding: {type: boolean}
+            withholding_until: {type: [string, 'null'], format: date}
             version: {type: integer, minimum: 1}
     Sheep:
       type: object

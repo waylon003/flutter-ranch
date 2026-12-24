@@ -17,6 +17,7 @@ import (
 	"moxton-ranch/backend/internal/farm_task"
 	"moxton-ranch/backend/internal/finance"
 	"moxton-ranch/backend/internal/fixed_asset"
+	"moxton-ranch/backend/internal/inventory"
 	"moxton-ranch/backend/internal/livestock"
 	p "moxton-ranch/backend/internal/platform"
 	"moxton-ranch/backend/internal/ranch_zone"
@@ -74,6 +75,7 @@ func registerPhase1(router *gin.Engine, opts Options) {
 	(&farm_calendar.Service{App: app}).Register(v2)
 	ranchZones.RegisterMapSummary(v2)
 	(&finance.Service{App: app}).Register(v2)
+	(&inventory.Service{App: app}).Register(v2)
 	herds.RegisterMovements(v2)
 	herds.RegisterV2Snapshot(v2)
 	claims := opts.ClaimVerifier

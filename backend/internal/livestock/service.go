@@ -29,6 +29,8 @@ func (s *Service) RegisterV2Snapshot(g *gin.RouterGroup) {
 const flockQuery = `SELECT to_jsonb(f) || jsonb_build_object(
  'tag_count',(SELECT count(*) FROM sheep s WHERE s.ranch_id=f.ranch_id AND s.flock_id=f.id AND ` + p.VisibleSheepSQL + `),
  'test_count',(SELECT count(*) FROM wool_batches b JOIN wool_records w ON w.ranch_id=b.ranch_id AND w.batch_id=b.id WHERE b.ranch_id=f.ranch_id AND b.flock_id=f.id)
+ ,'in_withholding',EXISTS(SELECT 1 FROM inventory_applications a WHERE a.ranch_id=f.ranch_id AND a.target_type='FLOCK' AND a.target_id=f.id AND greatest(coalesce(a.whp_expires_at,'0001-01-01'::date),coalesce(a.esi_expires_at,'0001-01-01'::date))>=CURRENT_DATE)
+ ,'withholding_until',(SELECT max(greatest(coalesce(a.whp_expires_at,'0001-01-01'::date),coalesce(a.esi_expires_at,'0001-01-01'::date)))::text FROM inventory_applications a WHERE a.ranch_id=f.ranch_id AND a.target_type='FLOCK' AND a.target_id=f.id AND greatest(coalesce(a.whp_expires_at,'0001-01-01'::date),coalesce(a.esi_expires_at,'0001-01-01'::date))>=CURRENT_DATE)
 ) FROM flocks f WHERE ranch_id=$1 AND `
 
 func quantity(b map[string]any) any {
@@ -54,7 +56,9 @@ func (s *Service) listFlocks(r *p.Request) (any, error) {
 const flockProjection = `to_jsonb(f) || jsonb_build_object(
 	'quantity',CASE WHEN f.quantity IS NULL THEN NULL ELSE f.quantity-coalesce((SELECT sum(m.headcount_delta) FROM livestock_movements m WHERE m.ranch_id=f.ranch_id AND m.flock_id=f.id AND m.event_date>$2::date),0) END,
 	'total_dse',CASE WHEN f.quantity IS NULL OR f.dse_per_head IS NULL THEN NULL ELSE (f.quantity-coalesce((SELECT sum(m.headcount_delta) FROM livestock_movements m WHERE m.ranch_id=f.ranch_id AND m.flock_id=f.id AND m.event_date>$2::date),0))*f.dse_per_head END,
-	'zone_id',coalesce((SELECT m.from_zone_id FROM livestock_movements m WHERE m.ranch_id=f.ranch_id AND m.flock_id=f.id AND m.event_date>$2::date AND m.to_zone_id IS NOT NULL ORDER BY m.event_date,m.created_at,m.id LIMIT 1),f.zone_id))`
+	'zone_id',coalesce((SELECT m.from_zone_id FROM livestock_movements m WHERE m.ranch_id=f.ranch_id AND m.flock_id=f.id AND m.event_date>$2::date AND m.to_zone_id IS NOT NULL ORDER BY m.event_date,m.created_at,m.id LIMIT 1),f.zone_id),
+	'in_withholding',EXISTS(SELECT 1 FROM inventory_applications a WHERE a.ranch_id=f.ranch_id AND a.target_type='FLOCK' AND a.target_id=f.id AND greatest(coalesce(a.whp_expires_at,'0001-01-01'::date),coalesce(a.esi_expires_at,'0001-01-01'::date))>=CURRENT_DATE),
+	'withholding_until',(SELECT max(greatest(coalesce(a.whp_expires_at,'0001-01-01'::date),coalesce(a.esi_expires_at,'0001-01-01'::date)))::text FROM inventory_applications a WHERE a.ranch_id=f.ranch_id AND a.target_type='FLOCK' AND a.target_id=f.id AND greatest(coalesce(a.whp_expires_at,'0001-01-01'::date),coalesce(a.esi_expires_at,'0001-01-01'::date))>=CURRENT_DATE))`
 
 func nullableQuery(r *p.Request, key string) any {
 	if v, ok := r.C.GetQuery(key); ok {
