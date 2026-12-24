@@ -1,16 +1,28 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref } from 'vue'
+import { NButton, NInput, type DataTableColumns } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import PageActions from '../PageActions.vue'
-import EmptyState from '../EmptyState.vue'
 import Choice from '../Choice.vue'
-import PanelDialog from './PanelDialog.vue'
+import {
+  MDataTable,
+  MFormDrawer,
+  MPageShell,
+  MStatusTag,
+  inputTestAttrs,
+  renderCellStack,
+  type PageKpiItem,
+} from '../components/ui'
+import IconGlyph from './IconGlyph.vue'
 import { useAction, useRanch, type Enterprise } from './workspace'
 
 const { t } = useI18n()
-const { apiV2, effectivePerms } = useRanch()
+const { apiV2, effectivePerms, date } = useRanch()
 const canEdit = computed(() => effectivePerms?.asset.level === 'admin' || effectivePerms?.finance.level === 'admin')
+
 const rows = ref<Enterprise[]>([])
+const q = ref('')
+const categoryFilter = ref('')
+const statusFilter = ref<'active' | 'inactive' | ''>('')
 const dialog = ref(false)
 const target = ref<Enterprise>()
 const form = reactive({ name: '', category: 'SHEEP', unit_basis: 'HEAD', is_active: true })
@@ -19,22 +31,102 @@ const units = ['HEAD', 'DSE', 'HA', 'NONE']
 const listAction = useAction()
 const saveAction = useAction()
 
-function refresh() {
-  void listAction.run(async () => { rows.value = await apiV2('/enterprises') })
+const CATEGORY_DOT: Record<string, string> = {
+  SHEEP: '#D96B1B',
+  CATTLE: '#78513A',
+  CROP: '#1E7A50',
+  FODDER: '#B45309',
+  PASTURE: '#3F8E67',
+  OVERHEAD: '#57534E',
 }
+
+const hasFilters = computed(() => !!(q.value.trim() || categoryFilter.value || statusFilter.value))
+
+const filtered = computed(() =>
+  rows.value.filter(item => {
+    if (categoryFilter.value && item.category !== categoryFilter.value) return false
+    if (statusFilter.value === 'active' && !item.is_active) return false
+    if (statusFilter.value === 'inactive' && item.is_active) return false
+    const term = q.value.trim().toLowerCase()
+    if (!term) return true
+    return item.name.toLowerCase().includes(term)
+  }),
+)
+
+const kpis = computed<PageKpiItem[]>(() => {
+  const activeCount = rows.value.filter(r => r.is_active).length
+  const inactiveCount = rows.value.length - activeCount
+  return [
+    {
+      key: 'all',
+      label: t('allEnterprises'),
+      value: rows.value.length,
+      tone: 'default',
+      active: !statusFilter.value && !categoryFilter.value,
+      testId: 'enterprise-kpi-all',
+    },
+    {
+      key: 'active',
+      label: t('activeCount'),
+      value: activeCount,
+      tone: 'success',
+      active: statusFilter.value === 'active',
+      testId: 'enterprise-kpi-active',
+    },
+    {
+      key: 'inactive',
+      label: t('inactiveCount'),
+      value: inactiveCount,
+      tone: 'default',
+      active: statusFilter.value === 'inactive',
+      testId: 'enterprise-kpi-inactive',
+    },
+  ]
+})
+
+function handleKpiClick(item: PageKpiItem) {
+  if (item.key === 'all') {
+    statusFilter.value = ''
+    categoryFilter.value = ''
+  } else if (item.key === 'active') {
+    statusFilter.value = statusFilter.value === 'active' ? '' : 'active'
+  } else if (item.key === 'inactive') {
+    statusFilter.value = statusFilter.value === 'inactive' ? '' : 'inactive'
+  }
+}
+
+function clearFilters() {
+  q.value = ''
+  categoryFilter.value = ''
+  statusFilter.value = ''
+}
+
+function refresh() {
+  void listAction.run(async () => {
+    rows.value = await apiV2('/enterprises')
+  })
+}
+
 function open(item?: Enterprise) {
+  saveAction.error.value = ''
   target.value = item
-  Object.assign(form, item ? {
-    name: item.name,
-    category: item.category,
-    unit_basis: item.unit_basis,
-    is_active: item.is_active,
-  } : { name: '', category: 'SHEEP', unit_basis: 'HEAD', is_active: true })
+  Object.assign(
+    form,
+    item
+      ? {
+          name: item.name,
+          category: item.category,
+          unit_basis: item.unit_basis,
+          is_active: item.is_active,
+        }
+      : { name: '', category: 'SHEEP', unit_basis: 'HEAD', is_active: true },
+  )
   dialog.value = true
 }
+
 function save() {
   void saveAction.run(async () => {
-    const body = { ...form }
+    const body = { ...form, name: form.name.trim() }
     const saved = target.value
       ? await apiV2<Enterprise>('/enterprises/' + target.value.id, 'PATCH', body)
       : await apiV2<Enterprise>('/enterprises', 'POST', body)
@@ -42,42 +134,271 @@ function save() {
     dialog.value = false
   })
 }
+
+const columns = computed<DataTableColumns<Enterprise>>(() => {
+  const base: DataTableColumns<Enterprise> = [
+    {
+      key: 'name',
+      title: t('enterpriseName'),
+      minWidth: 220,
+      render: item =>
+        renderCellStack(
+          item.name,
+          item.updated_at ? `${t('stamp')} ${date(item.updated_at)}` : undefined,
+        ),
+    },
+    {
+      key: 'category',
+      title: t('enterpriseCategory'),
+      width: 160,
+      render: item =>
+        h('span', { class: 'enterprise-cat-pill' }, [
+          h('span', { class: 'enterprise-cat-dot', style: { backgroundColor: CATEGORY_DOT[item.category] ?? '#78716C' } }),
+          h('span', t('enterprise_' + item.category)),
+        ]),
+    },
+    {
+      key: 'unit_basis',
+      title: t('enterpriseUnit'),
+      width: 140,
+      render: item => h('span', { class: 'enterprise-unit-pill' }, t('enterprise_unit_' + item.unit_basis)),
+    },
+    {
+      key: 'status',
+      title: t('status'),
+      width: 120,
+      render: item => h(MStatusTag, { status: item.is_active ? 'active' : 'inactive', dot: true }),
+    },
+  ]
+
+  if (canEdit.value) {
+    base.push({
+      key: 'actions',
+      title: t('actions'),
+      align: 'right',
+      width: 110,
+      render: item =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'text-btn',
+            'data-testid': 'enterprise-edit-' + item.id,
+            disabled: saveAction.busy.value,
+            onClick: () => open(item),
+          },
+          t('edit'),
+        ),
+    })
+  }
+  return base
+})
+
 onMounted(refresh)
 </script>
 
 <template>
-  <PageActions :busy="listAction.busy.value || saveAction.busy.value" @refresh="refresh">
-    <button v-if="canEdit" class="btn primary" :disabled="saveAction.busy.value" @click="open()">{{ t('enterpriseCreate') }}</button>
-  </PageActions>
-  <section class="card">
-    <p v-if="listAction.error.value" class="alert" role="alert">{{ t(listAction.error.value) }}</p>
-    <div class="table-wrap" :aria-busy="listAction.busy.value">
-      <table>
-        <thead><tr>
-          <th>{{ t('enterpriseName') }}</th><th>{{ t('enterpriseCategory') }}</th>
-          <th>{{ t('enterpriseUnit') }}</th><th>{{ t('status') }}</th><th v-if="canEdit">{{ t('actions') }}</th>
-        </tr></thead>
-        <tbody>
-          <tr v-for="item in rows" :key="item.id">
-            <td><b>{{ item.name }}</b></td>
-            <td>{{ t('enterprise_' + item.category) }}</td>
-            <td>{{ t('enterprise_unit_' + item.unit_basis) }}</td>
-            <td><span class="badge" :class="item.is_active ? 'active' : ''">{{ t(item.is_active ? 'active' : 'inactive') }}</span></td>
-            <td v-if="canEdit"><button class="text-btn" @click="open(item)">{{ t('edit') }}</button></td>
-          </tr>
-        </tbody>
-      </table>
+  <MPageShell
+    :subtitle="t('enterpriseGuide')"
+    :busy="listAction.busy.value || saveAction.busy.value"
+    :error="listAction.error.value"
+    :kpis="kpis"
+    refresh-test-id="enterprise-refresh-btn"
+    @refresh="refresh"
+    @kpi-click="handleKpiClick"
+  >
+    <template #actions>
+      <NButton
+        v-if="canEdit"
+        type="primary"
+        data-testid="enterprise-create-btn"
+        :disabled="saveAction.busy.value"
+        @click="open()"
+      >
+        <template #icon><IconGlyph name="plus" /></template>
+        {{ t('enterpriseCreate') }}
+      </NButton>
+    </template>
+
+    <template #filters>
+      <NInput
+        v-model:value="q"
+        clearable
+        class="enterprise-search"
+        :placeholder="t('searchEnterprise')"
+        :input-props="inputTestAttrs('enterprise-search-input', { type: 'search', 'aria-label': t('enterpriseName') })"
+      />
+      <Choice
+        v-model="categoryFilter"
+        :items="categories"
+        prefix="enterprise_"
+        empty="allCategories"
+        data-testid="enterprise-category-filter"
+        :aria-label="t('enterpriseCategory')"
+      />
+      <Choice
+        v-model="statusFilter"
+        :items="['active', 'inactive']"
+        empty="allStatus"
+        data-testid="enterprise-status-filter"
+        :aria-label="t('status')"
+      />
+    </template>
+
+    <template v-if="hasFilters" #toolbar-end>
+      <NButton size="small" quaternary data-testid="enterprise-reset-filters-btn" @click="clearFilters">
+        {{ t('clearFilters') }}
+      </NButton>
+    </template>
+
+    <MDataTable
+      :columns="columns"
+      :data="filtered"
+      :row-key="row => row.id"
+      :row-props="row => ({ 'data-testid': 'enterprise-row-' + row.id })"
+      :loading="listAction.busy.value"
+      :filtered="hasFilters"
+      :scroll-x="620"
+      @clear="clearFilters"
+    >
+      <template #empty-action>
+        <NButton v-if="canEdit" size="small" type="primary" @click="open()">
+          {{ t('enterpriseCreate') }}
+        </NButton>
+      </template>
+    </MDataTable>
+  </MPageShell>
+
+  <MFormDrawer
+    :show="dialog"
+    :title="t(target ? 'enterpriseEdit' : 'enterpriseCreate')"
+    :busy="saveAction.busy.value"
+    :error="saveAction.error.value"
+    action="save"
+    :disabled="!form.name.trim()"
+    submit-test-id="enterprise-drawer-submit-btn"
+    @cancel="dialog = false"
+    @submit="save"
+  >
+    <div class="enterprise-form">
+      <label class="drawer-field">
+        <span class="drawer-field__label">{{ t('enterpriseName') }}</span>
+        <NInput
+          v-model:value="form.name"
+          :placeholder="t('enterpriseName')"
+          :input-props="inputTestAttrs('enterprise-name-input', { maxlength: 80, required: true })"
+        />
+      </label>
+
+      <div class="enterprise-form__pair">
+        <label class="drawer-field">
+          <span class="drawer-field__label">{{ t('enterpriseCategory') }}</span>
+          <Choice
+            v-model="form.category"
+            :items="categories"
+            prefix="enterprise_"
+            data-testid="enterprise-category-select"
+          />
+        </label>
+
+        <label class="drawer-field">
+          <span class="drawer-field__label">{{ t('enterpriseUnit') }}</span>
+          <Choice
+            v-model="form.unit_basis"
+            :items="units"
+            prefix="enterprise_unit_"
+            data-testid="enterprise-unit-select"
+          />
+        </label>
+      </div>
+
+      <label class="active-toggle-card">
+        <input v-model="form.is_active" type="checkbox" data-testid="enterprise-active-checkbox">
+        <span class="active-toggle-card__text">
+          <b>{{ t('active') }}</b>
+          <small>{{ t('enterpriseGuide') }}</small>
+        </span>
+      </label>
     </div>
-    <EmptyState v-if="!rows.length" :busy="listAction.busy.value" />
-  </section>
-  <PanelDialog v-if="dialog" :title="t(target ? 'enterpriseEdit' : 'enterpriseCreate')"
-    :busy="saveAction.busy.value" :error="saveAction.error.value" :action="'save'"
-    :disabled="!form.name.trim()" @cancel="dialog=false" @submit="save">
-    <div class="fields">
-      <label class="span-all">{{ t('enterpriseName') }}<input v-model.trim="form.name" class="field" maxlength="80" required></label>
-      <label>{{ t('enterpriseCategory') }}<Choice v-model="form.category" :items="categories" prefix="enterprise_" /></label>
-      <label>{{ t('enterpriseUnit') }}<Choice v-model="form.unit_basis" :items="units" prefix="enterprise_unit_" /></label>
-      <label class="span-all"><input v-model="form.is_active" type="checkbox"> {{ t('active') }}</label>
-    </div>
-  </PanelDialog>
+  </MFormDrawer>
 </template>
+
+<style scoped>
+.enterprise-search {
+  width: min(260px, 100%);
+}
+:deep(.enterprise-cat-pill) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  color: var(--ink);
+}
+:deep(.enterprise-cat-dot) {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+:deep(.enterprise-unit-pill) {
+  display: inline-flex;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.enterprise-form {
+  display: grid;
+  gap: 18px;
+}
+.enterprise-form__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.drawer-field {
+  display: grid;
+  gap: 7px;
+}
+.drawer-field__label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.active-toggle-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 10px;
+  background: var(--nav);
+  border: 1px solid var(--border-hairline);
+  cursor: pointer;
+}
+.active-toggle-card input {
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  flex: none;
+}
+.active-toggle-card__text {
+  display: grid;
+  gap: 3px;
+}
+.active-toggle-card__text b {
+  font-size: 14px;
+  color: var(--ink);
+}
+.active-toggle-card__text small {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+@media (max-width: 560px) {
+  .enterprise-form__pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>
