@@ -104,7 +104,12 @@ func (s *Service) update(r *p.Request) (any, error) {
 	return p.One(r.Context(), r.DB, "UPDATE ranches AS r SET name=$2,state_code=$3,locality=$4,address=$5,longitude=$6,latitude=$7,time_zone=$8,updated_at=clock_timestamp() WHERE id=$1 RETURNING "+RanchJSON, r.RanchID, b["name"], b["state_code"], b["locality"], b["address"], b["longitude"], b["latitude"], b["time_zone"])
 }
 func (s *Service) remove(r *p.Request) (any, error) {
-	for _, table := range []string{"zones", "flocks", "devices", "sheep", "wool_batches", "wool_records", "enterprises", "fixed_assets", "livestock_movements", "farm_tasks", "task_cost_items"} {
+	for _, table := range []string{
+		"zones", "flocks", "devices", "sheep", "wool_batches", "wool_records",
+		"enterprises", "fixed_assets", "livestock_movements", "farm_tasks",
+		"task_cost_items", "finance_accounts", "budget_plans", "budget_lines",
+		"finance_transactions",
+	} {
 		var found bool
 		if err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE ranch_id=$1)", r.RanchID).Scan(&found); err != nil {
 			return nil, err

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -254,6 +255,84 @@ func TestMigrationsKeepContractTablesAndEnforceTenantConstraints(t *testing.T) {
 	}
 	if _, err := testPool.Exec(ctx, "INSERT INTO zones (ranch_id, name, boundary_geojson) VALUES ($1, 'self-intersecting', '{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[2,2],[0,2],[2,0],[0,0]]]}')", ranchOne); err == nil {
 		t.Fatal("self-intersecting zone polygon was accepted")
+	}
+}
+
+func TestFullMigrationUpgradePreservesV1RanchInvitationAndShearingData(t *testing.T) {
+	ctx, pool := migrationPool(t)
+	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS _moxton_internal.schema_migrations (schema_name text NOT NULL,version text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(schema_name,version))`); err != nil {
+		t.Fatal(err)
+	}
+	files, err := migrationFiles.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(file string) {
+		t.Helper()
+		script, readErr := migrationFiles.ReadFile("migrations/" + file)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if _, execErr := pool.Exec(ctx, string(script), pgx.QueryExecModeSimpleProtocol); execErr != nil {
+			t.Fatalf("apply %s: %v", file, execErr)
+		}
+		version := strings.TrimSuffix(file, ".sql")
+		if _, execErr := pool.Exec(ctx, "INSERT INTO _moxton_internal.schema_migrations(schema_name,version) VALUES(current_schema(),$1)", version); execErr != nil {
+			t.Fatal(execErr)
+		}
+	}
+	for _, file := range files {
+		if !file.IsDir() && strings.HasSuffix(file.Name(), ".sql") && file.Name() < "000013_v2_foundation.sql" {
+			apply(file.Name())
+		}
+	}
+	ranch := createOwnedRanch(t, ctx, pool, "full-upgrade")
+	invitee := createUser(t, ctx, pool, "full-upgrade-invitee")
+	if _, err := pool.Exec(ctx, `INSERT INTO ranch_members(ranch_id,user_id,role,status,invitation_digest,invitation_expires_at) VALUES($1,$2,'viewer','invited',repeat('a',64),now()+interval '7 days')`, ranch, invitee); err != nil {
+		t.Fatal(err)
+	}
+	var device, batch, sheep string
+	if err := pool.QueryRow(ctx, `INSERT INTO devices(ranch_id,device_sn,product_type,name) VALUES($1,'V1-UPGRADE-WOOL','wool_analyzer','Legacy wool analyzer') RETURNING id::text`, ranch).Scan(&device); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO sheep(ranch_id,animal_id,first_seen_at,last_seen_at) VALUES($1,'00123',now(),now()) RETURNING id::text`, ranch).Scan(&sheep); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO wool_batches(ranch_id,device_id,source_batch_id,name) VALUES($1,$2,1,'V1 historical batch') RETURNING id::text`, ranch, device).Scan(&batch); err != nil {
+		t.Fatal(err)
+	}
+	var record string
+	if err := pool.QueryRow(ctx, "SELECT gen_random_uuid()::text").Scan(&record); err != nil {
+		t.Fatal(err)
+	}
+	board, err := json.Marshal(validBoardRecord(record))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO wool_records(record_id,ranch_id,device_id,batch_id,source_batch_id,sheep_id,animal_id,board_record,availability) VALUES($1,$2,$3,$4,1,$5,'00123',$6::jsonb,'{}'::jsonb)`, record, ranch, device, batch, sheep, board); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if !file.IsDir() && strings.HasSuffix(file.Name(), ".sql") && file.Name() >= "000013_v2_foundation.sql" && file.Name() < "000016_v2_finance.sql" {
+			apply(file.Name())
+		}
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("upgrade v2 finance migration: %v", err)
+	}
+	var retainedInvite int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM ranch_members WHERE ranch_id=$1 AND user_id=$2 AND status='invited' AND invitation_digest=repeat('a',64)", ranch, invitee).Scan(&retainedInvite); err != nil || retainedInvite != 1 {
+		t.Fatalf("invitation retained=%d err=%v", retainedInvite, err)
+	}
+	var retainedRecord int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM wool_records WHERE ranch_id=$1 AND record_id=$2 AND animal_id='00123' AND board_record->>'record_id'=$2::text", ranch, record).Scan(&retainedRecord); err != nil || retainedRecord != 1 {
+		t.Fatalf("shearing record retained=%d err=%v", retainedRecord, err)
+	}
+	for _, table := range []string{"enterprises", "fixed_assets", "livestock_movements", "farm_tasks", "task_cost_items", "finance_accounts", "budget_plans", "budget_lines", "finance_transactions"} {
+		var exists bool
+		if err := pool.QueryRow(ctx, "SELECT to_regclass(current_schema()||'.'||$1) IS NOT NULL", table).Scan(&exists); err != nil || !exists {
+			t.Fatalf("migration table %s exists=%t err=%v", table, exists, err)
+		}
 	}
 }
 
