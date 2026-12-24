@@ -32,6 +32,12 @@ const strokes: Record<string, string> = {
   assets: 'M3 10l9-6 9 6v10H3V10z M9 20v-6h6v6',
   enterprises: 'M4 19h16 M6 19V9h4v10 M14 19V5h4v14',
   finance: 'M4 5h16v14H4z M4 10h16 M9 15h2 M13 15h3',
+  filter: 'M3 5h18l-7 8v5l-4 2v-7L3 5z',
+  palette: 'M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h6a3 3 0 0 0 3-3 6 6 0 0 0-9-6z',
+  edit: 'M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z M13.5 6.5l4 4',
+  list: 'M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01',
+  transfer: 'M7 7h11l-3-3 M17 17H6l3 3',
+  arrowRight: 'M5 12h14 M13 6l6 6-6 6',
 }
 </script>
 

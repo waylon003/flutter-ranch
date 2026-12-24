@@ -1,156 +1,1148 @@
 <script setup lang="ts">
-import { onUnmounted, computed, nextTick, onMounted, ref } from 'vue'
-import { NButton, NInput, NInputNumber } from 'naive-ui'
+import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
+import {
+  NButton,
+  NCheckbox,
+  NInput,
+  NInputNumber,
+  NPopover,
+  NSelect,
+  NTag,
+  useMessage,
+  useNotification,
+} from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import Choice from '../Choice.vue'
+import { MConfirmModal, inputTestAttrs } from '../components/ui'
 import { useDirty } from '../guard'
-import { inputTestAttrs } from '../components/ui'
 import BoundaryMap from './BoundaryMap.vue'
 import { area, boundaryIssue } from './geometry'
-import { zoneColorMap } from './zoneColors'
-import { useRanch, useAction, type Device,type Enterprise,type Flock,type Point, type Zone } from './workspace'
-import PanelDialog from './PanelDialog.vue'
 import IconGlyph from './IconGlyph.vue'
+import MapOverviewDrawer from './map/MapOverviewDrawer.vue'
+import TransferDetailModal from './map/TransferDetailModal.vue'
+import ZoneDetailDrawer from './map/ZoneDetailDrawer.vue'
+import {
+  buildColorLegend,
+  computeZoneColors,
+  effectiveDsePerHa,
+  effectiveZoneAreaHa,
+} from './map/coloring'
+import type {
+  MapColorMode,
+  MapFilters,
+  MapMemberItem,
+  MapSummaryDevice,
+  MapSummaryFlock,
+  MapSummaryTransfer,
+  MapSummaryZone,
+  MapTaskItem,
+  MapTransferEdge,
+  ZoneMapSummary,
+  ZoneOverlayData,
+} from './map/types'
+import { visualCenter } from './zoneColors'
+import {
+  byId,
+  useAction,
+  useRanch,
+  type Device,
+  type Enterprise,
+  type Flock,
+  type Point,
+  type Zone,
+} from './workspace'
+
+const POLL_INTERVAL_MS = 20_000
 
 const { t, locale } = useI18n()
-const { api, apiV2, maintain, ranch } = useRanch()
+const route = useRoute()
+const {
+  api,
+  apiV2,
+  maintain,
+  ranch,
+  canReadAssets,
+  canOperateAssets,
+  canReadTasks,
+} = useRanch()
 const { run, busy, error } = useAction()
-const filter=ref(''), devices=ref<Device[]>([]),flocks=ref<Flock[]>([])
-const redo=ref<Point[][]>([])
-function undoChange(reverse=false){
- if(!editing.value||busy.value)return
- const source=reverse?redo:history,target=reverse?history:redo
- if(source.value.length){target.value.push(points.value);points.value=source.value.pop()!}
-}
-function shortcut(e:KeyboardEvent){
- if(editing.value&&!(e.target instanceof HTMLInputElement)&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undoChange(e.shiftKey)}
-}
-onMounted(()=>window.addEventListener('keydown',shortcut))
-onUnmounted(()=>window.removeEventListener('keydown',shortcut))
-const zones = ref<Zone[]>([]), enterprises = ref<Enterprise[]>([])
-const selected = ref<Zone>()
-const editing = ref(false)
+const toast = useMessage()
+const notification = useNotification()
+
+const zones = ref<Zone[]>([])
+const devices = ref<Device[]>([])
+const flocks = ref<Flock[]>([])
+const enterprises = ref<Enterprise[]>([])
+const tasks = ref<MapTaskItem[]>([])
+const members = ref<MapMemberItem[]>([])
+const mapSummary = ref<ZoneMapSummary | null>(null)
+
+// Tactical read-only state (default on entry)
+const editMode = ref(false)
+const overviewOpen = ref(false)
+const detailOpen = ref(false)
+const selectedZoneId = ref<string | null>(null)
+const colorMode = ref<MapColorMode>('zone')
+const filterOpen = ref(false)
+const searchQuery = ref('')
+const searchFocused = ref(false)
+const activeTransferDetail = ref<MapSummaryTransfer | null>(null)
+
+const filters = reactive<MapFilters>({
+  enterpriseId: '',
+  landUse: '',
+  hasFlocksOnly: false,
+  hasDevicesOnly: false,
+  showTransfers: true,
+})
+
+// Edit mode state
+const editingZone = ref<Zone | undefined>(undefined)
 const removing = ref(false)
 const name = ref('')
-const areaHa = ref<number | null>(null), landUse = ref('PASTURE'), enterpriseId = ref<string | null>(null)
+const areaHa = ref<number | null>(null)
+const landUse = ref('PASTURE')
+const enterpriseId = ref<string | null>(null)
 const points = ref<Point[]>([])
 const history = ref<Point[][]>([])
+const redo = ref<Point[][]>([])
+
+// Drag-and-drop / quick transfer confirmation bar state
+interface PendingTransfer {
+  fromZoneId: string
+  toZoneId: string | null
+  flockId: string | null
+  notes: string
+}
+const pendingTransfer = ref<PendingTransfer | null>(null)
+const transferAction = useAction()
+
 const map = ref<InstanceType<typeof BoundaryMap>>()
-const drawer = ref(matchMedia('(min-width: 680px)').matches)
-const others = computed(() => zones.value.filter(z => z.id !== selected.value?.id))
-const zoneColors = computed(() => zoneColorMap(zones.value))
+const detailDrawerRef = ref<InstanceType<typeof ZoneDetailDrawer>>()
+
+const home: Point = [ranch.longitude ?? 133.7751, ranch.latitude ?? -25.2744]
+const number = (n: number, maxDigits = 3) => n.toLocaleString(locale.value, { maximumFractionDigits: maxDigits })
+
+function localToday(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: ranch.time_zone }).format(new Date())
+  } catch {
+    return new Date().toISOString().slice(0, 10)
+  }
+}
+
+const selectedZone = computed<Zone | null>(() =>
+  selectedZoneId.value ? zones.value.find(z => z.id === selectedZoneId.value) ?? null : null,
+)
+
+const others = computed(() => zones.value.filter(z => z.id !== editingZone.value?.id))
+const issue = computed(() => boundaryIssue(points.value))
+const sqm = computed(() => area(points.value))
+
+const originalPoints = () => editingZone.value?.boundary_geojson?.coordinates[0].slice(0, -1) ?? []
+
+const checkDirty = useDirty(
+  () =>
+    editMode.value &&
+    (name.value !== (editingZone.value?.name ?? '') ||
+      areaHa.value !== (editingZone.value?.area_ha ?? null) ||
+      landUse.value !== (editingZone.value?.land_use ?? 'PASTURE') ||
+      enterpriseId.value !== (editingZone.value?.enterprise_id ?? null) ||
+      JSON.stringify(points.value) !== JSON.stringify(originalPoints())),
+)
+
+// Synthesize summary fallback when asset:read is unavailable
+const effectiveSummary = computed<ZoneMapSummary>(() => {
+  if (mapSummary.value) return mapSummary.value
+  const zoneSummaries: MapSummaryZone[] = zones.value.map(z => {
+    const zFlocks = flocks.value.filter(f => f.zone_id === z.id && f.status === 'active')
+    const totalHead = zFlocks.reduce((sum, f) => sum + (f.quantity ?? 0), 0)
+    const totalDse = zFlocks.reduce((sum, f) => sum + (f.quantity ?? 0) * (f.dse_per_head ?? 0), 0)
+    const ha = z.area_ha != null && z.area_ha > 0 ? z.area_ha : null
+    return {
+      id: z.id,
+      name: z.name,
+      area_ha: z.area_ha ?? null,
+      total_head: totalHead,
+      total_dse: totalDse,
+      dse_per_ha: ha ? totalDse / ha : null,
+      flocks: zFlocks.map(f => ({
+        id: f.id,
+        name: f.name,
+        quantity: f.quantity,
+        dse_per_head: f.dse_per_head ?? null,
+      })),
+    }
+  })
+  const activeDevices: MapSummaryDevice[] = devices.value
+    .filter(d => d.status === 'active' && d.zone_id)
+    .map(d => ({
+      id: d.id,
+      name: d.name,
+      product_type: d.product_type,
+      status: d.status,
+      zone_id: d.zone_id,
+      online: true,
+    }))
+  return { zones: zoneSummaries, devices: activeDevices, recent_transfers: [] }
+})
+
+const summaryByZone = computed<Record<string, MapSummaryZone>>(() => {
+  const out: Record<string, MapSummaryZone> = {}
+  for (const item of effectiveSummary.value.zones) {
+    out[item.id] = item
+  }
+  return out
+})
+
+const devicesByZone = computed<Record<string, MapSummaryDevice[]>>(() => {
+  const out: Record<string, MapSummaryDevice[]> = {}
+  for (const d of effectiveSummary.value.devices) {
+    if (!d.zone_id) continue
+    ;(out[d.zone_id] ??= []).push(d)
+  }
+  return out
+})
+
 const deviceCounts = computed(() => {
   const counts: Record<string, number> = {}
-  for (const device of devices.value) {
-    if (device.zone_id) counts[device.zone_id] = (counts[device.zone_id] ?? 0) + 1
+  for (const [zId, list] of Object.entries(devicesByZone.value)) {
+    counts[zId] = list.length
   }
   return counts
 })
-const home: Point = [ranch.longitude ?? 133.7751, ranch.latitude ?? -25.2744]
-const issue = computed(() => boundaryIssue(points.value))
-const sqm = computed(() => area(points.value))
-const number = (n: number) => n.toLocaleString(locale.value, { maximumFractionDigits: 3 })
-const original = () => selected.value?.boundary_geojson?.coordinates[0].slice(0, -1) ?? []
 
-const check=useDirty(()=>editing.value&&(name.value!==(selected.value?.name??'')||JSON.stringify(points.value)!==JSON.stringify(original())))
-async function cancel(){if(await check())choose(selected.value??zones.value[0])}
-function choose(zone?: Zone, edit = false, showDrawer = !edit) {
+const activeFilterCount = computed(() => {
+  let count = 0
+  if (filters.enterpriseId) count += 1
+  if (filters.landUse) count += 1
+  if (filters.hasFlocksOnly) count += 1
+  if (filters.hasDevicesOnly) count += 1
+  if (!filters.showTransfers) count += 1
+  return count
+})
+
+const filteredZoneIds = computed<Set<string>>(() => {
+  const ids = new Set<string>()
+  for (const z of zones.value) {
+    if (filters.enterpriseId && z.enterprise_id !== filters.enterpriseId) continue
+    if (filters.landUse && (z.land_use || 'PASTURE') !== filters.landUse) continue
+    const summary = summaryByZone.value[z.id]
+    if (filters.hasFlocksOnly && !(summary && summary.flocks.length > 0)) continue
+    if (filters.hasDevicesOnly && !(devicesByZone.value[z.id]?.length)) continue
+    ids.add(z.id)
+  }
+  return ids
+})
+
+const zoneColors = computed(() =>
+  computeZoneColors(colorMode.value, zones.value, enterprises.value, summaryByZone.value),
+)
+
+const colorLegend = computed(() =>
+  buildColorLegend(colorMode.value, enterprises.value, zones.value, t),
+)
+
+const colorModeOptions = computed(() => [
+  { label: t('mapColor_zone'), value: 'zone' },
+  { label: t('mapColor_enterprise'), value: 'enterprise' },
+  { label: t('mapColor_land_use'), value: 'land_use' },
+  { label: t('mapColor_stocking'), value: 'stocking' },
+])
+
+const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
+  const out: Record<string, ZoneOverlayData> = {}
+  const activeIds = filteredZoneIds.value
+  for (const z of zones.value) {
+    const summary = summaryByZone.value[z.id]
+    const areaHaVal = effectiveZoneAreaHa(z, summary)
+    const dseVal = effectiveDsePerHa(z, summary)
+    const zDevices = devicesByZone.value[z.id] ?? []
+    out[z.id] = {
+      zoneId: z.id,
+      name: z.name,
+      areaHa: areaHaVal,
+      areaText: areaHaVal != null ? `${number(areaHaVal, 1)} ha` : '',
+      totalHead: Number(summary?.total_head ?? 0),
+      totalDse: Number(summary?.total_dse ?? 0),
+      dsePerHa: dseVal,
+      dseText: dseVal != null ? `${number(dseVal, 1)} DSE/ha` : '',
+      flockCount: summary?.flocks.length ?? 0,
+      flocks: summary?.flocks ?? [],
+      cameraDevices: zDevices.filter(d => d.product_type === 'ai_camera'),
+      woolDevices: zDevices.filter(d => d.product_type === 'wool_analyzer'),
+      otherDevices: zDevices.filter(d => d.product_type !== 'ai_camera' && d.product_type !== 'wool_analyzer'),
+      dimmed: !activeIds.has(z.id),
+    }
+  }
+  return out
+})
+
+const flockById = computed<Record<string, Flock>>(() => {
+  const out: Record<string, Flock> = {}
+  for (const f of flocks.value) out[f.id] = f
+  return out
+})
+
+const summaryFlockById = computed<Record<string, MapSummaryFlock>>(() => {
+  const out: Record<string, MapSummaryFlock> = {}
+  for (const z of effectiveSummary.value.zones) {
+    for (const f of z.flocks) out[f.id] = f
+  }
+  return out
+})
+
+const transferEdges = computed<MapTransferEdge[]>(() => {
+  if (!filters.showTransfers) return []
+  const centers = new Map<string, Point>()
+  const names = new Map<string, string>()
+  for (const z of zones.value) {
+    names.set(z.id, z.name)
+    const ring = z.boundary_geojson?.coordinates[0]?.slice(0, -1)
+    if (ring && ring.length >= 3) {
+      centers.set(z.id, visualCenter(ring))
+    }
+  }
+  const eligible = effectiveSummary.value.recent_transfers.filter(
+    tr =>
+      tr.from_zone_id &&
+      tr.to_zone_id &&
+      tr.from_zone_id !== tr.to_zone_id &&
+      centers.has(tr.from_zone_id) &&
+      centers.has(tr.to_zone_id),
+  )
+  // Group edges sharing the same unordered pair so parallel/bidirectional arrows curve apart
+  const pairGroups = new Map<string, MapSummaryTransfer[]>()
+  for (const tr of eligible) {
+    const key = `${tr.from_zone_id}->${tr.to_zone_id}`
+    const list = pairGroups.get(key) ?? []
+    list.push(tr)
+    pairGroups.set(key, list)
+  }
+  const out: MapTransferEdge[] = []
+  for (const tr of eligible) {
+    const key = `${tr.from_zone_id}->${tr.to_zone_id}`
+    const group = pairGroups.get(key) ?? [tr]
+    const curveIndex = group.indexOf(tr)
+    const flockQty =
+      summaryFlockById.value[tr.flock_id]?.quantity ??
+      flockById.value[tr.flock_id]?.quantity ??
+      (tr.headcount_delta !== 0 ? Math.abs(tr.headcount_delta) : null)
+    out.push({
+      id: tr.id,
+      transfer: tr,
+      fromZoneId: tr.from_zone_id!,
+      toZoneId: tr.to_zone_id,
+      fromPoint: centers.get(tr.from_zone_id!)!,
+      toPoint: centers.get(tr.to_zone_id)!,
+      fromZoneName: names.get(tr.from_zone_id!) ?? tr.from_zone_id!.slice(0, 8),
+      toZoneName: names.get(tr.to_zone_id) ?? tr.to_zone_id.slice(0, 8),
+      displayHeadcount: flockQty,
+      isCamera: tr.source_ref_type === 'CAMERA_SESSION',
+      curveIndex,
+      curveTotal: group.length,
+    })
+  }
+  return out
+})
+
+const searchMatches = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return zones.value.slice(0, 8)
+  return zones.value.filter(z => z.name.toLowerCase().includes(q)).slice(0, 8)
+})
+
+const rightInset = computed(() => (overviewOpen.value && !editMode.value ? 348 : 0))
+
+const editZoneOptions = computed(() =>
+  zones.value.map(z => ({ label: z.name, value: z.id })),
+)
+
+// Pending transfer options
+const pendingFromZone = computed(() =>
+  pendingTransfer.value ? zones.value.find(z => z.id === pendingTransfer.value!.fromZoneId) ?? null : null,
+)
+const pendingSourceFlocks = computed<MapSummaryFlock[]>(() => {
+  if (!pendingTransfer.value) return []
+  const fromSummary = summaryByZone.value[pendingTransfer.value.fromZoneId]
+  if (fromSummary?.flocks.length) return fromSummary.flocks
+  return flocks.value
+    .filter(f => f.zone_id === pendingTransfer.value!.fromZoneId && f.status === 'active')
+    .map(f => ({ id: f.id, name: f.name, quantity: f.quantity, dse_per_head: f.dse_per_head ?? null }))
+})
+const pendingFlockOptions = computed(() =>
+  pendingSourceFlocks.value.map(f => ({
+    label: `${f.name}${f.quantity != null ? ` (${f.quantity} ${t('headUnit')})` : ` (${t('undeclared')})`}`,
+    value: f.id,
+  })),
+)
+const pendingTargetZoneOptions = computed(() =>
+  zones.value
+    .filter(z => z.id !== pendingTransfer.value?.fromZoneId)
+    .map(z => ({ label: z.name, value: z.id })),
+)
+
+// --- Search & Navigation ---
+function selectZoneFromMap(zone: Zone) {
+  if (busy.value || editMode.value) return
+  selectedZoneId.value = zone.id
+  detailOpen.value = true
+}
+
+function focusAndOpenZone(zone: Zone) {
+  selectedZoneId.value = zone.id
+  searchFocused.value = false
+  if (zone.boundary_geojson) {
+    map.value?.fitZone(zone)
+  }
+  if (!editMode.value) {
+    detailOpen.value = true
+  } else {
+    void loadZoneIntoEditor(zone)
+  }
+}
+
+function handleSearchEnter() {
+  const raw = searchQuery.value.trim()
+  if (!raw) return
+  const pair = raw.split(/[,，]/).map(v => (v.trim() ? Number(v) : NaN))
+  if (pair.length === 2 && Number.isFinite(pair[0]) && Number.isFinite(pair[1]) && Math.abs(pair[0]) <= 180 && Math.abs(pair[1]) <= 90) {
+    searchFocused.value = false
+    map.value?.navigate([pair[0], pair[1]], 15)
+    return
+  }
+  const first = searchMatches.value[0]
+  if (first) {
+    focusAndOpenZone(first)
+  }
+}
+
+function clearFilters() {
+  filters.enterpriseId = ''
+  filters.landUse = ''
+  filters.hasFlocksOnly = false
+  filters.hasDevicesOnly = false
+  filters.showTransfers = true
+}
+
+// --- Edit Mode Workflow ---
+function hydrateEditor(zone?: Zone) {
   error.value = ''
-  selected.value = zone
-  editing.value = edit
+  editingZone.value = zone
   name.value = zone?.name ?? ''
   areaHa.value = zone?.area_ha ?? null
   landUse.value = zone?.land_use ?? 'PASTURE'
   enterpriseId.value = zone?.enterprise_id ?? null
-  points.value = original()
-  redo.value=[];history.value = []
-  drawer.value = showDrawer
-  void nextTick(() => map.value?.fit())
+  points.value = zone?.boundary_geojson?.coordinates[0].slice(0, -1) ?? []
+  history.value = []
+  redo.value = []
+  void nextTick(() => {
+    if (zone?.boundary_geojson) map.value?.fitZone(zone)
+    else map.value?.fit()
+  })
 }
-function change(next: Point[], continuing = false) {
+
+async function loadZoneIntoEditor(zone?: Zone) {
+  if (editMode.value && !(await checkDirty())) return
+  hydrateEditor(zone)
+}
+
+async function toggleEditMode(targetZone?: Zone) {
+  if (!maintain) return
+  if (editMode.value) {
+    if (!(await checkDirty())) return
+    editMode.value = false
+    editingZone.value = undefined
+    points.value = []
+    history.value = []
+    redo.value = []
+    error.value = ''
+    void nextTick(() => map.value?.fit())
+    return
+  }
+  pendingTransfer.value = null
+  detailOpen.value = false
+  overviewOpen.value = false
+  activeTransferDetail.value = null
+  editMode.value = true
+  const initial = targetZone ?? selectedZone.value ?? zones.value[0]
+  hydrateEditor(initial)
+}
+
+function handleEditZoneChange(id: string | null) {
+  const z = id ? zones.value.find(item => item.id === id) : undefined
+  void loadZoneIntoEditor(z)
+}
+
+function undoChange(reverse = false) {
+  if (!editMode.value || busy.value) return
+  const source = reverse ? redo : history
+  const target = reverse ? history : redo
+  if (source.value.length) {
+    target.value.push(points.value)
+    points.value = source.value.pop()!
+  }
+}
+
+function handleEditShortcut(e: KeyboardEvent) {
+  if (
+    editMode.value &&
+    !(e.target instanceof HTMLInputElement) &&
+    !(e.target instanceof HTMLTextAreaElement) &&
+    (e.ctrlKey || e.metaKey) &&
+    e.key.toLowerCase() === 'z'
+  ) {
+    e.preventDefault()
+    undoChange(e.shiftKey)
+  }
+}
+
+function changePoints(next: Point[], continuing = false) {
   if (busy.value) return
-  if(!continuing){history.value.push(points.value);redo.value=[]}
+  if (!continuing) {
+    history.value.push(points.value)
+    redo.value = []
+  }
   points.value = next
 }
-function save() {
+
+async function cancelEdit() {
+  if (!(await checkDirty())) return
+  if (editingZone.value) {
+    hydrateEditor(editingZone.value)
+  } else {
+    editMode.value = false
+    points.value = []
+    history.value = []
+    redo.value = []
+    error.value = ''
+  }
+}
+
+function saveZone() {
   if (!name.value.trim() || issue.value) return
   void run(async () => {
-    const current = selected.value
+    const current = editingZone.value
     const body = {
-      name: name.value.trim(), version: current?.version, area_ha: areaHa.value,
-      land_use: landUse.value, enterprise_id: enterpriseId.value,
-      boundary_geojson: JSON.stringify(original()) === JSON.stringify(points.value) ? undefined
-        : points.value.length ? { type: 'Polygon', coordinates: [[...points.value, points.value[0]]] } : null,
+      name: name.value.trim(),
+      version: current?.version,
+      area_ha: areaHa.value,
+      land_use: landUse.value,
+      enterprise_id: enterpriseId.value,
+      boundary_geojson:
+        JSON.stringify(originalPoints()) === JSON.stringify(points.value)
+          ? undefined
+          : points.value.length
+            ? { type: 'Polygon', coordinates: [[...points.value, points.value[0]]] }
+            : null,
     }
     const saved = await api<Zone>(current ? '/zones/' + current.id : '/zones', current ? 'PATCH' : 'POST', body)
-    zones.value = current ? zones.value.map(z => z.id === saved.id ? saved : z) : [...zones.value, saved]
-    choose(saved)
+    zones.value = current ? zones.value.map(z => (z.id === saved.id ? saved : z)) : [...zones.value, saved]
+    selectedZoneId.value = saved.id
+    hydrateEditor(saved)
+    toast.success(t('saved'))
+    await refreshSummaryAndFlocks(true)
   })
 }
-function remove() {
+
+function removeZone() {
+  if (!editingZone.value) return
   void run(async () => {
-    await api('/zones/' + selected.value!.id, 'DELETE')
-    zones.value = others.value
+    const deletedId = editingZone.value!.id
+    await api('/zones/' + deletedId, 'DELETE')
+    zones.value = zones.value.filter(z => z.id !== deletedId)
+    if (selectedZoneId.value === deletedId) selectedZoneId.value = zones.value[0]?.id ?? null
     removing.value = false
-    choose(zones.value[0])
+    hydrateEditor(zones.value[0])
+    await refreshSummaryAndFlocks(true)
   })
 }
-onMounted(() => run(async () => {
-  ;[zones.value,devices.value,flocks.value]=await Promise.all([api<Zone[]>('/zones'),api<Device[]>('/devices'),api<Flock[]>('/flocks')])
-  enterprises.value = await apiV2<Enterprise[]>('/enterprises').catch(() => [])
-  choose(zones.value[0], false, drawer.value)
-}))
+
+// --- Drag-to-Transfer & Quick Transfer ---
+function openTransferConfirm(fromZoneId: string, toZoneId: string | null, preferredFlockId?: string) {
+  transferAction.error.value = ''
+  const sourceFlocks =
+    summaryByZone.value[fromZoneId]?.flocks ??
+    flocks.value
+      .filter(f => f.zone_id === fromZoneId && f.status === 'active')
+      .map(f => ({ id: f.id, name: f.name, quantity: f.quantity, dse_per_head: f.dse_per_head ?? null }))
+  const chosenFlock =
+    (preferredFlockId ? sourceFlocks.find(f => f.id === preferredFlockId) : null) ??
+    sourceFlocks.find(f => f.quantity != null) ??
+    sourceFlocks[0]
+  if (!chosenFlock) return
+  const fallbackTarget = toZoneId ?? zones.value.find(z => z.id !== fromZoneId)?.id ?? null
+  pendingTransfer.value = {
+    fromZoneId,
+    toZoneId: fallbackTarget,
+    flockId: chosenFlock.id,
+    notes: '',
+  }
+}
+
+function handleDropTransfer(payload: { fromZoneId: string; toZoneId: string }) {
+  if (!canOperateAssets) return
+  openTransferConfirm(payload.fromZoneId, payload.toZoneId)
+}
+
+function handleQuickTransferFromDrawer(payload: { fromZoneId: string; flockId: string }) {
+  if (!canOperateAssets) return
+  detailOpen.value = false
+  openTransferConfirm(payload.fromZoneId, null, payload.flockId)
+}
+
+function confirmPendingTransfer() {
+  const req = pendingTransfer.value
+  if (!req || !req.flockId || !req.toZoneId) return
+  void transferAction.run(async () => {
+    await apiV2(`/flocks/${req.flockId}/movements`, 'POST', {
+      event_type: 'TRANSFER',
+      event_date: localToday(),
+      from_zone_id: req.fromZoneId,
+      to_zone_id: req.toZoneId,
+      source_ref_type: 'MANUAL',
+      client_uuid: crypto.randomUUID(),
+      notes: req.notes.trim(),
+    })
+    const flockLabel = pendingSourceFlocks.value.find(f => f.id === req.flockId)?.name ?? ''
+    const zoneLabel = byId(zones.value, req.toZoneId)
+    pendingTransfer.value = null
+    await refreshSummaryAndFlocks(true)
+    toast.success(t('mapTransferSuccess', { flock: flockLabel, zone: zoneLabel }))
+  })
+}
+
+// --- Data Loading & 20s Visibility-Aware Silent Polling ---
+let lastTransferIds = new Set<string>()
+let lastFlockMap = new Map<string, { zoneId: string; quantity: number | null; name: string }>()
+let hasSnapshot = false
+let pollTimer: number | null = null
+let pollInFlight = false
+let pollAbort: AbortController | null = null
+
+function captureSnapshot(summary: ZoneMapSummary) {
+  lastTransferIds = new Set(summary.recent_transfers.map(tr => tr.id))
+  const nextFlocks = new Map<string, { zoneId: string; quantity: number | null; name: string }>()
+  for (const z of summary.zones) {
+    for (const f of z.flocks) {
+      nextFlocks.set(f.id, { zoneId: z.id, quantity: f.quantity, name: f.name })
+    }
+  }
+  lastFlockMap = nextFlocks
+  hasSnapshot = true
+}
+
+async function refreshSummaryAndFlocks(updateBaseline = true) {
+  const [nextFlocks, nextSummary] = await Promise.all([
+    api<Flock[]>('/flocks').catch(() => flocks.value),
+    canReadAssets ? apiV2<ZoneMapSummary>('/zones/map-summary').catch(() => mapSummary.value) : Promise.resolve(null),
+  ])
+  flocks.value = nextFlocks
+  if (nextSummary) {
+    mapSummary.value = nextSummary
+    if (updateBaseline) captureSnapshot(nextSummary)
+  }
+}
+
+async function refreshTasks() {
+  if (!canReadTasks) return
+  tasks.value = await apiV2<MapTaskItem[]>('/tasks').catch(() => tasks.value)
+}
+
+function notifyLiveUpdate(messageText: string) {
+  notification.info({
+    title: t('mapLiveSyncTitle'),
+    content: () => h('div', { 'data-testid': 'map-live-sync-toast' }, messageText),
+    duration: 5000,
+    keepAliveOnHover: true,
+  })
+}
+
+async function pollMapSummary() {
+  if (!canReadAssets || document.hidden || pollInFlight) return
+  pollInFlight = true
+  pollAbort?.abort()
+  const controller = new AbortController()
+  pollAbort = controller
+  try {
+    const next = await apiV2<ZoneMapSummary>('/zones/map-summary', 'GET', undefined, controller.signal)
+    if (controller.signal.aborted) return
+
+    if (!hasSnapshot) {
+      mapSummary.value = next
+      captureSnapshot(next)
+      return
+    }
+
+    const newTransfers = next.recent_transfers.filter(tr => !lastTransferIds.has(tr.id))
+    const reportedFlockIds = new Set(newTransfers.map(tr => tr.flock_id))
+    const changedFlocks: { name: string; quantity: number | null }[] = []
+
+    for (const z of next.zones) {
+      for (const f of z.flocks) {
+        if (reportedFlockIds.has(f.id)) continue
+        const prev = lastFlockMap.get(f.id)
+        if (!prev || prev.quantity !== f.quantity || prev.zoneId !== z.id) {
+          changedFlocks.push({ name: f.name, quantity: f.quantity })
+        }
+      }
+    }
+
+    mapSummary.value = next
+    captureSnapshot(next)
+
+    if (newTransfers.length > 0 || changedFlocks.length > 0) {
+      const latestFlocks = await api<Flock[]>('/flocks', 'GET', undefined, controller.signal).catch(() => null)
+      if (latestFlocks && !controller.signal.aborted) {
+        flocks.value = latestFlocks
+      }
+      if (detailOpen.value) {
+        void detailDrawerRef.value?.reloadMovements()
+      }
+      if (newTransfers.length > 0) {
+        const newest = newTransfers[0]
+        const fromName = newest.from_zone_id ? byId(zones.value, newest.from_zone_id) : t('unassigned')
+        const toName = byId(zones.value, newest.to_zone_id)
+        const key = newest.source_ref_type === 'CAMERA_SESSION' ? 'mapLiveSyncCameraTransfer' : 'mapLiveSyncTransfer'
+        notifyLiveUpdate(t(key, { flock: newest.flock_name, from: fromName, to: toName }))
+      } else if (changedFlocks.length === 1) {
+        notifyLiveUpdate(
+          t('mapLiveSyncCount', {
+            flock: changedFlocks[0].name,
+            qty: changedFlocks[0].quantity ?? 0,
+          }),
+        )
+      } else if (changedFlocks.length > 1) {
+        notifyLiveUpdate(t('mapLiveSyncMultiCount', { n: changedFlocks.length }))
+      }
+    }
+  } catch {
+    // Silent background poll: keep current tactical state on transient network hiccups
+  } finally {
+    pollInFlight = false
+  }
+}
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer)
+    pollTimer = null
+  }
+  pollAbort?.abort()
+  pollAbort = null
+}
+
+function startPolling() {
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer)
+    pollTimer = null
+  }
+  if (!canReadAssets || document.hidden) return
+  pollTimer = window.setInterval(() => {
+    void pollMapSummary()
+  }, POLL_INTERVAL_MS)
+}
+
+function handleVisibilityChange() {
+  if (document.hidden) {
+    stopPolling()
+  } else {
+    startPolling()
+    void pollMapSummary()
+  }
+}
+
+function handleFocusZoneById(zoneId: string) {
+  const z = zones.value.find(item => item.id === zoneId)
+  if (!z) return
+  activeTransferDetail.value = null
+  focusAndOpenZone(z)
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleEditShortcut)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  void run(async () => {
+    const [zoneList, deviceList, flockList, entList, summaryData, taskList, memberList] = await Promise.all([
+      api<Zone[]>('/zones'),
+      api<Device[]>('/devices'),
+      api<Flock[]>('/flocks'),
+      apiV2<Enterprise[]>('/enterprises').catch(() => [] as Enterprise[]),
+      canReadAssets ? apiV2<ZoneMapSummary>('/zones/map-summary').catch(() => null) : Promise.resolve(null),
+      canReadTasks ? apiV2<MapTaskItem[]>('/tasks').catch(() => [] as MapTaskItem[]) : Promise.resolve([] as MapTaskItem[]),
+      api<MapMemberItem[]>('/members').catch(() => [] as MapMemberItem[]),
+    ])
+    zones.value = zoneList
+    devices.value = deviceList
+    flocks.value = flockList
+    enterprises.value = entList
+    tasks.value = taskList
+    members.value = memberList
+    if (summaryData) {
+      mapSummary.value = summaryData
+      captureSnapshot(summaryData)
+    }
+
+    const queryZoneId = typeof route.query.zone_id === 'string' ? route.query.zone_id : ''
+    const deepLinked = queryZoneId ? zoneList.find(z => z.id === queryZoneId) : null
+    await nextTick()
+    if (deepLinked) {
+      selectedZoneId.value = deepLinked.id
+      detailOpen.value = true
+      if (deepLinked.boundary_geojson) map.value?.fitZone(deepLinked)
+      else map.value?.fit()
+    } else {
+      map.value?.fit()
+    }
+    startPolling()
+  })
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleEditShortcut)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+  stopPolling()
+})
 </script>
 
 <template>
-  <BoundaryMap ref="map" canvas :drawer="drawer" :selected-zone="selected" :zone-colors="zoneColors"
-    :device-counts="deviceCounts" :points="points" :others="others" :home="home"
-    :initial-zoom="ranch.longitude != null && ranch.latitude != null ? 15 : 4" :editing="editing && !busy"
-    @change="change" @choose="!busy && !editing && choose($event)">
-    <template #drawer>
-      <NButton v-if="!drawer && !editing" class="float-panel zone-pill" @click="drawer = true">
-        {{ t('zones') }} ({{ zones.length }}) ▾
-      </NButton>
-      <section v-if="drawer" class="float-panel zone-list">
-        <div class="split">
-          <h2>{{ t('zones') }} · {{ zones.length }}</h2>
-          <NButton v-if="maintain" type="primary" size="small" class="push" :disabled="busy" data-testid="zone-add-btn" @click="choose(undefined, true)">
+  <BoundaryMap
+    ref="map"
+    canvas
+    command-mode
+    :all-zones="zones"
+    :selected-zone="editMode ? editingZone : (selectedZone ?? undefined)"
+    :zone-colors="zoneColors"
+    :zone-overlays="zoneOverlays"
+    :transfers="transferEdges"
+    :device-counts="deviceCounts"
+    :points="editMode ? points : []"
+    :others="editMode ? others : zones"
+    :home="home"
+    :initial-zoom="ranch.longitude != null && ranch.latitude != null ? 15 : 4"
+    :editing="editMode && !busy"
+    :can-drag-transfer="canOperateAssets && !editMode && !busy"
+    :right-inset="rightInset"
+    :show-dse-labels="colorMode === 'stocking'"
+    @change="changePoints"
+    @choose="selectZoneFromMap"
+    @drop-transfer="handleDropTransfer"
+    @select-transfer="edge => { activeTransferDetail = edge.transfer }"
+  >
+    <!-- Single-row Top Command Toolbar -->
+    <template #topbar>
+      <header class="tactical-topbar float-panel" data-testid="map-topbar">
+        <!-- Read-Only Tactical Toolbar (5 controls only) -->
+        <template v-if="!editMode">
+          <!-- 1. Filter Popover -->
+          <NPopover
+            v-model:show="filterOpen"
+            trigger="click"
+            placement="bottom-start"
+            :show-arrow="false"
+          >
+            <template #trigger>
+              <NButton
+                size="small"
+                :type="activeFilterCount > 0 ? 'primary' : 'default'"
+                :ghost="activeFilterCount > 0"
+                data-testid="map-filter-btn"
+              >
+                <template #icon><IconGlyph name="filter" /></template>
+                <span>{{ t('mapFilter') }}</span>
+                <span v-if="activeFilterCount > 0" class="filter-count">{{ activeFilterCount }}</span>
+              </NButton>
+            </template>
+            <div class="filter-popover" data-testid="map-filter-popover">
+              <div class="filter-field">
+                <span class="filter-field__label">{{ t('enterprise') }}</span>
+                <Choice
+                  v-model="filters.enterpriseId"
+                  size="small"
+                  :items="enterprises"
+                  empty="allEnterprises"
+                  data-testid="map-filter-enterprise"
+                />
+              </div>
+              <div class="filter-field">
+                <span class="filter-field__label">{{ t('landUse') }}</span>
+                <Choice
+                  v-model="filters.landUse"
+                  size="small"
+                  :items="['PASTURE', 'CROP', 'FODDER', 'YARD', 'OTHER']"
+                  prefix="landUse_"
+                  empty="mapFilterAllLandUses"
+                  data-testid="map-filter-land-use"
+                />
+              </div>
+              <div class="filter-checks">
+                <NCheckbox v-model:checked="filters.hasFlocksOnly" data-testid="map-filter-has-flocks">
+                  {{ t('mapFilterHasFlocks') }}
+                </NCheckbox>
+                <NCheckbox v-model:checked="filters.hasDevicesOnly" data-testid="map-filter-has-devices">
+                  {{ t('mapFilterHasDevices') }}
+                </NCheckbox>
+                <NCheckbox v-model:checked="filters.showTransfers" data-testid="map-filter-show-transfers">
+                  {{ t('mapFilterShowTransfers') }}
+                </NCheckbox>
+              </div>
+              <div class="filter-actions">
+                <NButton
+                  size="tiny"
+                  quaternary
+                  :disabled="activeFilterCount === 0"
+                  data-testid="map-filter-clear-btn"
+                  @click="clearFilters"
+                >
+                  {{ t('clearFilters') }}
+                </NButton>
+              </div>
+            </div>
+          </NPopover>
+
+          <!-- 2. 4-Mode Coloring Layer Switcher -->
+          <NSelect
+            v-model:value="colorMode"
+            size="small"
+            class="topbar-color-select"
+            :options="colorModeOptions"
+            :aria-label="t('mapColorMode')"
+            data-testid="map-color-mode-select"
+          />
+
+          <!-- 3. Paddock Search -->
+          <div class="topbar-search">
+            <NInput
+              v-model:value="searchQuery"
+              size="small"
+              clearable
+              :placeholder="t('mapSearchPaddock')"
+              :input-props="inputTestAttrs('map-paddock-search-input', { type: 'search', 'aria-label': t('mapSearchPaddock') })"
+              @focus="searchFocused = true"
+              @blur="searchFocused = false"
+              @keydown.enter.prevent="handleSearchEnter"
+            />
+            <div v-if="searchFocused && (searchMatches.length || searchQuery.trim())" class="search-dropdown float-panel" data-testid="map-paddock-search-results">
+              <button
+                v-for="z in searchMatches"
+                :key="z.id"
+                type="button"
+                class="search-item"
+                :data-testid="'map-search-result-' + z.id"
+                @mousedown.prevent
+                @click="focusAndOpenZone(z)"
+              >
+                <span class="search-item__left">
+                  <span class="zone-dot" :style="{ background: zoneColors[z.id] ?? '#F39A50' }" />
+                  <b>{{ z.name }}</b>
+                </span>
+                <small class="tabular">
+                  {{ zoneOverlays[z.id]?.areaText || t('noBoundary') }}
+                  <template v-if="(summaryByZone[z.id]?.total_head ?? 0) > 0">
+                    · {{ summaryByZone[z.id]?.total_head }} {{ t('headUnit') }}
+                  </template>
+                </small>
+              </button>
+              <p v-if="!searchMatches.length" class="search-empty">{{ t('noResults') }}</p>
+            </div>
+          </div>
+
+          <div class="topbar-spacer" />
+
+          <!-- 4. Edit Map Mode Switch -->
+          <NButton
+            v-if="maintain"
+            size="small"
+            :disabled="busy"
+            data-testid="map-edit-mode-btn"
+            @click="toggleEditMode()"
+          >
+            <template #icon><IconGlyph name="edit" /></template>
+            {{ t('mapEditMode') }}
+          </NButton>
+
+          <!-- 5. Right Overview List Drawer Toggle -->
+          <NButton
+            size="small"
+            :type="overviewOpen ? 'primary' : 'default'"
+            data-testid="map-overview-drawer-btn"
+            @click="overviewOpen = !overviewOpen"
+          >
+            <template #icon><IconGlyph name="list" /></template>
+            {{ t('mapOverviewList') }} ({{ zones.length }})
+          </NButton>
+        </template>
+
+        <!-- Edit Mode Single-Row Toolbar -->
+        <template v-else>
+          <NSelect
+            :value="editingZone?.id ?? null"
+            size="small"
+            class="topbar-edit-select"
+            :options="editZoneOptions"
+            :placeholder="t('mapEditSelectZone')"
+            filterable
+            :disabled="busy"
+            data-testid="map-edit-zone-select"
+            @update:value="handleEditZoneChange"
+          />
+          <NButton
+            size="small"
+            type="primary"
+            :disabled="busy"
+            data-testid="zone-add-btn"
+            @click="loadZoneIntoEditor(undefined)"
+          >
             <template #icon><IconGlyph name="plus" /></template>
             {{ t('addZone') }}
           </NButton>
-          <button class="icon-btn" :aria-label="t('collapse')" @click="drawer = false"><IconGlyph name="collapse" /></button>
-        </div>
-        <NInput
-          v-if="zones.length > 8"
-          v-model:value="filter"
-          clearable
-          size="small"
-          :placeholder="t('zoneName')"
-          :input-props="inputTestAttrs('zone-filter-input', { type: 'search', 'aria-label': t('zoneName') })"
-        />
-        <div class="zone-scroll">
-          <p v-if="!zones.length" class="muted">{{ t(busy ? 'loading' : 'noZones') }}</p>
-          <button v-for="z in zones.filter(v=>v.name.toLowerCase().includes(filter.toLowerCase()))" :key="z.id"
-            class="zone-choice" :disabled="busy" :aria-pressed="z.id === selected?.id" @click="choose(z)">
-            <span class="cluster"><span class="zone-dot" :style="{ background: zoneColors[z.id] }"></span><b>{{ z.name }}</b></span>
-            <small class="split">{{ z.boundary_geojson ? number(area(z.boundary_geojson.coordinates[0]) / 10000) + ' ha' : t('noBoundary') }}
-              <span class="badge">{{ t('zoneDeviceBadge', { n: deviceCounts[z.id] ?? 0 }) }}</span>
-            </small>
-          </button>
-        </div>
-        <div v-if="selected" class="zone-actions">
-          <router-link :to="{path:'/ranch/devices',query:{zone_id:selected.id}}">{{t('nav_devices')}} · {{deviceCounts[selected.id]??0}} ↗</router-link>
-          <router-link :to="{path:'/ranch/livestock',query:{zone_id:selected.id}}">{{t('flocks')}} · {{flocks.filter(d=>d.zone_id===selected?.id).length}} ↗</router-link>
-          <template v-if="maintain">
-            <NButton size="small" :disabled="busy" data-testid="zone-edit-btn" @click="choose(selected, true)">{{ t('editZone') }}</NButton>
-            <NButton size="small" type="error" ghost :disabled="busy" data-testid="zone-remove-btn" @click="error = ''; removing = true">{{ t('remove') }}</NButton>
-          </template>
-        </div>
-      </section>
+          <NButton
+            v-if="editingZone"
+            size="small"
+            type="error"
+            ghost
+            :disabled="busy"
+            data-testid="zone-remove-btn"
+            @click="error = ''; removing = true"
+          >
+            {{ t('remove') }}
+          </NButton>
+          <span v-else class="edit-new-hint">{{ t('mapEditNewZoneLabel') }}</span>
+
+          <div class="topbar-spacer" />
+
+          <NButton
+            size="small"
+            :disabled="busy"
+            data-testid="map-edit-mode-btn"
+            @click="toggleEditMode()"
+          >
+            {{ t('mapExitEditMode') }}
+          </NButton>
+        </template>
+      </header>
     </template>
-    <template #default="{toggleCoordinate,adding}">
-      <p v-if="error && !removing" role="alert" class="alert">{{ t(error) }}</p>
-      <section v-if="editing" class="float-panel edit-dock">
+
+    <!-- Right Overview Drawer & Color Legend -->
+    <template #drawer>
+      <MapOverviewDrawer
+        :open="overviewOpen && !editMode"
+        :zones="zones"
+        :filtered-zone-ids="filteredZoneIds"
+        :summary-by-zone="summaryByZone"
+        :zone-colors="zoneColors"
+        :flocks="flocks"
+        :devices="devices"
+        :tasks="tasks"
+        :recent-transfers="effectiveSummary.recent_transfers"
+        :selected-zone-id="selectedZoneId ?? undefined"
+        :can-read-tasks="canReadTasks"
+        @close="overviewOpen = false"
+        @focus-zone="focusAndOpenZone"
+        @select-transfer="tr => { activeTransferDetail = tr }"
+      />
+
+      <div
+        v-if="!editMode && !pendingTransfer && colorLegend.length"
+        class="map-legend float-panel"
+        data-testid="map-color-legend"
+      >
+        <span v-for="item in colorLegend" :key="item.key" class="legend-chip">
+          <span
+            class="legend-swatch"
+            :class="{ 'is-dashed': item.dashed }"
+            :style="{ background: item.color }"
+          />
+          <span>{{ item.label }}</span>
+        </span>
+      </div>
+    </template>
+
+    <!-- Bottom Floating Dock: Compact Transfer Confirm Bar (Read Mode) OR Boundary Edit Dock (Edit Mode) -->
+    <template #default="{ toggleCoordinate, adding }">
+      <p v-if="error && !removing" role="alert" class="alert map-alert">{{ t(error) }}</p>
+
+      <!-- Lightweight Transfer Confirmation Bar (Drag-and-drop / Quick Transfer) -->
+      <section
+        v-if="!editMode && pendingTransfer"
+        class="float-panel transfer-confirm-bar"
+        data-testid="map-transfer-confirm-bar"
+      >
+        <div class="transfer-confirm-bar__top">
+          <div class="transfer-route-pills">
+            <NTag size="small" round :bordered="false" type="primary">
+              {{ t('mapTransferConfirmTitle') }}
+            </NTag>
+            <span class="transfer-zone-chip">
+              <span
+                v-if="pendingFromZone"
+                class="zone-dot"
+                :style="{ background: zoneColors[pendingFromZone.id] ?? '#F39A50' }"
+              />
+              <b>{{ pendingFromZone?.name ?? '—' }}</b>
+            </span>
+            <span class="transfer-arrow">→</span>
+            <NSelect
+              v-model:value="pendingTransfer.toZoneId"
+              size="small"
+              class="transfer-inline-select"
+              :options="pendingTargetZoneOptions"
+              :placeholder="t('mapTransferSelectZone')"
+              :disabled="transferAction.busy.value"
+              data-testid="map-transfer-target-select"
+            />
+          </div>
+          <div class="transfer-confirm-bar__fields">
+            <NSelect
+              v-if="pendingFlockOptions.length > 1"
+              v-model:value="pendingTransfer.flockId"
+              size="small"
+              class="transfer-flock-select"
+              :options="pendingFlockOptions"
+              :disabled="transferAction.busy.value"
+              data-testid="map-transfer-flock-select"
+            />
+            <span v-else-if="pendingFlockOptions.length === 1" class="transfer-single-flock">
+              {{ pendingFlockOptions[0].label }}
+            </span>
+            <NInput
+              v-model:value="pendingTransfer.notes"
+              size="small"
+              clearable
+              class="transfer-notes-input"
+              :maxlength="200"
+              :disabled="transferAction.busy.value"
+              :placeholder="t('mapTransferNotesPlaceholder')"
+              :input-props="inputTestAttrs('map-transfer-notes-input', { 'aria-label': t('notes') })"
+            />
+            <NButton
+              size="small"
+              :disabled="transferAction.busy.value"
+              data-testid="map-transfer-cancel-btn"
+              @click="pendingTransfer = null; transferAction.error.value = ''"
+            >
+              {{ t('cancel') }}
+            </NButton>
+            <NButton
+              size="small"
+              type="primary"
+              :loading="transferAction.busy.value"
+              :disabled="transferAction.busy.value || !pendingTransfer.flockId || !pendingTransfer.toZoneId"
+              data-testid="map-transfer-confirm-btn"
+              @click="confirmPendingTransfer"
+            >
+              {{ t('mapTransferConfirmBtn') }}
+            </NButton>
+          </div>
+        </div>
+        <p v-if="transferAction.error.value" role="alert" class="alert transfer-error">
+          {{ t(transferAction.error.value) }}
+        </p>
+      </section>
+
+      <!-- Original Boundary Drawing & Metadata Edit Dock (Edit Mode Only) -->
+      <section v-if="editMode" class="float-panel edit-dock" data-testid="zone-edit-dock">
         <div class="dock-info">
           <NInput
             v-model:value="name"
@@ -196,64 +1188,395 @@ onMounted(() => run(async () => {
               data-testid="zone-enterprise-select"
             />
           </div>
-          <div class="area-pill" :class="{risk:issue}">
-            <span v-if="issue" role="alert">{{t(issue)}}</span>
+          <div class="area-pill" :class="{ risk: issue }">
+            <span v-if="issue" role="alert">{{ t(issue) }}</span>
             <template v-else>
-              <b>{{ number(sqm/10000) }} ha</b> · {{ number(sqm/10000*(locale==='zh-CN'?15:2.471054)) }} {{ t('areaOther') }}
+              <b>{{ number(sqm / 10000) }} ha</b> · {{ number((sqm / 10000) * (locale === 'zh-CN' ? 15 : 2.471054)) }} {{ t('areaOther') }}
               <span class="extra-area"> · {{ number(sqm) }} m²</span>
             </template>
-            · {{ t('vertices', {n:points.length}) }}
+            · {{ t('vertices', { n: points.length }) }}
           </div>
         </div>
         <div class="dock-buttons">
-          <button v-for="action in ['undo','redo','clearBoundary']" :key="action" class="icon-btn" :class="{danger:action==='clearBoundary'}"
-            :aria-label="t(action)" :title="t(action)" :disabled="busy || !(action==='undo'?history:action==='redo'?redo:points).length"
-            @click="action==='clearBoundary'?change([]):undoChange(action==='redo')">
-            <IconGlyph :name="action"/><span>{{t(action)}}</span>
-          </button>
-          <NButton size="small" :disabled="points.length >= 999 || busy" :type="adding ? 'warning' : 'default'" :aria-pressed="adding" @click="toggleCoordinate">
+          <NButton
+            v-for="action in ['undo', 'redo', 'clearBoundary']"
+            :key="action"
+            size="small"
+            quaternary
+            :type="action === 'clearBoundary' ? 'error' : 'default'"
+            :data-testid="'zone-edit-' + action + '-btn'"
+            :aria-label="t(action)"
+            :title="t(action)"
+            :disabled="busy || !(action === 'undo' ? history : action === 'redo' ? redo : points).length"
+            @click="action === 'clearBoundary' ? changePoints([]) : undoChange(action === 'redo')"
+          >
+            <template #icon><IconGlyph :name="action" /></template>
+            <span class="dock-action-label">{{ t(action) }}</span>
+          </NButton>
+          <NButton
+            size="small"
+            :disabled="points.length >= 999 || busy"
+            :type="adding ? 'warning' : 'default'"
+            :aria-pressed="adding"
+            data-testid="zone-edit-coordinate-btn"
+            @click="toggleCoordinate"
+          >
             ＋ {{ t('coordinate') }}
           </NButton>
-          <NButton size="small" class="push" :disabled="busy" @click="cancel">{{ t('cancel') }}</NButton>
-          <NButton size="small" type="primary" :disabled="busy || !name.trim() || !!issue" data-testid="zone-save-btn" @click="save">{{ t('save') }}</NButton>
+          <NButton size="small" class="push" :disabled="busy" data-testid="zone-edit-cancel-btn" @click="cancelEdit">
+            {{ t('cancel') }}
+          </NButton>
+          <NButton
+            size="small"
+            type="primary"
+            :disabled="busy || !name.trim() || !!issue"
+            data-testid="zone-save-btn"
+            @click="saveZone"
+          >
+            {{ t('save') }}
+          </NButton>
         </div>
         <small>{{ t('drawTip') }}</small>
       </section>
     </template>
   </BoundaryMap>
-  <PanelDialog v-if="removing" :title="t('deleteZone')" :error="error" :busy="busy" danger action="remove"
-    @submit="remove" @cancel="removing = false; error = ''">
-    {{ t('confirmRemove', { name: selected?.name }) }}
-  </PanelDialog>
+
+  <!-- Right Dual-Section Zone Detail Drawer -->
+  <ZoneDetailDrawer
+    ref="detailDrawerRef"
+    :show="detailOpen && !editMode"
+    :zone="selectedZone"
+    :summary="selectedZone ? summaryByZone[selectedZone.id] ?? null : null"
+    :zones="zones"
+    :flocks="flocks"
+    :devices="devices"
+    :summary-devices="effectiveSummary.devices"
+    :enterprises="enterprises"
+    :tasks="tasks"
+    :members="members"
+    :recent-transfers="effectiveSummary.recent_transfers"
+    :zone-colors="zoneColors"
+    @update:show="detailOpen = $event"
+    @edit-map="z => { void toggleEditMode(z) }"
+    @fit-zone="z => { map?.fitZone(z) }"
+    @quick-transfer="handleQuickTransferFromDrawer"
+    @mutated="() => { void refreshSummaryAndFlocks(true) }"
+    @task-created="() => { void refreshTasks() }"
+  />
+
+  <!-- 72h Transfer & Camera Session Detail Modal -->
+  <TransferDetailModal
+    :transfer="activeTransferDetail"
+    :zones="zones"
+    :flocks="flocks"
+    :devices="devices"
+    :zone-colors="zoneColors"
+    @close="activeTransferDetail = null"
+    @focus-zone="handleFocusZoneById"
+  />
+
+  <!-- Delete Zone Confirm Modal -->
+  <MConfirmModal
+    :show="removing"
+    :title="t('deleteZone')"
+    :subject="editingZone?.name"
+    :description="t('confirmRemove', { name: editingZone?.name })"
+    danger
+    action="remove"
+    :busy="busy"
+    :error="error"
+    confirm-test-id="zone-remove-confirm-btn"
+    @update:show="v => { removing = v; if (!v) error = '' }"
+    @cancel="removing = false; error = ''"
+    @confirm="removeZone"
+  />
 </template>
+
 <style scoped>
-.zone-list,.zone-pill{position:absolute;z-index:1;top:12px;left:12px}
-.zone-list{display:flex;flex-direction:column;gap:10px;width:min(280px,100% - 82px);padding:12px;max-height:calc(100% - 24px)}
-.zone-list .split{gap:5px}
-.zone-list .btn{padding-inline:9px}
-.zone-list h2{font-size:15px}
-.zone-list .icon-btn,.zone-pill,.zone-list .btn,.edit-dock :is(button,input){min-height:44px}
-.zone-list .icon-btn{width:44px}
-.zone-scroll{overflow:auto;overscroll-behavior:contain}
-.zone-actions{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;border-top:1px solid var(--line)}
-.zone-actions a{display:grid;place-items:center;min-height:44px;font-size:13px}
-.edit-dock{padding:10px 14px;display:grid;gap:7px;width:min(756px,100%)}
-.dock-buttons,.dock-info{display:flex;align-items:center;gap:7px}
-.dock-info>.dock-name-input{flex:1;min-width:120px}
-.meta-field{display:grid;gap:2px;font-size:11px;color:var(--text-secondary);min-width:110px}
-.area-pill{font-size:13px;padding:6px 10px;border-radius:14px;background:var(--brand-accent-soft);color:var(--accent-text)}
-.area-pill.risk{color:var(--danger);background:var(--danger-bg)}
-.extra-area{font-size:12px}
-.edit-dock .icon-btn{font-size:13px;min-width:44px}
-@container (width < 780px){
- .edit-dock .icon-btn span,.extra-area{display:none}
+.tactical-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  width: 100%;
+  min-height: 46px;
 }
-@container (width < 680px){
- .zone-list,.zone-pill{top:72px;max-height:calc(100% - 100px)}
- .edit-dock{padding:8px}
- .dock-info{flex-direction:column;align-items:stretch}
- .dock-buttons{gap:3px;flex-wrap:wrap}
- .dock-buttons .btn{padding-inline:7px;font-size:13px}
- .edit-dock small{font-size:12px}
+.topbar-color-select {
+  width: 172px;
+  flex: none;
+}
+.topbar-edit-select {
+  width: 210px;
+  flex: none;
+}
+.topbar-search {
+  position: relative;
+  width: min(220px, 26vw);
+  min-width: 140px;
+}
+.topbar-spacer {
+  flex: 1;
+  min-width: 8px;
+}
+.filter-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--brand-accent);
+  color: #ffffff;
+}
+.filter-popover {
+  width: 276px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 2px;
+}
+.filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.filter-field__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.filter-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+}
+.filter-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+.search-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  padding: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.search-item {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 8px;
+  padding: 8px 10px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.search-item:hover {
+  background: var(--brand-accent-soft);
+  border-color: var(--border-default);
+}
+.search-item__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.search-item__left b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-empty {
+  margin: 0;
+  padding: 10px 8px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  text-align: center;
+}
+.edit-new-hint {
+  font-size: 12.5px;
+  color: var(--accent-text);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.map-legend {
+  position: absolute;
+  left: 12px;
+  bottom: 24px;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 12px;
+  max-width: min(560px, calc(100% - 24px));
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink);
+}
+.legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.legend-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  flex: none;
+}
+.legend-swatch.is-dashed {
+  border: 1.5px dashed rgba(20, 20, 22, 0.7);
+}
+.map-alert {
+  margin: 0;
+}
+.transfer-confirm-bar {
+  width: min(820px, 100%);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.transfer-confirm-bar__top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+}
+.transfer-route-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.transfer-zone-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.transfer-arrow {
+  color: var(--brand-accent);
+  font-weight: 700;
+}
+.transfer-inline-select {
+  width: 170px;
+}
+.transfer-confirm-bar__fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.transfer-flock-select {
+  width: 190px;
+}
+.transfer-single-flock {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 0 4px;
+}
+.transfer-notes-input {
+  width: 170px;
+}
+.transfer-error {
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+.edit-dock {
+  padding: 10px 14px;
+  display: grid;
+  gap: 7px;
+  width: min(780px, 100%);
+}
+.dock-buttons,
+.dock-info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.dock-info > .dock-name-input {
+  flex: 1;
+  min-width: 130px;
+}
+.meta-field {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  min-width: 114px;
+}
+.area-pill {
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  background: var(--brand-accent-soft);
+  color: var(--accent-text);
+}
+.area-pill.risk {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.extra-area {
+  font-size: 12px;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+@container (width < 880px) {
+  .tactical-topbar {
+    flex-wrap: wrap;
+  }
+  .topbar-spacer {
+    display: none;
+  }
+  .topbar-search {
+    flex: 1 1 180px;
+    width: auto;
+  }
+  .dock-action-label,
+  .extra-area {
+    display: none;
+  }
+}
+@container (width < 680px) {
+  .topbar-color-select,
+  .topbar-edit-select {
+    flex: 1 1 150px;
+    width: auto;
+  }
+  .edit-dock {
+    padding: 8px;
+  }
+  .dock-info {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .edit-dock small {
+    font-size: 12px;
+  }
 }
 </style>

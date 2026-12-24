@@ -43,7 +43,7 @@ export function hexAlpha(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
-function pointInPolygon(p: Point, ring: Point[]): boolean {
+export function pointInPolygon(p: Point, ring: Point[]): boolean {
   let inside = false
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, yi] = ring[i]
