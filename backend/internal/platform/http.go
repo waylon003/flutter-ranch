@@ -229,6 +229,7 @@ func pathResources(r *Request) error {
 		"zoneId": "zones", "flockId": "flocks", "deviceId": "devices", "batchId": "wool_batches",
 		"sheepId": "sheep", "memberId": "ranch_members", "recordId": "wool_records",
 		"enterpriseId": "enterprises", "assetId": "fixed_assets", "taskId": "farm_tasks",
+		"accountId": "finance_accounts", "planId": "budget_plans", "txId": "finance_transactions",
 	} {
 		if value := r.C.Param(key); value != "" {
 			column := "id"

@@ -1,7 +1,7 @@
-# Moxton Ranch V2.0 · 澳洲标准财务模板与预算驱动规格书（草稿）
+# Moxton Ranch V2.0 · 澳洲标准财务模板与预算驱动规格书（已定稿）
 
-> **文档定位**：M3 财务模块开工前的核心规格文档，定义 `Lal Lal V2` 模板映射规则、`driver_type` 数学公式、取整精度、经营收支与现金报告口径边界。
-> **状态说明（重要）**：本草稿已完成公式架构、口径规则、权限隔离边界与核对框架；由于当前文档起草环境无法直接脚本解析 `docs/Budget Model - Lal Lal V2.xlsx` 隐藏工作表与逐格公式，**第 2 节与第 6 节标注 `[待 Codex 复核工作簿填入]` 的具体单元格范围、隐藏表清单与基准预期金额，须由 Codex 读取本地 `.xlsx` 逐格核实回填后定稿，方可作为 M3 实施依据**。
+> **文档定位**：M3 财务模块核心规格文档，定义 `Lal Lal V2` 模板映射规则、`driver_type` 数学公式、取整精度、经营收支与现金报告口径边界。
+> **状态说明**：已使用本地 Python `openpyxl` 扫描工作簿全部 42 张工作表，包含 hidden 工作表。规格映射与黄金用例已按工作簿数据完成复核。
 
 ---
 
@@ -19,15 +19,29 @@
 
 ---
 
-## 2. 工作簿 Sheet 映射与剔除核对表（待 Codex 读取 `.xlsx` 复核定稿）
+## 2. 工作簿 Sheet 映射与剔除核对表（已复核全部 42 张）
 
-> 请 Codex 扫描 `docs/Budget Model - Lal Lal V2.xlsx` 全部工作表（含 `sheet_state = hidden / veryHidden`），补全下表并确认无遗漏后将本文档状态改为「已定稿」：
+> 映射按工作簿内容用途归类。数字序号范围表示逐张扫描并归为同一类的工作表。
 
 | 工作表名称 | 可见状态 | V2.0 归属（纳入 / V2.1 预留 / 剔除） | 映射到系统表 / 备注 |
 | :--- | :--- | :--- | :--- |
-| `Monthly P&L`（`A1:AL280`） | visible | 纳入（仅经营收支与现金口径） | `finance_accounts` + `budget_lines` + `operating-bva` 对账基准 |
-| `Stock Return_Sheep`（`B3:AT260`） | visible | V2.1 预留（V2.0 仅核对畜群分类与异动事件） | `flocks.livestock_class` / `dse_per_head` / `livestock_movements` |
-| `[待 Codex 复核工作簿填入：其余可见/隐藏工作表清单]` | `visible / hidden` | `[纳入 / V2.1 / 剔除]` | `[对应科目组、驱动假设或剔除原因]` |
+| `Charts` | visible | 剔除 | 图表展示页，不承载独立业务数据 |
+| `Book Value` | hidden | V2.1 预留 | 生物资产账面价值与存货估值 |
+| `Summary`、`Summary_Detail` | visible | V2.1 预留 | 跨业务汇总、估值结果及汇总明细 |
+| `Monthly P&L` | visible | 纳入 | 经营预算与经营收支基准，V2.0 排除存货变动行 |
+| `Benchmark` | hidden | 剔除 | 方案比较辅助页 |
+| `Enterprise Check Sheet` | visible | 剔除 | 企业分配校验辅助页 |
+| `Sheep Summary`、`Cattle Summary`、`Crop Summary`、`Fodder Summary`、`Pasture Summary` | visible / hidden | V2.1 预留 | 畜群、作物、饲草与牧草存栏及估值汇总 |
+| `Enterprise` | visible | 纳入 | 业务线名称与经营分类，映射 `enterprises` |
+| `Paddock List` | visible | V2.1 预留 | 地块面积与年度作物计划；V2.0 仅引用 `zones.area_ha` |
+| `Assumption_Overhead` | visible | 纳入 | 间接成本月度假设与预算驱动 |
+| `Stock Return_Sheep`、`Stock Return_Cattle` | visible | V2.1 预留 | 存栏与异动核对，映射 `flocks` / `livestock_movements` |
+| `Sheet1` | visible | 剔除 | 一次性手工销售/实际数据页，不作默认预算模板 |
+| `Assumption_Sheep`、`Assumption_Cattle` | visible | 纳入 | 羊牛经营假设、剪毛、驱虫等成本驱动 |
+| `Sheep#1` 至 `Sheep#6`、`Cattle#1` 至 `Cattle#6` | hidden | V2.1 预留 | 羊牛批次的逐群存栏工作表 |
+| `Crop#1 Red Wheat`、`Crop#2 Barley`、`Fodder#1`、`Fodder#2` | visible | 纳入 | 作物/饲草业务线面积、投入及费用驱动 |
+| `Crop#3` 至 `Crop#5`、`Fodder#3` 至 `Fodder#5` | hidden | V2.1 预留 | 隐藏作物/饲草轮作与备用地块方案 |
+| `Pasture#1` 至 `Pasture#5` | hidden | V2.1 预留 | 隐藏牧草轮作与备用地块方案 |
 
 ---
 
@@ -50,10 +64,10 @@
 
 | `section` | 编码段规范 | `default_is_cash` | 敏感分级（`finance.sensitive`） | 典型科目示例（具体子科目由 Codex 对照 `Monthly P&L` 补全） |
 | :--- | :--- | :---: | :---: | :--- |
-| **`INCOME`** | `40000–49999` | `true` | 非敏感（`ops/operate` 可见） | `41010` 羊毛销售、`41020` 羊只销售、`42010` 肉牛销售、`43010` 谷物/饲草销售 |
-| **`DIRECT_COST`** | `50000–59999` | `true` | 非敏感（`ops/operate` 可见） | `51010` 剪毛与修尾外包、`51020` 驱虫与动物保健、`51030` 兽药疫苗、`52010` 化肥与运费撒施、`52020` 农药喷洒、`52030` 种子与农机外包、`53010` 牲畜采购与运费佣金 |
-| **`LABOUR`** | `60000–60999` | `true` | **严格敏感（仅 `sensitive=true` 可见）** | `60010` 管理层薪资、`60020` 常驻员工薪资、`60030` 临时工工资、`60040` 养老金（Superannuation）、`60050` 工伤险（WorkCover） |
-| **`OVERHEAD`** | `61000–69999` | `true` | 非敏感（`ops/operate` 可见） | `61010` 机械与车辆维修保养、`61020` 燃油与润滑油、`61030` 围栏与水电设施维修、`62010` 市政税费（Rates）、`62020` 农场保险、`62030` 会计与顾问费 |
+| **`INCOME`** | 工作簿实际收入编码，如 `41010`、`41020–44001` | `true` | 非敏感（`ops/operate` 可见） | 羊毛、羊牛、作物与代牧销售收入 |
+| **`DIRECT_COST`** | 工作簿实际编码，如 `51003–560xx` | `true` | 非敏感（`ops/operate` 可见） | 羊牛养殖、农作投入与直接作业成本 |
+| **`LABOUR`** | 工作簿实际编码 `65010–65030` | `true` | **严格敏感（仅 `sensitive=true` 可见）** | 农场工资、临工、养老金（Superannuation）及工伤险 |
+| **`OVERHEAD`** | 工作簿实际编码 `61010–64008` | `true` | 非敏感（`ops/operate` 可见） | 燃油、维修、保险、市政费用、专业与行政费用 |
 
 > **幂等与防重约束**：重复调用 `templates/apply` 时，按 `(ranch_id, account_code)` 与 `(ranch_id, name)` 执行幂等检查（已存在则跳过或返回 `409 TEMPLATE_ALREADY_APPLIED`，不产生重复科目）。
 
@@ -92,10 +106,12 @@
 
 ---
 
-## 6. `Lal Lal V2` 回算验收基准用例（待 Codex 读取工作簿填充预期值）
+## 6. `Lal Lal V2` 回算验收基准用例（AUD）
 
-> 请 Codex 从 `docs/Budget Model - Lal Lal V2.xlsx` 抽取以下 3 组真实样例填入预期金额，作为 M3 自动化集成测试的黄金断言（误差必须为 `0.00`）：
+> 数据来自工作簿公式缓存结果及明细单元格。驱动公式先按未舍入精度计算，再按 `RoundHalfUp(2)` 取整。
 
-1. **用例 A（`PER_HEAD_TREATMENT` 畜牧直接成本）**：抽取 `Merino Breeding` 某一月份的驱虫或剪毛预算行 → 填入 `headcount`、`times`、`ratio`、`unit_price` 与 `[待 Codex 填入：工作簿预期 AUD 金额]`。
-2. **用例 B（`PER_HA_INPUT` 草场/种植含运费撒施费）**：抽取某一月份施肥或喷药预算行 → 填入 `area_ha`、`rate_per_ha`、`unit_price`、`freight_per_unit`、`application_cost_per_ha` 与 `[待 Codex 填入：工作簿预期 AUD 金额]`。
-3. **用例 C（`LABOUR` 敏感隔离 + 经营现金汇总）**：抽取含 `LABOUR`（含 Super）与 `OVERHEAD` 的完整月度切片 → 分别核对 `sensitive=true` 的全口径经营净现金与 `sensitive=false` 过滤 `LABOUR` 后的可见成本小计 `[待 Codex 填入：两组预期 AUD 金额]`。
+1. **用例 A（`PER_HEAD_TREATMENT`）**：`Assumption_Sheep!D10:G10` 的 M Ewes 剪毛，`headcount=4965`、`times=1`、`ratio=1`、`unit_price=11.00`，预期 `AUD 54,615.00`。计算 `4965 × 1 × 1 × 11`。
+2. **用例 B（`PER_HA_INPUT`）**：`Crop#1 Red Wheat!D76:J76` 的 Urea 材料，`area_ha=15`、`rate_per_ha=0.2411`、`unit_price=900`、`freight_per_unit=0`、`application_cost_per_ha=0`，预期 `AUD 3,254.85`。计算 `15 × 0.2411 × 900`。
+3. **用例 C（`LABOUR` 敏感隔离 + 经营现金汇总）**：`Monthly P&L` 的 2025-07（M 列）中，`INCOME=3,400.00`、`DIRECT_COST=74,531.50`、`LABOUR=29,436.68693`、`OVERHEAD=191,794.16667`。按分落库后（各人工科目分别取整后求和），敏感视图全口径经营净现金为 `AUD -292,362.36`。非敏感视图省略 `LABOUR` 与全牧场净收支行，可见 `OVERHEAD` 小计为 `AUD 191,794.17`，可见成本合计（`DIRECT_COST + OVERHEAD`）为 `AUD 266,325.67`。
+
+非敏感用例只断言允许展示的成本小计，不向响应暴露人工或全牧场净额。

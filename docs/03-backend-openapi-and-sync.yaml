@@ -3069,6 +3069,122 @@ paths:
       responses:
         '200': {description: 已完工, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
         default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/finance/templates/apply:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    post:
+      tags: [财务]
+      operationId: applyFinanceTemplate
+      summary: 幂等应用澳洲财务科目模板
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [template], properties: {template: {type: string, enum: [AU_LIVESTOCK_ONLY, AU_MIXED_FARM]}}}}}}
+      responses: {'201': {description: 模板已应用, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v2/ranches/{ranchId}/finance/accounts:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    get:
+      tags: [财务]
+      operationId: listFinanceAccounts
+      summary: 查询科目树
+      responses: {'200': {description: 科目列表, content: {application/json: {schema: {type: array, items: {type: object}}}}}, default: {$ref: '#/components/responses/Error'}}
+    post:
+      tags: [财务]
+      operationId: createFinanceAccount
+      summary: 创建财务科目
+      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      responses: {'201': {description: 科目, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v2/ranches/{ranchId}/finance/accounts/{accountId}:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {name: accountId, in: path, required: true, schema: {type: string, format: uuid}}]
+    patch:
+      tags: [财务]
+      operationId: updateFinanceAccount
+      summary: 更新科目
+      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      responses: {'200': {description: 科目, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+    delete:
+      tags: [财务]
+      operationId: deactivateFinanceAccount
+      summary: 停用财务科目
+      responses: {'200': {description: 已停用, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v2/ranches/{ranchId}/finance/plans:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    get:
+      tags: [财务]
+      operationId: listBudgetPlans
+      summary: 查询预算方案
+      responses: {'200': {description: 方案列表, content: {application/json: {schema: {type: array, items: {type: object}}}}}, default: {$ref: '#/components/responses/Error'}}
+    post:
+      tags: [财务]
+      operationId: createBudgetPlan
+      summary: 创建预算方案
+      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      responses: {'201': {description: 方案, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v2/ranches/{ranchId}/finance/plans/{planId}/lines:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {name: planId, in: path, required: true, schema: {type: string, format: uuid}}]
+    put:
+      tags: [财务]
+      operationId: saveBudgetLines
+      summary: 批量保存月度预算行
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [lines], properties: {lines: {type: array, items: {type: object}}}}}}}
+      responses: {'200': {description: 已保存预算行, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+    get:
+      tags: [财务]
+      operationId: listBudgetLines
+      summary: 查询预算方案明细，按敏感权限过滤人工科目
+      responses: {'200': {description: 预算行列表, content: {application/json: {schema: {type: array, items: {type: object}}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v2/ranches/{ranchId}/finance/transactions:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    get:
+      tags: [财务]
+      operationId: listFinanceTransactions
+      summary: 查询财务流水
+      responses: {'200': {description: 流水列表, content: {application/json: {schema: {type: array, items: {type: object}}}}}, default: {$ref: '#/components/responses/Error'}}
+    post:
+      tags: [财务]
+      operationId: createFinanceTransaction
+      summary: 录入待审核流水
+      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      responses: {'201': {description: 待审流水, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v2/ranches/{ranchId}/finance/transactions/{txId}/review:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {name: txId, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      tags: [财务]
+      operationId: reviewFinanceTransaction
+      summary: 审核或作废流水
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [status], properties: {status: {type: string, enum: [CONFIRMED, VOID]}, account_id: {$ref: '#/components/schemas/UUID'}, enterprise_id: {$ref: '#/components/schemas/UUID'}}}}}}
+      responses: {'200': {description: 已审核, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v2/ranches/{ranchId}/finance/reports/operating-bva:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {name: plan_id, in: query, required: true, schema: {type: string, format: uuid}}, {name: enterprise_id, in: query, required: false, schema: {type: string, format: uuid}}, {name: cash_only, in: query, required: false, schema: {type: boolean}}]
+    get:
+      tags: [财务]
+      operationId: financeOperatingBva
+      summary: 查询经营收支预算实际对照
+      responses:
+        '200': {description: 经营收支报表，含财年汇总与按月趋势数据, content: {application/json: {schema: {type: object, required: [excludes_stock_valuation, budget, actual, months], properties: {excludes_stock_valuation: {type: boolean, const: true}, budget: {type: object}, actual: {type: object}, operating_net: {type: number}, months: {type: array, items: {type: object, required: [month_date, budget, actual], properties: {month_date: {type: string, format: date}, budget: {type: object}, actual: {type: object}, operating_net: {type: number}}}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/ranches/{ranchId}/finance/receipts/sign-upload:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    post:
+      tags: [财务]
+      operationId: signFinanceReceiptUpload
+      summary: 获取私有收据上传签名
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [object_key], properties: {object_key: {type: string}}}}}}
+      responses: {'200': {description: 上传签名, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v2/ranches/{ranchId}/finance/receipts/sign-download:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    post:
+      tags: [财务]
+      operationId: signFinanceReceiptDownload
+      summary: 获取私有收据下载签名
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [object_key], properties: {object_key: {type: string}}}}}}
+      responses: {'200': {description: 下载签名, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
 components:
   securitySchemes:
     AdminBearer:
@@ -3137,6 +3253,7 @@ components:
         unit: {type: string, maxLength: 16}
         unit_cost: {type: number, minimum: 0}
         total_cost: {type: number, minimum: 0}
+        account_id: {$ref: '#/components/schemas/UUID'}
     FarmTaskInput:
       type: object
       additionalProperties: false

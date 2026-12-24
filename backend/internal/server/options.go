@@ -14,6 +14,7 @@ import (
 	"moxton-ranch/backend/internal/device_wool"
 	"moxton-ranch/backend/internal/enterprise"
 	"moxton-ranch/backend/internal/farm_task"
+	"moxton-ranch/backend/internal/finance"
 	"moxton-ranch/backend/internal/fixed_asset"
 	"moxton-ranch/backend/internal/livestock"
 	p "moxton-ranch/backend/internal/platform"
@@ -68,6 +69,7 @@ func registerPhase1(router *gin.Engine, opts Options) {
 	(&enterprise.Service{App: app}).Register(v2)
 	(&fixed_asset.Service{App: app}).Register(v2)
 	(&farm_task.Service{App: app}).Register(v2)
+	(&finance.Service{App: app}).Register(v2)
 	herds.RegisterMovements(v2)
 	claims := opts.ClaimVerifier
 	if claims == nil {

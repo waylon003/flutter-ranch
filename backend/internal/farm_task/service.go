@@ -161,7 +161,7 @@ func (s *Service) saveCosts(r *p.Request, id string, raw any) error {
 		if strings.TrimSpace(name) == "" {
 			return p.Validation()
 		}
-		_, err := r.DB.Exec(r.Context(), `INSERT INTO task_cost_items(ranch_id,task_id,item_name,quantity,unit,unit_cost,total_cost,account_id) VALUES($1,$2,$3,$4::numeric,$5,$6::numeric,$7::numeric,NULL)`, r.RanchID, id, name, fmt.Sprint(item["quantity"]), p.S(item, "unit"), fmt.Sprint(item["unit_cost"]), fmt.Sprint(item["total_cost"]))
+		_, err := r.DB.Exec(r.Context(), `INSERT INTO task_cost_items(ranch_id,task_id,item_name,quantity,unit,unit_cost,total_cost,account_id) VALUES($1,$2,$3,$4::numeric,$5,$6::numeric,$7::numeric,NULLIF($8,'')::uuid)`, r.RanchID, id, name, fmt.Sprint(item["quantity"]), p.S(item, "unit"), fmt.Sprint(item["unit_cost"]), fmt.Sprint(item["total_cost"]), p.S(item, "account_id"))
 		if err != nil {
 			return err
 		}
@@ -183,7 +183,18 @@ func (s *Service) complete(r *p.Request) (any, error) {
 	if err = s.saveCosts(r, id, r.Body["cost_items"]); err != nil {
 		return nil, err
 	}
-	return p.One(r.Context(), r.DB, "UPDATE farm_tasks t SET status='DONE',completed_at=clock_timestamp(),actual_qty=CASE WHEN $3::jsonb?'actual_qty' THEN ($3::jsonb->>'actual_qty')::numeric ELSE actual_qty END,version=version+1,updated_at=clock_timestamp() WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING "+projection, r.RanchID, id, p.JSON(r.Body))
+	out, err := p.One(r.Context(), r.DB, "UPDATE farm_tasks t SET status='DONE',completed_at=clock_timestamp(),actual_qty=CASE WHEN $3::jsonb?'actual_qty' THEN ($3::jsonb->>'actual_qty')::numeric ELSE actual_qty END,version=version+1,updated_at=clock_timestamp() WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING "+projection, r.RanchID, id, p.JSON(r.Body))
+	if err != nil {
+		return nil, err
+	}
+	_, err = r.DB.Exec(r.Context(), `INSERT INTO finance_transactions(ranch_id,tx_date,enterprise_id,account_id,direction,amount,is_cash,status,source_type,source_id,description,created_by)
+	 SELECT c.ranch_id,coalesce(t.completed_at::date,current_date),t.enterprise_id,c.account_id,'OUT',c.total_cost,true,'PENDING_REVIEW','FARM_TASK',c.id,c.item_name,$3::uuid FROM task_cost_items c JOIN farm_tasks t ON t.ranch_id=c.ranch_id AND t.id=c.task_id
+		WHERE c.ranch_id=$1 AND c.task_id=$2 AND c.synced_tx_id IS NULL ON CONFLICT(ranch_id,source_type,source_id) WHERE source_id IS NOT NULL AND deleted_at IS NULL DO NOTHING`, r.RanchID, id, r.Identity.UserID)
+	if err != nil {
+		return nil, err
+	}
+	_, err = r.DB.Exec(r.Context(), `UPDATE task_cost_items c SET synced_tx_id=x.id FROM finance_transactions x WHERE x.ranch_id=c.ranch_id AND x.source_type='FARM_TASK' AND x.source_id=c.id AND c.ranch_id=$1 AND c.task_id=$2 AND c.synced_tx_id IS NULL`, r.RanchID, id)
+	return out, err
 }
 
 func (s *Service) syncBatch(r *p.Request) (any, error) {

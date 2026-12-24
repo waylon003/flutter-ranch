@@ -144,7 +144,7 @@ func TestMigrationsKeepContractTablesAndEnforceTenantConstraints(t *testing.T) {
 		tableNames = append(tableNames, tableName)
 	}
 	rows.Close()
-	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "device_registry", "devices", "enterprises", "farm_tasks", "feedback_tickets", "fixed_assets", "flocks", "legal_documents", "livestock_movements", "ranch_members", "ranches", "sheep", "task_cost_items", "user_identities", "users", "wool_batches", "wool_records", "zones"}
+	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "budget_lines", "budget_plans", "device_registry", "devices", "enterprises", "farm_tasks", "feedback_tickets", "finance_accounts", "finance_transactions", "fixed_assets", "flocks", "legal_documents", "livestock_movements", "ranch_members", "ranches", "sheep", "task_cost_items", "user_identities", "users", "wool_batches", "wool_records", "zones"}
 	if err := rows.Err(); err != nil {
 		t.Fatal("read migrated tables", err)
 	}

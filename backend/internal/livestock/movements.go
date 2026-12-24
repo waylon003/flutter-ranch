@@ -115,5 +115,17 @@ func (s *Service) createMovement(r *p.Request) (any, error) {
 	}
 	_, err = r.DB.Exec(r.Context(), `UPDATE flocks SET quantity=coalesce(quantity,0)+$3,version=version+1
 		WHERE ranch_id=$1 AND id=$2`, r.RanchID, flock, delta)
+	if err != nil {
+		return nil, err
+	}
+	if b["event_type"] == "PURCHASE" || b["event_type"] == "SALE" {
+		direction := "IN"
+		if b["event_type"] == "PURCHASE" {
+			direction = "OUT"
+		}
+		_, err = r.DB.Exec(r.Context(), `INSERT INTO finance_transactions(ranch_id,client_uuid,tx_date,direction,amount,status,source_type,source_id,asset_type,asset_id,description,created_by)
+		 SELECT m.ranch_id,m.client_uuid,m.event_date,$3,m.total_amount,'PENDING_REVIEW','LIVESTOCK_MOVEMENT',m.id,'FLOCK',m.flock_id,m.event_type,$4::uuid FROM livestock_movements m WHERE m.ranch_id=$1 AND m.id=$2 AND m.total_amount IS NOT NULL
+		 ON CONFLICT(ranch_id,source_type,source_id) WHERE source_id IS NOT NULL AND deleted_at IS NULL DO NOTHING`, r.RanchID, row["id"], direction, r.Identity.UserID)
+	}
 	return row, err
 }
