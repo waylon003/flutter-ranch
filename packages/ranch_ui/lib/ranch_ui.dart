@@ -6,6 +6,7 @@ export 'src/ranch_strings.dart';
 export 'src/moxton_loading.dart';
 export 'src/moxton_feedback.dart';
 export 'src/moxton_toast.dart';
+export 'src/withholding_date.dart';
 export 'src/moxton_dialog.dart';
 export 'src/moxton_haptics.dart';
 export 'src/moxton_transitions.dart';

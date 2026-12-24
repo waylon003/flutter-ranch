@@ -192,6 +192,19 @@ class _CameraCountApplicationState extends State<_CameraCountApplication> {
                 ),
               ),
             ],
+            if (_action == 'TRADE' &&
+                _trade == 'SALE' &&
+                flock?['in_withholding'] == true) ...[
+              const SizedBox(height: MoxtonSpacing.tight),
+              MoxtonStatusBadge(
+                label: tr('withholdingBadge').replaceFirst(
+                  '{date}',
+                  formatWithholdingDate(context, flock?['withholding_until']),
+                ),
+                color: MoxtonColors.error,
+                icon: Icons.warning_amber_rounded,
+              ),
+            ],
             if (_action == 'TRADE') ...[
               const SizedBox(height: MoxtonSpacing.tight),
               SegmentedButton<String>(
@@ -249,22 +262,64 @@ class _CameraCountApplicationState extends State<_CameraCountApplication> {
                           }))
                   : (_flock == null || (_action == 'TRANSFER' && _zone == null)
                         ? null
-                        : () => Navigator.pop(context, {
-                            'event_type': _action == 'TRADE' ? _trade : _action,
-                            'flock_id': _flock,
-                            if (_action == 'TRANSFER') ...{
-                              'from_zone_id': flock?['zone_id'],
-                              'to_zone_id': _zone,
-                            },
+                        : () async {
                             if (_action == 'TRADE' &&
-                                _unitPrice.text.trim().isNotEmpty)
-                              'unit_price': num.tryParse(
-                                _unitPrice.text.trim(),
-                              ),
-                            if (_action == 'TRADE' &&
-                                _amount.text.trim().isNotEmpty)
-                              'total_amount': num.tryParse(_amount.text.trim()),
-                          })),
+                                _trade == 'SALE' &&
+                                flock?['in_withholding'] == true) {
+                              final until = formatWithholdingDate(
+                                context,
+                                flock?['withholding_until'],
+                              );
+                              final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (dialogContext) => AlertDialog(
+                                  title: Text(
+                                    tr(
+                                      'withholdingBadge',
+                                    ).replaceFirst('{date}', until),
+                                  ),
+                                  content: Text(
+                                    tr(
+                                      'withholdingSaleWarning',
+                                    ).replaceFirst('{date}', until),
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dialogContext, false),
+                                      child: Text(tr('cancel')),
+                                    ),
+                                    FilledButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dialogContext, true),
+                                      child: Text(tr('withholdingConfirm')),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (confirmed != true || !context.mounted) return;
+                            }
+                            Navigator.pop(context, {
+                              'event_type': _action == 'TRADE'
+                                  ? _trade
+                                  : _action,
+                              'flock_id': _flock,
+                              if (_action == 'TRANSFER') ...{
+                                'from_zone_id': flock?['zone_id'],
+                                'to_zone_id': _zone,
+                              },
+                              if (_action == 'TRADE' &&
+                                  _unitPrice.text.trim().isNotEmpty)
+                                'unit_price': num.tryParse(
+                                  _unitPrice.text.trim(),
+                                ),
+                              if (_action == 'TRADE' &&
+                                  _amount.text.trim().isNotEmpty)
+                                'total_amount': num.tryParse(
+                                  _amount.text.trim(),
+                                ),
+                            });
+                          }),
               child: Text(tr('cameraApplyCount')),
             ),
           ],

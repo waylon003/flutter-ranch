@@ -8,6 +8,7 @@ import 'package:ranch_ui/ranch_ui.dart';
 import 'ranch_database_provider.dart';
 import 'field_mutation_sync.dart';
 import 'field_photo.dart';
+import 'inventory_application_sheet.dart';
 
 class FixedAssetsPage extends ConsumerStatefulWidget {
   const FixedAssetsPage({required this.scope, super.key});
@@ -573,6 +574,33 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
             FilledButton(
               onPressed: () async {
                 if (delta == 0 && type != 'COUNT_ADJUST') return;
+                final withholding = flock['in_withholding'] == true;
+                final until = formatWithholdingDate(
+                  context,
+                  flock['withholding_until'],
+                );
+                if (type == 'SALE' && withholding) {
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (dialogContext) => AlertDialog(
+                      title: Text(tr('withholdingBadge', {'date': until})),
+                      content: Text(
+                        tr('withholdingSaleWarning', {'date': until}),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogContext, false),
+                          child: Text(tr('cancel')),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(dialogContext, true),
+                          child: Text(tr('withholdingConfirm')),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed != true || !context.mounted) return;
+                }
                 final signed = const {'SALE', 'DEATH'}.contains(type)
                     ? -delta.abs()
                     : delta.abs();
@@ -690,6 +718,16 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                       icon: Icons.sync_problem_outlined,
                     ),
                   ],
+                  if (_queue.any(
+                    (item) => item.errorCode == 'INSUFFICIENT_STOCK',
+                  )) ...[
+                    const SizedBox(height: MoxtonSpacing.tight),
+                    MoxtonStatusBadge(
+                      label: tr('inventoryInsufficientStock'),
+                      color: MoxtonColors.error,
+                      icon: Icons.error_outline,
+                    ),
+                  ],
                   if (_error != null) ...[
                     const SizedBox(height: MoxtonSpacing.tight),
                     MoxtonCard(
@@ -702,6 +740,20 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                   ],
                   const SizedBox(height: MoxtonSpacing.section),
                   if (_tab == 'assets') ...[
+                    if (_canOperate)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FilledButton.icon(
+                          onPressed: () => showInventoryApplicationSheet(
+                            context,
+                            ref,
+                            scope,
+                          ),
+                          icon: const Icon(Icons.medication_outlined),
+                          label: Text(tr('inventoryApply')),
+                        ),
+                      ),
+                    const SizedBox(height: MoxtonSpacing.tight),
                     MoxtonSectionTitle(
                       title: tr('fixedAssets'),
                       subtitle: tr('assetPhotoCount', {
@@ -851,6 +903,19 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                               flock['name'] as String? ?? '',
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
+                            if (flock['in_withholding'] == true) ...[
+                              const SizedBox(height: MoxtonSpacing.inline),
+                              MoxtonStatusBadge(
+                                label: tr('withholdingBadge', {
+                                  'date': formatWithholdingDate(
+                                    context,
+                                    flock['withholding_until'],
+                                  ),
+                                }),
+                                color: MoxtonColors.error,
+                                icon: Icons.warning_amber_rounded,
+                              ),
+                            ],
                             const SizedBox(height: MoxtonSpacing.inline),
                             Text(
                               '${flock['number'] ?? ''} · ${tr('species')} ${flock['species'] ?? 'SHEEP'} · ${tr('quantity')} ${flock['quantity'] ?? '—'}',

@@ -91,6 +91,14 @@ class RanchFieldMutationSync {
               body: payload,
             );
           } else if (item.kind == 'livestock_movement' &&
+              payload['operation'] == 'inventory_apply') {
+            await client.requestV2(
+              'POST',
+              '/ranches/${Uri.encodeComponent(scope.ranchId)}/inventories/${Uri.encodeComponent(item.targetId)}/apply',
+              scope: scope,
+              body: payload,
+            );
+          } else if (item.kind == 'livestock_movement' &&
               payload['operation'] == 'apply_camera_count') {
             await client.requestV2(
               'POST',
