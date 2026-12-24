@@ -18,8 +18,10 @@ import {
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import Choice from '../../Choice.vue'
-import { MFormDrawer, MStatusTag, inputTestAttrs } from '../../components/ui'
+import { MConfirmModal, MFormDrawer, MStatusTag, inputTestAttrs } from '../../components/ui'
 import IconGlyph from '../IconGlyph.vue'
+import WithholdingBadge from '../WithholdingBadge.vue'
+import { datePickerFormat, formatDisplayDate } from '../date'
 import { byId, useAction, useRanch, type Device, type Enterprise, type Flock, type Zone } from '../workspace'
 import { effectiveDsePerHa, effectiveZoneAreaHa, stockingTierTone } from './coloring'
 import type { MapMemberItem, MapMovementItem, MapSummaryDevice, MapSummaryTransfer, MapSummaryZone, MapTaskItem } from './types'
@@ -72,6 +74,13 @@ const zoneFlocks = computed<Flock[]>(() => {
   if (!props.zone) return []
   return props.flocks.filter(f => f.zone_id === props.zone!.id && f.status === 'active')
 })
+
+function flockWithholding(flock: Flock): { inWithholding: boolean; until: string | null } {
+  const fromSummary = props.summary?.flocks.find(f => f.id === flock.id)
+  const inWithholding = Boolean(flock.in_withholding || fromSummary?.in_withholding)
+  const until = flock.withholding_until || fromSummary?.withholding_until || null
+  return { inWithholding, until }
+}
 
 const zoneDevices = computed<MapSummaryDevice[]>(() => {
   if (!props.zone) return []
@@ -161,7 +170,7 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
       id: 'mov-' + m.id,
       kind: 'movement',
       sortKey: `${m.event_date}T${m.created_at}`,
-      dateText: m.event_date,
+      dateText: formatDisplayDate(m.event_date, locale.value),
       title: t('movement_' + m.event_type),
       subtitle: subtitleParts.join(' · '),
       deltaText:
@@ -186,7 +195,7 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
       id: 'tr-' + tr.id,
       kind: 'transfer',
       sortKey: `${tr.event_date}T${tr.created_at}`,
-      dateText: tr.event_date,
+      dateText: formatDisplayDate(tr.event_date, locale.value),
       title: t('movement_TRANSFER'),
       subtitle: `${tr.flock_name} · ${routeText}`,
       deltaText:
@@ -208,7 +217,7 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
       id: 'task-' + task.id,
       kind: 'task',
       sortKey: `${taskDate || '0000-00-00'}T${task.completed_at || ''}`,
-      dateText: taskDate || '—',
+      dateText: formatDisplayDate(taskDate, locale.value),
       title: task.title,
       subtitle: `${t('taskCategory_' + task.task_category)} · ${memberName(task.assignee_user_id)}`,
       badgeStatus: task.status,
@@ -268,6 +277,7 @@ watch(
 
 // --- Quick Movement Drawer ---
 const movementModal = ref(false)
+const saleWhpConfirmOpen = ref(false)
 const movementAction = useAction()
 const movementForm = reactive({
   flock_id: null as string | null,
@@ -279,6 +289,20 @@ const movementForm = reactive({
   total_amount: null as number | null,
   notes: '',
 })
+
+const selectedMovementFlock = computed<Flock | null>(() =>
+  movementForm.flock_id ? zoneFlocks.value.find(f => f.id === movementForm.flock_id) ?? null : null,
+)
+
+const selectedMovementWithholding = computed(() =>
+  selectedMovementFlock.value
+    ? flockWithholding(selectedMovementFlock.value)
+    : { inWithholding: false, until: null },
+)
+
+const isSaleWithholdingRisk = computed(
+  () => movementForm.event_type === 'SALE' && selectedMovementWithholding.value.inWithholding,
+)
 
 const movementFlockOptions = computed(() =>
   zoneFlocks.value.map(f => ({
@@ -295,6 +319,7 @@ const transferTargetZoneOptions = computed(() =>
 
 function openQuickMovement(flock?: Flock, presetType = 'BIRTH') {
   movementAction.error.value = ''
+  saleWhpConfirmOpen.value = false
   const chosen = flock ?? zoneFlocks.value[0]
   movementForm.flock_id = chosen?.id ?? null
   movementForm.event_type = presetType
@@ -317,7 +342,7 @@ const movementSubmitDisabled = computed(() => {
   return false
 })
 
-function submitQuickMovement() {
+function executeQuickMovement() {
   if (movementSubmitDisabled.value || !movementForm.flock_id) return
   void movementAction.run(async () => {
     const body: Record<string, unknown> = {
@@ -343,11 +368,21 @@ function submitQuickMovement() {
       }
     }
     await apiV2(`/flocks/${movementForm.flock_id}/movements`, 'POST', body)
+    saleWhpConfirmOpen.value = false
     movementModal.value = false
     toast.success(t('mapQuickMovementSaved'))
     emit('mutated')
     await loadMovements()
   })
+}
+
+function submitQuickMovement() {
+  if (movementSubmitDisabled.value || !movementForm.flock_id) return
+  if (isSaleWithholdingRisk.value) {
+    saleWhpConfirmOpen.value = true
+    return
+  }
+  executeQuickMovement()
 }
 
 // --- Quick Task Dispatch Drawer ---
@@ -574,6 +609,11 @@ defineExpose({ reloadMovements: loadMovements })
                     <strong>{{ flock.name }}</strong>
                     <span class="muted mono">{{ flock.number }}</span>
                     <MStatusTag :status="flock.health_status" domain="health" size="tiny" />
+                    <WithholdingBadge
+                      v-if="flockWithholding(flock).inWithholding"
+                      :until="flockWithholding(flock).until"
+                      :test-id="'zone-detail-flock-whp-' + flock.id"
+                    />
                   </div>
                   <div class="item-card__meta">
                     <span>{{ flock.breed || '—' }}</span>
@@ -639,7 +679,7 @@ defineExpose({ reloadMovements: loadMovements })
                       <span>{{ t('taskCategory_' + task.task_category) }}</span>
                       <span>·</span>
                       <span>{{ memberName(task.assignee_user_id) }}</span>
-                      <span v-if="task.planned_date" class="tabular">· {{ task.planned_date }}</span>
+                      <span v-if="task.planned_date" class="tabular">· {{ formatDisplayDate(task.planned_date, locale) }}</span>
                     </div>
                   </div>
                   <div class="item-card__actions">
@@ -749,9 +789,11 @@ defineExpose({ reloadMovements: loadMovements })
       </NFormItem>
       <NFormItem :label="t('eventDate')" required>
         <NDatePicker
+          :key="'zone-move-date-' + locale"
           :formatted-value="movementForm.event_date || null"
           type="date"
           value-format="yyyy-MM-dd"
+          :format="datePickerFormat(locale)"
           data-testid="quick-movement-date-input"
           @update:formatted-value="v => { movementForm.event_date = v ?? '' }"
         />
@@ -810,8 +852,38 @@ defineExpose({ reloadMovements: loadMovements })
           :input-props="inputTestAttrs('quick-movement-notes-input', { 'aria-label': t('notes') })"
         />
       </NFormItem>
+
+      <div
+        v-if="isSaleWithholdingRisk"
+        class="whp-inline-warning span-all"
+        role="alert"
+        data-testid="quick-movement-whp-banner"
+      >
+        <WithholdingBadge :until="selectedMovementWithholding.until" />
+        <span>{{ t('whpSaleWarnInline', { date: formatDisplayDate(selectedMovementWithholding.until, locale) }) }}</span>
+      </div>
     </NForm>
   </MFormDrawer>
+
+  <!-- SALE Withholding Compliance Warning Modal -->
+  <MConfirmModal
+    :show="saleWhpConfirmOpen"
+    :title="t('whpSaleWarnTitle')"
+    :subject="selectedMovementFlock ? `${selectedMovementFlock.name} · ${selectedMovementFlock.number}` : ''"
+    :description="t('whpSaleWarnDesc', { date: formatDisplayDate(selectedMovementWithholding.until, locale) })"
+    action="whpSaleConfirmAction"
+    danger
+    :busy="movementAction.busy.value"
+    :error="movementAction.error.value"
+    confirm-test-id="zone-sale-whp-confirm-btn"
+    cancel-test-id="zone-sale-whp-cancel-btn"
+    @cancel="saleWhpConfirmOpen = false"
+    @confirm="executeQuickMovement"
+  >
+    <div class="whp-modal-callout" data-testid="zone-sale-whp-modal">
+      <WithholdingBadge :until="selectedMovementWithholding.until" />
+    </div>
+  </MConfirmModal>
 
   <!-- Quick Task Dispatch Sub-Drawer -->
   <MFormDrawer
@@ -847,9 +919,11 @@ defineExpose({ reloadMovements: loadMovements })
       </NFormItem>
       <NFormItem :label="t('plannedDate')">
         <NDatePicker
+          :key="'zone-task-date-' + locale"
           :formatted-value="taskForm.planned_date || null"
           type="date"
           value-format="yyyy-MM-dd"
+          :format="datePickerFormat(locale)"
           clearable
           data-testid="quick-task-date-input"
           @update:formatted-value="v => { taskForm.planned_date = v ?? '' }"
@@ -1121,6 +1195,24 @@ defineExpose({ reloadMovements: loadMovements })
 }
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+.whp-inline-warning {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--danger-bg);
+  border: 1px solid rgba(194, 53, 43, 0.28);
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.whp-modal-callout {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
 }
 @media (max-width: 640px) {
   .dual-cards {

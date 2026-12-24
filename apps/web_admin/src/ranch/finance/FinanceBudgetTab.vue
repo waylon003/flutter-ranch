@@ -23,6 +23,7 @@ import {
   renderNumCell,
 } from '../../components/ui'
 import IconGlyph from '../IconGlyph.vue'
+import { datePickerFormat } from '../date'
 import {
   DRIVER_PARAM_SPECS,
   DRIVER_TYPES,
@@ -536,18 +537,22 @@ defineExpose({ openCreatePlan, reload: loadLines })
         <div class="m-form-grid">
           <NFormItem :label="t('financeFiscalStart')" required>
             <NDatePicker
+              :key="'plan-start-' + locale"
               :formatted-value="planForm.fiscal_year_start || null"
               type="date"
               value-format="yyyy-MM-dd"
+              :format="datePickerFormat(locale)"
               data-testid="finance-plan-start-input"
               @update:formatted-value="v => { planForm.fiscal_year_start = v ?? '' }"
             />
           </NFormItem>
           <NFormItem :label="t('financeFiscalEnd')" required>
             <NDatePicker
+              :key="'plan-end-' + locale"
               :formatted-value="planForm.fiscal_year_end || null"
               type="date"
               value-format="yyyy-MM-dd"
+              :format="datePickerFormat(locale)"
               data-testid="finance-plan-end-input"
               @update:formatted-value="v => { planForm.fiscal_year_end = v ?? '' }"
             />

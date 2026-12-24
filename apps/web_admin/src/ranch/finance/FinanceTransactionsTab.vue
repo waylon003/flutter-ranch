@@ -22,9 +22,9 @@ import {
   renderCellStack,
   renderNumCell,
 } from '../../components/ui'
+import { datePickerFormat, formatDisplayDate } from '../date'
 import {
   formatMoney,
-  normalizeDate,
   toNumber,
   type FinanceAccount,
   type FinanceTransaction,
@@ -240,7 +240,7 @@ const columns = computed<DataTableColumns<FinanceTransaction>>(() => [
     key: 'date',
     title: t('financeTxDate'),
     width: 118,
-    render: tx => h('span', { class: 'm-cell-num' }, normalizeDate(tx.tx_date)),
+    render: tx => h('span', { class: 'm-cell-num' }, formatDisplayDate(tx.tx_date, locale.value)),
   },
   {
     key: 'account',
@@ -424,9 +424,11 @@ defineExpose({ openCreate })
         <div class="m-form-grid">
           <NFormItem :label="t('financeTxDate')" required>
             <NDatePicker
+              :key="'tx-date-' + locale"
               :formatted-value="createForm.tx_date || null"
               type="date"
               value-format="yyyy-MM-dd"
+              :format="datePickerFormat(locale)"
               data-testid="finance-tx-date-input"
               @update:formatted-value="v => { createForm.tx_date = v ?? '' }"
             />
@@ -503,7 +505,7 @@ defineExpose({ openCreate })
     <MFormDrawer
       :show="reviewOpen && !!activeTx"
       :title="activeTx?.status === 'PENDING_REVIEW' && canOperate ? t('financeReviewTx') : t('financeTxDetail')"
-      :subtitle="activeTx ? `${normalizeDate(activeTx.tx_date)} · ${t('financeSource_' + activeTx.source_type)}` : undefined"
+      :subtitle="activeTx ? `${formatDisplayDate(activeTx.tx_date, locale)} · ${t('financeSource_' + activeTx.source_type)}` : undefined"
       wide
       :busy="saveAction.busy.value"
       :error="reviewError || saveAction.error.value"

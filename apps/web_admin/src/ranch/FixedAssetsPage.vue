@@ -26,6 +26,7 @@ import {
   type PageKpiItem,
 } from '../components/ui'
 import IconGlyph from './IconGlyph.vue'
+import { datePickerFormat, formatDisplayDate } from './date'
 import { zoneColorMap } from './zoneColors'
 import { useAction, useRanch, type Zone } from './workspace'
 
@@ -652,7 +653,7 @@ onMounted(refresh)
         <div class="detail-kv-grid">
           <div><span>{{ t('meterType') }}</span><b>{{ selected.meter_type }}</b></div>
           <div><span>{{ t('meterReading') }}</span><b class="m-cell-num">{{ formatMeter(selected) }}</b></div>
-          <div><span>{{ t('purchaseDate') }}</span><b class="m-cell-num">{{ selected.purchase_date || '—' }}</b></div>
+          <div><span>{{ t('purchaseDate') }}</span><b class="m-cell-num">{{ formatDisplayDate(selected.purchase_date, locale) }}</b></div>
           <div v-if="canSeeCost">
             <span>{{ t('purchaseCost') }}</span>
             <b class="m-cell-num">{{ formatCost(selected.purchase_cost) }}</b>
@@ -745,9 +746,11 @@ onMounted(refresh)
       </NFormItem>
       <NFormItem :label="t('purchaseDate')">
         <NDatePicker
+          :key="'asset-purchase-date-' + locale"
           v-model:formatted-value="form.purchase_date"
           type="date"
           value-format="yyyy-MM-dd"
+          :format="datePickerFormat(locale)"
           clearable
           data-testid="asset-purchase-date-input"
         />

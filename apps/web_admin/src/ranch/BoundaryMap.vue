@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { NButton, NInput, NInputNumber } from 'naive-ui'
+import { NButton, NInput, NInputNumber, NTooltip } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import { formatDisplayDate } from './date'
 import IconGlyph from './IconGlyph.vue'
 import { boundaryIssue, distance, project, unproject } from './geometry'
 import { configured, geocode, loadMaps, observeFailure } from './maps'
@@ -40,7 +41,18 @@ const emit = defineEmits<{
   'select-transfer': [transfer: MapTransferEdge]
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+function flockBubbleTitle(name: string, overlay: ZoneOverlayData): string {
+  const base = props.canDragTransfer
+    ? t('mapFlockBadgeTitle', { name, head: overlay.totalHead })
+    : `${name} · ${overlay.totalHead} ${t('headUnit')}`
+  if (!overlay.hasWithholding) return base
+  const whpSummary = overlay.withholdingFlocks
+    .map(wf => `${wf.name}: ${t('whpUntil', { date: formatDisplayDate(wf.withholdingUntil, locale.value) })}`)
+    .join('; ')
+  return `${base} · W ${whpSummary}`
+}
 const fullscreen = ref(false)
 const layerOpen = ref(false)
 const screenAction = computed(() => (fullscreen.value ? 'exitFullscreen' : 'fullscreen'))
@@ -849,31 +861,64 @@ onUnmounted(() => {
               class="paddock-badges"
             >
               <!-- Dark rounded livestock headcount bubble (draggable to target paddock) -->
-              <div
+              <NTooltip
                 v-if="item.overlay.flockCount > 0"
-                role="button"
-                tabindex="0"
-                class="flock-bubble"
-                :class="{
-                  'is-draggable': canDragTransfer,
-                  'is-dragging': dragState.active && dragState.moved && dragState.fromZoneId === item.z.id,
-                }"
-                :data-testid="'map-flock-bubble-' + item.z.id"
-                :title="canDragTransfer ? t('mapFlockBadgeTitle', { name: item.z.name, head: item.overlay.totalHead }) : `${item.z.name} · ${item.overlay.totalHead} ${t('headUnit')}`"
-                @mousedown.stop
-                @click.stop="!canDragTransfer && emit('choose', item.z)"
-                @pointerdown.stop="startBubbleDrag($event, item.z, item.at, `${item.overlay.totalHead} ${t('headUnit')}`)"
-                @pointermove="moveBubbleDrag"
-                @pointerup="endBubbleDrag($event, item.z)"
-                @pointercancel="cancelBubbleDrag"
-                @keydown.enter.prevent="emit('choose', item.z)"
+                trigger="hover"
+                placement="bottom"
+                :keep-alive-on-hover="false"
+                :style="{ pointerEvents: 'none' }"
+                :disabled="!item.overlay.hasWithholding || dragState.active"
               >
-                <svg class="flock-bubble__icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M6 10Q2 10 3 6Q5 4 7 6C8 1 16 1 17 6Q20 4 21 6Q22 10 18 10L16 18Q12 23 8 18Z M9 11v1 M15 11v1 M11 16h2" />
-                </svg>
-                <span class="flock-bubble__count">{{ item.overlay.totalHead }}</span>
-                <span v-if="item.overlay.flockCount > 1" class="flock-bubble__multi">×{{ item.overlay.flockCount }}</span>
-              </div>
+                <template #trigger>
+                  <div
+                    role="button"
+                    tabindex="0"
+                    class="flock-bubble"
+                    :class="{
+                      'is-draggable': canDragTransfer,
+                      'is-dragging': dragState.active && dragState.moved && dragState.fromZoneId === item.z.id,
+                      'is-withholding': item.overlay.hasWithholding,
+                    }"
+                    :data-testid="'map-flock-bubble-' + item.z.id"
+                    :title="flockBubbleTitle(item.z.name, item.overlay)"
+                    @mousedown.stop
+                    @click.stop="!canDragTransfer && emit('choose', item.z)"
+                    @pointerdown.stop="startBubbleDrag($event, item.z, item.at, `${item.overlay.totalHead} ${t('headUnit')}`)"
+                    @pointermove="moveBubbleDrag"
+                    @pointerup="endBubbleDrag($event, item.z)"
+                    @pointercancel="cancelBubbleDrag"
+                    @keydown.enter.prevent="emit('choose', item.z)"
+                  >
+                    <svg class="flock-bubble__icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M6 10Q2 10 3 6Q5 4 7 6C8 1 16 1 17 6Q20 4 21 6Q22 10 18 10L16 18Q12 23 8 18Z M9 11v1 M15 11v1 M11 16h2" />
+                    </svg>
+                    <span class="flock-bubble__count">{{ item.overlay.totalHead }}</span>
+                    <span v-if="item.overlay.flockCount > 1" class="flock-bubble__multi">×{{ item.overlay.flockCount }}</span>
+                    <span
+                      v-if="item.overlay.hasWithholding"
+                      class="flock-bubble__whp"
+                      :data-testid="'map-flock-whp-badge-' + item.z.id"
+                      :aria-label="t('whpMapTooltipTitle')"
+                    >
+                      W
+                    </span>
+                  </div>
+                </template>
+                <div class="whp-map-tooltip" :data-testid="'map-flock-whp-tooltip-' + item.z.id">
+                  <div class="whp-map-tooltip__head">
+                    <span class="whp-map-tooltip__mark">W</span>
+                    <strong>{{ t('whpMapTooltipTitle') }}</strong>
+                  </div>
+                  <div
+                    v-for="wf in item.overlay.withholdingFlocks"
+                    :key="wf.id"
+                    class="whp-map-tooltip__row"
+                  >
+                    <span>{{ wf.name }}</span>
+                    <span class="whp-map-tooltip__date">{{ t('whpUntil', { date: formatDisplayDate(wf.withholdingUntil, locale) }) }}</span>
+                  </div>
+                </div>
+              </NTooltip>
 
               <!-- AI Camera (数羊仪) online badge -->
               <button
@@ -1294,6 +1339,60 @@ onUnmounted(() => {
   border-radius: 999px;
   background: rgba(243, 154, 80, 0.24);
   color: #fbd3a8;
+}
+.flock-bubble.is-withholding {
+  border-color: #f87171;
+  box-shadow: 0 3px 14px rgba(220, 38, 38, 0.42);
+}
+.flock-bubble__whp {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  border: 1.5px solid #fecaca;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+  flex: none;
+}
+.whp-map-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 180px;
+  font-variant-numeric: tabular-nums;
+}
+.whp-map-tooltip__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.whp-map-tooltip__mark {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  flex: none;
+}
+.whp-map-tooltip__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+.whp-map-tooltip__date {
+  color: #fecaca;
+  font-weight: 600;
 }
 .device-badge {
   pointer-events: auto;

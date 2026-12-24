@@ -39,7 +39,7 @@ const canManageEnterprises = computed(() => {
 const assetLevel = computed(() => current.value?.effective_perms?.asset?.level ?? ({ owner: 'admin', admin: 'admin', operator: 'operate', viewer: 'read' } as const)[current.value?.role ?? 'viewer'])
 const taskLevel = computed(() => current.value?.effective_perms?.task?.level ?? ({ owner: 'admin', admin: 'admin', operator: 'operate', viewer: 'read' } as const)[current.value?.role ?? 'viewer'])
 const financeLevel = computed(() => current.value?.effective_perms?.finance?.level ?? ({ owner: 'admin', admin: 'operate', operator: 'none', viewer: 'none' } as const)[current.value?.role ?? 'viewer'])
-const links = computed(() => ['overview', 'zones', 'devices', 'wool', 'camera', 'livestock', ...(['read','operate','admin'].includes(taskLevel.value) ? ['tasks'] : []), ...(['read','operate','admin'].includes(assetLevel.value) ? ['assets'] : []), ...(canManageEnterprises.value ? ['enterprises'] : []), ...(['read','operate','admin'].includes(financeLevel.value) ? ['finance'] : []), ...(canManage.value ? ['members'] : []), 'settings'])
+const links = computed(() => ['overview', 'zones', 'devices', 'wool', 'camera', 'livestock', ...(['read','operate','admin'].includes(taskLevel.value) ? ['tasks'] : []), 'calendar', ...(['read','operate','admin'].includes(assetLevel.value) ? ['inventory', 'assets'] : []), ...(canManageEnterprises.value ? ['enterprises'] : []), ...(['read','operate','admin'].includes(financeLevel.value) ? ['finance'] : []), ...(canManage.value ? ['members'] : []), 'settings'])
 const section = computed(() => route.path.split('/').at(-1)!)
 const canvas = computed(() => !!current.value && section.value === 'zones')
 const label = (item:string) => t(item === 'settings' ? 'ranchSettings' : 'nav_' + item)
@@ -140,7 +140,7 @@ onMounted(() => refresh())
         <button class="icon-btn inbox" :aria-label="t('inbox')" :title="t('inbox')" :disabled="busy" @click="inbox">
           <IconGlyph name="mail" /><b v-if="invitations.length">{{ invitations.length }}</b>
         </button>
-        <button class="link" @click="locale = locale === 'zh-CN' ? 'en-AU' : 'zh-CN'">{{ locale === 'zh-CN' ? 'English' : '中文' }}</button>
+        <button class="link" data-testid="locale-toggle-btn" @click="locale = locale === 'zh-CN' ? 'en-AU' : 'zh-CN'">{{ locale === 'zh-CN' ? 'English' : '中文' }}</button>
         <AccountMenu v-if="profile" :user="profile" @updated="profile=$event" @logout="emit('logout')"/>
       </div>
     </header>
