@@ -42,9 +42,7 @@ class WoolPhotoService {
       '/api/photo/manifest?record_id=${Uri.encodeQueryComponent(recordId)}',
     );
     final body = _object(response.body, 'INVALID_PHOTO_MANIFEST');
-    if (body['record_id'] != recordId ||
-        body.keys.toSet().difference({'record_id', 'photos'}).isNotEmpty ||
-        body['photos'] is! List) {
+    if (body['record_id'] != recordId || body['photos'] is! List) {
       throw const RanchFailure(
         FailureKind.validation,
         code: 'INVALID_PHOTO_MANIFEST',
@@ -52,38 +50,40 @@ class WoolPhotoService {
     }
     final photos = <Map<String, dynamic>>[];
     final photoKeys = <String>{};
-    for (final value in (body['photos'] as List).cast<Map<String, dynamic>>()) {
-      final available = value['available'];
-      final variant = value['variant'];
-      final photoIndex = value['photo_index'];
-      final byteSize = value['byte_size'];
-      final sha256 = value['sha256'];
-      if (photoIndex is! int ||
-          photoIndex < 0 ||
-          available is! bool ||
-          variant != 'preview' && variant != 'original' ||
-          !photoKeys.add('$photoIndex:$variant') ||
-          value.keys.toSet().difference({
-            'photo_index',
-            'variant',
-            'available',
-            'content_type',
-            'byte_size',
-            'sha256',
-          }).isNotEmpty ||
-          available &&
-              ((value['content_type'] != 'image/jpeg' &&
-                      value['content_type'] != 'image/png') ||
-                  byteSize is! int ||
-                  byteSize < 1 ||
-                  sha256 is! String ||
-                  !RegExp(r'^[a-f0-9]{64}$').hasMatch(sha256))) {
+    for (final raw in body['photos'] as List) {
+      if (raw is! Map<String, dynamic>) {
         throw const RanchFailure(
           FailureKind.validation,
           code: 'INVALID_PHOTO_MANIFEST',
         );
       }
-      photos.add(value);
+      final available = raw['available'];
+      final variant = raw['variant'];
+      final photoIndex = raw['photo_index'];
+      final byteSize = raw['byte_size'];
+      final sha256 = raw['sha256'];
+      final contentType = _normalizeContentType(raw['content_type']);
+      if (photoIndex is! int ||
+          photoIndex < 0 ||
+          available is! bool ||
+          variant != 'preview' && variant != 'original' ||
+          !photoKeys.add('$photoIndex:$variant') ||
+          available &&
+              ((contentType != 'image/jpeg' && contentType != 'image/png') ||
+                  byteSize is! int ||
+                  byteSize < 1 ||
+                  sha256 is! String ||
+                  !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(sha256))) {
+        throw const RanchFailure(
+          FailureKind.validation,
+          code: 'INVALID_PHOTO_MANIFEST',
+        );
+      }
+      photos.add({
+        ...raw,
+        if (contentType != null) 'content_type': contentType,
+        if (sha256 is String) 'sha256': sha256.toLowerCase(),
+      });
     }
     await database.saveBoardPhotoManifest(session.scope, recordId, photos);
     return WoolPhotoManifest(photos);
@@ -161,7 +161,8 @@ class WoolPhotoService {
       contentLength: response.headers['content-length'] ?? '',
       contentSha256: response.headers['x-content-sha256'] ?? '',
     );
-    if (response.headers['content-type'] != photo['content_type']) {
+    if (_normalizeContentType(response.headers['content-type']) !=
+        _normalizeContentType(photo['content_type'])) {
       throw const RanchFailure(
         FailureKind.validation,
         code: 'PHOTO_INTEGRITY_FAILED',
@@ -218,8 +219,14 @@ Map<String, dynamic> _object(String body, String code) {
   throw RanchFailure(FailureKind.validation, code: code);
 }
 
+String? _normalizeContentType(Object? contentType) {
+  if (contentType is! String) return null;
+  final mediaType = contentType.split(';').first.trim().toLowerCase();
+  return mediaType.isEmpty ? null : mediaType;
+}
+
 String _extension(String? contentType) =>
-    contentType?.startsWith('image/png') == true ? 'png' : 'jpg';
+    _normalizeContentType(contentType) == 'image/png' ? 'png' : 'jpg';
 
 ({int size, String sha256}) verifyPhotoBytes(
   List<int> bytes, {
@@ -229,12 +236,14 @@ String _extension(String? contentType) =>
   required String contentSha256,
 }) {
   final actualSha256 = sha256.convert(bytes).toString();
+  final normalizedExpected = expectedSha256.trim().toLowerCase();
+  final normalizedHeader = contentSha256.trim().toLowerCase();
   if (expectedSize < 1 ||
       expectedSize > 134217728 ||
       bytes.length != expectedSize ||
-      contentLength != '$expectedSize' ||
-      contentSha256 != expectedSha256 ||
-      actualSha256 != expectedSha256) {
+      contentLength.trim() != '$expectedSize' ||
+      normalizedHeader != normalizedExpected ||
+      actualSha256 != normalizedExpected) {
     throw const RanchFailure(
       FailureKind.validation,
       code: 'PHOTO_INTEGRITY_FAILED',

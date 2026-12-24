@@ -135,7 +135,8 @@ class BoardImport {
         'Incomplete board records cannot be acknowledged',
       );
     }
-    if (record['unit'] != 'μm' ||
+    final rawUnit = record['unit'];
+    if ((rawUnit != 'μm' && rawUnit != 'um') ||
         record['mode'] is! int ||
         (record['mode'] as int) < 0 ||
         (record['mode'] as int) > 2 ||
@@ -145,6 +146,9 @@ class BoardImport {
                 (record['source'] as int) > 2))) {
       throw const FormatException('Invalid measurement unit, mode, or source');
     }
+    final normalizedRecord = rawUnit == 'um'
+        ? <String, dynamic>{...record, 'unit': 'μm'}
+        : record;
     final time = _string(record['time'], 'record.time');
     final timeMatch = RegExp(
       r'^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$',
@@ -229,8 +233,8 @@ class BoardImport {
     final payloadSha256 = item['payload_sha256'];
     if (payloadSha256 != null &&
         (payloadSha256 is! String ||
-            !RegExp(r'^[a-f0-9]{64}$').hasMatch(payloadSha256))) {
-      throw const FormatException('payload_sha256 must be lowercase SHA-256');
+            !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(payloadSha256))) {
+      throw const FormatException('payload_sha256 must be a 64-char hex SHA-256');
     }
     return BoardImport(
       scope: scope,
@@ -239,7 +243,7 @@ class BoardImport {
       recordId: recordId.toLowerCase(),
       sourceBatchId: sourceBatchId,
       animalId: animalId,
-      record: record,
+      record: normalizedRecord,
       availability: availability,
       payloadSha256: payloadSha256 as String?,
     );
@@ -256,11 +260,8 @@ class BoardImport {
     Set<String> required, [
     Set<String> optional = const {},
   ]) {
-    if (!value.keys.toSet().containsAll(required) ||
-        value.keys.any(
-          (key) => !required.contains(key) && !optional.contains(key),
-        )) {
-      throw FormatException('$field does not match the board protocol');
+    if (!value.keys.toSet().containsAll(required)) {
+      throw FormatException('$field is missing required board protocol fields');
     }
   }
 

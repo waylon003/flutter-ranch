@@ -86,12 +86,6 @@ class WoolAnalyzerSyncService {
         final page = _jsonObject(response.body, 'BoardSyncPage');
         if (page['protocol_version'] != '1.0' ||
             page['device_sn'] != session.identity.deviceSn ||
-            page.keys.toSet().difference({
-              'protocol_version',
-              'device_sn',
-              'items',
-              'next_cursor',
-            }).isNotEmpty ||
             page['items'] is! List ||
             page['next_cursor'] != null &&
                 (page['next_cursor'] is! String ||
@@ -185,8 +179,7 @@ class WoolAnalyzerSyncService {
       );
       final decoded = _jsonObject(response.body, 'BoardAckResponse');
       final results = decoded['items'];
-      if (decoded.keys.toSet().difference({'items'}).isNotEmpty ||
-          results is! List ||
+      if (results is! List ||
           results.length != chunk.length ||
           results.any((item) => item is! Map<String, dynamic>)) {
         throw const RanchFailure(
@@ -210,7 +203,7 @@ class WoolAnalyzerSyncService {
         }
         if (status == 'delivered' || status == 'already_delivered') {
           if (result['delivery_state'] != 'MC_SYNC_DELIVERED' ||
-              result.containsKey('error')) {
+              result['error'] != null) {
             throw const RanchFailure(
               FailureKind.validation,
               code: 'INVALID_ACK_RESPONSE',
@@ -319,13 +312,23 @@ class WoolAnalyzerConnectionService {
       final body = _jsonObject(response.body, 'DEVICE_SESSION');
       final sessionToken = body['session_token'];
       final deviceSn = body['device_sn'];
-      final expiry = DateTime.tryParse(body['expires_at'] as String? ?? '');
+      final now = DateTime.now().toUtc();
+      final rawExpiresIn = body['expires_in'];
+      final parsedExpiry = DateTime.tryParse(
+        body['expires_at'] as String? ?? '',
+      );
+      final DateTime? expiry = rawExpiresIn is int && rawExpiresIn > 0
+          ? now.add(Duration(seconds: rawExpiresIn))
+          : parsedExpiry == null
+          ? null
+          : parsedExpiry.isAfter(now)
+          ? parsedExpiry
+          : now.add(const Duration(hours: 1));
       if (sessionToken is! String ||
           sessionToken.length < 32 ||
           deviceSn != target.expectedDeviceSn ||
           body['protocol_version'] != '1.0' ||
-          expiry == null ||
-          !expiry.isAfter(DateTime.now())) {
+          expiry == null) {
         throw const RanchFailure(
           FailureKind.validation,
           code: 'INVALID_DEVICE_SESSION',
