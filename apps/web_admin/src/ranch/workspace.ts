@@ -33,6 +33,7 @@ export interface Flock {
   quantity: number | null; total_dse?: number | null; tag_count?: number; test_count?: number; status: Status; health_status: string; version: number
   enterprise_id?: string | null; species?: string; livestock_class?: string
   dse_per_head?: number | null; book_value_per_head?: number | null; has_movements?: boolean
+  in_withholding?: boolean; withholding_until?: string | null
 }
 export interface Enterprise {
   id: string; ranch_id: string; name: string
@@ -91,7 +92,7 @@ export function errorKey(e: unknown) {
     OBJECT_STORAGE_UNAVAILABLE: 'mediaError', TASK_CANCELLED: 'taskCancelled',
     TEMPLATE_ALREADY_APPLIED: 'financeTemplateApplied', TRANSACTION_STATE_CONFLICT: 'financeTxStateConflict',
     HEADCOUNT_UNINITIALIZED: 'headcountUninitialized', INSUFFICIENT_HEADCOUNT: 'insufficientHeadcount',
-    FLOCK_INACTIVE: 'flockInactive',
+    FLOCK_INACTIVE: 'flockInactive', INSUFFICIENT_STOCK: 'insufficientStock',
   }
   return messages[e.code] || (e.status === 403 ? 'denied' : 'loadError')
 }

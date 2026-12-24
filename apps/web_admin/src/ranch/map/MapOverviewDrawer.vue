@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { NButton, NInput, NTabPane, NTabs, NTag } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { MStatusTag, inputTestAttrs } from '../../components/ui'
+import WithholdingBadge from '../WithholdingBadge.vue'
 import { byId, type Device, type Flock, type Zone } from '../workspace'
 import { effectiveDsePerHa, effectiveZoneAreaHa } from './coloring'
 import type { MapSummaryTransfer, MapSummaryZone, MapTaskItem } from './types'
@@ -81,6 +82,17 @@ function zoneAreaText(z: Zone): string {
 function zoneDseText(z: Zone): string | null {
   const dse = effectiveDsePerHa(z, props.summaryByZone[z.id])
   return dse != null ? `${formatNum(dse, 1)} DSE/ha` : null
+}
+
+function zoneWithholdingUntil(zoneId: string): string | null {
+  const summary = props.summaryByZone[zoneId]
+  const whpFlocks = (summary?.flocks ?? []).filter(f => f.in_withholding)
+  if (!whpFlocks.length) return null
+  return whpFlocks
+    .map(f => f.withholding_until)
+    .filter((v): v is string => Boolean(v))
+    .sort()
+    .at(-1) ?? ''
 }
 
 function focusZoneById(zoneId: string | null) {
@@ -180,6 +192,11 @@ function focusTask(task: MapTaskItem) {
             <span class="overview-row__name">
               <span class="zone-dot" :style="{ background: zoneColors[z.id] ?? '#F39A50' }" />
               <b>{{ z.name }}</b>
+              <WithholdingBadge
+                v-if="zoneWithholdingUntil(z.id) !== null"
+                compact
+                :until="zoneWithholdingUntil(z.id) || null"
+              />
             </span>
             <NTag v-if="(summaryByZone[z.id]?.total_head ?? 0) > 0" size="tiny" round :bordered="false" type="primary">
               {{ summaryByZone[z.id]?.total_head }} {{ t('headUnit') }}
@@ -208,6 +225,7 @@ function focusTask(task: MapTaskItem) {
             <span class="overview-row__name">
               <b>{{ f.name }}</b>
               <small class="mono">{{ f.number }}</small>
+              <WithholdingBadge v-if="f.in_withholding" compact :until="f.withholding_until" />
             </span>
             <span class="tabular overview-row__metric">
               {{ f.quantity != null ? `${f.quantity} ${t('headUnit')}` : t('undeclared') }}

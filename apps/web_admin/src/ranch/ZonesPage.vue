@@ -172,6 +172,8 @@ const effectiveSummary = computed<ZoneMapSummary>(() => {
         name: f.name,
         quantity: f.quantity,
         dse_per_head: f.dse_per_head ?? null,
+        in_withholding: f.in_withholding ?? false,
+        withholding_until: f.withholding_until ?? null,
       })),
     }
   })
@@ -259,6 +261,16 @@ const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
     const areaHaVal = effectiveZoneAreaHa(z, summary)
     const dseVal = effectiveDsePerHa(z, summary)
     const zDevices = devicesByZone.value[z.id] ?? []
+    const summaryFlocks = summary?.flocks ?? []
+    const withholdingFlocks = summaryFlocks
+      .filter(f => Boolean(f.in_withholding))
+      .map(f => ({ id: f.id, name: f.name, withholdingUntil: f.withholding_until ?? null }))
+    const maxWithholdingUntil =
+      withholdingFlocks
+        .map(f => f.withholdingUntil)
+        .filter((v): v is string => Boolean(v))
+        .sort()
+        .at(-1) ?? null
     out[z.id] = {
       zoneId: z.id,
       name: z.name,
@@ -268,8 +280,11 @@ const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
       totalDse: Number(summary?.total_dse ?? 0),
       dsePerHa: dseVal,
       dseText: dseVal != null ? `${number(dseVal, 1)} DSE/ha` : '',
-      flockCount: summary?.flocks.length ?? 0,
-      flocks: summary?.flocks ?? [],
+      flockCount: summaryFlocks.length,
+      flocks: summaryFlocks,
+      hasWithholding: withholdingFlocks.length > 0,
+      withholdingFlocks,
+      maxWithholdingUntil,
       cameraDevices: zDevices.filter(d => d.product_type === 'ai_camera'),
       woolDevices: zDevices.filter(d => d.product_type === 'wool_analyzer'),
       otherDevices: zDevices.filter(d => d.product_type !== 'ai_camera' && d.product_type !== 'wool_analyzer'),
@@ -615,7 +630,7 @@ function confirmPendingTransfer() {
 
 // --- Data Loading & 20s Visibility-Aware Silent Polling ---
 let lastTransferIds = new Set<string>()
-let lastFlockMap = new Map<string, { zoneId: string; quantity: number | null; name: string }>()
+let lastFlockMap = new Map<string, { zoneId: string; quantity: number | null; name: string; inWithholding: boolean; withholdingUntil: string | null }>()
 let hasSnapshot = false
 let pollTimer: number | null = null
 let pollInFlight = false
@@ -623,10 +638,16 @@ let pollAbort: AbortController | null = null
 
 function captureSnapshot(summary: ZoneMapSummary) {
   lastTransferIds = new Set(summary.recent_transfers.map(tr => tr.id))
-  const nextFlocks = new Map<string, { zoneId: string; quantity: number | null; name: string }>()
+  const nextFlocks = new Map<string, { zoneId: string; quantity: number | null; name: string; inWithholding: boolean; withholdingUntil: string | null }>()
   for (const z of summary.zones) {
     for (const f of z.flocks) {
-      nextFlocks.set(f.id, { zoneId: z.id, quantity: f.quantity, name: f.name })
+      nextFlocks.set(f.id, {
+        zoneId: z.id,
+        quantity: f.quantity,
+        name: f.name,
+        inWithholding: Boolean(f.in_withholding),
+        withholdingUntil: f.withholding_until ?? null,
+      })
     }
   }
   lastFlockMap = nextFlocks
@@ -678,11 +699,19 @@ async function pollMapSummary() {
     const newTransfers = next.recent_transfers.filter(tr => !lastTransferIds.has(tr.id))
     const reportedFlockIds = new Set(newTransfers.map(tr => tr.flock_id))
     const changedFlocks: { name: string; quantity: number | null }[] = []
+    let withholdingChanged = false
 
     for (const z of next.zones) {
       for (const f of z.flocks) {
-        if (reportedFlockIds.has(f.id)) continue
         const prev = lastFlockMap.get(f.id)
+        if (
+          !prev ||
+          prev.inWithholding !== Boolean(f.in_withholding) ||
+          prev.withholdingUntil !== (f.withholding_until ?? null)
+        ) {
+          withholdingChanged = true
+        }
+        if (reportedFlockIds.has(f.id)) continue
         if (!prev || prev.quantity !== f.quantity || prev.zoneId !== z.id) {
           changedFlocks.push({ name: f.name, quantity: f.quantity })
         }
@@ -692,12 +721,12 @@ async function pollMapSummary() {
     mapSummary.value = next
     captureSnapshot(next)
 
-    if (newTransfers.length > 0 || changedFlocks.length > 0) {
+    if (newTransfers.length > 0 || changedFlocks.length > 0 || withholdingChanged) {
       const latestFlocks = await api<Flock[]>('/flocks', 'GET', undefined, controller.signal).catch(() => null)
       if (latestFlocks && !controller.signal.aborted) {
         flocks.value = latestFlocks
       }
-      if (detailOpen.value) {
+      if (detailOpen.value && (newTransfers.length > 0 || changedFlocks.length > 0)) {
         void detailDrawerRef.value?.reloadMovements()
       }
       if (newTransfers.length > 0) {

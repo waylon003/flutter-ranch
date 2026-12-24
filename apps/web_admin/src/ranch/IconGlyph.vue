@@ -39,6 +39,7 @@ const strokes: Record<string, string> = {
   transfer: 'M7 7h11l-3-3 M17 17H6l3 3',
   arrowRight: 'M5 12h14 M13 6l6 6-6 6',
   calendar: 'M4 6h16v14H4z M8 3v4 M16 3v4 M4 10h16 M8 14h2 M12 14h2 M16 14h2',
+  inventory: 'M3 7l9-4 9 4-9 4-9-4z M3 7v10l9 4 9-4V7 M12 11v10',
   download: 'M12 4v11 M7 11l5 5 5-5 M4 19h16',
   history: 'M3 12a9 9 0 1 0 3-6.7L3 8 M3 3v5h5 M12 7v5l3 2',
 }

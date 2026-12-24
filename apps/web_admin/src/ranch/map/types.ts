@@ -7,6 +7,8 @@ export interface MapSummaryFlock {
   name: string
   quantity: number | null
   dse_per_head: number | null
+  in_withholding?: boolean
+  withholding_until?: string | null
 }
 
 export interface MapSummaryZone {
@@ -67,6 +69,9 @@ export interface ZoneOverlayData {
   dseText: string
   flockCount: number
   flocks: MapSummaryFlock[]
+  hasWithholding: boolean
+  withholdingFlocks: Array<{ id: string; name: string; withholdingUntil: string | null }>
+  maxWithholdingUntil: string | null
   cameraDevices: MapSummaryDevice[]
   woolDevices: MapSummaryDevice[]
   otherDevices: MapSummaryDevice[]
