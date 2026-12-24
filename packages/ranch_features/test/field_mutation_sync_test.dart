@@ -82,6 +82,82 @@ void main() {
     );
   });
 
+  test(
+    'camera movement actions and task count replay with stable idempotency data',
+    () async {
+      final database = RanchDatabase.memory();
+      addTearDown(database.close);
+      final requests = <http.Request>[];
+      final client = CloudHttpClient(
+        Uri.parse('https://api.example.test'),
+        credentials: const CloudCredential('access'),
+        transport: MockClient((request) async {
+          requests.add(request);
+          return http.Response('{}', 200);
+        }),
+      );
+      addTearDown(client.close);
+      final media = SignedMediaTransport(
+        transport: MockClient((_) async => http.Response('', 200)),
+      );
+      addTearDown(media.close);
+      const actions = ['TRANSFER', 'COUNT_ADJUST', 'SALE', 'PURCHASE'];
+      for (var i = 0; i < actions.length; i++) {
+        final uuid = 'camera-client-$i';
+        await database.queueFieldMutation(
+          scope,
+          mutationId: 'camera-mutation-$i',
+          kind: 'livestock_movement',
+          targetId: 'flock-a',
+          clientUuid: uuid,
+          payload: {
+            'client_uuid': uuid,
+            'event_type': actions[i],
+            'source_ref_type': 'CAMERA_SESSION',
+            'source_ref_id': 'camera-a',
+            'source_ref_key': 'session-$i',
+            if (actions[i] == 'TRANSFER') ...{
+              'from_zone_id': 'zone-a',
+              'to_zone_id': 'zone-b',
+            },
+          },
+        );
+      }
+      await database.queueFieldMutation(
+        scope,
+        mutationId: 'camera-task-mutation',
+        kind: 'livestock_movement',
+        targetId: 'task-a',
+        clientUuid: 'camera-task-client',
+        payload: const {
+          'operation': 'apply_camera_count',
+          'source_ref_id': 'camera-a',
+          'source_ref_key': 'session-task',
+        },
+      );
+      await RanchFieldMutationSync(database, client, media).sync(scope);
+      expect(requests, hasLength(5));
+      for (var i = 0; i < actions.length; i++) {
+        expect(
+          requests[i].url.path,
+          '/api/v2/ranches/ranch-a/flocks/flock-a/movements',
+        );
+        expect(jsonDecode(requests[i].body)['event_type'], actions[i]);
+        expect(jsonDecode(requests[i].body)['client_uuid'], 'camera-client-$i');
+      }
+      expect(
+        requests.last.url.path,
+        '/api/v2/ranches/ranch-a/tasks/task-a/apply-camera-count',
+      );
+      expect(
+        (await database.fieldMutationHistory(
+          scope,
+        )).every((row) => row.status == 'synced'),
+        isTrue,
+      );
+    },
+  );
+
   test('queued asset issue uploads the private photo before reporting', () async {
     final database = RanchDatabase.memory();
     addTearDown(database.close);

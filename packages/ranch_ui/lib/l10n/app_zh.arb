@@ -900,5 +900,21 @@
   "financeNoPlan": "暂无预算方案。",
   "financeDirectCost": "直接成本",
   "financeLabour": "人工",
-  "financeOverhead": "间接费用"
+  "financeOverhead": "间接费用",
+  "cameraApplyCount": "应用本次计数",
+  "cameraApplyCountTotal": "数羊仪实测 {count} 头",
+  "cameraCountTransfer": "换草场转群",
+  "cameraCountAdjust": "盘点校准",
+  "cameraCountTrade": "买卖装卸",
+  "cameraCountTask": "回填任务",
+  "cameraCountFlock": "选择羊群",
+  "cameraCountFromZone": "原草场 A",
+  "cameraCountToZone": "目标草场 B",
+  "cameraCountDifference": "实测与账面差值：{count} 头",
+  "cameraCountSale": "卖羊装车",
+  "cameraCountPurchase": "买羊卸车",
+  "cameraCountUnitPrice": "单价（可选）",
+  "cameraCountTotalAmount": "总价（可选）",
+  "cameraCountUnknownZone": "未设置草场",
+  "cameraCountQueued": "数羊业务操作已保存，联网后将自动同步"
 }

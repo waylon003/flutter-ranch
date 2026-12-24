@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
@@ -17,6 +20,25 @@ import 'camera_video.dart';
 import 'camera_wifi.dart';
 
 enum _Source { device, cloud }
+
+String _cameraMutationUuid() {
+  final random = Random.secure();
+  final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  final hex = bytes.map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+}
+
+List<String> cameraCountActions({
+  required bool canOperateAssets,
+  required bool canOperateTasks,
+}) => [
+  if (canOperateAssets) 'TRANSFER',
+  if (canOperateAssets) 'COUNT_ADJUST',
+  if (canOperateAssets) 'TRADE',
+  if (canOperateTasks) 'TASK',
+];
 
 class CounterPage extends ConsumerStatefulWidget {
   const CounterPage({
@@ -32,6 +54,224 @@ class CounterPage extends ConsumerStatefulWidget {
   final bool autoConnect;
   @override
   ConsumerState<CounterPage> createState() => _CounterPageState();
+}
+
+class _CameraCountApplication extends StatefulWidget {
+  const _CameraCountApplication({
+    required this.total,
+    required this.flocks,
+    required this.zones,
+    required this.tasks,
+    required this.canOperateTasks,
+    required this.canOperateAssets,
+  });
+  final int total;
+  final List<Map<String, dynamic>> flocks, zones, tasks;
+  final bool canOperateTasks;
+  final bool canOperateAssets;
+  @override
+  State<_CameraCountApplication> createState() =>
+      _CameraCountApplicationState();
+}
+
+class _CameraCountApplicationState extends State<_CameraCountApplication> {
+  String _action = 'TRANSFER';
+  String? _flock, _zone, _task;
+  String _trade = 'SALE';
+  final _unitPrice = TextEditingController();
+  final _amount = TextEditingController();
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.canOperateAssets) _action = 'TASK';
+  }
+
+  @override
+  void dispose() {
+    _unitPrice.dispose();
+    _amount.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = RanchStrings.of(context);
+    String tr(String key) => strings.text(key);
+    final flock = widget.flocks.where((v) => v['id'] == _flock).firstOrNull;
+    final zoneItems = widget.zones
+        .where((v) => v['id'] != flock?['zone_id'])
+        .toList();
+    return StatefulBuilder(
+      builder: (context, update) {
+        Widget picker(
+          String label,
+          String? value,
+          List<Map<String, dynamic>> items,
+          ValueChanged<String?> onChanged,
+        ) => DropdownButtonFormField<String>(
+          initialValue: value,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: label),
+          items: [
+            for (final item in items)
+              DropdownMenuItem(
+                value: item['id'] as String,
+                child: Text(
+                  '${item['name'] ?? item['title'] ?? item['id']}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: onChanged,
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: MoxtonSpacing.iconGap,
+              runSpacing: MoxtonSpacing.inline,
+              children: [
+                for (final option in cameraCountActions(
+                  canOperateAssets: widget.canOperateAssets,
+                  canOperateTasks: widget.canOperateTasks,
+                ))
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: ChoiceChip(
+                      label: Text(
+                        tr(switch (option) {
+                          'TRANSFER' => 'cameraCountTransfer',
+                          'COUNT_ADJUST' => 'cameraCountAdjust',
+                          'TRADE' => 'cameraCountTrade',
+                          _ => 'cameraCountTask',
+                        }),
+                      ),
+                      selected: _action == option,
+                      onSelected: (_) => update(() => _action = option),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: MoxtonSpacing.regular),
+            if (_action != 'TASK')
+              picker(
+                tr('cameraCountFlock'),
+                _flock,
+                widget.flocks,
+                (v) => update(() {
+                  _flock = v;
+                  _zone = null;
+                }),
+              ),
+            if (_action == 'TRANSFER') ...[
+              const SizedBox(height: MoxtonSpacing.tight),
+              Text(
+                tr('cameraCountFromZone'),
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              Text(
+                '${flock?['zone_name'] ?? widget.zones.where((z) => z['id'] == flock?['zone_id']).firstOrNull?['name'] ?? tr('cameraCountUnknownZone')}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: MoxtonSpacing.tight),
+              picker(
+                tr('cameraCountToZone'),
+                _zone,
+                zoneItems,
+                (v) => update(() => _zone = v),
+              ),
+            ],
+            if (_action == 'COUNT_ADJUST' && flock != null) ...[
+              const SizedBox(height: MoxtonSpacing.tight),
+              Text(
+                tr('cameraCountDifference').replaceFirst(
+                  '{count}',
+                  (widget.total - ((flock['quantity'] as num?)?.toInt() ?? 0))
+                      .toString(),
+                ),
+              ),
+            ],
+            if (_action == 'TRADE') ...[
+              const SizedBox(height: MoxtonSpacing.tight),
+              SegmentedButton<String>(
+                segments: [
+                  ButtonSegment(
+                    value: 'SALE',
+                    label: Text(tr('cameraCountSale')),
+                  ),
+                  ButtonSegment(
+                    value: 'PURCHASE',
+                    label: Text(tr('cameraCountPurchase')),
+                  ),
+                ],
+                selected: {_trade},
+                onSelectionChanged: (v) => update(() => _trade = v.first),
+              ),
+              const SizedBox(height: MoxtonSpacing.tight),
+              TextField(
+                controller: _unitPrice,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: tr('cameraCountUnitPrice'),
+                ),
+              ),
+              const SizedBox(height: MoxtonSpacing.tight),
+              TextField(
+                controller: _amount,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: tr('cameraCountTotalAmount'),
+                ),
+              ),
+            ],
+            if (_action == 'TASK') ...[
+              const SizedBox(height: MoxtonSpacing.tight),
+              picker(
+                tr('cameraCountTask'),
+                _task,
+                widget.tasks,
+                (v) => update(() => _task = v),
+              ),
+            ],
+            const SizedBox(height: MoxtonSpacing.regular),
+            FilledButton(
+              onPressed: _action == 'TASK'
+                  ? (_task == null
+                        ? null
+                        : () => Navigator.pop(context, {
+                            'operation': 'apply_camera_count',
+                            'task_id': _task,
+                          }))
+                  : (_flock == null || (_action == 'TRANSFER' && _zone == null)
+                        ? null
+                        : () => Navigator.pop(context, {
+                            'event_type': _action == 'TRADE' ? _trade : _action,
+                            'flock_id': _flock,
+                            if (_action == 'TRANSFER') ...{
+                              'from_zone_id': flock?['zone_id'],
+                              'to_zone_id': _zone,
+                            },
+                            if (_action == 'TRADE' &&
+                                _unitPrice.text.trim().isNotEmpty)
+                              'unit_price': num.tryParse(
+                                _unitPrice.text.trim(),
+                              ),
+                            if (_action == 'TRADE' &&
+                                _amount.text.trim().isNotEmpty)
+                              'total_amount': num.tryParse(_amount.text.trim()),
+                          })),
+              child: Text(tr('cameraApplyCount')),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }
 
 class _CounterPageState extends ConsumerState<CounterPage> {
@@ -127,6 +367,175 @@ class _CounterPageState extends ConsumerState<CounterPage> {
       _bound == true &&
       widget.device!.status == 'active' &&
       ref.read(cameraControlScopeProvider) == widget.scope;
+
+  bool get _canOperateAssets {
+    final level =
+        (ref.read(activeRanchMembershipProvider)?.effectivePerms['asset']
+                as Map?)?['level']
+            as String? ??
+        'none';
+    return const {'operate', 'admin'}.contains(level);
+  }
+
+  Future<void> _applyCameraCount(CameraJson session) async {
+    final total = session['total'];
+    if (total is! num || total < 0 || _archive == null) return;
+    final client = ref.read(cloudHttpClientProvider);
+    final root = '/ranches/${Uri.encodeComponent(widget.scope.ranchId)}';
+    Future<List<Map<String, dynamic>>> list(String path) async =>
+        (jsonDecode(
+                  (await client.request(
+                    'GET',
+                    '$root$path',
+                    scope: widget.scope,
+                  )).body,
+                )
+                as List)
+            .whereType<Map>()
+            .map((v) => v.cast<String, dynamic>())
+            .toList();
+    var flocks = <Map<String, dynamic>>[];
+    var zones = <Map<String, dynamic>>[];
+    try {
+      if (_canOperateAssets) {
+        flocks = await list('/flocks');
+        zones = await list('/zones');
+      }
+    } on Object {
+      flocks =
+          await (widget.database.select(widget.database.localFlocks)..where(
+                (v) =>
+                    v.accountId.equals(widget.scope.userId) &
+                    v.ranchId.equals(widget.scope.ranchId) &
+                    v.status.equals('active'),
+              ))
+              .get()
+              .then(
+                (rows) => rows
+                    .map(
+                      (v) => <String, dynamic>{
+                        'id': v.flockId,
+                        'name': v.name,
+                        'quantity': v.quantity,
+                        'zone_id': v.zoneId,
+                      },
+                    )
+                    .toList(),
+              );
+      zones =
+          await (widget.database.select(widget.database.localZones)..where(
+                (v) =>
+                    v.accountId.equals(widget.scope.userId) &
+                    v.ranchId.equals(widget.scope.ranchId),
+              ))
+              .get()
+              .then(
+                (rows) => rows
+                    .map(
+                      (v) => <String, dynamic>{'id': v.zoneId, 'name': v.name},
+                    )
+                    .toList(),
+              );
+    }
+    if (!mounted) return;
+    final canOperateTasks =
+        ref.read(activeRanchMembershipProvider)?.canOperateTasks == true;
+    var tasks = <Map<String, dynamic>>[];
+    if (canOperateTasks) {
+      try {
+        final member = ref.read(activeRanchMembershipProvider)!;
+        try {
+          final response = await client.requestV2(
+            'GET',
+            '$root/tasks',
+            scope: widget.scope,
+          );
+          tasks = (jsonDecode(response.body) as List)
+              .whereType<Map>()
+              .map((v) => v.cast<String, dynamic>())
+              .toList();
+          await widget.database.saveTasks(widget.scope, tasks);
+        } on Object {
+          tasks = await widget.database.cachedTasks(widget.scope);
+        }
+        tasks = tasks
+            .where(
+              (v) =>
+                  const {'TODO', 'IN_PROGRESS'}.contains(v['status']) &&
+                  member.canSeeTask(widget.scope, v),
+            )
+            .toList();
+      } on Object {
+        tasks = [];
+      }
+      if (!mounted) return;
+    }
+    final chosen = await showMoxtonSheet<Map<String, dynamic>>(
+      context,
+      (_) => _CameraCountApplication(
+        total: total.toInt(),
+        flocks: flocks,
+        zones: zones,
+        tasks: tasks,
+        canOperateTasks: canOperateTasks,
+        canOperateAssets: _canOperateAssets,
+      ),
+      title: _t('cameraApplyCount'),
+      subtitle: _t('cameraApplyCountTotal', {'count': total.toInt()}),
+    );
+    if (chosen == null ||
+        !mounted ||
+        ref.read(activeRanchScopeProvider) != widget.scope) {
+      return;
+    }
+    final clientUuid = _cameraMutationUuid();
+    final sourceId = await _archive!.deviceId();
+    final sourceKey =
+        session['id']?.toString() ??
+        '${session['session_id']}-${session['started_at_ms']}';
+    final payload = chosen['operation'] == 'apply_camera_count'
+        ? <String, dynamic>{
+            'source_ref_id': sourceId,
+            'source_ref_key': sourceKey,
+          }
+        : <String, dynamic>{
+            'event_type': chosen['event_type'],
+            'event_date': DateTime.now().toIso8601String().substring(0, 10),
+            'source_ref_type': 'CAMERA_SESSION',
+            'source_ref_id': sourceId,
+            'source_ref_key': sourceKey,
+            'client_uuid': clientUuid,
+            if (chosen['to_zone_id'] != null)
+              'to_zone_id': chosen['to_zone_id'],
+            if (chosen['from_zone_id'] != null)
+              'from_zone_id': chosen['from_zone_id'],
+            if (chosen['unit_price'] != null)
+              'unit_price': chosen['unit_price'],
+            if (chosen['total_amount'] != null)
+              'total_amount': chosen['total_amount'],
+          };
+    if (chosen['operation'] == 'apply_camera_count') {
+      await widget.database.queueFieldMutation(
+        widget.scope,
+        mutationId: _cameraMutationUuid(),
+        kind: 'livestock_movement',
+        targetId: chosen['task_id'] as String,
+        clientUuid: clientUuid,
+        payload: payload,
+      );
+    } else {
+      final flockId = chosen.remove('flock_id') as String;
+      await widget.database.queueFieldMutation(
+        widget.scope,
+        mutationId: _cameraMutationUuid(),
+        kind: 'livestock_movement',
+        targetId: flockId,
+        clientUuid: clientUuid,
+        payload: payload,
+      );
+    }
+    _message('cameraCountQueued');
+  }
 
   bool _matchesBle(CameraBleController ble) =>
       _control && ble.isConnected && ble.connectedSn == widget.device!.deviceSn;
@@ -1254,6 +1663,17 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                           ),
                     child: Text(_t(keep ? 'cameraKeepCount' : 'cameraBackup')),
                   ),
+                if (s['total'] is num &&
+                    (_canOperateAssets ||
+                        ref
+                                .read(activeRanchMembershipProvider)
+                                ?.canOperateTasks ==
+                            true))
+                  TextButton.icon(
+                    onPressed: () => _run(() => _applyCameraCount(s)),
+                    icon: const Icon(Icons.pets_outlined),
+                    label: Text(_t('cameraApplyCount')),
+                  ),
                 if (_source == _Source.device && _board != null)
                   TextButton(
                     onPressed: _busy
@@ -1285,6 +1705,10 @@ class _CounterPageState extends ConsumerState<CounterPage> {
         _control && !backedUp && _canBackUp(s) && (cloud || cached);
     final canDownload = _control && !cached && (!cloud || backedUp);
     final quick = canBackup ? ClipAction.backup : ClipAction.download;
+    final canApply =
+        s['total'] is num &&
+        (_canOperateAssets ||
+            ref.read(activeRanchMembershipProvider)?.canOperateTasks == true);
     return CameraAlbumTile(
       key: ObjectKey(clip.video),
       clip: clip,
@@ -1298,18 +1722,34 @@ class _CounterPageState extends ConsumerState<CounterPage> {
         saved,
       ),
       open: (media) => _openClip(clip, media),
-      action: !canBackup && !canDownload
+      action: !canBackup && !canDownload && !canApply
           ? null
-          : IconButton(
-              tooltip: _t(canBackup ? 'cameraBackupSession' : 'cameraDownload'),
-              onPressed: _busy
-                  ? null
-                  : () => _run(() => _handleAction(quick, s, clip.video)),
-              icon: Icon(
-                canBackup
-                    ? Icons.cloud_upload_outlined
-                    : Icons.download_outlined,
-              ),
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (canApply)
+                  IconButton(
+                    tooltip: _t('cameraApplyCount'),
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() => _applyCameraCount(s)),
+                    icon: const Icon(Icons.pets_outlined),
+                  ),
+                if (canBackup || canDownload)
+                  IconButton(
+                    tooltip: _t(
+                      canBackup ? 'cameraBackupSession' : 'cameraDownload',
+                    ),
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() => _handleAction(quick, s, clip.video)),
+                    icon: Icon(
+                      canBackup
+                          ? Icons.cloud_upload_outlined
+                          : Icons.download_outlined,
+                    ),
+                  ),
+              ],
             ),
     );
   }

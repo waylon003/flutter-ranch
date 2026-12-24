@@ -16,6 +16,20 @@ import 'package:ranch_ui/ranch_ui.dart';
 
 void main() {
   const scope = RanchScope(userId: 'user-a', ranchId: 'ranch-a');
+  test('业务动作按资产与 task:operate 权限显隐', () {
+    expect(cameraCountActions(canOperateAssets: true, canOperateTasks: false), [
+      'TRANSFER',
+      'COUNT_ADJUST',
+      'TRADE',
+    ]);
+    expect(cameraCountActions(canOperateAssets: false, canOperateTasks: true), [
+      'TASK',
+    ]);
+    expect(
+      cameraCountActions(canOperateAssets: false, canOperateTasks: false),
+      isEmpty,
+    );
+  });
   const info = {'ok': true, 'device_sn': 'SC-018', 'sku_id': 'rv1126b-sheep'};
   test('读取同设备封面与存储量，忽略外链、视频地址和过大的响应', () async {
     final paths = <String>[];

@@ -61,6 +61,17 @@ class RanchFieldMutationSync {
               scope: scope,
               body: payload,
             );
+          } else if (item.kind == 'livestock_movement' &&
+              payload['operation'] == 'apply_camera_count') {
+            await client.requestV2(
+              'POST',
+              '/ranches/${Uri.encodeComponent(scope.ranchId)}/tasks/${Uri.encodeComponent(item.targetId)}/apply-camera-count',
+              scope: scope,
+              body: {
+                'source_ref_id': payload['source_ref_id'],
+                'source_ref_key': payload['source_ref_key'],
+              },
+            );
           } else {
             await client.requestV2(
               'POST',

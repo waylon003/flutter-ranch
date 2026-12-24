@@ -900,5 +900,21 @@
   "financeNoPlan": "No budget plan is available.",
   "financeDirectCost": "Direct costs",
   "financeLabour": "Labour",
-  "financeOverhead": "Overheads"
+  "financeOverhead": "Overheads",
+  "cameraApplyCount": "Apply this count",
+  "cameraApplyCountTotal": "Camera count: {count} head",
+  "cameraCountTransfer": "Transfer flock",
+  "cameraCountAdjust": "Reconcile count",
+  "cameraCountTrade": "Buy or sell",
+  "cameraCountTask": "Update task",
+  "cameraCountFlock": "Select flock",
+  "cameraCountFromZone": "Current paddock A",
+  "cameraCountToZone": "Destination paddock B",
+  "cameraCountDifference": "Measured minus recorded: {count} head",
+  "cameraCountSale": "Load sale",
+  "cameraCountPurchase": "Unload purchase",
+  "cameraCountUnitPrice": "Unit price (optional)",
+  "cameraCountTotalAmount": "Total amount (optional)",
+  "cameraCountUnknownZone": "No paddock assigned",
+  "cameraCountQueued": "Count action saved and will sync when online"
 }
