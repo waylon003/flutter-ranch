@@ -8,6 +8,7 @@ export 'src/cloud_queue_page.dart';
 export 'src/field_mutation_sync.dart';
 export 'src/fixed_assets_page.dart';
 export 'src/farm_tasks_page.dart';
+export 'src/ranch_calendar_page.dart';
 export 'src/finance_page.dart';
 export 'src/ranch_maps.dart';
 export 'src/zone_geometry.dart';

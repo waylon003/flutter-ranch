@@ -79,6 +79,7 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
             await ref
                 .read(ranchFieldMutationSyncProvider)
                 .syncTasks(scope, membership);
+            await ref.read(ranchFieldMutationSyncProvider).sync(scope);
             if (!mounted ||
                 ref.read(ranchAuthSessionProvider)?.userId != user) {
               return;

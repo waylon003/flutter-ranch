@@ -81,8 +81,8 @@ class WoolPhotoService {
       }
       photos.add({
         ...raw,
-        if (contentType != null) 'content_type': contentType,
-        if (sha256 is String) 'sha256': sha256.toLowerCase(),
+        ...?(contentType == null ? null : {'content_type': contentType}),
+        ...?(sha256 == null ? null : {'sha256': sha256.toLowerCase()}),
       });
     }
     await database.saveBoardPhotoManifest(session.scope, recordId, photos);

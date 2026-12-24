@@ -36,7 +36,36 @@ class RanchFieldMutationSync {
         try {
           final payload = (jsonDecode(item.payloadJson) as Map)
               .cast<String, dynamic>();
-          if (item.kind == 'fixed_asset_issue') {
+          if (item.kind == 'farm_note') {
+            final prefix = '/ranches/${Uri.encodeComponent(scope.ranchId)}';
+            final notes =
+                (jsonDecode(
+                          (await client.requestV2(
+                            'GET',
+                            '$prefix/notes',
+                            scope: scope,
+                          )).body,
+                        )
+                        as List)
+                    .cast<Map<String, dynamic>>();
+            final exists = notes.any(
+              (note) =>
+                  note['note_date'] == payload['note_date'] &&
+                  note['note_type'] == payload['note_type'] &&
+                  note['title'] == (payload['title'] ?? '') &&
+                  note['content'] == (payload['content'] ?? '') &&
+                  note['rainfall_mm'] == payload['rainfall_mm'] &&
+                  note['related_user_id'] == payload['related_user_id'],
+            );
+            if (!exists) {
+              await client.requestV2(
+                'POST',
+                '$prefix/notes',
+                scope: scope,
+                body: payload,
+              );
+            }
+          } else if (item.kind == 'fixed_asset_issue') {
             final paths = (jsonDecode(item.photoPathsJson) as List)
                 .cast<String>();
             final keys = List<String>.from(

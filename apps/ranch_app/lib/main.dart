@@ -263,6 +263,17 @@ final routerProvider = Provider<GoRouter>((ref) {
               ),
             ],
           ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/calendar',
+                builder: (context, state) => RanchCalendarPage(
+                  key: ValueKey(ref.watch(appRanchScopeProvider)),
+                  scope: ref.watch(appRanchScopeProvider),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     ],
@@ -609,6 +620,7 @@ class _TabShell extends ConsumerWidget {
       if (showFinance) 2,
       if (showAssets) 3,
       if (showTasks) 4,
+      6,
       5,
     ];
     final selectedTab = visibleBranches.indexOf(shell.currentIndex);
@@ -661,6 +673,11 @@ class _TabShell extends ConsumerWidget {
                     selectedIcon: const Icon(Icons.assignment),
                     label: RanchStrings.of(context).text('farmTasks'),
                   ),
+                NavigationDestination(
+                  icon: const Icon(Icons.calendar_month_outlined),
+                  selectedIcon: const Icon(Icons.calendar_month),
+                  label: l10n.calendarTitle,
+                ),
                 NavigationDestination(
                   icon: const Icon(Icons.person_outline),
                   selectedIcon: const Icon(Icons.person),

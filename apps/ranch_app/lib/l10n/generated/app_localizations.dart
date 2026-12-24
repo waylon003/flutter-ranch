@@ -159,6 +159,126 @@ abstract class AppLocalizations {
   /// In en_AU, this message translates to:
   /// **'Scan the analyzer to reconnect'**
   String get deviceReconnect;
+
+  /// No description provided for @calendarTitle.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Ranch calendar'**
+  String get calendarTitle;
+
+  /// No description provided for @calendarTask.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Tasks'**
+  String get calendarTask;
+
+  /// No description provided for @calendarMovement.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Livestock movement'**
+  String get calendarMovement;
+
+  /// No description provided for @calendarNote.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Note'**
+  String get calendarNote;
+
+  /// No description provided for @calendarLeave.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Leave'**
+  String get calendarLeave;
+
+  /// No description provided for @calendarRainfall.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Rainfall'**
+  String get calendarRainfall;
+
+  /// No description provided for @calendarAdd.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Add entry'**
+  String get calendarAdd;
+
+  /// No description provided for @calendarEmpty.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'No calendar entries'**
+  String get calendarEmpty;
+
+  /// No description provided for @calendarDate.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Date'**
+  String get calendarDate;
+
+  /// No description provided for @calendarType.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Type'**
+  String get calendarType;
+
+  /// No description provided for @calendarTitleField.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Title'**
+  String get calendarTitleField;
+
+  /// No description provided for @calendarContent.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Details'**
+  String get calendarContent;
+
+  /// No description provided for @calendarRainMm.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Rainfall (mm)'**
+  String get calendarRainMm;
+
+  /// No description provided for @calendarSave.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Save'**
+  String get calendarSave;
+
+  /// No description provided for @calendarInvalidRain.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Enter a rainfall amount of zero or more'**
+  String get calendarInvalidRain;
+
+  /// No description provided for @calendarSynced.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Entry saved'**
+  String get calendarSynced;
+
+  /// No description provided for @calendarOffline.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Saved offline and will sync when connected'**
+  String get calendarOffline;
+
+  /// No description provided for @calendarLoading.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Loading calendar'**
+  String get calendarLoading;
+
+  /// No description provided for @calendarError.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Calendar could not be loaded'**
+  String get calendarError;
+
+  /// No description provided for @calendarAll.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'All'**
+  String get calendarAll;
 }
 
 class _AppLocalizationsDelegate

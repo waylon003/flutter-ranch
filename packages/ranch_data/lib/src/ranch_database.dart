@@ -199,7 +199,7 @@ class OfflineFieldQueue extends Table {
   Set<Column<Object>> get primaryKey => {accountId, ranchId, mutationId};
   @override
   List<String> get customConstraints => [
-    "CHECK(kind IN ('fixed_asset_issue','livestock_movement','task_update','finance_transaction'))",
+    "CHECK(kind IN ('fixed_asset_issue','livestock_movement','task_update','finance_transaction','farm_note'))",
     "CHECK(status IN ('pending','synced','failed'))",
     'UNIQUE(account_id,ranch_id,client_uuid)',
   ];
@@ -303,7 +303,7 @@ class RanchDatabase extends _$RanchDatabase {
       );
   RanchDatabase.open(File file) : super(NativeDatabase(file));
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -322,6 +322,9 @@ class RanchDatabase extends _$RanchDatabase {
       }
       if (from < 3) await migrator.createTable(offlineFieldQueue);
       if (from >= 3 && from < 5) {
+        await migrator.alterTable(TableMigration(offlineFieldQueue));
+      }
+      if (from < 6) {
         await migrator.alterTable(TableMigration(offlineFieldQueue));
       }
     },

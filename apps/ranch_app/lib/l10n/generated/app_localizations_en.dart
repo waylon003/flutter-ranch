@@ -37,6 +37,66 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get deviceReconnect => 'Scan the analyzer to reconnect';
+
+  @override
+  String get calendarTitle => 'Ranch calendar';
+
+  @override
+  String get calendarTask => 'Tasks';
+
+  @override
+  String get calendarMovement => 'Livestock movement';
+
+  @override
+  String get calendarNote => 'Note';
+
+  @override
+  String get calendarLeave => 'Leave';
+
+  @override
+  String get calendarRainfall => 'Rainfall';
+
+  @override
+  String get calendarAdd => 'Add entry';
+
+  @override
+  String get calendarEmpty => 'No calendar entries';
+
+  @override
+  String get calendarDate => 'Date';
+
+  @override
+  String get calendarType => 'Type';
+
+  @override
+  String get calendarTitleField => 'Title';
+
+  @override
+  String get calendarContent => 'Details';
+
+  @override
+  String get calendarRainMm => 'Rainfall (mm)';
+
+  @override
+  String get calendarSave => 'Save';
+
+  @override
+  String get calendarInvalidRain => 'Enter a rainfall amount of zero or more';
+
+  @override
+  String get calendarSynced => 'Entry saved';
+
+  @override
+  String get calendarOffline => 'Saved offline and will sync when connected';
+
+  @override
+  String get calendarLoading => 'Loading calendar';
+
+  @override
+  String get calendarError => 'Calendar could not be loaded';
+
+  @override
+  String get calendarAll => 'All';
 }
 
 /// The translations for English, as used in Australia (`en_AU`).
@@ -72,4 +132,64 @@ class AppLocalizationsEnAu extends AppLocalizationsEn {
 
   @override
   String get deviceReconnect => 'Scan the analyzer to reconnect';
+
+  @override
+  String get calendarTitle => 'Ranch calendar';
+
+  @override
+  String get calendarTask => 'Tasks';
+
+  @override
+  String get calendarMovement => 'Livestock movement';
+
+  @override
+  String get calendarNote => 'Note';
+
+  @override
+  String get calendarLeave => 'Leave';
+
+  @override
+  String get calendarRainfall => 'Rainfall';
+
+  @override
+  String get calendarAdd => 'Add entry';
+
+  @override
+  String get calendarEmpty => 'No calendar entries';
+
+  @override
+  String get calendarDate => 'Date';
+
+  @override
+  String get calendarType => 'Type';
+
+  @override
+  String get calendarTitleField => 'Title';
+
+  @override
+  String get calendarContent => 'Details';
+
+  @override
+  String get calendarRainMm => 'Rainfall (mm)';
+
+  @override
+  String get calendarSave => 'Save';
+
+  @override
+  String get calendarInvalidRain => 'Enter a rainfall amount of zero or more';
+
+  @override
+  String get calendarSynced => 'Entry saved';
+
+  @override
+  String get calendarOffline => 'Saved offline and will sync when connected';
+
+  @override
+  String get calendarLoading => 'Loading calendar';
+
+  @override
+  String get calendarError => 'Calendar could not be loaded';
+
+  @override
+  String get calendarAll => 'All';
 }
