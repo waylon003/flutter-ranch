@@ -112,7 +112,7 @@ func (s *Service) remove(r *p.Request) (any, error) {
 		"zones", "flocks", "devices", "sheep", "wool_batches", "wool_records",
 		"enterprises", "fixed_assets", "livestock_movements", "farm_tasks",
 		"task_cost_items", "finance_accounts", "budget_plans", "budget_lines",
-		"finance_transactions", "farm_notes",
+		"finance_transactions", "farm_notes", "farm_inventories", "inventory_applications",
 	} {
 		var found bool
 		if err := r.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE ranch_id=$1)", r.RanchID).Scan(&found); err != nil {
