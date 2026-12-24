@@ -63,11 +63,18 @@ export function useRanch() {
   const canOperateFinance = ['operate', 'admin'].includes(financeLevel)
   const canAdminFinance = financeLevel === 'admin'
   const canSeeFinanceSensitive = current.effective_perms?.finance?.sensitive ?? (role === 'owner')
+  const taskLevel = current.effective_perms?.task?.level ?? ({ owner: 'admin', admin: 'admin', operator: 'operate', viewer: 'read' } as const)[role]
+  const taskScope = current.effective_perms?.task?.scope ?? 'all'
+  const canReadTasks = ['read', 'operate', 'admin'].includes(taskLevel)
+  const canOperateTasks = ['operate', 'admin'].includes(taskLevel)
+  const canAdminTasks = taskLevel === 'admin'
+  const canCreateTasks = canAdminTasks && taskScope !== 'assigned_only'
   const date=(value:string|number|null)=>formatDate(value,ranch.time_zone,locale.value)
   return {
     ranch, role, api, apiV2, maintain, effectivePerms: current.effective_perms,
     canReadAssets, canOperateAssets, canAdminAssets,
     canReadFinance, canOperateFinance, canAdminFinance, canSeeFinanceSensitive,
+    canReadTasks, canOperateTasks, canAdminTasks, canCreateTasks,
     canImport: role !== 'viewer', date,
   }
 }
@@ -82,6 +89,8 @@ export function errorKey(e: unknown) {
     PHOTO_NOT_AVAILABLE: 'noPhoto', INVITATION_DELIVERY_UNAVAILABLE: 'inviteUnavailable',
     OBJECT_STORAGE_UNAVAILABLE: 'mediaError', TASK_CANCELLED: 'taskCancelled',
     TEMPLATE_ALREADY_APPLIED: 'financeTemplateApplied', TRANSACTION_STATE_CONFLICT: 'financeTxStateConflict',
+    HEADCOUNT_UNINITIALIZED: 'headcountUninitialized', INSUFFICIENT_HEADCOUNT: 'insufficientHeadcount',
+    FLOCK_INACTIVE: 'flockInactive',
   }
   return messages[e.code] || (e.status === 403 ? 'denied' : 'loadError')
 }

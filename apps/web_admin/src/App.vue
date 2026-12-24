@@ -6,7 +6,7 @@ import AdminShell from './admin/AdminShell.vue'
 import RanchShell from './ranch/RanchShell.vue'
 import { theme } from './styles/theme'
 import { allowExit } from './guard'
-import { NConfigProvider,NDialogProvider,NMessageProvider,zhCN,enUS,dateZhCN,dateEnUS } from 'naive-ui'
+import { NConfigProvider, NDialogProvider, NMessageProvider, NNotificationProvider, zhCN, enUS, dateZhCN, dateEnUS } from 'naive-ui'
 import { loginPath, useSession } from './session'
 
 const route = useRoute()
@@ -33,7 +33,7 @@ async function signOut() {
 
 <template>
   <n-config-provider :theme-overrides="theme" :locale="locale==='zh-CN'?zhCN:enUS" :date-locale="locale==='zh-CN'?dateZhCN:dateEnUS">
-    <n-dialog-provider><n-message-provider :max="2" :duration="2200">
+    <n-dialog-provider><n-notification-provider placement="top-right" :max="3"><n-message-provider :max="2" :duration="2200">
     <RanchShell v-if="signedIn && route.path.startsWith('/ranch/')" @logout="signOut" />
     <AdminShell v-else-if="signedIn && route.path.startsWith('/admin/') && route.path !== '/admin/login'" @logout="signOut" />
     <template v-else-if="route.path === '/login' || route.path === '/admin/login'">
@@ -48,5 +48,5 @@ async function signOut() {
     <div v-if="notice && !signedIn" class="notice" role="alert">{{ t('logoutError') }}</div>
     <router-view :key="route.path" />
     </template>
-  </n-message-provider></n-dialog-provider></n-config-provider>
+  </n-message-provider></n-notification-provider></n-dialog-provider></n-config-provider>
 </template>
