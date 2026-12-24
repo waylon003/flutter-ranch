@@ -14,9 +14,11 @@ func TestM6NotesCalendarSnapshotAndReconciliation(t *testing.T) {
 	h := newHarness(t)
 	owner := h.login("m6-owner@example.com")
 	viewer := h.login("m6-viewer@example.com")
+	allViewer := h.login("m6-all-viewer@example.com")
 	reader := h.login("m6-reader@example.com")
 	ranch := h.ranch(owner)
 	memberID := h.join(owner, viewer, ranch, "operator")
+	h.join(owner, allViewer, ranch, "viewer")
 	readerMember := h.join(owner, reader, ranch, "viewer")
 	if _, err := h.pool.Exec(t.Context(), `UPDATE ranch_members SET module_perms=$2::jsonb WHERE id=$1`, memberID,
 		`{"iot":{"level":"none"},"asset":{"level":"none"},"task":{"level":"operate","scope":"assigned_only"},"finance":{"level":"none","sensitive":false}}`); err != nil {
@@ -57,6 +59,7 @@ func TestM6NotesCalendarSnapshotAndReconciliation(t *testing.T) {
 	flock := h.call("POST", root(ranch)+"/flocks", owner.token, flockBody, 201)
 	ownerTask := h.call("POST", taskRoot(ranch), owner.token, gin.H{"title": "Owner task", "assignee_user_id": owner.id, "planned_date": "2026-07-02"}, 201)
 	viewerTask := h.call("POST", taskRoot(ranch), owner.token, gin.H{"title": "Viewer task", "assignee_user_id": viewer.id, "planned_date": "2026-07-03"}, 201)
+	allViewerTask := h.call("POST", taskRoot(ranch), owner.token, gin.H{"title": "All-scope viewer task", "assignee_user_id": allViewer.id, "planned_date": "2026-07-04"}, 201)
 	flockID := p.S(flock, "id")
 	movePath := assetRoot(ranch) + "/flocks/" + flockID + "/movements"
 	for _, event := range []struct {
@@ -73,6 +76,36 @@ func TestM6NotesCalendarSnapshotAndReconciliation(t *testing.T) {
 	ownerEvents := h.array(calendarURL, owner.token, "CalendarEvent")
 	if len(ownerEvents) != 1 || ownerEvents[0].(map[string]any)["type"] != "LEAVE" {
 		t.Fatalf("calendar filters returned %#v", ownerEvents)
+	}
+	ownerTaskEvents := h.array(calendar+"?from=2026-07-01&to=2026-07-10&types=TASK", owner.token, "CalendarEvent")
+	ownerFilteredTaskEvents := h.array(calendar+"?from=2026-07-01&to=2026-07-10&types=TASK&user_id="+owner.id, owner.token, "CalendarEvent")
+	for label, rows := range map[string][]any{"owner without user_id": ownerTaskEvents, "owner with user_id": ownerFilteredTaskEvents} {
+		want := 3 // All tasks were created by the owner, so user_id still matches all three.
+		foundOwnerTask := false
+		for _, row := range rows {
+			foundOwnerTask = foundOwnerTask || row.(map[string]any)["item"].(map[string]any)["id"] == ownerTask["id"]
+		}
+		if len(rows) != want || !foundOwnerTask {
+			t.Fatalf("%s returned wrong tasks %#v", label, rows)
+		}
+	}
+	viewerAllTaskEvents := h.array(calendar+"?from=2026-07-01&to=2026-07-10&types=TASK", allViewer.token, "CalendarEvent")
+	viewerFilteredTaskEvents := h.array(calendar+"?from=2026-07-01&to=2026-07-10&types=TASK&user_id="+allViewer.id, allViewer.token, "CalendarEvent")
+	for label, rows := range map[string][]any{"viewer without user_id": viewerAllTaskEvents, "viewer with user_id": viewerFilteredTaskEvents} {
+		want := 3
+		if strings.Contains(label, "with user_id") {
+			want = 1
+		}
+		if len(rows) != want {
+			t.Fatalf("%s should return %d ranch tasks, got %#v", label, want, rows)
+		}
+		seen := map[any]bool{}
+		for _, row := range rows {
+			seen[row.(map[string]any)["item"].(map[string]any)["id"]] = true
+		}
+		if !seen[allViewerTask["id"]] || (!strings.Contains(label, "with user_id") && (!seen[ownerTask["id"]] || !seen[viewerTask["id"]])) {
+			t.Fatalf("%s returned wrong tasks %#v", label, rows)
+		}
 	}
 	for _, bad := range []string{"UNKNOWN", "TASK,,NOTE"} {
 		h.call("GET", calendar+"?from=2026-07-01&to=2026-07-10&types="+bad, owner.token, nil, 400)

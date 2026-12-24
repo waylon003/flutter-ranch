@@ -109,15 +109,16 @@ func (s *Service) calendar(r *p.Request) (any, error) {
 	events := []map[string]any{}
 	if r.Perms.Task.Level != "none" && filter("TASK") {
 		q := `SELECT jsonb_build_object('type','TASK','date',t.planned_date,'item',` + `to_jsonb(t)-'deleted_at') FROM farm_tasks t WHERE ranch_id=$1 AND deleted_at IS NULL AND planned_date BETWEEN $2::date AND $3::date`
+		args := []any{r.RanchID, a, b}
 		if r.Perms.Task.Scope == "assigned_only" {
-			q += " AND (t.assignee_user_id=$4::uuid OR t.created_by=$4::uuid)"
+			args = append(args, r.Identity.UserID)
+			placeholder := len(args)
+			q += fmt.Sprintf(" AND (t.assignee_user_id=$%d::uuid OR t.created_by=$%d::uuid)", placeholder, placeholder)
 		}
-		if userID != "" {
-			q += " AND (t.assignee_user_id=$5::uuid OR t.created_by=$5::uuid)"
-		}
-		args := []any{r.RanchID, a, b, r.Identity.UserID}
 		if userID != "" {
 			args = append(args, userID)
+			placeholder := len(args)
+			q += fmt.Sprintf(" AND (t.assignee_user_id=$%d::uuid OR t.created_by=$%d::uuid)", placeholder, placeholder)
 		}
 		rows, err := p.Many(r.Context(), r.DB, q, args...)
 		if err != nil {
@@ -126,7 +127,9 @@ func (s *Service) calendar(r *p.Request) (any, error) {
 		events = append(events, rows...)
 	}
 	if r.Perms.Asset.Level != "none" && filter("MOVEMENT") {
-		rows, err := p.Many(r.Context(), r.DB, `SELECT jsonb_build_object('type','MOVEMENT','date',event_date,'item',to_jsonb(m)-'camera_device_id') FROM livestock_movements m WHERE ranch_id=$1 AND event_date BETWEEN $2::date AND $3::date`, r.RanchID, a, b)
+		q := `SELECT jsonb_build_object('type','MOVEMENT','date',event_date,'item',to_jsonb(m)-'camera_device_id') FROM livestock_movements m WHERE ranch_id=$1 AND event_date BETWEEN $2::date AND $3::date`
+		args := []any{r.RanchID, a, b}
+		rows, err := p.Many(r.Context(), r.DB, q, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -136,11 +139,13 @@ func (s *Service) calendar(r *p.Request) (any, error) {
 		if !filter(kind) {
 			continue
 		}
-		q := `SELECT jsonb_build_object('type',note_type,'date',note_date,'item',to_jsonb(n)-'deleted_at') FROM farm_notes n WHERE ranch_id=$1 AND deleted_at IS NULL AND note_date BETWEEN $2::date AND $3::date AND note_type=$4`
-		args := []any{r.RanchID, a, b, kind}
+		q := `SELECT jsonb_build_object('type',note_type,'date',note_date,'item',to_jsonb(n)-'deleted_at') FROM farm_notes n WHERE ranch_id=$1 AND deleted_at IS NULL AND note_date BETWEEN $2::date AND $3::date`
+		args := []any{r.RanchID, a, b}
+		args = append(args, kind)
+		q += fmt.Sprintf(" AND note_type=$%d", len(args))
 		if userID != "" {
-			q += ` AND related_user_id=$5::uuid`
 			args = append(args, userID)
+			q += fmt.Sprintf(" AND related_user_id=$%d::uuid", len(args))
 		}
 		rows, err := p.Many(r.Context(), r.DB, q, args...)
 		if err != nil {
