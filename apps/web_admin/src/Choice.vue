@@ -15,5 +15,5 @@ function change(v:string|null){
 }
 </script>
 <template>
- <NSelect ref="selectRef" :value="modelValue||null" :options="options" :filterable="tag||items.length>5" :tag="tag" :clearable="!!empty" :placeholder="empty?t(empty):undefined" @update:value="change"/>
+ <NSelect ref="selectRef" :value="modelValue||null" :options="options" :filterable="tag||items.length>3" :tag="tag" :clearable="!!empty" :placeholder="empty?t(empty):undefined" @update:value="change"/>
 </template>

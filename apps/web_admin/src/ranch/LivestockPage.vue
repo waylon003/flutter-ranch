@@ -1,6 +1,18 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref, watch } from 'vue'
-import { NButton, NInput, NSkeleton, NTag, useMessage, type DataTableColumns } from 'naive-ui'
+import {
+  NButton,
+  NCheckbox,
+  NDatePicker,
+  NForm,
+  NFormItem,
+  NInput,
+  NInputNumber,
+  NSkeleton,
+  NTag,
+  useMessage,
+  type DataTableColumns,
+} from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import Choice from '../Choice.vue'
@@ -535,16 +547,16 @@ function save() {
       book_value_per_head,
     } = form.value
     await api<Flock>(id ? '/flocks/' + id : '/flocks', id ? 'PUT' : 'POST', {
-      number,
-      name,
-      breed,
+      number: number.trim(),
+      name: name.trim(),
+      breed: breed.trim(),
       flock_type,
       zone_id,
-      quantity: isCountLocked.value ? form.value.quantity : String(quantity) === '' ? null : quantity,
+      quantity: isCountLocked.value ? form.value.quantity : quantity === null ? null : quantity,
       health_status,
       status,
       species,
-      livestock_class,
+      livestock_class: (livestock_class ?? '').trim(),
       enterprise_id,
       dse_per_head,
       book_value_per_head,
@@ -658,28 +670,8 @@ const sheepColumns = computed<DataTableColumns<Sheep>>(() => {
   const cols: DataTableColumns<Sheep> = []
   if (maintain) {
     cols.push({
-      key: 'select',
-      width: 44,
-      title: () =>
-        h('input', {
-          type: 'checkbox',
-          'aria-label': t('bulkMove'),
-          disabled: loading.value || !!listError.value,
-          checked: rows.value.length > 0 && selected.value.length === rows.value.length,
-          onChange: () => {
-            selected.value = selected.value.length === rows.value.length ? [] : rows.value.map(s => s.id)
-          },
-        }),
-      render: s =>
-        h('input', {
-          type: 'checkbox',
-          'aria-label': s.animal_id,
-          checked: selected.value.includes(s.id),
-          onChange: () => {
-            if (selected.value.includes(s.id)) selected.value = selected.value.filter(id => id !== s.id)
-            else selected.value = [...selected.value, s.id]
-          },
-        }),
+      type: 'selection',
+      disabled: () => loading.value || !!listError.value,
     })
   }
   cols.push(
@@ -1012,10 +1004,9 @@ onMounted(refresh)
           empty="allFlocks"
           :aria-label="t('flocks')"
         />
-        <label class="sheep-unassigned-check">
-          <input v-model="unassigned" type="checkbox">
-          <span>{{ t('noFlock') }}</span>
-        </label>
+        <NCheckbox v-model:checked="unassigned" data-testid="sheep-unassigned-checkbox">
+          {{ t('noFlock') }}
+        </NCheckbox>
         <NButton attr-type="submit" :disabled="loading">{{ t('search') }}</NButton>
         <NButton type="default" quaternary :disabled="loading" @click="showSheep()">{{ t('reset') }}</NButton>
       </form>
@@ -1034,10 +1025,12 @@ onMounted(refresh)
         :columns="sheepColumns"
         :data="listError || loading ? [] : rows"
         :row-key="row => row.id"
+        :checked-row-keys="selected"
         :loading="initial || loading"
         empty-icon="sheep"
         empty-label="noTags"
         :scroll-x="720"
+        @update:checked-row-keys="keys => { selected = keys.map(String) }"
       >
         <template #empty-action>
           <RouterLink class="text-btn" to="/ranch/wool?tab=records">{{ t('viewTests') }}</RouterLink>
@@ -1158,7 +1151,9 @@ onMounted(refresh)
     </div>
 
     <template #footer>
-      <RouterLink v-if="activePaddock?.zone" class="btn" to="/ranch/zones">{{ t('openZoneMap') }}</RouterLink>
+      <RouterLink v-if="activePaddock?.zone" v-slot="{ navigate, href }" custom to="/ranch/zones">
+        <NButton tag="a" :href="href" @click="navigate">{{ t('openZoneMap') }}</NButton>
+      </RouterLink>
       <NButton @click="modal = ''">{{ t('close') }}</NButton>
     </template>
   </MFormDrawer>
@@ -1187,8 +1182,14 @@ onMounted(refresh)
 
     <template #footer>
       <NButton @click="modal = ''; showSheep(form.id)">{{ t('taggedSheep') }}</NButton>
-      <RouterLink class="btn primary" :to="{ path: '/ranch/wool', query: { tab: 'records', flock_id: form.id } }">
-        {{ t('viewTests') }}
+      <RouterLink
+        v-slot="{ navigate, href }"
+        custom
+        :to="{ path: '/ranch/wool', query: { tab: 'records', flock_id: form.id } }"
+      >
+        <NButton type="primary" tag="a" :href="href" @click="navigate">
+          {{ t('viewTests') }}
+        </NButton>
       </RouterLink>
     </template>
   </MFormDrawer>
@@ -1219,44 +1220,135 @@ onMounted(refresh)
     @cancel="modal = ''; error = ''"
     @submit="save"
   >
-    <div v-if="modal === 'changeFlock' || modal === 'bulkMove'" class="fields">
+    <NForm
+      v-if="modal === 'changeFlock' || modal === 'bulkMove'"
+      label-placement="top"
+      :show-feedback="false"
+      class="m-form-grid"
+      @submit.prevent="save"
+    >
       <b v-if="modal === 'bulkMove'" class="span-all">{{ t('pickSheep', { n: selected.length }) }}</b>
       <b v-else class="span-all">{{ t('animal') }} · {{ moving[0]?.animal_id }}</b>
-      <label class="span-all">
-        {{ t('targetFlock') }}
+      <NFormItem :label="t('targetFlock')" class="span-all">
         <Choice
           v-model="assigned"
           :disabled="busy"
           :items="flockOptions.filter(f => f.status === 'active')"
           nullable
           empty="unassigned"
+          data-testid="sheep-target-flock-select"
         />
-      </label>
+      </NFormItem>
       <div class="span-all move-preview">
         <p v-for="s in moving" :key="s.id">
           <span class="mono">{{ s.animal_id }}</span> · {{ flockName(s.flock_id) }} → <b>{{ flockName(assigned) }}</b>
         </p>
       </div>
       <small class="span-all muted">{{ t('moveHint') }}</small>
-    </div>
+    </NForm>
 
-    <div v-else class="fields">
-      <label>{{ t('number') }}<input v-model.trim="form.number" maxlength="64" required></label>
-      <label>{{ t('flockName') }}<input v-model.trim="form.name" maxlength="120" required></label>
-      <label>{{ t('flockType') }}<Choice v-model="form.flock_type" :items="types" tag /></label>
-      <label>{{ t('breed') }}<input v-model.trim="form.breed" maxlength="80" placeholder="Merino" required></label>
-      <label>{{ t('zones') }}<Choice v-model="form.zone_id" :items="zones" empty="unassigned" nullable /></label>
-      <label>{{ t('species') }}<Choice v-model="form.species" :items="['SHEEP', 'CATTLE', 'OTHER']" raw /></label>
-      <label>{{ t('livestockClass') }}<input v-model.trim="form.livestock_class" maxlength="40"></label>
-      <label>{{ t('enterprise') }}<Choice v-model="form.enterprise_id" :items="enterprises.filter(v => v.is_active).map(v => ({ ...v, name: v.name }))" empty="unassigned" nullable /></label>
-      <label>{{ t('dsePerHead') }}<input v-model.number="form.dse_per_head" type="number" min="0" step="0.01"></label>
-      <label>{{ t('bookValuePerHead') }}<input v-model.number="form.book_value_per_head" type="number" min="0" step="0.01"></label>
-      <label>{{ t('quantity') }}<input v-model.number="form.quantity" type="number" min="0" max="9007199254740991" step="1" :placeholder="t('undeclared')" :disabled="isCountLocked"></label>
+    <NForm
+      v-else
+      label-placement="top"
+      :show-feedback="false"
+      class="m-form-grid"
+      @submit.prevent="save"
+    >
+      <NFormItem :label="t('number')" required>
+        <NInput
+          v-model:value="form.number"
+          clearable
+          :maxlength="64"
+          :input-props="inputTestAttrs('flock-number-input', { required: true, 'aria-label': t('number') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('flockName')" required>
+        <NInput
+          v-model:value="form.name"
+          clearable
+          :maxlength="120"
+          :input-props="inputTestAttrs('flock-name-input', { required: true, 'aria-label': t('flockName') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('flockType')">
+        <Choice v-model="form.flock_type" :items="types" tag data-testid="flock-type-select" />
+      </NFormItem>
+      <NFormItem :label="t('breed')" required>
+        <NInput
+          v-model:value="form.breed"
+          clearable
+          :maxlength="80"
+          placeholder="Merino"
+          :input-props="inputTestAttrs('flock-breed-input', { required: true, 'aria-label': t('breed') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('zones')">
+        <Choice v-model="form.zone_id" :items="zones" empty="unassigned" nullable data-testid="flock-zone-select" />
+      </NFormItem>
+      <NFormItem :label="t('species')">
+        <Choice v-model="form.species" :items="['SHEEP', 'CATTLE', 'OTHER']" raw data-testid="flock-species-select" />
+      </NFormItem>
+      <NFormItem :label="t('livestockClass')">
+        <NInput
+          v-model:value="form.livestock_class"
+          clearable
+          :maxlength="40"
+          :input-props="inputTestAttrs('flock-class-input', { 'aria-label': t('livestockClass') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('enterprise')">
+        <Choice
+          v-model="form.enterprise_id"
+          :items="enterprises.filter(v => v.is_active).map(v => ({ ...v, name: v.name }))"
+          empty="unassigned"
+          nullable
+          data-testid="flock-enterprise-select"
+        />
+      </NFormItem>
+      <NFormItem :label="t('dsePerHead')">
+        <NInputNumber
+          v-model:value="form.dse_per_head"
+          :show-button="false"
+          :min="0"
+          :step="0.01"
+          :input-props="inputTestAttrs('flock-dse-input', { 'aria-label': t('dsePerHead') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('bookValuePerHead')">
+        <NInputNumber
+          v-model:value="form.book_value_per_head"
+          :show-button="false"
+          :min="0"
+          :step="0.01"
+          :input-props="inputTestAttrs('flock-book-value-input', { 'aria-label': t('bookValuePerHead') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('quantity')">
+        <NInputNumber
+          v-model:value="form.quantity"
+          :show-button="false"
+          :min="0"
+          :max="9007199254740991"
+          :precision="0"
+          :placeholder="t('undeclared')"
+          :disabled="isCountLocked"
+          :input-props="inputTestAttrs('flock-quantity-input', { 'aria-label': t('quantity') })"
+        />
+      </NFormItem>
       <small v-if="isCountLocked" class="span-all hint">{{ t('movementRequiredHint') }}</small>
-      <label>{{ t('health') }}<Choice v-model="form.health_status" :items="['healthy', 'unknown', 'attention', 'quarantine']" prefix="health_" /></label>
-      <label>{{ t('status') }}<Choice v-model="form.status" :items="['active', 'inactive']" /></label>
+      <NFormItem :label="t('health')">
+        <Choice
+          v-model="form.health_status"
+          :items="['healthy', 'unknown', 'attention', 'quarantine']"
+          prefix="health_"
+          data-testid="flock-health-select"
+        />
+      </NFormItem>
+      <NFormItem :label="t('status')">
+        <Choice v-model="form.status" :items="['active', 'inactive']" data-testid="flock-status-select" />
+      </NFormItem>
       <small class="span-all muted">{{ t('flockHint') }}</small>
-    </div>
+    </NForm>
   </MFormDrawer>
 
   <!-- Movement Audit Drawer -->
@@ -1293,14 +1385,60 @@ onMounted(refresh)
     @cancel="modal = ''; error = ''"
     @submit="saveMovement"
   >
-    <div class="fields">
-      <label>{{ t('movementType') }}<Choice v-model="movementForm.event_type" :items="['BIRTH', 'PURCHASE', 'SALE', 'DEATH', 'RECLASS', 'COUNT_ADJUST']" prefix="movement_" /></label>
-      <label>{{ t('eventDate') }}<input v-model="movementForm.event_date" type="date" required></label>
-      <label>{{ t('headcountDelta') }}<input v-model.number="movementForm.headcount_delta" type="number" step="1" required></label>
-      <label>{{ t('unitPrice') }}<input v-model.number="movementForm.unit_price" type="number" min="0" step="0.01"></label>
-      <label>{{ t('totalAmount') }}<input v-model.number="movementForm.total_amount" type="number" min="0" step="0.01"></label>
-      <label class="span-all">{{ t('notes') }}<textarea v-model="movementForm.notes" class="drawer-textarea" maxlength="2000" /></label>
-    </div>
+    <NForm label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="saveMovement">
+      <NFormItem :label="t('movementType')">
+        <Choice
+          v-model="movementForm.event_type"
+          :items="['BIRTH', 'PURCHASE', 'SALE', 'DEATH', 'RECLASS', 'COUNT_ADJUST']"
+          prefix="movement_"
+          data-testid="movement-type-select"
+        />
+      </NFormItem>
+      <NFormItem :label="t('eventDate')" required>
+        <NDatePicker
+          :formatted-value="movementForm.event_date || null"
+          type="date"
+          value-format="yyyy-MM-dd"
+          data-testid="movement-date-input"
+          @update:formatted-value="v => { movementForm.event_date = v ?? '' }"
+        />
+      </NFormItem>
+      <NFormItem :label="t('headcountDelta')" required>
+        <NInputNumber
+          v-model:value="movementForm.headcount_delta"
+          :show-button="false"
+          :precision="0"
+          :input-props="inputTestAttrs('movement-delta-input', { required: true, 'aria-label': t('headcountDelta') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('unitPrice')">
+        <NInputNumber
+          v-model:value="movementForm.unit_price"
+          :show-button="false"
+          :min="0"
+          :step="0.01"
+          :input-props="inputTestAttrs('movement-unit-price-input', { 'aria-label': t('unitPrice') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('totalAmount')">
+        <NInputNumber
+          v-model:value="movementForm.total_amount"
+          :show-button="false"
+          :min="0"
+          :step="0.01"
+          :input-props="inputTestAttrs('movement-total-amount-input', { 'aria-label': t('totalAmount') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('notes')" class="span-all">
+        <NInput
+          v-model:value="movementForm.notes"
+          type="textarea"
+          :rows="3"
+          :maxlength="2000"
+          :input-props="inputTestAttrs('movement-notes-input', { 'aria-label': t('notes') })"
+        />
+      </NFormItem>
+    </NForm>
   </MFormDrawer>
 </template>
 

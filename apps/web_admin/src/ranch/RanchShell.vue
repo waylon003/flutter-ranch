@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import {NPopover,NSkeleton} from 'naive-ui'
-import {allowExit} from '../guard'
+import { NButton, NForm, NFormItem, NInput, NPopover, NSkeleton } from 'naive-ui'
+import { allowExit } from '../guard'
+import { inputTestAttrs } from '../components/ui'
 import WorkspaceNav from '../WorkspaceNav.vue'
 import AccountMenu,{type Profile} from './AccountMenu.vue'
 import { watchEffect,computed, onMounted, provide, ref } from 'vue'
@@ -37,7 +38,8 @@ const canManageEnterprises = computed(() => {
 })
 const assetLevel = computed(() => current.value?.effective_perms?.asset?.level ?? ({ owner: 'admin', admin: 'admin', operator: 'operate', viewer: 'read' } as const)[current.value?.role ?? 'viewer'])
 const taskLevel = computed(() => current.value?.effective_perms?.task?.level ?? ({ owner: 'admin', admin: 'admin', operator: 'operate', viewer: 'read' } as const)[current.value?.role ?? 'viewer'])
-const links = computed(() => ['overview', 'zones', 'devices', 'wool', 'camera', 'livestock', ...(['read','operate','admin'].includes(taskLevel.value) ? ['tasks'] : []), ...(['read','operate','admin'].includes(assetLevel.value) ? ['assets'] : []), ...(canManageEnterprises.value ? ['enterprises'] : []), ...(canManage.value ? ['members'] : []), 'settings'])
+const financeLevel = computed(() => current.value?.effective_perms?.finance?.level ?? ({ owner: 'admin', admin: 'operate', operator: 'none', viewer: 'none' } as const)[current.value?.role ?? 'viewer'])
+const links = computed(() => ['overview', 'zones', 'devices', 'wool', 'camera', 'livestock', ...(['read','operate','admin'].includes(taskLevel.value) ? ['tasks'] : []), ...(['read','operate','admin'].includes(assetLevel.value) ? ['assets'] : []), ...(canManageEnterprises.value ? ['enterprises'] : []), ...(['read','operate','admin'].includes(financeLevel.value) ? ['finance'] : []), ...(canManage.value ? ['members'] : []), 'settings'])
 const section = computed(() => route.path.split('/').at(-1)!)
 const canvas = computed(() => !!current.value && section.value === 'zones')
 const label = (item:string) => t(item === 'settings' ? 'ranchSettings' : 'nav_' + item)
@@ -119,7 +121,14 @@ onMounted(() => refresh())
       <NPopover v-if="current" v-model:show="picker" trigger="click" placement="bottom-start" :show-arrow="false">
        <template #trigger><button class="ranch-picker split" :aria-label="t('switchRanch')" :disabled="busy"><span>{{current.ranch.name}}</span>⌄</button></template>
        <div class="choices">
-        <input v-model="term" class="field" type="search" :placeholder="t('ranchName')">
+        <NInput
+          v-model:value="term"
+          clearable
+          size="small"
+          class="mb-2"
+          :placeholder="t('ranchName')"
+          :input-props="inputTestAttrs('ranch-picker-search-input', { type: 'search', 'aria-label': t('ranchName') })"
+        />
         <div class="choice-list"><button v-for="m in matches" :key="m.ranch.id" class="zone-choice" :aria-pressed="activeId===m.ranch.id" @click="change(m.ranch.id)">
         <b>{{activeId===m.ranch.id?'✓ ':''}}{{m.ranch.name}}</b><small>{{m.ranch.state_code || t('locationPending')}} · {{t('role_'+m.role)}}</small></button></div>
         <button class="zone-choice" @click="manage">{{t('manageRanches')}} →</button>
@@ -155,7 +164,7 @@ onMounted(() => refresh())
         <h1>{{ current ? title : t('ranch') }}</h1>
         <small v-if="updatedAt&&section==='overview'" class="push">{{t('stamp')}} {{new Date(updatedAt).toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit'})}}</small>
         <div id="page-actions" class="cluster"/>
-        <button v-if="error" class="btn" :disabled="busy" @click="refresh()">{{t('retry')}}</button>
+        <NButton v-if="error" :disabled="busy" @click="refresh()">{{t('retry')}}</NButton>
       </div>
       <p v-if="error && modal !== 'inbox' && modal !== 'code'" class="alert" role="alert">{{ t(error) }}</p>
       <NSkeleton v-if="!ready && busy" :repeat="4" height="52px"/>
@@ -166,9 +175,9 @@ onMounted(() => refresh())
       <section v-else-if="ready" class="card empty">
         <h2>{{ t('joinRanch') }}</h2>
         <div class="cluster justify-center mt-5">
-          <button class="btn" @click="inbox">{{ t('inbox') }} ({{ invitations.length }})</button>
-          <button class="btn" @click="openCodeClaim">{{t('joinByCode')}}</button>
-          <button class="btn primary" @click="modal = 'new'">{{ t('newRanch') }}</button>
+          <NButton @click="inbox">{{ t('inbox') }} ({{ invitations.length }})</NButton>
+          <NButton @click="openCodeClaim">{{t('joinByCode')}}</NButton>
+          <NButton type="primary" @click="modal = 'new'">{{ t('newRanch') }}</NButton>
         </div>
       </section>
     </main>
@@ -178,17 +187,24 @@ onMounted(() => refresh())
         <div><b>{{ invite.ranch_name }}</b> · {{ t('role_' + invite.role) }}
           <div class="muted">{{ t('expires') }} {{ new Date(invite.expires_at).toLocaleString(locale) }}</div>
         </div>
-        <button type="button" class="btn primary" :disabled="busy" @click="accept(invite)">{{ t('acceptInvite') }}</button>
+        <NButton type="primary" :disabled="busy" @click="accept(invite)">{{ t('acceptInvite') }}</NButton>
       </div>
     </PanelDialog>
     <PanelDialog v-else-if="modal === 'code'" :title="t('joinByCode')" action="joinByCode" :error="error"
       :busy="busy" :disabled="!/^[a-f0-9]{8}$/i.test(inviteCode)" :dirty="!!inviteCode"
       @cancel="modal = ''; inviteCode = ''; error = ''" @submit="claimByCode">
-      <label for="join-ranch-code">{{t('inviteCode')}}</label>
-      <input id="join-ranch-code" v-model="inviteCode" class="field w-full" type="text" maxlength="8"
-        autocapitalize="characters" autocomplete="off" spellcheck="false"
-        @input="inviteCode = inviteCode.replace(/[^a-f0-9]/gi, '').toUpperCase(); error = ''">
-      <small class="muted">{{t('joinCodeHelp')}}</small>
+      <NForm label-placement="top" :show-feedback="false" @submit.prevent="claimByCode">
+        <NFormItem :label="t('inviteCode')" required>
+          <NInput
+            :value="inviteCode"
+            clearable
+            :maxlength="8"
+            :input-props="inputTestAttrs('join-ranch-code-input', { id: 'join-ranch-code', autocapitalize: 'characters', autocomplete: 'off', spellcheck: false, 'aria-label': t('inviteCode') })"
+            @update:value="v => { inviteCode = v.replace(/[^a-f0-9]/gi, '').toUpperCase(); error = '' }"
+          />
+        </NFormItem>
+        <small class="muted">{{ t('joinCodeHelp') }}</small>
+      </NForm>
     </PanelDialog>
     <RanchEditor v-if="modal === 'new'"
       @cancel="modal = ''" @saved="id => { modal = ''; run(()=>reload(id)) }" />

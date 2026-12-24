@@ -1,50 +1,162 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref } from 'vue'
+import {
+  NButton,
+  NCheckbox,
+  NDatePicker,
+  NForm,
+  NFormItem,
+  NInput,
+  NInputNumber,
+  NSelect,
+  NSkeleton,
+  NTag,
+  type DataTableColumns,
+} from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
-import PageActions from '../PageActions.vue'
+import {
+  MDataTable,
+  MFormDrawer,
+  MPageShell,
+  MStatusTag,
+  inputTestAttrs,
+  renderCellStack,
+  type PageKpiItem,
+} from '../components/ui'
 import { useSession } from '../session'
-import PanelDialog from './PanelDialog.vue'
-import { byId, useAction, useRanch, type Device, type Enterprise, type Flock, type ModuleLevel, type Zone } from './workspace'
+import IconGlyph from './IconGlyph.vue'
+import { zoneColorMap } from './zoneColors'
+import {
+  byId,
+  useAction,
+  useRanch,
+  type Device,
+  type Enterprise,
+  type Flock,
+  type ModuleLevel,
+  type Zone,
+} from './workspace'
 
 type TargetType = 'ZONE' | 'FLOCK' | 'FIXED_ASSET' | 'DEVICE' | 'NONE'
-interface CostItem { id?: string; item_name: string; quantity: number; unit: string; unit_cost: number; total_cost: number }
-interface FarmTask {
-  id: string; ranch_id: string; client_uuid?: string | null; enterprise_id: string | null; task_category: string; activity_code: string
-  title: string; target_type: TargetType; target_id: string | null; assignee_user_id: string | null; planned_date: string | null
-  completed_at?: string | null; status: 'TODO' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'; planned_qty: number | null; actual_qty: number | null
-  qty_unit: string; weather_sensitive: boolean; photos: string[]; notes: string; version: number; cost_items: CostItem[]
-}
-interface Member { id: string; user_id: string | null; display_name: string; identifier_hint?: string; role: string; status: 'active' | 'invited' }
-interface Asset { id: string; name: string; deleted_at?: string | null }
+type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'
 
-const { t } = useI18n()
+interface CostItem {
+  id?: string
+  item_name: string
+  quantity: number
+  unit: string
+  unit_cost: number
+  total_cost: number
+}
+
+interface FarmTask {
+  id: string
+  ranch_id: string
+  client_uuid?: string | null
+  enterprise_id: string | null
+  task_category: string
+  activity_code: string
+  title: string
+  target_type: TargetType
+  target_id: string | null
+  assignee_user_id: string | null
+  planned_date: string | null
+  completed_at?: string | null
+  status: TaskStatus
+  planned_qty: number | null
+  actual_qty: number | null
+  qty_unit: string
+  weather_sensitive: boolean
+  photos: string[]
+  notes: string
+  version: number
+  cost_items: CostItem[]
+}
+
+interface Member {
+  id: string
+  user_id: string | null
+  display_name: string
+  identifier_hint?: string
+  role: string
+  status: 'active' | 'invited'
+}
+
+interface Asset {
+  id: string
+  name: string
+  deleted_at?: string | null
+}
+
+const { t, locale } = useI18n()
 const { api, apiV2, effectivePerms } = useRanch()
 const session = useSession()
+
 const level = (effectivePerms?.task?.level ?? 'none') as ModuleLevel
 const scope = effectivePerms?.task?.scope ?? 'all'
 const canOperate = ['operate', 'admin'].includes(level)
 const canAdmin = level === 'admin'
 const canCreate = canAdmin && scope !== 'assigned_only'
-const rows = ref<FarmTask[]>([]), members = ref<Member[]>([]), zones = ref<Zone[]>([]), flocks = ref<Flock[]>([])
-const assets = ref<Asset[]>([]), devices = ref<Device[]>([]), enterprises = ref<Enterprise[]>([])
-const busy = ref(false), loaded = ref(false), loadError = ref(''), action = useAction()
+
+const rows = ref<FarmTask[]>([])
+const members = ref<Member[]>([])
+const zones = ref<Zone[]>([])
+const flocks = ref<Flock[]>([])
+const assets = ref<Asset[]>([])
+const devices = ref<Device[]>([])
+const enterprises = ref<Enterprise[]>([])
+
+const busy = ref(false)
+const loaded = ref(false)
+const loadError = ref('')
+const action = useAction()
 const currentUserId = ref('')
-const statusFilter = ref(''), categoryFilter = ref(''), dateFilter = ref('')
+
+const q = ref('')
+const statusFilter = ref('')
+const categoryFilter = ref('')
+const dateFilter = ref('')
+const viewMode = ref<'kanban' | 'table'>('kanban')
+
 const dialog = ref<'edit' | 'detail' | ''>('')
 const selected = ref<FarmTask>()
 const categories = ['LIVESTOCK', 'PADDOCK', 'MAINTENANCE', 'GENERAL']
 const targetTypes: TargetType[] = ['ZONE', 'FLOCK', 'FIXED_ASSET', 'DEVICE', 'NONE']
-const blank = () => ({ title: '', enterprise_id: null as string | null, task_category: 'GENERAL', activity_code: '', target_type: 'NONE' as TargetType,
-  target_id: null as string | null, assignee_user_id: null as string | null, planned_date: '', planned_qty: null as number | null,
-  qty_unit: '', weather_sensitive: false, notes: '' })
+
+const blank = () => ({
+  title: '',
+  enterprise_id: null as string | null,
+  task_category: 'GENERAL',
+  activity_code: '',
+  target_type: 'NONE' as TargetType,
+  target_id: null as string | null,
+  assignee_user_id: null as string | null,
+  planned_date: '',
+  planned_qty: null as number | null,
+  qty_unit: '',
+  weather_sensitive: false,
+  notes: '',
+})
 const form = reactive(blank())
 const actualQty = ref<number | null>(null)
 const costs = ref<CostItem[]>([])
-const filtered = computed(() => rows.value.filter(item => (!statusFilter.value || item.status === statusFilter.value)
-  && (!categoryFilter.value || item.task_category === categoryFilter.value)
-  && (!dateFilter.value || item.planned_date === dateFilter.value)))
+
+const zoneColors = computed(() => zoneColorMap(zones.value))
+const hasFilters = computed(() => !!(q.value.trim() || statusFilter.value || categoryFilter.value || dateFilter.value))
+
+const filtered = computed(() =>
+  rows.value.filter(item => {
+    if (statusFilter.value && item.status !== statusFilter.value) return false
+    if (categoryFilter.value && item.task_category !== categoryFilter.value) return false
+    if (dateFilter.value && item.planned_date !== dateFilter.value) return false
+    const term = q.value.trim().toLowerCase()
+    if (!term) return true
+    return [item.title, item.activity_code, item.notes].some(v => (v ?? '').toLowerCase().includes(term))
+  }),
+)
+
 const targetItems = computed(() => {
   if (form.target_type === 'ZONE') return zones.value
   if (form.target_type === 'FLOCK') return flocks.value
@@ -52,136 +164,1164 @@ const targetItems = computed(() => {
   if (form.target_type === 'DEVICE') return devices.value
   return []
 })
+
 const activeMembers = computed(() => members.value.filter(item => item.status === 'active' && item.user_id))
+const assigneeOptions = computed(() =>
+  activeMembers.value.map(member => ({
+    label: member.display_name || member.identifier_hint || t('role_' + member.role),
+    value: member.user_id!,
+  })),
+)
+const targetSelectOptions = computed(() => targetItems.value.map(item => ({ label: item.name, value: item.id })))
 const titleText = computed(() => t(dialog.value === 'detail' ? 'taskDetail' : selected.value ? 'taskEdit' : 'taskCreate'))
+
+const kpis = computed<PageKpiItem[]>(() => [
+  {
+    key: 'ALL',
+    label: t('taskAllTotal'),
+    value: rows.value.length,
+    tone: 'default',
+    active: !statusFilter.value,
+    testId: 'task-kpi-all',
+  },
+  {
+    key: 'TODO',
+    label: t('taskStatus_TODO'),
+    value: rows.value.filter(r => r.status === 'TODO').length,
+    tone: 'warning',
+    active: statusFilter.value === 'TODO',
+    testId: 'task-kpi-todo',
+  },
+  {
+    key: 'IN_PROGRESS',
+    label: t('taskStatus_IN_PROGRESS'),
+    value: rows.value.filter(r => r.status === 'IN_PROGRESS').length,
+    tone: 'info',
+    active: statusFilter.value === 'IN_PROGRESS',
+    testId: 'task-kpi-in-progress',
+  },
+  {
+    key: 'DONE',
+    label: t('taskStatus_DONE'),
+    value: rows.value.filter(r => r.status === 'DONE').length,
+    tone: 'success',
+    active: statusFilter.value === 'DONE',
+    testId: 'task-kpi-done',
+  },
+])
+
+function handleKpiClick(item: PageKpiItem) {
+  if (item.key === 'ALL') statusFilter.value = ''
+  else statusFilter.value = statusFilter.value === item.key ? '' : item.key
+}
+
+function clearFilters() {
+  q.value = ''
+  statusFilter.value = ''
+  categoryFilter.value = ''
+  dateFilter.value = ''
+}
+
+const kanbanStatuses = computed<TaskStatus[]>(() => {
+  const hasCancelled = rows.value.some(r => r.status === 'CANCELLED') || statusFilter.value === 'CANCELLED'
+  return hasCancelled ? ['TODO', 'IN_PROGRESS', 'DONE', 'CANCELLED'] : ['TODO', 'IN_PROGRESS', 'DONE']
+})
+
+const kanbanColumns = computed(() =>
+  kanbanStatuses.value.map(status => ({
+    status,
+    items: filtered.value.filter(item => item.status === status),
+  })),
+)
+
+const costSubtotal = computed(() =>
+  costs.value.reduce((sum, item) => sum + (Number.isFinite(Number(item.total_cost)) ? Number(item.total_cost) : 0), 0),
+)
+
 function targetName(item: FarmTask) {
-  const values: Record<TargetType, { id: string; name: string }[]> = { ZONE: zones.value, FLOCK: flocks.value, FIXED_ASSET: assets.value, DEVICE: devices.value, NONE: [] }
+  const values: Record<TargetType, { id: string; name: string }[]> = {
+    ZONE: zones.value,
+    FLOCK: flocks.value,
+    FIXED_ASSET: assets.value,
+    DEVICE: devices.value,
+    NONE: [],
+  }
   return item.target_type === 'NONE' ? t('taskNoTarget') : byId(values[item.target_type], item.target_id)
 }
-function memberName(id: string | null) { const item = activeMembers.value.find(member => member.user_id === id); return item ? item.display_name || item.identifier_hint || t('role_' + item.role) : id === currentUserId.value ? t('taskMe') : id ? id.slice(0, 8) : t('taskUnassigned') }
-function canAct(item: FarmTask) { return canOperate && (scope !== 'assigned_only' || item.assignee_user_id === currentUserId.value) }
-function canEditTask(item: FarmTask) { return canAdmin && (scope !== 'assigned_only' || item.assignee_user_id === currentUserId.value) }
+
+function memberName(id: string | null) {
+  const item = activeMembers.value.find(member => member.user_id === id)
+  return item
+    ? item.display_name || item.identifier_hint || t('role_' + item.role)
+    : id === currentUserId.value
+      ? t('taskMe')
+      : id
+        ? id.slice(0, 8)
+        : t('taskUnassigned')
+}
+
+function canAct(item: FarmTask) {
+  return canOperate && (scope !== 'assigned_only' || item.assignee_user_id === currentUserId.value)
+}
+
+function canEditTask(item: FarmTask) {
+  return canAdmin && (scope !== 'assigned_only' || item.assignee_user_id === currentUserId.value)
+}
+
 async function refresh() {
-  busy.value = true; loadError.value = ''
+  busy.value = true
+  loadError.value = ''
   try {
-    const core = await Promise.allSettled([apiV2<FarmTask[]>('/tasks'), api<Member[]>('/members'), session.api<{ id: string }>('ranch', '/me')])
+    const core = await Promise.allSettled([
+      apiV2<FarmTask[]>('/tasks'),
+      api<Member[]>('/members'),
+      session.api<{ id: string }>('ranch', '/me'),
+    ])
     if (core[1].status === 'fulfilled') members.value = core[1].value
     if (core[2].status === 'fulfilled') currentUserId.value = core[2].value.id
     if (core[0].status === 'rejected') throw core[0].reason
     rows.value = core[0].value
     if (core[1].status === 'rejected' && canAdmin) throw core[1].reason
     ;[zones.value, flocks.value, assets.value, devices.value, enterprises.value] = await Promise.all([
-      api<Zone[]>('/zones').catch(() => []), api<Flock[]>('/flocks').catch(() => []),
-      apiV2<Asset[]>('/fixed-assets').catch(() => []), api<Device[]>('/devices').catch(() => []), apiV2<Enterprise[]>('/enterprises').catch(() => []),
+      api<Zone[]>('/zones').catch(() => []),
+      api<Flock[]>('/flocks').catch(() => []),
+      apiV2<Asset[]>('/fixed-assets').catch(() => []),
+      api<Device[]>('/devices').catch(() => []),
+      apiV2<Enterprise[]>('/enterprises').catch(() => []),
     ])
-  } catch { loadError.value = 'loadError' }
-  finally { busy.value = false; loaded.value = true }
+    if (selected.value) {
+      const updated = rows.value.find(item => item.id === selected.value!.id)
+      if (updated) selected.value = updated
+    }
+  } catch {
+    loadError.value = 'loadError'
+  } finally {
+    busy.value = false
+    loaded.value = true
+  }
 }
+
 function openEdit(item?: FarmTask) {
+  action.error.value = ''
   selected.value = item
-  Object.assign(form, item ? { title: item.title, enterprise_id: item.enterprise_id, task_category: item.task_category, activity_code: item.activity_code,
-    target_type: item.target_type, target_id: item.target_id, assignee_user_id: item.assignee_user_id, planned_date: item.planned_date ?? '',
-    planned_qty: item.planned_qty, qty_unit: item.qty_unit, weather_sensitive: item.weather_sensitive, notes: item.notes } : blank())
+  Object.assign(
+    form,
+    item
+      ? {
+          title: item.title,
+          enterprise_id: item.enterprise_id,
+          task_category: item.task_category,
+          activity_code: item.activity_code,
+          target_type: item.target_type,
+          target_id: item.target_id,
+          assignee_user_id: item.assignee_user_id,
+          planned_date: item.planned_date ?? '',
+          planned_qty: item.planned_qty,
+          qty_unit: item.qty_unit,
+          weather_sensitive: item.weather_sensitive,
+          notes: item.notes,
+        }
+      : blank(),
+  )
   dialog.value = 'edit'
 }
+
 function openDetail(item: FarmTask) {
-  selected.value = item; actualQty.value = item.actual_qty; costs.value = item.cost_items.map(cost => ({ ...cost })); dialog.value = 'detail'
+  action.error.value = ''
+  selected.value = item
+  actualQty.value = item.actual_qty
+  costs.value = item.cost_items.map(cost => ({ ...cost }))
+  dialog.value = 'detail'
 }
-function changeTargetType() { form.target_id = null }
+
+function changeTargetType() {
+  form.target_id = null
+}
+
 function save() {
   void action.run(async () => {
-    const body: Record<string, unknown> = { ...form }
+    const body: Record<string, unknown> = {
+      ...form,
+      title: form.title.trim(),
+      activity_code: form.activity_code.trim(),
+      qty_unit: form.qty_unit.trim(),
+    }
     for (const key of ['enterprise_id', 'target_id', 'assignee_user_id', 'planned_date', 'planned_qty']) {
       if (body[key] === null || body[key] === '') delete body[key]
     }
     if (selected.value) await apiV2('/tasks/' + selected.value.id, 'PATCH', { ...body, version: selected.value.version })
     else await apiV2('/tasks', 'POST', { ...body, client_uuid: crypto.randomUUID() })
-    dialog.value = ''; await refresh()
+    dialog.value = ''
+    await refresh()
   })
 }
-function addCost() { costs.value.push({ item_name: '', quantity: 1, unit: '', unit_cost: 0, total_cost: 0 }) }
+
+function addCost() {
+  costs.value.push({ item_name: '', quantity: 1, unit: '', unit_cost: 0, total_cost: 0 })
+}
+
 function complete() {
   if (!selected.value) return
   void action.run(async () => {
-    const cost_items = costs.value.map(({ item_name, quantity, unit, unit_cost, total_cost }) => ({ item_name: item_name.trim(), quantity, unit, unit_cost, total_cost }))
-    const completed = await apiV2<FarmTask>('/tasks/' + selected.value!.id + '/complete', 'POST', { actual_qty: actualQty.value, cost_items })
-    selected.value = completed; actualQty.value = completed.actual_qty; costs.value = completed.cost_items; await refresh()
+    const cost_items = costs.value.map(({ item_name, quantity, unit, unit_cost, total_cost }) => ({
+      item_name: item_name.trim(),
+      quantity,
+      unit,
+      unit_cost,
+      total_cost,
+    }))
+    const completed = await apiV2<FarmTask>('/tasks/' + selected.value!.id + '/complete', 'POST', {
+      actual_qty: actualQty.value,
+      cost_items,
+    })
+    selected.value = completed
+    actualQty.value = completed.actual_qty
+    costs.value = completed.cost_items
+    await refresh()
   })
 }
+
 function startTask(item: FarmTask) {
-  void action.run(async () => { await apiV2('/tasks/sync-batch', 'POST', { items: [{ id: item.id, status: 'IN_PROGRESS' }] }); await refresh() })
+  void action.run(async () => {
+    await apiV2('/tasks/sync-batch', 'POST', { items: [{ id: item.id, status: 'IN_PROGRESS' }] })
+    await refresh()
+  })
 }
+
+const tableColumns = computed<DataTableColumns<FarmTask>>(() => [
+  {
+    key: 'title',
+    title: t('taskTitle'),
+    minWidth: 220,
+    render: item =>
+      renderCellStack(
+        item.title,
+        [t('taskCategory_' + item.task_category), item.activity_code].filter(Boolean).join(' · '),
+        {
+          onClick: () => openDetail(item),
+          badge: item.weather_sensitive
+            ? h(NTag, { size: 'tiny', round: true, bordered: false, type: 'warning' }, { default: () => t('taskWeatherSensitive') })
+            : undefined,
+        },
+      ),
+  },
+  {
+    key: 'planned_date',
+    title: t('plannedDate'),
+    width: 118,
+    render: item => h('span', { class: 'm-cell-num' }, item.planned_date || '—'),
+  },
+  {
+    key: 'target',
+    title: t('taskTarget'),
+    minWidth: 160,
+    render: item =>
+      h('div', { class: 'm-cell-stack' }, [
+        h('span', { class: 'zone-label-inline' }, [
+          item.target_type === 'ZONE' && item.target_id
+            ? h('span', { class: 'zone-dot', style: { background: zoneColors.value[item.target_id] ?? '#F39A50' } })
+            : null,
+          h('span', targetName(item)),
+        ]),
+        item.enterprise_id
+          ? h('span', { class: 'm-cell-secondary' }, byId(enterprises.value, item.enterprise_id))
+          : null,
+      ]),
+  },
+  {
+    key: 'assignee',
+    title: t('taskAssignee'),
+    minWidth: 136,
+    render: item => h('span', memberName(item.assignee_user_id)),
+  },
+  {
+    key: 'status',
+    title: t('taskStatus'),
+    width: 112,
+    render: item => h(MStatusTag, { status: item.status, domain: 'task', dot: true }),
+  },
+  {
+    key: 'actions',
+    title: t('actions'),
+    align: 'right',
+    width: 210,
+    render: item =>
+      h('div', { class: 'task-row-actions' }, [
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'text-btn',
+            'data-testid': 'task-detail-' + item.id,
+            onClick: () => openDetail(item),
+          },
+          t('taskDetail'),
+        ),
+        canEditTask(item)
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'text-btn',
+                'data-testid': 'task-edit-' + item.id,
+                onClick: () => openEdit(item),
+              },
+              t('edit'),
+            )
+          : null,
+        canAct(item) && item.status === 'TODO'
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'text-btn',
+                'data-testid': 'task-start-' + item.id,
+                disabled: action.busy.value,
+                onClick: () => startTask(item),
+              },
+              t('taskStart'),
+            )
+          : null,
+      ]),
+  },
+])
+
 onMounted(refresh)
 </script>
 
 <template>
-  <PageActions :busy="busy || action.busy.value" refresh-test-id="task-refresh-btn" @refresh="refresh">
-    <button v-if="canCreate" data-testid="task-create-btn" class="btn primary" :disabled="!loaded || busy || action.busy.value" @click="openEdit()">{{ t('taskCreate') }}</button>
-  </PageActions>
-  <section class="card">
-    <div class="toolbar">
-      <label>{{ t('taskStatus') }}<Choice v-model="statusFilter" data-testid="task-status-filter" :items="['TODO','IN_PROGRESS','DONE','CANCELLED']" empty="allStatus" /></label>
-      <label>{{ t('taskCategory') }}<Choice v-model="categoryFilter" data-testid="task-category-filter" :items="categories" empty="taskAllCategories" /></label>
-      <label>{{ t('plannedDate') }}<input v-model="dateFilter" class="field" type="date" :aria-label="t('plannedDate')"></label>
-    </div>
-    <p v-if="loadError || action.error.value" role="alert" class="alert">{{ t(loadError || action.error.value) }}</p>
-    <div class="table-wrap" :aria-busy="busy">
-      <table>
-        <thead><tr><th>{{ t('taskTitle') }}</th><th>{{ t('taskCategory') }}</th><th>{{ t('plannedDate') }}</th><th>{{ t('taskTarget') }}</th><th>{{ t('taskAssignee') }}</th><th>{{ t('taskStatus') }}</th><th>{{ t('actions') }}</th></tr></thead>
-        <tbody><tr v-for="item in filtered" :key="item.id" data-testid="task-row">
-          <td><b>{{ item.title }}</b><small v-if="item.weather_sensitive" class="task-weather">{{ t('taskWeatherSensitive') }}</small></td>
-          <td>{{ t('taskCategory_' + item.task_category) }}</td><td>{{ item.planned_date || '—' }}</td><td>{{ targetName(item) }}</td>
-          <td>{{ memberName(item.assignee_user_id) }}</td><td><span class="badge" :class="item.status.toLowerCase()">{{ t('taskStatus_' + item.status) }}</span></td>
-          <td class="task-row-actions"><button class="text-btn" :data-testid="'task-detail-' + item.id" @click="openDetail(item)">{{ t('taskDetail') }}</button>
-            <button v-if="canEditTask(item)" class="text-btn" :data-testid="'task-edit-' + item.id" @click="openEdit(item)">{{ t('edit') }}</button>
-            <button v-if="canAct(item) && item.status === 'TODO'" class="text-btn" :data-testid="'task-start-' + item.id" :disabled="action.busy.value" @click="startTask(item)">{{ t('taskStart') }}</button></td>
-        </tr></tbody>
-      </table>
-    </div>
-    <EmptyState v-if="!filtered.length" :busy="busy" :filtered="!!(statusFilter || categoryFilter || dateFilter)" @clear="statusFilter=categoryFilter=dateFilter=''" />
-  </section>
+  <MPageShell
+    :subtitle="scope === 'assigned_only' ? t('taskScopeHint') : undefined"
+    :busy="busy || action.busy.value"
+    :error="loadError || (!dialog ? action.error.value : '')"
+    :kpis="kpis"
+    :frameless="viewMode === 'kanban'"
+    refresh-test-id="task-refresh-btn"
+    @refresh="refresh"
+    @kpi-click="handleKpiClick"
+  >
+    <template #actions>
+      <NButton
+        v-if="canCreate"
+        type="primary"
+        data-testid="task-create-btn"
+        :disabled="!loaded || busy || action.busy.value"
+        @click="openEdit()"
+      >
+        <template #icon><IconGlyph name="plus" /></template>
+        {{ t('taskCreate') }}
+      </NButton>
+    </template>
 
-  <PanelDialog v-if="dialog === 'edit'" :title="titleText" :busy="action.busy.value" :error="action.error.value" action="save" submit-test-id="task-dialog-save-btn"
-    :disabled="!form.title.trim() || (form.target_type !== 'NONE' && !form.target_id)" @cancel="dialog=''" @submit="save">
-    <div class="fields">
-      <label class="span-all">{{ t('taskTitle') }}<input v-model.trim="form.title" data-testid="task-title-input" class="field" maxlength="120" required></label>
-      <label data-testid="task-enterprise-field">{{ t('enterprise') }}<Choice v-model="form.enterprise_id" data-testid="task-enterprise-select" :items="enterprises.filter(item => item.is_active)" empty="unassigned" nullable /></label>
-      <label>{{ t('taskCategory') }}<select v-model="form.task_category" data-testid="task-category-select" class="field"><option v-for="value in categories" :key="value" :value="value">{{ t('taskCategory_' + value) }}</option></select></label>
-      <label>{{ t('taskActivityCode') }}<input v-model.trim="form.activity_code" data-testid="task-activity-code-input" class="field" maxlength="40"></label>
-      <label>{{ t('taskTargetType') }}<select v-model="form.target_type" data-testid="task-target-type-select" class="field" @change="changeTargetType"><option v-for="value in targetTypes" :key="value" :value="value">{{ t('taskTargetType_' + value) }}</option></select></label>
-      <label v-if="form.target_type !== 'NONE'">{{ t('taskTarget') }}<select v-model="form.target_id" data-testid="task-target-select" class="field"><option value="">{{ t('taskSelectTarget') }}</option><option v-for="item in targetItems" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
-      <label>{{ t('taskAssignee') }}<select v-model="form.assignee_user_id" data-testid="task-assignee-select" class="field"><option :value="null">{{ t('taskUnassigned') }}</option><option v-for="member in activeMembers" :key="member.user_id!" :value="member.user_id">{{ member.display_name || member.identifier_hint || t('role_' + member.role) }}</option></select></label>
-      <label>{{ t('plannedDate') }}<input v-model="form.planned_date" data-testid="task-planned-date-input" class="field" type="date"></label>
-      <label>{{ t('plannedQuantity') }}<input v-model.number="form.planned_qty" data-testid="task-planned-qty-input" class="field" type="number" min="0" step="0.01"></label>
-      <label>{{ t('quantityUnit') }}<input v-model.trim="form.qty_unit" data-testid="task-qty-unit-input" class="field" maxlength="16"></label>
-      <label class="span-all"><input v-model="form.weather_sensitive" data-testid="task-weather-sensitive-checkbox" type="checkbox"> {{ t('taskWeatherSensitive') }}</label>
-    </div>
-  </PanelDialog>
+    <template #filters>
+      <NInput
+        v-model:value="q"
+        clearable
+        class="task-search"
+        :placeholder="t('taskSearchPlaceholder')"
+        :input-props="inputTestAttrs('task-search-input', { type: 'search', 'aria-label': t('taskTitle') })"
+      />
+      <Choice
+        v-model="statusFilter"
+        data-testid="task-status-filter"
+        :items="['TODO', 'IN_PROGRESS', 'DONE', 'CANCELLED']"
+        prefix="taskStatus_"
+        empty="allStatus"
+        :aria-label="t('taskStatus')"
+      />
+      <Choice
+        v-model="categoryFilter"
+        data-testid="task-category-filter"
+        :items="categories"
+        prefix="taskCategory_"
+        empty="taskAllCategories"
+        :aria-label="t('taskCategory')"
+      />
+      <NDatePicker
+        :formatted-value="dateFilter || null"
+        type="date"
+        value-format="yyyy-MM-dd"
+        clearable
+        class="task-date-filter"
+        :placeholder="t('plannedDate')"
+        data-testid="task-date-filter"
+        @update:formatted-value="v => { dateFilter = v ?? '' }"
+      />
+    </template>
 
-  <PanelDialog v-if="dialog === 'detail' && selected" :title="titleText" :busy="action.busy.value" :error="action.error.value" wide @cancel="dialog=''">
-    <p class="task-detail-title"><b>{{ selected.title }}</b><span class="badge">{{ t('taskStatus_' + selected.status) }}</span></p>
-    <p>{{ t('taskCategory_' + selected.task_category) }} · {{ selected.planned_date || '—' }} · {{ targetName(selected) }}</p>
-    <p>{{ t('taskAssignee') }} · {{ memberName(selected.assignee_user_id) }}<span v-if="selected.enterprise_id"> · {{ byId(enterprises, selected.enterprise_id) }}</span></p>
-    <p v-if="selected.status === 'DONE'" class="alert">{{ t('taskAlreadyDone') }}</p>
-    <p v-else-if="selected.status === 'CANCELLED'" class="alert">{{ t('taskCancelled') }}</p>
-    <template v-if="selected.status !== 'CANCELLED'">
-      <label>{{ t('actualQuantity') }}<input v-model.number="actualQty" data-testid="task-actual-qty-input" class="field" type="number" min="0" step="0.01" :disabled="selected.status === 'DONE' || !canAct(selected)"></label>
-      <div class="split task-cost-heading"><h3>{{ t('taskCostItems') }}</h3><button v-if="selected.status !== 'DONE' && canAct(selected)" data-testid="task-add-cost-btn" class="btn" @click="addCost">{{ t('taskAddCost') }}</button></div>
-      <div v-if="costs.length" class="task-cost-list">
-        <div v-for="(cost, index) in costs" :key="cost.id || index" class="task-cost-row" data-testid="task-cost-row">
-          <label>{{ t('taskItemName') }}<input v-model.trim="cost.item_name" :data-testid="'task-cost-name-' + index" class="field" :disabled="selected.status === 'DONE' || !canAct(selected)"></label>
-          <label>{{ t('quantity') }}<input v-model.number="cost.quantity" :data-testid="'task-cost-qty-' + index" class="field" type="number" min="0" step="0.0001" :disabled="selected.status === 'DONE' || !canAct(selected)"></label>
-          <label>{{ t('quantityUnit') }}<input v-model.trim="cost.unit" :data-testid="'task-cost-unit-' + index" class="field" maxlength="16" :disabled="selected.status === 'DONE' || !canAct(selected)"></label>
-          <label>{{ t('taskUnitCost') }}<input v-model.number="cost.unit_cost" :data-testid="'task-cost-unit-cost-' + index" class="field" type="number" min="0" step="0.0001" :disabled="selected.status === 'DONE' || !canAct(selected)"></label>
-          <label>{{ t('taskTotalCost') }}<input v-model.number="cost.total_cost" :data-testid="'task-cost-total-' + index" class="field" type="number" min="0" step="0.01" :disabled="selected.status === 'DONE' || !canAct(selected)"></label>
-          <button v-if="selected.status !== 'DONE' && canAct(selected)" :data-testid="'task-cost-remove-' + index" class="text-btn" @click="costs.splice(index,1)">{{ t('remove') }}</button>
+    <template #toolbar-end>
+      <NButton
+        v-if="hasFilters"
+        size="small"
+        quaternary
+        data-testid="task-clear-filters-btn"
+        @click="clearFilters"
+      >
+        {{ t('clearFilters') }}
+      </NButton>
+      <div class="view-toggle" role="group" :aria-label="t('viewKanban')">
+        <button
+          type="button"
+          class="view-toggle__btn"
+          :class="{ 'is-active': viewMode === 'kanban' }"
+          :aria-pressed="viewMode === 'kanban'"
+          data-testid="task-view-kanban-btn"
+          @click="viewMode = 'kanban'"
+        >
+          {{ t('viewKanban') }}
+        </button>
+        <button
+          type="button"
+          class="view-toggle__btn"
+          :class="{ 'is-active': viewMode === 'table' }"
+          :aria-pressed="viewMode === 'table'"
+          data-testid="task-view-table-btn"
+          @click="viewMode = 'table'"
+        >
+          {{ t('viewList') }}
+        </button>
+      </div>
+    </template>
+
+    <!-- Kanban Board View (Default per Section 3.2) -->
+    <template v-if="viewMode === 'kanban'">
+      <div v-if="busy && !rows.length" class="kanban-grid" :style="{ '--kanban-cols': kanbanColumns.length }">
+        <div v-for="col in kanbanColumns" :key="col.status" class="kanban-col">
+          <div class="kanban-col__head">
+            <NSkeleton height="18px" width="55%" :sharp="false" />
+          </div>
+          <NSkeleton height="92px" :repeat="2" :sharp="false" />
         </div>
       </div>
-      <p v-else class="muted">{{ t('taskNoCosts') }}</p>
+
+      <div
+        v-else-if="filtered.length"
+        class="kanban-grid"
+        :style="{ '--kanban-cols': kanbanColumns.length }"
+      >
+        <section
+          v-for="col in kanbanColumns"
+          :key="col.status"
+          class="kanban-col"
+          :data-testid="'task-kanban-col-' + col.status"
+        >
+          <header class="kanban-col__head">
+            <div class="kanban-col__title">
+              <span class="kanban-dot" :class="'is-' + col.status.toLowerCase()" />
+              <h2>{{ t('taskStatus_' + col.status) }}</h2>
+            </div>
+            <span class="kanban-col__count">{{ col.items.length }}</span>
+          </header>
+
+          <div v-if="col.items.length" class="kanban-cards">
+            <article
+              v-for="item in col.items"
+              :key="item.id"
+              class="kanban-card"
+              data-testid="task-row"
+            >
+              <!-- Line 1: Title + Weather icon + Status badge -->
+              <div class="kanban-card__line1">
+                <button type="button" class="m-cell-link kanban-card__title" @click="openDetail(item)">
+                  {{ item.title }}
+                </button>
+                <div class="kanban-card__badges">
+                  <span
+                    v-if="item.weather_sensitive"
+                    class="weather-pill"
+                    :title="t('taskWeatherSensitive')"
+                    :aria-label="t('taskWeatherSensitive')"
+                  >
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M4.5 11.5h7a2.5 2.5 0 0 0 .4-4.96A3.8 3.8 0 0 0 4.6 5.4a2.7 2.7 0 0 0-.1 6.1Z" />
+                    </svg>
+                  </span>
+                  <MStatusTag :status="item.status" domain="task" size="tiny" />
+                </div>
+              </div>
+
+              <!-- Line 2: Target · Assignee · Planned Date -->
+              <div class="kanban-card__line2">
+                <span class="zone-label-inline">
+                  <span
+                    v-if="item.target_type === 'ZONE' && item.target_id"
+                    class="zone-dot"
+                    :style="{ background: zoneColors[item.target_id] ?? '#F39A50' }"
+                  />
+                  <span>{{ targetName(item) }}</span>
+                </span>
+                <span>· {{ memberName(item.assignee_user_id) }}</span>
+                <span v-if="item.planned_date" class="m-cell-num">· {{ item.planned_date }}</span>
+              </div>
+
+              <!-- Line 3: Compact Actions & 1-Click Progression -->
+              <div class="kanban-card__line3">
+                <button
+                  type="button"
+                  class="text-btn"
+                  :data-testid="'task-detail-' + item.id"
+                  @click="openDetail(item)"
+                >
+                  {{ t('taskDetail') }}
+                </button>
+                <div class="kanban-card__actions-right">
+                  <button
+                    v-if="canEditTask(item)"
+                    type="button"
+                    class="text-btn"
+                    :data-testid="'task-edit-' + item.id"
+                    @click="openEdit(item)"
+                  >
+                    {{ t('edit') }}
+                  </button>
+                  <button
+                    v-if="canAct(item) && item.status === 'TODO'"
+                    type="button"
+                    class="kanban-advance-btn"
+                    :data-testid="'task-start-' + item.id"
+                    :disabled="action.busy.value"
+                    @click="startTask(item)"
+                  >
+                    {{ t('taskStart') }}
+                  </button>
+                </div>
+              </div>
+            </article>
+          </div>
+          <p v-else class="kanban-empty">{{ t('taskColumnEmpty') }}</p>
+        </section>
+      </div>
+
+      <section v-else class="m-surface-card">
+        <EmptyState :busy="busy" :filtered="hasFilters" @clear="clearFilters">
+          <NButton v-if="canCreate" size="small" type="primary" @click="openEdit()">{{ t('taskCreate') }}</NButton>
+        </EmptyState>
+      </section>
     </template>
-    <template #footer>
-      <button data-testid="task-detail-close-btn" class="btn" :disabled="action.busy.value" @click="dialog=''">{{ t('close') }}</button>
-      <button v-if="selected.status !== 'DONE' && selected.status !== 'CANCELLED' && canAct(selected)" data-testid="task-complete-btn" class="btn primary" :disabled="action.busy.value" @click="complete">{{ t('taskComplete') }}</button>
+
+    <!-- Compact List View -->
+    <template v-else>
+      <MDataTable
+        :columns="tableColumns"
+        :data="filtered"
+        :row-key="row => row.id"
+        :row-props="() => ({ 'data-testid': 'task-row' })"
+        :loading="busy"
+        :filtered="hasFilters"
+        :scroll-x="860"
+        @clear="clearFilters"
+      >
+        <template #empty-action>
+          <NButton v-if="canCreate" size="small" type="primary" @click="openEdit()">{{ t('taskCreate') }}</NButton>
+        </template>
+      </MDataTable>
     </template>
-  </PanelDialog>
+  </MPageShell>
+
+  <!-- Create / Edit Task Drawer -->
+  <MFormDrawer
+    :show="dialog === 'edit'"
+    :title="titleText"
+    wide
+    :busy="action.busy.value"
+    :error="action.error.value"
+    action="save"
+    submit-test-id="task-dialog-save-btn"
+    :disabled="!form.title.trim() || (form.target_type !== 'NONE' && !form.target_id)"
+    @cancel="dialog = ''"
+    @submit="save"
+  >
+    <NForm label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="save">
+      <NFormItem :label="t('taskTitle')" class="span-all" required>
+        <NInput
+          v-model:value="form.title"
+          clearable
+          :maxlength="120"
+          :input-props="inputTestAttrs('task-title-input', { required: true, 'aria-label': t('taskTitle') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('enterprise')" data-testid="task-enterprise-field">
+        <Choice
+          v-model="form.enterprise_id"
+          data-testid="task-enterprise-select"
+          :items="enterprises.filter(item => item.is_active)"
+          empty="unassigned"
+          nullable
+        />
+      </NFormItem>
+      <NFormItem :label="t('taskCategory')">
+        <Choice
+          v-model="form.task_category"
+          data-testid="task-category-select"
+          :items="categories"
+          prefix="taskCategory_"
+        />
+      </NFormItem>
+      <NFormItem :label="t('taskActivityCode')">
+        <NInput
+          v-model:value="form.activity_code"
+          clearable
+          :maxlength="40"
+          :input-props="inputTestAttrs('task-activity-code-input', { 'aria-label': t('taskActivityCode') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('taskTargetType')">
+        <Choice
+          v-model="form.target_type"
+          data-testid="task-target-type-select"
+          :items="targetTypes"
+          prefix="taskTargetType_"
+          @change="changeTargetType"
+        />
+      </NFormItem>
+      <NFormItem v-if="form.target_type !== 'NONE'" :label="t('taskTarget')" required>
+        <NSelect
+          v-model:value="form.target_id"
+          filterable
+          clearable
+          :options="targetSelectOptions"
+          :placeholder="t('taskSelectTarget')"
+          data-testid="task-target-select"
+        />
+      </NFormItem>
+      <NFormItem :label="t('taskAssignee')">
+        <NSelect
+          v-model:value="form.assignee_user_id"
+          filterable
+          clearable
+          :options="assigneeOptions"
+          :placeholder="t('taskUnassigned')"
+          data-testid="task-assignee-select"
+        />
+      </NFormItem>
+      <NFormItem :label="t('plannedDate')">
+        <NDatePicker
+          :formatted-value="form.planned_date || null"
+          type="date"
+          value-format="yyyy-MM-dd"
+          clearable
+          data-testid="task-planned-date-input"
+          @update:formatted-value="v => { form.planned_date = v ?? '' }"
+        />
+      </NFormItem>
+      <NFormItem :label="t('plannedQuantity')">
+        <NInputNumber
+          v-model:value="form.planned_qty"
+          :show-button="false"
+          :min="0"
+          :step="0.01"
+          :input-props="inputTestAttrs('task-planned-qty-input', { 'aria-label': t('plannedQuantity') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('quantityUnit')">
+        <NInput
+          v-model:value="form.qty_unit"
+          clearable
+          :maxlength="16"
+          :input-props="inputTestAttrs('task-qty-unit-input', { 'aria-label': t('quantityUnit') })"
+        />
+      </NFormItem>
+      <div class="span-all check-card">
+        <NCheckbox v-model:checked="form.weather_sensitive" data-testid="task-weather-sensitive-checkbox">
+          {{ t('taskWeatherSensitive') }}
+        </NCheckbox>
+      </div>
+    </NForm>
+  </MFormDrawer>
+
+  <!-- Task Detail & Completion Costs Drawer -->
+  <MFormDrawer
+    :show="dialog === 'detail' && !!selected"
+    :title="titleText"
+    :subtitle="selected?.title"
+    wide
+    :busy="action.busy.value"
+    :error="action.error.value"
+    @cancel="dialog = ''"
+  >
+    <template v-if="selected" #header-extra>
+      <MStatusTag :status="selected.status" domain="task" dot />
+    </template>
+
+    <div v-if="selected" class="task-detail-body">
+      <div class="detail-kv-grid">
+        <div><span>{{ t('taskCategory') }}</span><b>{{ t('taskCategory_' + selected.task_category) }}</b></div>
+        <div><span>{{ t('plannedDate') }}</span><b class="m-cell-num">{{ selected.planned_date || '—' }}</b></div>
+        <div><span>{{ t('taskTarget') }}</span><b>{{ targetName(selected) }}</b></div>
+        <div><span>{{ t('taskAssignee') }}</span><b>{{ memberName(selected.assignee_user_id) }}</b></div>
+        <div v-if="selected.enterprise_id"><span>{{ t('enterprise') }}</span><b>{{ byId(enterprises, selected.enterprise_id) }}</b></div>
+        <div v-if="selected.planned_qty != null">
+          <span>{{ t('plannedQuantity') }}</span>
+          <b class="m-cell-num">{{ selected.planned_qty }} {{ selected.qty_unit }}</b>
+        </div>
+      </div>
+
+      <p v-if="selected.status === 'DONE'" class="task-notice is-done">{{ t('taskAlreadyDone') }}</p>
+      <p v-else-if="selected.status === 'CANCELLED'" class="alert">{{ t('taskCancelled') }}</p>
+
+      <NForm v-if="selected.status !== 'CANCELLED'" label-placement="top" :show-feedback="false" class="task-detail-form">
+        <NFormItem :label="`${t('actualQuantity')}${selected.qty_unit ? ` (${selected.qty_unit})` : ''}`">
+          <NInputNumber
+            v-model:value="actualQty"
+            :show-button="false"
+            :min="0"
+            :step="0.01"
+            :disabled="selected.status === 'DONE' || !canAct(selected)"
+            :input-props="inputTestAttrs('task-actual-qty-input', { 'aria-label': t('actualQuantity') })"
+          />
+        </NFormItem>
+
+        <section class="cost-section">
+          <div class="cost-section__head">
+            <h3>{{ t('taskCostItems') }}</h3>
+            <NButton
+              v-if="selected.status !== 'DONE' && canAct(selected)"
+              size="small"
+              data-testid="task-add-cost-btn"
+              @click="addCost"
+            >
+              + {{ t('taskAddCost') }}
+            </NButton>
+          </div>
+
+          <div v-if="costs.length" class="cost-list">
+            <div v-for="(cost, index) in costs" :key="cost.id || index" class="cost-card" data-testid="task-cost-row">
+              <div class="m-form-grid">
+                <NFormItem :label="t('taskItemName')" class="span-all">
+                  <NInput
+                    v-model:value="cost.item_name"
+                    clearable
+                    :disabled="selected.status === 'DONE' || !canAct(selected)"
+                    :input-props="inputTestAttrs('task-cost-name-' + index, { 'aria-label': t('taskItemName') })"
+                  />
+                </NFormItem>
+                <NFormItem :label="t('quantity')">
+                  <NInputNumber
+                    v-model:value="cost.quantity"
+                    :show-button="false"
+                    :min="0"
+                    :step="0.0001"
+                    :disabled="selected.status === 'DONE' || !canAct(selected)"
+                    :input-props="inputTestAttrs('task-cost-qty-' + index, { 'aria-label': t('quantity') })"
+                  />
+                </NFormItem>
+                <NFormItem :label="t('quantityUnit')">
+                  <NInput
+                    v-model:value="cost.unit"
+                    clearable
+                    :maxlength="16"
+                    :disabled="selected.status === 'DONE' || !canAct(selected)"
+                    :input-props="inputTestAttrs('task-cost-unit-' + index, { 'aria-label': t('quantityUnit') })"
+                  />
+                </NFormItem>
+                <NFormItem :label="t('taskUnitCost')">
+                  <NInputNumber
+                    v-model:value="cost.unit_cost"
+                    :show-button="false"
+                    :min="0"
+                    :step="0.0001"
+                    :disabled="selected.status === 'DONE' || !canAct(selected)"
+                    :input-props="inputTestAttrs('task-cost-unit-cost-' + index, { 'aria-label': t('taskUnitCost') })"
+                  />
+                </NFormItem>
+                <NFormItem :label="t('taskTotalCost')">
+                  <NInputNumber
+                    v-model:value="cost.total_cost"
+                    :show-button="false"
+                    :min="0"
+                    :step="0.01"
+                    :disabled="selected.status === 'DONE' || !canAct(selected)"
+                    :input-props="inputTestAttrs('task-cost-total-' + index, { 'aria-label': t('taskTotalCost') })"
+                  />
+                </NFormItem>
+              </div>
+              <div v-if="selected.status !== 'DONE' && canAct(selected)" class="cost-card__foot">
+                <NButton
+                  text
+                  type="error"
+                  size="small"
+                  :data-testid="'task-cost-remove-' + index"
+                  @click="costs.splice(index, 1)"
+                >
+                  {{ t('remove') }}
+                </NButton>
+              </div>
+            </div>
+
+            <div class="cost-subtotal">
+              <span>{{ t('taskTotalCost') }}</span>
+              <strong>{{ costSubtotal.toLocaleString(locale, { style: 'currency', currency: 'AUD' }) }}</strong>
+            </div>
+          </div>
+
+          <p v-else class="muted">{{ t('taskNoCosts') }}</p>
+        </section>
+      </NForm>
+    </div>
+
+    <template v-if="selected" #footer>
+      <NButton data-testid="task-detail-close-btn" :disabled="action.busy.value" @click="dialog = ''">
+        {{ t('close') }}
+      </NButton>
+      <NButton
+        v-if="selected.status === 'TODO' && canAct(selected)"
+        :loading="action.busy.value"
+        data-testid="task-detail-start-btn"
+        @click="startTask(selected)"
+      >
+        {{ t('taskStart') }}
+      </NButton>
+      <NButton
+        v-if="selected.status !== 'DONE' && selected.status !== 'CANCELLED' && canAct(selected)"
+        type="primary"
+        :loading="action.busy.value"
+        data-testid="task-complete-btn"
+        @click="complete"
+      >
+        {{ t('taskComplete') }}
+      </NButton>
+    </template>
+  </MFormDrawer>
 </template>
+
+<style scoped>
+.task-search {
+  width: min(250px, 100%);
+}
+.task-date-filter {
+  width: 162px;
+}
+.view-toggle {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+}
+.view-toggle__btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 550;
+  padding: 6px 12px;
+  border-radius: 6px;
+}
+.view-toggle__btn.is-active {
+  background: var(--bg-surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+}
+
+.kanban-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--kanban-cols, 3), minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.kanban-col {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-card);
+  background: var(--nav);
+  border: 1px solid var(--border-hairline);
+  min-width: 0;
+}
+.kanban-col__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 6px;
+}
+.kanban-col__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.kanban-col__title h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.kanban-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.kanban-dot.is-todo { background: var(--warning); }
+.kanban-dot.is-in_progress { background: var(--info); }
+.kanban-dot.is-done { background: var(--success); }
+.kanban-dot.is-cancelled { background: var(--text-muted); }
+.kanban-col__count {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kanban-cards {
+  display: grid;
+  gap: 10px;
+}
+.kanban-card {
+  display: grid;
+  gap: 9px;
+  padding: 14px 15px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.kanban-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 4px 12px rgba(28, 25, 23, 0.05);
+}
+.kanban-card__line1 {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kanban-card__title {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink);
+  text-align: left;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.kanban-card__title:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.kanban-card__badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.weather-pill {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+.kanban-card__line2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+.kanban-card__line3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+}
+.kanban-card__line3 .text-btn {
+  margin-left: 0;
+  font-size: 12.5px;
+}
+.kanban-card__actions-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.kanban-advance-btn {
+  border: 1px solid var(--border-default);
+  background: var(--nav);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 6px;
+}
+.kanban-advance-btn:hover:not(:disabled) {
+  border-color: var(--brand-accent);
+  background: var(--brand-accent-soft);
+  color: var(--accent-text);
+}
+.kanban-empty {
+  margin: 0;
+  padding: 20px 8px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+:deep(.zone-label-inline) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+:deep(.task-row-actions) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+:deep(.task-row-actions .text-btn) {
+  margin-left: 0;
+}
+
+.native-select {
+  width: 100%;
+  height: 39px;
+}
+.check-card {
+  display: flex !important;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 14px;
+  border-radius: 9px;
+  background: var(--nav);
+  border: 1px solid var(--border-hairline);
+  font-weight: 550 !important;
+  cursor: pointer;
+}
+.check-card input {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.task-detail-body {
+  display: grid;
+  gap: 18px;
+}
+.detail-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.detail-kv-grid > div {
+  padding: 11px 14px;
+  border-radius: 9px;
+  background: var(--nav);
+  border: 1px solid var(--border-hairline);
+}
+.detail-kv-grid span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.detail-kv-grid b {
+  font-size: 14px;
+  color: var(--ink);
+}
+.task-notice.is-done {
+  margin: 0;
+  padding: 11px 14px;
+  border-radius: 8px;
+  background: var(--success-bg);
+  color: var(--success);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+.drawer-field {
+  display: grid;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.cost-section {
+  display: grid;
+  gap: 12px;
+}
+.cost-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cost-section__head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+}
+.cost-list {
+  display: grid;
+  gap: 10px;
+}
+.cost-card {
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--nav);
+  border: 1px solid var(--border-hairline);
+  display: grid;
+  gap: 10px;
+}
+.cost-card__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.cost-card__name {
+  grid-column: 1 / -1;
+}
+.cost-card__grid label {
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+.cost-card__grid .field {
+  width: 100%;
+}
+.cost-card__foot {
+  display: flex;
+  justify-content: flex-end;
+}
+.cost-subtotal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+.cost-subtotal strong {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1024px) {
+  .kanban-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .detail-kv-grid,
+  .cost-card__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

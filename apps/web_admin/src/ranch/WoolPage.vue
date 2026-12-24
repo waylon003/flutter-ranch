@@ -7,8 +7,10 @@ import Choice from '../Choice.vue'
 import TimeRange from '../TimeRange.vue'
 import Statistics from './Statistics.vue'
 import {interval,type WallRange} from '../time'
-import {watch,computed, onMounted, onUnmounted, ref } from 'vue'
+import { watch, computed, onMounted, onUnmounted, ref } from 'vue'
+import { NButton, NCheckbox, NForm, NFormItem, NInput } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import { inputTestAttrs } from '../components/ui'
 import PhotoViewer from './PhotoViewer.vue'
 import PanelDialog from './PanelDialog.vue'
 import TablePager from './TablePager.vue'
@@ -228,7 +230,7 @@ function refresh(first=false){
   <PageActions :busy="blocked||fetching" @refresh="refresh()">
     <template v-if="tab==='recordsList'">
       <span v-if="exporting">{{ t('exporting') }}</span>
-      <button v-for="fmt in (['csv','pdf'] as const)" :key="fmt" class="btn" :disabled="blocked||dirty||!rows.length||!!listError" @click="download(fmt)">{{ t(fmt==='csv'?'exportCsv':'exportPdf') }}</button>
+      <NButton v-for="fmt in (['csv','pdf'] as const)" :key="fmt" :disabled="blocked||dirty||!rows.length||!!listError" @click="download(fmt)">{{ t(fmt==='csv'?'exportCsv':'exportPdf') }}</NButton>
     </template>
   </PageActions>
   <section class="card">
@@ -238,14 +240,30 @@ function refresh(first=false){
     </div>
     <form class="toolbar" :class="{'batch-filters':tab==='batchList'}" @submit.prevent="tab === 'recordsList' && fetchRecords()">
       <template v-if="tab === 'batchList'">
-        <input v-model="batchSearch" @change="moreBatches(true)" type="search" class="field" :aria-label="t('batchName')" :placeholder="t('batchName')">
+        <NInput
+          v-model:value="batchSearch"
+          clearable
+          class="wool-search"
+          :placeholder="t('batchName')"
+          :input-props="inputTestAttrs('wool-batch-search-input', { type: 'search', 'aria-label': t('batchName') })"
+          @change="moreBatches(true)"
+        />
         <Choice v-model="zone" :items="zones" empty="allZones" :aria-label="t('zones')"/>
         <Choice v-model="device" @change="moreBatches(true)" :items="deviceOptions" empty="allDevices" :aria-label="t('nav_devices')"/>
         <Choice v-model="flock" :items="flocks" empty="allFlocks" :aria-label="t('flocks')"/>
       </template>
       <template v-else>
         <Choice v-model="identity" @change="animal='';fetchRecords()" :items="['tagged','temporary','review'].map(id=>({id,name:t(id)}))" empty="allSources" :aria-label="t('allSources')"/>
-        <input v-if="!identity||identity==='tagged'" v-model="animal" @input="schedule" class="field" type="search" :aria-label="t('tagExact')" :placeholder="t('tagExact')" maxlength="64">
+        <NInput
+          v-if="!identity||identity==='tagged'"
+          v-model:value="animal"
+          clearable
+          class="wool-search"
+          :maxlength="64"
+          :placeholder="t('tagExact')"
+          :input-props="inputTestAttrs('wool-animal-search-input', { type: 'search', 'aria-label': t('tagExact') })"
+          @update:value="schedule"
+        />
         <Choice v-model="batch" @change="tab==='recordsList' && fetchRecords()" :items="batches.map(b=>({id:b.id,name:b.name+' · #'+b.source_batch_id}))" empty="allBatches" :aria-label="t('batch')"/>
         <TimeRange v-model="range" @update:model-value="fetchRecords()" :zone="ranch.time_zone"/>
         <button type="button" class="text-btn" @click="records()">{{t('reset')}}</button>
@@ -276,7 +294,7 @@ function refresh(first=false){
         </table>
       </div>
       <div class="cluster pager"><small>{{t('loadedBatches',{n:batches.length})}}</small>
-        <button v-if="cursor" class="btn" :disabled="fetching" @click="moreBatches()">{{t('loadMore')}}</button>
+        <NButton v-if="cursor" size="small" :disabled="fetching" @click="moreBatches()">{{t('loadMore')}}</NButton>
       </div>
       <EmptyState v-if="!filtered.length && !error" :busy="initial || fetching"
         :filtered="!!(batchSearch || zone || device || flock)" @clear="resetBatches"/>
@@ -284,7 +302,7 @@ function refresh(first=false){
     <template v-else>
       <div v-if="dirty" class="cluster hint mb-4 record-summary pending">
         <span>{{t('pendingFilter')}}</span>
-        <button class="btn" :disabled="blocked" @click="fetchRecords()">{{t('filter')}}</button>
+        <NButton size="small" :disabled="blocked" @click="fetchRecords()">{{t('filter')}}</NButton>
       </div>
       <div v-if="!listError && !loading" class="cluster hint mb-4 record-summary">
         <span>{{t('matchedTests')}} <b>{{total}}</b></span>
@@ -316,7 +334,16 @@ function refresh(first=false){
   </section>
   <PanelDialog v-if="naming" :title="t('rename')" :error="error" :busy="busy" action="save" :disabled="!name.trim()"
     @cancel="naming=undefined; error=''" @submit="rename">
-    <div class="fields"><label class="span-all">{{ t('batchName') }}<input v-model="name" required maxlength="120"></label></div>
+    <NForm label-placement="top" :show-feedback="false" @submit.prevent="rename">
+      <NFormItem :label="t('batchName')" required>
+        <NInput
+          v-model:value="name"
+          clearable
+          :maxlength="120"
+          :input-props="inputTestAttrs('wool-batch-name-input', { required: true, 'aria-label': t('batchName') })"
+        />
+      </NFormItem>
+    </NForm>
   </PanelDialog>
   <PanelDialog v-if="detail" :title="t('detail')+' · '+ detail.record.animal_id" :busy="busy" :error="error" drawer @cancel="closeDetail">
     <div class="split"><span>{{ t('testLinks') }} · {{ attribution(detail) }}</span>
@@ -338,23 +365,25 @@ function refresh(first=false){
     <h2>{{ t('photo') }}</h2>
     <p v-if="!canImport || !detail.photos.length" class="muted">{{ t(!canImport ? 'mediaRestricted' : 'noPhoto') }}</p>
     <div v-else class="cluster mt-3">
-      <button v-for="p in detail.photos" :key="p.photo_index+p.variant" class="btn" type="button" :disabled="busy" :aria-pressed="photo===p" @click="preview(p)">
+      <NButton v-for="p in detail.photos" :key="p.photo_index+p.variant" size="small" :type="photo===p ? 'primary' : 'default'" :disabled="busy" :aria-pressed="photo===p" @click="preview(p)">
         {{ t(p.variant) }} {{ p.photo_index + 1 }}
-      </button>
+      </NButton>
       <button v-if="photo && photoData" type="button" class="text-btn" @click="saveFile(photoData, detail.record_id+'-'+photo.photo_index+'-'+photo.variant+(photo.content_type==='image/png'?'.png':'.jpg'))">{{ t('download') }}</button>
     </div>
     <p v-if="previewError" role="alert" class="alert">{{ t(previewError) }}</p>
     <PhotoViewer v-else-if="photoURL&&photoData" :url="photoURL" :bytes="photoData.size" @error="previewError='mediaError'"/>
     <p v-else-if="photo" class="muted">{{ t('loading') }}</p>
-    <template #footer><label v-if="canImport&&detail.photos.length"><input v-model="include" type="checkbox">{{t('includePreview')}}</label>
-      <button class="btn" type="button" :disabled="busy" @click="closeDetail">{{ t('close') }}</button>
-      <button class="btn primary" type="button" :disabled="busy || (!!photo && !photoData && !previewError)" @click="download('pdf',detail)">{{ t('exportPdf') }}</button>
+    <template #footer>
+      <NCheckbox v-if="canImport&&detail.photos.length" v-model:checked="include">{{ t('includePreview') }}</NCheckbox>
+      <NButton :disabled="busy" @click="closeDetail">{{ t('close') }}</NButton>
+      <NButton type="primary" :disabled="busy || (!!photo && !photoData && !previewError)" @click="download('pdf',detail)">{{ t('exportPdf') }}</NButton>
     </template>
   </PanelDialog>
 </template>
 
 <style scoped>
+.wool-search { width: min(220px, 100%); }
 @media (min-width: 768px) {
-  .batch-filters > :is(.field, .n-select) { flex: 1 1 140px; min-width: 0; max-width: 175px }
+  .batch-filters > :is(.wool-search, .n-select) { flex: 1 1 140px; min-width: 0; max-width: 175px }
 }
 </style>

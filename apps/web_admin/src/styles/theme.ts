@@ -295,6 +295,46 @@ export const theme: GlobalThemeOverrides = {
     textColor: ink,
     placeholderColor: textMuted,
   },
+  InputNumber: {
+    peers: {
+      Input: {
+        borderRadius: '8px',
+        border: '1px solid ' + borderStrong,
+        borderHover: '1px solid ' + accent,
+        borderFocus: '1px solid ' + accent,
+        boxShadowFocus: focusRing,
+        caretColor: accent,
+        color: surface,
+        colorFocus: surface,
+        colorDisabled: subtle,
+        textColor: ink,
+        placeholderColor: textMuted,
+      },
+    },
+  },
+  DatePicker: {
+    itemBorderRadius: '6px',
+    panelBorderRadius: '10px',
+    itemColorActive: action,
+    itemTextColorActive: surface,
+    itemColorHover: accentSoft,
+    itemTextColorCurrent: accentText,
+    peers: {
+      Input: {
+        borderRadius: '8px',
+        border: '1px solid ' + borderStrong,
+        borderHover: '1px solid ' + accent,
+        borderFocus: '1px solid ' + accent,
+        boxShadowFocus: focusRing,
+        caretColor: accent,
+        color: surface,
+        colorFocus: surface,
+        colorDisabled: subtle,
+        textColor: ink,
+        placeholderColor: textMuted,
+      },
+    },
+  },
   Select: {
     peers: {
       InternalSelection: {

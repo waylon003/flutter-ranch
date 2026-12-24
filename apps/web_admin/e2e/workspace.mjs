@@ -1,4 +1,4 @@
-import {moreAction,capture,select,pickRanch,account} from './controls.mjs'
+import { moreAction, capture, select, pickRanch, account, toggleCheckboxByTestId } from './controls.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -202,6 +202,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       const p=await login('owner',false)
       const form=dialog(p)
       await nav(p,'livestock')
+      await p.getByTestId('livestock-view-table-btn').click()
       for(const [name,qty] of [['北区后备群',''],['新入场群','0']]){
         await click(p.locator('#page-actions'),'新建羊群')
         await form.getByLabel('编号').fill(qty?'C-01':'B-01')
@@ -265,7 +266,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
         await click(page,'搜索')
         await page.waitForURL(/animal_id=000731/)
         await page.locator('tbody tr').first().waitFor()
-        await page.locator('tbody input').first().check()
+        await page.locator('tbody .n-checkbox').first().click()
         await click(page,'批量调群')
         await select(page,dialog(page),'','A 群 · A-01')
       }
@@ -275,7 +276,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       await shot(p,'a24-conflict')
       await p.reload()
       await visible(row(p,'000731'),'A 群 · A-01')
-      await p.getByLabel('未分群').check()
+      await toggleCheckboxByTestId(p,'sheep-unassigned-checkbox',true)
       await click(p,'搜索')
       await p.getByText(/暂无匹配的耳标羊只/).waitFor()
       assert.deepEqual(errors,[])
@@ -484,6 +485,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     }
     console.log('通过 SN 绑定、幂等保留、改名移区、启停、删除和历史保护')
     await nav(p,'livestock')
+    await p.getByTestId('livestock-view-table-btn').click()
     await shot(p,'a24-empty')
     await click(p.locator('#page-actions'),'新建羊群')
     await form.getByLabel('编号').fill('F-01')
@@ -519,8 +521,8 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     assert.equal(await p.locator('tbody tr').count(),1)
     await click(p,'重置')
     await p.locator('tbody tr').nth(5).waitFor()
-    const multi=row(p,/T[0-9]+/).locator('input[type=checkbox]')
-    await multi.nth(0).check();await multi.nth(1).check()
+    const multi=row(p,/T[0-9]+/).locator('.n-checkbox')
+    await multi.nth(0).click();await multi.nth(1).click()
     await shot(p,'a24-selection')
     await click(p,'批量调群')
     await shot(p,'a24-move')
@@ -706,6 +708,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await p.keyboard.press('Escape')
     console.log('通过 数羊场次、空计数、私有视频签名回放和逐字节下载比对')
     await nav(p,'livestock')
+    await p.getByTestId('livestock-view-table-btn').click()
     if(await row(p,'M1 Web Flock').count()===0){
       await click(p.locator('#page-actions'),'新建羊群')
       await form.getByLabel('编号').fill('M1-WEB-01')
@@ -722,6 +725,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await visible(row(p,'出生'),'+2')
     console.log('通过 Web 畜群异动登记和只增不改的异动审计')
     await nav(p,'assets')
+    await p.getByTestId('asset-view-table-btn').click()
     await click(p.locator('#page-actions'),'新增固定资产')
     await form.getByLabel('资产名称').fill('M1 Web Utility')
     await select(p,form,'资产类别','车辆')
@@ -739,6 +743,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     const managerPrivacy=await login('manager')
     const protectedAssets=api(managerPrivacy,'GET','/fixed-assets')
     await nav(managerPrivacy,'assets')
+    await managerPrivacy.getByTestId('asset-view-table-btn').click()
     await visible(row(managerPrivacy,'M1 Web Utility'),'车辆')
     const protectedResponse=await protectedAssets
     const protectedBody=await protectedResponse.json()
@@ -808,7 +813,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await visible(guest.locator('.role-summary'),'操作员')
     await click(guestRow,'修改角色')
     await select(p,form,'财务','管理')
-    await form.getByLabel('可查看薪资、资产原值和全盘汇总').check()
+    await toggleCheckboxByTestId(form,'member-finance-sensitive-checkbox',true)
     await submit(p)
     await nav(p,'enterprises')
     await click(p,'新增业务线')
@@ -833,7 +838,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     const manager = await login('manager')
     await nav(manager,'livestock')
     await click(manager.locator('.tabs'),'耳标羊只')
-    await row(manager,'Merinos').filter({hasText:/T[0-9]+/}).locator('input').first().check()
+    await row(manager,'Merinos').filter({hasText:/T[0-9]+/}).locator('.n-checkbox').first().click()
     await click(manager,'批量调群')
     await submit(manager)
     await nav(manager,'members')
@@ -938,7 +943,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       for (const [label,path,selector] of [
         ['zones','zones','.map-view'],['settings','settings','.profile-map .map-view'],
         ['devices','devices','.table-wrap'],['wool','wool','.table-wrap'],
-        ['camera','camera','.table-wrap'],['livestock','livestock','.table-wrap'],['members','members','.table-wrap'],
+        ['camera','camera','.table-wrap'],['livestock','livestock','.m-page-shell'],['members','members','.table-wrap'],
       ]) {
         await viewportPage.goto(origin+'/ranch/'+path)
         await viewportPage.locator(selector).first().waitFor()

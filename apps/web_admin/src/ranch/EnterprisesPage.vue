@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref } from 'vue'
-import { NButton, NInput, type DataTableColumns } from 'naive-ui'
+import { NButton, NForm, NFormItem, NInput, NSwitch, type DataTableColumns } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import Choice from '../Choice.vue'
 import {
@@ -280,46 +280,44 @@ onMounted(refresh)
     @cancel="dialog = false"
     @submit="save"
   >
-    <div class="enterprise-form">
-      <label class="drawer-field">
-        <span class="drawer-field__label">{{ t('enterpriseName') }}</span>
+    <NForm label-placement="top" :show-feedback="false" class="enterprise-form" @submit.prevent="save">
+      <NFormItem :label="t('enterpriseName')" required>
         <NInput
           v-model:value="form.name"
+          clearable
           :placeholder="t('enterpriseName')"
-          :input-props="inputTestAttrs('enterprise-name-input', { maxlength: 80, required: true })"
+          :input-props="inputTestAttrs('enterprise-name-input', { maxlength: 80, required: true, 'aria-label': t('enterpriseName') })"
         />
-      </label>
+      </NFormItem>
 
-      <div class="enterprise-form__pair">
-        <label class="drawer-field">
-          <span class="drawer-field__label">{{ t('enterpriseCategory') }}</span>
+      <div class="m-form-grid">
+        <NFormItem :label="t('enterpriseCategory')">
           <Choice
             v-model="form.category"
             :items="categories"
             prefix="enterprise_"
             data-testid="enterprise-category-select"
           />
-        </label>
+        </NFormItem>
 
-        <label class="drawer-field">
-          <span class="drawer-field__label">{{ t('enterpriseUnit') }}</span>
+        <NFormItem :label="t('enterpriseUnit')">
           <Choice
             v-model="form.unit_basis"
             :items="units"
             prefix="enterprise_unit_"
             data-testid="enterprise-unit-select"
           />
-        </label>
+        </NFormItem>
       </div>
 
-      <label class="active-toggle-card">
-        <input v-model="form.is_active" type="checkbox" data-testid="enterprise-active-checkbox">
+      <div class="active-toggle-card">
+        <NSwitch v-model:value="form.is_active" data-testid="enterprise-active-checkbox" />
         <span class="active-toggle-card__text">
           <b>{{ t('active') }}</b>
           <small>{{ t('enterpriseGuide') }}</small>
         </span>
-      </label>
-    </div>
+      </div>
+    </NForm>
   </MFormDrawer>
 </template>
 

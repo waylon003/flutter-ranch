@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import Choice from '../Choice.vue'
-import {NInput,useMessage} from 'naive-ui'
+import { NButton, NForm, NFormItem, NInput, NInputNumber, useMessage } from 'naive-ui'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { inputTestAttrs } from '../components/ui'
 import { useSession } from '../session'
 import { useAction, type Ranch, type Membership } from './workspace'
 import { useDirty } from '../guard'
@@ -179,12 +180,12 @@ function save() {
 </script>
 
 <template>
-  <component :is="ranch?'form':PanelDialog" v-bind="ranch?{}:{title:t('newRanch'),busy,error,wide:true,dirty,action:'save'}"
-    @cancel="emit('cancel')" @submit="(event?:Event)=>{event?.preventDefault();save()}">
+  <component :is="ranch?'div':PanelDialog" v-bind="ranch?{}:{title:t('newRanch'),busy,error,wide:true,dirty,action:'save'}"
+    @cancel="emit('cancel')" @submit="save">
     <div v-if="ranch" class="split mb-4">
       <h2>{{t('ranchProfile')}}</h2>
       <small v-if="readonly">{{t('ownerOnly')}}</small>
-      <button v-else type="submit" class="btn primary" :disabled="busy || !dirty">{{t('save')}}</button>
+      <NButton v-else type="primary" :loading="busy" :disabled="busy || !dirty" data-testid="ranch-profile-save-btn" @click="save">{{ t('save') }}</NButton>
     </div>
     <p v-if="ranch && error" class="alert" role="alert">{{t(error)}}</p>
     <p v-if="ranch && !ranch.state_code" class="muted">{{t('locationPending')}} · {{t('provisionalZone')}} {{ranch.time_zone}}</p>
@@ -194,30 +195,59 @@ function save() {
           <dt>{{t(key)}}</dt><dd>{{value||'—'}}</dd>
         </template>
       </dl>
-      <div v-else class="fields">
-      <label class="span-all">{{ t('ranchName') }}<input v-model.trim="form.name" required maxlength="120"></label>
-      <label>{{ t('stateCode') }}
-        <Choice v-model="form.state_code" :items="Object.keys(states)" raw @change="form.time_zone='Australia/'+states[form.state_code];form.locality=''"/>
-      </label>
-      <div class="locality">
-      <label for="ranch-locality">{{t('locality')}}</label>
-      <NInput v-model:value="form.locality" :input-props="{id:'ranch-locality',autocomplete:'off'}" :maxlength="120" :placeholder="t('locality')" @focus="suggest=true" @blur="suggest=false"/>
-      <div v-if="suggest&&localities.length" class="suggestions"><button v-for="item in localities" :key="item.label" type="button" class="zone-choice" @mousedown.prevent @click="form.locality=item.value;suggest=false">{{item.label}}</button></div>
-      </div>
-      <div class="locality span-all">
-        <label for="ranch-address">{{ t('address') }}</label>
-        <NInput v-model:value="form.address" :input-props="{ id: 'ranch-address', autocomplete: 'off' }" :maxlength="300" :loading="addressLoading" :placeholder="t('addressSearchPlaceholder')" @focus="addressSuggest = true" @blur="addressSuggest = false" />
-        <div v-if="addressSuggest && addressItems.length" class="suggestions">
-          <button v-for="item in addressItems" :key="item.place_id" type="button" class="zone-choice" @mousedown.prevent @click="pickAddress(item)">
-            <b>{{ item.main_text || item.description }}</b>
-            <small v-if="item.secondary_text">{{ item.secondary_text }}</small>
-          </button>
+      <NForm v-else label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="save">
+      <NFormItem :label="t('ranchName')" class="span-all" required>
+        <NInput
+          v-model:value="form.name"
+          clearable
+          :maxlength="120"
+          :input-props="inputTestAttrs('ranch-name-input', { required: true, 'aria-label': t('ranchName') })"
+        />
+      </NFormItem>
+      <NFormItem :label="t('stateCode')" required>
+        <Choice v-model="form.state_code" :items="Object.keys(states)" raw data-testid="ranch-state-select" @change="form.time_zone='Australia/'+states[form.state_code];form.locality=''"/>
+      </NFormItem>
+      <NFormItem :label="t('locality')" required>
+        <div class="locality">
+          <NInput v-model:value="form.locality" clearable :input-props="inputTestAttrs('ranch-locality-input', { id: 'ranch-locality', autocomplete: 'off', 'aria-label': t('locality') })" :maxlength="120" :placeholder="t('locality')" @focus="suggest=true" @blur="suggest=false"/>
+          <div v-if="suggest&&localities.length" class="suggestions"><button v-for="item in localities" :key="item.label" type="button" class="zone-choice" @mousedown.prevent @click="form.locality=item.value;suggest=false">{{item.label}}</button></div>
         </div>
-      </div>
-      <label class="span-all">{{ t('timeZone') }}<Choice v-model="form.time_zone" :items="timezones" raw/></label>
-      <label>{{ t('longitude') }}<input v-model="lng" type="number" min="-180" max="180" step="any" @change="centre" :required="lat !== ''"></label>
-      <label>{{ t('latitude') }}<input v-model="lat" type="number" min="-90" max="90" step="any" @change="centre" :required="lng !== ''"></label>
-      </div>
+      </NFormItem>
+      <NFormItem :label="t('address')" class="span-all">
+        <div class="locality">
+          <NInput v-model:value="form.address" clearable :input-props="inputTestAttrs('ranch-address-input', { id: 'ranch-address', autocomplete: 'off', 'aria-label': t('address') })" :maxlength="300" :loading="addressLoading" :placeholder="t('addressSearchPlaceholder')" @focus="addressSuggest = true" @blur="addressSuggest = false" />
+          <div v-if="addressSuggest && addressItems.length" class="suggestions">
+            <button v-for="item in addressItems" :key="item.place_id" type="button" class="zone-choice" @mousedown.prevent @click="pickAddress(item)">
+              <b>{{ item.main_text || item.description }}</b>
+              <small v-if="item.secondary_text">{{ item.secondary_text }}</small>
+            </button>
+          </div>
+        </div>
+      </NFormItem>
+      <NFormItem :label="t('timeZone')" class="span-all">
+        <Choice v-model="form.time_zone" :items="timezones" raw data-testid="ranch-timezone-select" />
+      </NFormItem>
+      <NFormItem :label="t('longitude')">
+        <NInputNumber
+          :value="lng === '' ? null : Number(lng)"
+          :show-button="false"
+          :min="-180"
+          :max="180"
+          :input-props="inputTestAttrs('ranch-lng-input', { 'aria-label': t('longitude') })"
+          @update:value="v => { lng = v == null ? '' : String(v); centre() }"
+        />
+      </NFormItem>
+      <NFormItem :label="t('latitude')">
+        <NInputNumber
+          :value="lat === '' ? null : Number(lat)"
+          :show-button="false"
+          :min="-90"
+          :max="90"
+          :input-props="inputTestAttrs('ranch-lat-input', { 'aria-label': t('latitude') })"
+          @update:value="v => { lat = v == null ? '' : String(v); centre() }"
+        />
+      </NFormItem>
+      </NForm>
       <div class="profile-map">
         <BoundaryMap ref="map" locator :home="home" :pin="pin" :movable="!readonly && !busy" :editing="false"
           :others="zones??[]" :points="[]" :initial-zoom="pin?15:4" @pin="movePin"/>
@@ -233,4 +263,4 @@ function save() {
 .profile-details dd{margin:0;overflow-wrap:anywhere}
 .profile-map small{display:block;margin-top:8px;color:var(--text-secondary)}
 @media(max-width:940px){.profile-layout{grid-template-columns:minmax(0,1fr)}}
-.locality{position:relative;display:grid;gap:6px;min-width:0}.suggestions{position:absolute;z-index:5;top:100%;background:var(--bg-surface);box-shadow:0 6px 20px var(--chart-grid);max-height:150px;overflow:auto;width:100%;border:1px solid var(--line);border-radius:8px}.zone-choice{padding:9px}</style>
+.locality{position:relative;width:100%;display:grid;gap:6px;min-width:0}.suggestions{position:absolute;z-index:5;top:100%;background:var(--bg-surface);box-shadow:0 6px 20px var(--chart-grid);max-height:150px;overflow:auto;width:100%;border:1px solid var(--line);border-radius:8px}.zone-choice{padding:9px}</style>

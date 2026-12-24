@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { NButton, NInput, NInputNumber } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import IconGlyph from './IconGlyph.vue'
 import { distance,project, unproject, boundaryIssue } from './geometry'
@@ -265,7 +266,16 @@ onUnmounted(() => {
 <template>
   <div class="geo-view" :class="{fullscreen,canvas,locator,'has-drawer':drawer}">
       <div v-if="!locator" class="map-search float-panel">
-        <input v-model="address" class="field" type="search" :aria-label="t('mapSearch')" :placeholder="t('mapSearch')" @keydown.enter.prevent="locate" @input="locationError=false">
+        <NInput
+          v-model:value="address"
+          clearable
+          :bordered="false"
+          class="map-search-input"
+          :placeholder="t('mapSearch')"
+          :input-props="{ type: 'search', 'aria-label': t('mapSearch') }"
+          @keydown.enter.prevent="locate"
+          @update:value="locationError = false"
+        />
         <button type="button" class="icon-btn" :aria-label="t('locate')" :title="t('locate')" :disabled="!address.trim()" @click="locate"><IconGlyph name="search"/></button>
         <button type="button" class="icon-btn" :aria-label="t('homeMap')" :title="t('homeMap')" @click="navigate(home,initialZoom)"><IconGlyph name="home"/></button>
         <span v-if="locationError" class="alert">{{t('notFound')}}</span>
@@ -332,7 +342,18 @@ onUnmounted(() => {
         <button v-if="!locator" class="icon-btn" type="button" :aria-label="t(screenAction)" :title="t(screenAction)" @click="fullscreen=!fullscreen"><IconGlyph :name="screenAction"/></button>
         <button v-if="!locator" class="icon-btn" type="button" :title="t('layers')" :aria-label="t('layers')" :aria-expanded="layerOpen" @click="layerOpen=!layerOpen"><IconGlyph name="layers"/></button>
         <div v-if="layerOpen" class="layer-panel">
-          <button v-for="item in ['satellite','hybrid','gridMap']" :key="item" class="btn" type="button" :aria-pressed="(grid?'gridMap':layer)===item" :disabled="item!=='gridMap'&&(!configured||!!failure)" @click="setLayer(item)">{{t(item)}}</button>
+          <NButton
+            v-for="item in ['satellite', 'hybrid', 'gridMap']"
+            :key="item"
+            quaternary
+            size="small"
+            class="layer-choice-btn"
+            :aria-pressed="(grid ? 'gridMap' : layer) === item"
+            :disabled="item !== 'gridMap' && (!configured || !!failure)"
+            @click="setLayer(item)"
+          >
+            {{ t(item) }}
+          </NButton>
         </div>
         <button class="icon-btn" type="button" :aria-label="t('fit')" :title="t('fit')" @click="fit"><IconGlyph name="fit"/></button>
         <button class="icon-btn" type="button" :aria-label="t('zoomIn')" @click="navigate(center, zoom+1)">＋</button>
@@ -340,11 +361,22 @@ onUnmounted(() => {
       </div>
     </div>
     <div v-if="$slots.default" ref="dock" class="dock-stack">
-      <form v-if="editing && vertex!==-1" class="float-panel vertex-edit" @submit.prevent="adjust">
-        <input v-for="(key,i) in ['longitude','latitude']" :key="key" v-model.number="coords[i]" class="field" type="number" step="any" :min="i?-90:-180" :max="i?90:180" :placeholder="t(key)" :aria-label="t(key)" required>
-        <button class="btn primary">{{t(vertex===-2?'addPoint':'fineTune')}}</button>
-        <button v-if="vertex>=0" type="button" class="btn danger" @click="remove(vertex)">{{t('deletePoint')}}</button>
-        <button type="button" class="icon-btn" :aria-label="t('close')" @click="vertex=-1">×</button>
+      <form v-if="editing && vertex !== -1" class="float-panel vertex-edit" @submit.prevent="adjust">
+        <NInputNumber
+          v-for="(key, i) in ['longitude', 'latitude']"
+          :key="key"
+          :value="coords[i] === '' ? null : Number(coords[i])"
+          size="small"
+          :show-button="false"
+          :min="i ? -90 : -180"
+          :max="i ? 90 : 180"
+          :placeholder="t(key)"
+          :input-props="{ 'aria-label': t(key), required: true }"
+          @update:value="v => { coords[i] = v ?? '' }"
+        />
+        <NButton attr-type="submit" type="primary" size="small">{{ t(vertex === -2 ? 'addPoint' : 'fineTune') }}</NButton>
+        <NButton v-if="vertex >= 0" type="error" ghost size="small" @click="remove(vertex)">{{ t('deletePoint') }}</NButton>
+        <button type="button" class="icon-btn" :aria-label="t('close')" @click="vertex = -1">×</button>
       </form>
       <slot :toggle-coordinate="toggleCoordinate" :adding="vertex===-2"/>
     </div>
@@ -369,12 +401,12 @@ onUnmounted(() => {
 .midpoint{fill:var(--brand-accent-soft);stroke:var(--ink);stroke-width:1.5px}
 .map-search{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:min(366px,calc(100% - 140px));display:flex;align-items:center;z-index:1;padding:3px}
 .has-drawer .map-search{left:max(304px,50% - 183px);transform:none;width:min(366px,calc(100% - 382px))}
-.map-search input.field{width:100%;border:none;background:transparent;flex:1}
+.map-search .map-search-input{flex:1;min-width:0}
 .map-search .alert{position:absolute;top:100%}
 .map-controls,.layer-panel{position:absolute;display:grid;background:var(--glass);color:white;backdrop-filter:blur(10px);border-radius:13px;padding:3px;top:12px;right:12px}
 .layer-panel{right:calc(100% + 6px);top:0}
-.map-controls :is(.icon-btn,.btn){color:inherit;border:none;background:transparent}
-.map-controls :is(.icon-btn,.btn):hover:not(:disabled),.layer-panel .btn[aria-pressed=true]{color:var(--boundary);background:var(--ops-current)}
+.map-controls :is(.icon-btn,.layer-choice-btn){color:inherit;border:none;background:transparent}
+.map-controls :is(.icon-btn,.layer-choice-btn):hover:not(:disabled),.layer-panel .layer-choice-btn[aria-pressed=true]{color:var(--boundary);background:var(--ops-current)}
 .geo-view .icon-btn{width:44px;height:44px;flex:none}
 .geo-view .btn,.geo-view .field{min-height:44px}
 .map-footer{position:absolute;bottom:3px;right:6px;color:white;background:var(--glass);padding:1px 7px;border-radius:5px;font:11px/1.45 monospace;display:flex;gap:10px;pointer-events:none;max-width:95%}

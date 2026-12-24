@@ -2,7 +2,8 @@
 import PageActions from '../PageActions.vue'
 import Choice from '../Choice.vue'
 import {useRoute,useRouter} from 'vue-router'
-import { nextTick,watch,computed, onMounted, onUnmounted, ref } from 'vue'
+import { nextTick, watch, computed, onMounted, onUnmounted, ref } from 'vue'
+import { NButton, NForm, NFormItem } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { useRanch, useAction, usePage, type Device, type Flock } from './workspace'
 import { saveVideo, type SignedDownload } from './media'
@@ -148,15 +149,21 @@ onMounted(refresh)
     <video v-if="url" class="recording" :src="url" controls autoplay muted playsinline crossorigin="anonymous" @error="mediaError=true"></video>
     <p v-else-if="busy">{{ t('loading') }}</p>
     <small>{{t('mutedVideo')}}</small>
-    <div class="cluster"><button v-for="(v,i) in selected.videos" :key="v.id" type="button" class="btn" :disabled="busy" :aria-pressed="v.id===current.id" @click="play(selected,v)">{{t('video',{n:i+1})}}</button></div>
+    <div class="cluster">
+      <NButton v-for="(v,i) in selected.videos" :key="v.id" size="small" :type="v.id===current.id ? 'primary' : 'default'" :disabled="busy" :aria-pressed="v.id===current.id" @click="play(selected,v)">{{t('video',{n:i+1})}}</NButton>
+    </div>
     <div class="split mt-4">
       <span>{{ date(selected.started_at_ms) }} · {{t('clipCount')}} {{current.count_total}} / {{t('sessionCount')}} {{selected.total??t('unknown')}}</span>
-      <button v-if="mediaError || error" type="button" class="btn" :disabled="busy" @click="play(selected,current)">{{ t('retry') }}</button>
-      <button type="button" class="btn" :disabled="busy" @click="download(selected,current)">{{ t('download') }}</button>
+      <NButton v-if="mediaError || error" size="small" :disabled="busy" @click="play(selected,current)">{{ t('retry') }}</NButton>
+      <NButton size="small" :disabled="busy" @click="download(selected,current)">{{ t('download') }}</NButton>
     </div>
   </PanelDialog>
   <PanelDialog v-else-if="countingSession" :title="t('confirmCount')" :busy="countingBusy" :error="countingError" action="confirmCount" :disabled="!countingFlock" @submit="confirmCount" @cancel="countingSession=undefined;countingError=''">
     <p>{{t('cameraCountExplain',{count:countingSession.total})}}</p>
-    <label>{{t('flocks')}}<Choice v-model="countingFlock" :items="flocks.filter(f=>f.status==='active').map(f=>({...f,name:f.name+' · '+f.number}))" nullable empty="selectFlock"/></label>
+    <NForm label-placement="top" :show-feedback="false">
+      <NFormItem :label="t('flocks')" required>
+        <Choice v-model="countingFlock" :items="flocks.filter(f=>f.status==='active').map(f=>({...f,name:f.name+' · '+f.number}))" nullable empty="selectFlock" data-testid="camera-confirm-flock-select"/>
+      </NFormItem>
+    </NForm>
   </PanelDialog>
 </template>

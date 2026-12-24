@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import {token} from '../styles/theme'
+import { token } from '../styles/theme'
 import { computed, ref } from 'vue'
+import { NButton } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { rangeLabel, series, type Measurement } from './wool'
 import WorkspaceChart from './WorkspaceChart.vue'
@@ -34,7 +35,7 @@ const histogram = computed(() => {
     <div class="cluster">
       <small>{{ t('widthUm', { n: series(detail, binCount).step }) }}</small>
       <button v-if="binCount===256" class="text-btn" type="button" @click="focus=!focus">{{t(focus?'allBins':'focusBins')}}</button>
-      <button v-for="n in [31,256]" :key="n" type="button" class="btn" :class="{primary: binCount === n}" :aria-pressed="binCount === n" @click="binCount=n;focus=true">{{ t('bins',{n}) }}</button>
+      <NButton v-for="n in [31,256]" :key="n" size="small" :type="binCount === n ? 'primary' : 'default'" :aria-pressed="binCount === n" @click="binCount=n;focus=true">{{ t('bins',{n}) }}</NButton>
     </div>
   </div>
   <WorkspaceChart :label="t('bins',{n: binCount})" :option="histogram" />

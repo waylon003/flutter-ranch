@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import {computed,ref} from 'vue'
-import {NDropdown,useMessage} from 'naive-ui'
-import {useI18n} from 'vue-i18n'
+import { computed, ref } from 'vue'
+import { NDropdown, NForm, NFormItem, NInput, useMessage } from 'naive-ui'
+import { useI18n } from 'vue-i18n'
+import { inputTestAttrs } from '../components/ui'
 import {useSession} from '../session'
 import PanelDialog from './PanelDialog.vue'
 import LinkedAccounts from './LinkedAccounts.vue'
@@ -47,15 +48,20 @@ function submit(){
  <LinkedAccounts v-if="mode==='socialSettings'&&user.email" :email="user.email" :providers="social" @close="mode=''"/>
  <PanelDialog v-else-if="mode" :title="t(mode)" action="save" :error="error" :busy="busy" :disabled="mode==='profile'?!name.trim()||name===user.display_name:!description.trim()||invalid"
  :dirty="mode==='profile'?name!==user.display_name:!!description||files.length>0||category!=='other'" @cancel="mode=''" @submit="submit">
- <div class="fields">
+ <NForm label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="submit">
  <template v-if="mode==='profile'">
  <div class="span-all">{{user.email}} {{user.phone_e164}}</div>
- <label class="span-all">{{t('displayName')}}<input v-model="name" maxlength="80" required></label></template>
+ <NFormItem :label="t('displayName')" class="span-all" required>
+   <NInput v-model:value="name" clearable :maxlength="80" :input-props="inputTestAttrs('profile-display-name-input', { required: true, 'aria-label': t('displayName') })" />
+ </NFormItem>
+ </template>
  <template v-else>
- <label class="span-all">{{t('category')}}<Choice v-model="category" :items="['bug','hardware','feature','ux','other']"/></label>
- <label class="span-all">{{t('feedbackText')}}<textarea v-model="description" rows="5" maxlength="4000" required/></label>
+ <NFormItem :label="t('category')" class="span-all"><Choice v-model="category" :items="['bug','hardware','feature','ux','other']"/></NFormItem>
+ <NFormItem :label="t('feedbackText')" class="span-all" required>
+   <NInput v-model:value="description" type="textarea" :rows="5" :maxlength="4000" :input-props="inputTestAttrs('feedback-text-input', { required: true, 'aria-label': t('feedbackText') })" />
+ </NFormItem>
  <div class="span-all" :class="{error:invalid}">{{t('screens')}}<DropFile multiple accept="image/jpeg,image/png" :disabled="busy" @files="files=$event"/></div>
- </template></div>
+ </template></NForm>
  </PanelDialog>
 </template>
 <style scoped>.account b{display:grid;place-items:center;border-radius:50%;width:34px;height:34px;background:var(--action-primary);color:white}.account span{text-align:left;max-width:170px;text-overflow:ellipsis;overflow:hidden}.account small{display:block;font-weight:400}@media(max-width:760px){.account span{display:none}}</style>
