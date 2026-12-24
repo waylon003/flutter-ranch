@@ -380,7 +380,7 @@ class _ZoneEditorState extends ConsumerState<RanchZoneEditorPage> {
                             polygons: _vertices.length >= 3 && !_drawingMode
                                 ? _polygons(
                                     {'draft': _vertices},
-                                    'draft',
+                                    const {'draft'},
                                     zoneColors: {'draft': widget.zoneColor},
                                   )
                                 : {},

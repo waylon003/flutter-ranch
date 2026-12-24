@@ -180,6 +180,42 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
     onSelected(chosen == _clearFilterSentinel ? null : chosen);
   }
 
+  Future<void> _openTimeBatchFilter({
+    required List<LocalWoolRecord> allRecords,
+    required List<String> batches,
+    required Map<String, String> batchLabels,
+    required Map<String, int> batchCounts,
+    int initialIndex = 0,
+  }) async {
+    final yearCounts = <int, int>{};
+    for (final record in allRecords) {
+      final dt = _date(record)?.toLocal();
+      if (dt != null) {
+        yearCounts[dt.year] = (yearCounts[dt.year] ?? 0) + 1;
+      }
+    }
+    final result = await showMoxtonSheet<_TimeBatchFilterResult>(
+      context,
+      (_) => _ReportTimeBatchFilterSheet(
+        initialDates: _dates,
+        initialBatch: _batch,
+        initialMeasuredTime: _measuredTime,
+        initialTabIndex: initialIndex,
+        batches: batches,
+        batchLabels: batchLabels,
+        batchCounts: batchCounts,
+        yearCounts: yearCounts,
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      _dates = result.dates;
+      _batch = result.batch;
+      _measuredTime = result.measuredTime;
+      _timelineIndex = 0;
+    });
+  }
+
   Future<void> _openMoreFilters({
     required Map<String, String> devices,
     required List<String> flocks,
@@ -274,6 +310,9 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
           });
           final batches = batchLabels.keys.toList()
             ..sort((a, b) => batchLabels[a]!.compareTo(batchLabels[b]!));
+          final batchCounts = {
+            for (final entry in groups.entries) entry.key: entry.value.length,
+          };
           final animals = all.earTags.toList()..sort();
           final flocks = {
             ...?options?.names.keys,
@@ -354,17 +393,13 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                                 : '${_shortDate(_dates!.start)}–${_shortDate(_dates!.end)}',
                             active: _dates != null,
                             leadingIcon: Icons.date_range_outlined,
-                            onTap: () async {
-                              final selected = await showDateRangePicker(
-                                context: context,
-                                firstDate: DateTime(1970),
-                                lastDate: DateTime(2100),
-                                initialDateRange: _dates,
-                              );
-                              if (mounted && selected != null) {
-                                setState(() => _dates = selected);
-                              }
-                            },
+                            onTap: () => _openTimeBatchFilter(
+                              allRecords: all,
+                              batches: batches,
+                              batchLabels: batchLabels,
+                              batchCounts: batchCounts,
+                              initialIndex: 0,
+                            ),
                           ),
                           MoxtonFilterPill(
                             label: moreCount > 0
@@ -653,6 +688,421 @@ String _formatReadableTime(Object? raw, {DateTime? fallback}) {
       '${_twoDigits(parsed.hour)}:${_twoDigits(parsed.minute)}';
 }
 
+class _TimeBatchFilterResult {
+  const _TimeBatchFilterResult({
+    required this.dates,
+    required this.batch,
+    required this.measuredTime,
+  });
+
+  final DateTimeRange? dates;
+  final String? batch;
+  final bool measuredTime;
+}
+
+class _ReportTimeBatchFilterSheet extends StatefulWidget {
+  const _ReportTimeBatchFilterSheet({
+    required this.initialDates,
+    required this.initialBatch,
+    required this.initialMeasuredTime,
+    required this.initialTabIndex,
+    required this.batches,
+    required this.batchLabels,
+    required this.batchCounts,
+    required this.yearCounts,
+  });
+
+  final DateTimeRange? initialDates;
+  final String? initialBatch;
+  final bool initialMeasuredTime;
+  final int initialTabIndex;
+  final List<String> batches;
+  final Map<String, String> batchLabels;
+  final Map<String, int> batchCounts;
+  final Map<int, int> yearCounts;
+
+  @override
+  State<_ReportTimeBatchFilterSheet> createState() =>
+      _ReportTimeBatchFilterSheetState();
+}
+
+class _ReportTimeBatchFilterSheetState
+    extends State<_ReportTimeBatchFilterSheet> {
+  late DateTimeRange? _dates = widget.initialDates;
+  late String? _batch = widget.initialBatch;
+  late bool _measuredTime = widget.initialMeasuredTime;
+  late int _focusedYear =
+      widget.initialDates?.start.year ??
+      (widget.yearCounts.isNotEmpty
+          ? (widget.yearCounts.keys.toList()..sort()).last
+          : DateTime.now().year);
+
+  List<int> get _availableYears {
+    final now = DateTime.now().year;
+    final set = <int>{...widget.yearCounts.keys, _focusedYear, now, now - 1};
+    return set.toList()..sort((a, b) => b.compareTo(a));
+  }
+
+  bool _isMonthSelected(int year, int month) {
+    final range = _dates;
+    if (range == null) return false;
+    final lastDay = DateTime(year, month + 1, 0).day;
+    return range.start.year == year &&
+        range.start.month == month &&
+        range.start.day == 1 &&
+        range.end.year == year &&
+        range.end.month == month &&
+        range.end.day == lastDay;
+  }
+
+  bool _isYearSelected(int year) {
+    final range = _dates;
+    if (range == null) return false;
+    return range.start.year == year &&
+        range.start.month == 1 &&
+        range.start.day == 1 &&
+        range.end.year == year &&
+        range.end.month == 12 &&
+        range.end.day == 31;
+  }
+
+  void _selectMonth(int year, int month) {
+    setState(() {
+      if (_isMonthSelected(year, month)) {
+        _dates = null;
+      } else {
+        _dates = DateTimeRange(
+          start: DateTime(year, month, 1),
+          end: DateTime(year, month + 1, 0),
+        );
+      }
+    });
+  }
+
+  void _selectYear(int year) {
+    setState(() {
+      if (_isYearSelected(year)) {
+        _dates = null;
+      } else {
+        _focusedYear = year;
+        _dates = DateTimeRange(
+          start: DateTime(year, 1, 1),
+          end: DateTime(year, 12, 31),
+        );
+      }
+    });
+  }
+
+  void _selectRecentDays(int days) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final start = today.subtract(Duration(days: days - 1));
+    setState(() {
+      _focusedYear = today.year;
+      _dates = DateTimeRange(start: start, end: today);
+    });
+  }
+
+  Future<void> _pickCustomRange() async {
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(1970),
+      lastDate: DateTime(2100),
+      initialDateRange: _dates,
+    );
+    if (mounted && picked != null) {
+      setState(() {
+        _dates = picked;
+        _focusedYear = picked.start.year;
+      });
+    }
+  }
+
+  String _summary(RanchStrings strings) {
+    final parts = <String>[
+      _dates == null
+          ? strings.text('reportFilterAllDates')
+          : '${_dates!.start.year}/${_shortDate(_dates!.start)}–${_dates!.end.year}/${_shortDate(_dates!.end)}',
+      if (_batch != null)
+        widget.batchLabels[_batch] ?? strings.text('uiAllBatches3f37df'),
+    ];
+    return parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = RanchStrings.of(context);
+    final text = Theme.of(context).textTheme;
+    return MoxtonSegmentedFilterSheet(
+      title: strings.text('reportFilterSheetTitle'),
+      summaryText: _summary(strings),
+      initialIndex: widget.initialTabIndex,
+      confirmLabel: strings.text('reportFilterApply'),
+      resetLabel: strings.text('reportFilterReset'),
+      onReset: () => setState(() {
+        _dates = null;
+        _batch = null;
+        _measuredTime = false;
+      }),
+      onConfirm: () => Navigator.pop(
+        context,
+        _TimeBatchFilterResult(
+          dates: _dates,
+          batch: _batch,
+          measuredTime: _measuredTime,
+        ),
+      ),
+      dimensions: [
+        MoxtonSegmentedDimension(
+          id: 'month',
+          label: strings.text('reportFilterDimMonth'),
+          hasActiveFilter: _dates != null,
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: MoxtonSpacing.iconGap,
+                runSpacing: MoxtonSpacing.inline,
+                children: [
+                  MoxtonZoneTab(
+                    label: strings.text('reportFilterAllDates'),
+                    selected: _dates == null,
+                    onTap: () => setState(() => _dates = null),
+                  ),
+                  MoxtonZoneTab(
+                    label: strings.text('reportFilterLast7Days'),
+                    selected: false,
+                    onTap: () => _selectRecentDays(7),
+                  ),
+                  MoxtonZoneTab(
+                    label: strings.text('reportFilterLast30Days'),
+                    selected: false,
+                    onTap: () => _selectRecentDays(30),
+                  ),
+                  MoxtonFilterPill(
+                    label: strings.text('reportFilterCustomRange'),
+                    leadingIcon: Icons.date_range_outlined,
+                    trailingIcon: null,
+                    onTap: _pickCustomRange,
+                  ),
+                ],
+              ),
+              const SizedBox(height: MoxtonSpacing.tight),
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: strings.text('reportFilterPrevYear'),
+                    onPressed: () => setState(() => _focusedYear--),
+                    icon: const Icon(Icons.chevron_left_rounded),
+                  ),
+                  Expanded(
+                    child: Text(
+                      strings.text('reportFilterYearLabel', {
+                        'year': _focusedYear,
+                      }),
+                      textAlign: TextAlign.center,
+                      style: text.titleMedium?.copyWith(
+                        fontFeatures: MoxtonType.figures,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: strings.text('reportFilterNextYear'),
+                    onPressed: () => setState(() => _focusedYear++),
+                    icon: const Icon(Icons.chevron_right_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: MoxtonSpacing.iconGap),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final cols =
+                      constraints.maxWidth < 310 ||
+                          MediaQuery.textScalerOf(context).scale(14) > 18
+                      ? 3
+                      : 4;
+                  const gap = MoxtonSpacing.iconGap;
+                  final cellWidth =
+                      (constraints.maxWidth - (cols - 1) * gap) / cols;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      for (var m = 1; m <= 12; m++)
+                        SizedBox(
+                          width: cellWidth,
+                          child: _MonthGridCell(
+                            label: strings.text('reportFilterMonth$m'),
+                            selected: _isMonthSelected(_focusedYear, m),
+                            onTap: () => _selectMonth(_focusedYear, m),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: MoxtonSpacing.tight),
+              Text(
+                strings.text('reportFilterTimeBasis'),
+                style: text.labelMedium,
+              ),
+              const SizedBox(height: MoxtonSpacing.iconGap),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: false,
+                      label: Text(
+                        strings.text('reportTimeBasisCloud'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    ButtonSegment(
+                      value: true,
+                      label: Text(
+                        strings.text('reportTimeBasisMeasured'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                  selected: {_measuredTime},
+                  onSelectionChanged: (values) =>
+                      setState(() => _measuredTime = values.first),
+                ),
+              ),
+            ],
+          ),
+        ),
+        MoxtonSegmentedDimension(
+          id: 'year',
+          label: strings.text('reportFilterDimYear'),
+          hasActiveFilter: _dates != null,
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: MoxtonSpacing.iconGap),
+                child: MoxtonPickerTile(
+                  label: strings.text('reportFilterAllYears'),
+                  selected: _dates == null,
+                  onTap: () => setState(() => _dates = null),
+                ),
+              ),
+              for (final year in _availableYears)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: MoxtonSpacing.iconGap),
+                  child: MoxtonPickerTile(
+                    label: strings.text('reportFilterYearLabel', {
+                      'year': year,
+                    }),
+                    detail: strings.text('reportFilterRecordsCount', {
+                      'count': widget.yearCounts[year] ?? 0,
+                    }),
+                    selected: _isYearSelected(year),
+                    onTap: () => _selectYear(year),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        MoxtonSegmentedDimension(
+          id: 'batch',
+          label: strings.text('reportFilterDimBatch'),
+          hasActiveFilter: _batch != null,
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: MoxtonSpacing.iconGap),
+                child: MoxtonPickerTile(
+                  label: strings.text('uiAllBatches3f37df'),
+                  selected: _batch == null,
+                  onTap: () => setState(() => _batch = null),
+                ),
+              ),
+              for (final key in widget.batches)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: MoxtonSpacing.iconGap),
+                  child: MoxtonPickerTile(
+                    label: widget.batchLabels[key] ?? key,
+                    detail: strings.text('reportFilterRecordsCount', {
+                      'count': widget.batchCounts[key] ?? 0,
+                    }),
+                    selected: _batch == key,
+                    onTap: () => setState(() => _batch = key),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MonthGridCell extends StatelessWidget {
+  const _MonthGridCell({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Material(
+        color: selected ? MoxtonColors.surfaceSelected : MoxtonColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MoxtonRadius.control),
+          side: BorderSide(
+            color: selected ? MoxtonColors.accentBright : MoxtonColors.border,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            MoxtonHaptics.selection();
+            onTap();
+          },
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: kMinInteractiveDimension,
+            ),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: selected
+                        ? MoxtonColors.accentBright
+                        : MoxtonColors.textPrimary,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    fontFeatures: MoxtonType.figures,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _AdvancedFiltersResult {
   const _AdvancedFiltersResult({
     required this.device,
@@ -731,17 +1181,27 @@ class _AdvancedFiltersSheetState extends State<_AdvancedFiltersSheet> {
         ),
         const SizedBox(height: MoxtonSpacing.regular),
         if (widget.zones.isNotEmpty) ...[
-          Text(
-            strings.text('batchZone'),
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          const SizedBox(height: MoxtonSpacing.iconGap),
-          MoxtonFilter(
-            label: strings.text('batchAllZones'),
-            value: widget.zones.containsKey(_zone) ? _zone : null,
-            items: widget.zones.keys.toList(),
-            labels: widget.zones,
-            onChanged: (v) => setState(() => _zone = v),
+          MoxtonSheetPickerField(
+            label: strings.text('batchZone'),
+            valueText: widget.zones[_zone] ?? strings.text('batchAllZones'),
+            hasValue: _zone != null && widget.zones.containsKey(_zone),
+            icon: Icons.place_outlined,
+            onTap: () async {
+              final chosen = await showMoxtonPickerSheet<String>(
+                context,
+                title: strings.text('batchZone'),
+                items: [_clearFilterSentinel, ...widget.zones.keys],
+                label: (item) => item == _clearFilterSentinel
+                    ? strings.text('batchAllZones')
+                    : widget.zones[item] ?? item,
+                selected: _zone ?? _clearFilterSentinel,
+              );
+              if (mounted && chosen != null) {
+                setState(
+                  () => _zone = chosen == _clearFilterSentinel ? null : chosen,
+                );
+              }
+            },
           ),
           const SizedBox(height: MoxtonSpacing.regular),
         ],

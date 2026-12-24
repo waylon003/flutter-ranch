@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'moxton_theme.dart';
 import 'moxton_haptics.dart';
+import 'moxton_sheet_stack.dart';
 import 'moxton_transitions.dart';
 import 'ranch_strings.dart';
 
@@ -242,48 +243,138 @@ class MoxtonZoneTab extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.indicatorColor,
+    this.count,
+    this.showClearWhenSelected = false,
+    this.onClear,
     super.key,
   });
   final String label;
   final bool selected;
   final VoidCallback onTap;
   final Color? indicatorColor;
+  final int? count;
+  final bool showClearWhenSelected;
+  final VoidCallback? onClear;
+
   @override
   Widget build(BuildContext context) {
     final accent = indicatorColor ?? MoxtonColors.accentBright;
-    return ChoiceChip(
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final duration = reduced
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    final showClear = selected && showClearWhenSelected && onClear != null;
+    final strings = Localizations.of<RanchStrings>(context, RanchStrings);
+    final semanticLabel = showClear && strings != null
+        ? strings.text('filterRemoveChip', {'label': label})
+        : label;
+    final bgColor = selected
+        ? (indicatorColor == null
+              ? MoxtonColors.surfaceSelected
+              : Color.alphaBlend(
+                  accent.withValues(alpha: 0.16),
+                  MoxtonColors.surfaceRaised,
+                ))
+        : MoxtonColors.surfaceRaised;
+    return Semantics(
+      button: true,
       selected: selected,
-      showCheckmark: false,
-      onSelected: (_) {
-        if (!selected) MoxtonHaptics.selection();
-        onTap();
-      },
-      selectedColor: indicatorColor == null
-          ? MoxtonColors.surfaceSelected
-          : accent.withValues(alpha: 0.18),
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (indicatorColor != null) ...[
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: indicatorColor,
-                shape: BoxShape.circle,
+      label: semanticLabel,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(MoxtonRadius.pill),
+          onTap: () {
+            MoxtonHaptics.selection();
+            if (showClear) {
+              onClear!();
+            } else {
+              onTap();
+            }
+          },
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: kMinInteractiveDimension,
+              minWidth: kMinInteractiveDimension,
+            ),
+            child: Center(
+              widthFactor: 1,
+              child: AnimatedContainer(
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                decoration: BoxDecoration(
+                  color: bgColor,
+                  borderRadius: BorderRadius.circular(MoxtonRadius.pill),
+                  border: Border.all(
+                    color: selected ? accent : MoxtonColors.border,
+                  ),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: MoxtonSpacing.tight,
+                  vertical: MoxtonSpacing.iconGap,
+                ),
+                child: () {
+                  final row = Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (indicatorColor != null) ...[
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: indicatorColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          color: selected ? accent : MoxtonColors.textSecondary,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
+                      ),
+                      if (count != null && selected) ...[
+                        const SizedBox(width: 5),
+                        Text(
+                          '$count',
+                          maxLines: 1,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: accent.withValues(alpha: 0.88),
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: MoxtonType.figures,
+                              ),
+                        ),
+                      ],
+                      if (showClear) ...[
+                        const SizedBox(width: 5),
+                        Icon(
+                          Icons.close_rounded,
+                          size: MoxtonIconSize.small,
+                          color: accent,
+                        ),
+                      ],
+                    ],
+                  );
+                  if (reduced) return row;
+                  return AnimatedSize(
+                    duration: duration,
+                    curve: Curves.easeOutCubic,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: row,
+                  );
+                }(),
               ),
             ),
-            const SizedBox(width: 6),
-          ],
-          Text(
-            label,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: selected ? accent : MoxtonColors.textSecondary,
-            ),
           ),
-        ],
+        ),
       ),
-      side: BorderSide(color: selected ? accent : MoxtonColors.border),
     );
   }
 }
@@ -519,7 +610,8 @@ class MoxtonSheetTitle extends StatelessWidget {
   );
 }
 
-/// 统一在根导航层弹出的底部选择器／短表单，保证覆盖底部 Tab 并适配安全区与键盘。
+/// 统一在根导航层弹出的底部选择器／短表单，保证覆盖底部 Tab 并适配安全区与键盘；
+/// 当在已有弹窗内再拉起二级选择器时，自动挂接 `MoxtonSheetStackSurface` 形成轻微缩退景深层次（Shots 1288）。
 Future<T?> showMoxtonSheet<T>(
   BuildContext context,
   WidgetBuilder builder, {
@@ -527,56 +619,81 @@ Future<T?> showMoxtonSheet<T>(
   String? subtitle,
   WidgetBuilder? header,
   WidgetBuilder? footer,
-}) => showModalBottomSheet<T>(
-  context: context,
-  useRootNavigator: true,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  barrierColor: MoxtonColors.sheetBarrier,
-  sheetAnimationStyle: AnimationStyle(
-    duration: moxtonDuration(context),
-    reverseDuration: moxtonDuration(context),
-  ),
-  shape: const RoundedRectangleBorder(
-    side: BorderSide(color: MoxtonColors.border),
-    borderRadius: BorderRadius.vertical(
-      top: Radius.circular(MoxtonRadius.large),
-    ),
-  ),
-  constraints: BoxConstraints(
-    maxHeight: MediaQuery.sizeOf(context).height * .88,
-    maxWidth: 640,
-  ),
-  builder: (sheet) => Padding(
-    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
-    child: SafeArea(
-      top: false,
-      minimum: const EdgeInsets.only(bottom: MoxtonSpacing.regular),
-      child: Padding(
-        padding: MoxtonSpacing.pageSides,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (title != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                child: MoxtonSheetTitle(title, subtitle: subtitle),
+}) async {
+  final parentStack = MoxtonSheetStackScope.readOf(context);
+  final previousFocus = parentStack != null
+      ? FocusManager.instance.primaryFocus
+      : null;
+  parentStack?.pushNested();
+  try {
+    return await showModalBottomSheet<T>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: false,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: parentStack != null
+          ? MoxtonColors.sheetBarrier.withValues(alpha: 0.48)
+          : MoxtonColors.sheetBarrier,
+      sheetAnimationStyle: AnimationStyle(
+        duration: moxtonDuration(context),
+        reverseDuration: moxtonDuration(context),
+      ),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * .88,
+        maxWidth: 640,
+      ),
+      builder: (sheet) => MoxtonSheetStackSurface(
+        parentController: parentStack,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(sheet).bottom,
+          ),
+          child: SafeArea(
+            top: false,
+            minimum: const EdgeInsets.only(bottom: MoxtonSpacing.regular),
+            child: Padding(
+              padding: MoxtonSpacing.pageSides,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (title != null)
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        bottom: MoxtonSpacing.tight,
+                      ),
+                      child: MoxtonSheetTitle(title, subtitle: subtitle),
+                    ),
+                  if (header != null) header(sheet),
+                  Flexible(child: SingleChildScrollView(child: builder(sheet))),
+                  if (footer != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: MoxtonSpacing.tight),
+                      child: footer(sheet),
+                    ),
+                ],
               ),
-            if (header != null) header(sheet),
-            Flexible(child: SingleChildScrollView(child: builder(sheet))),
-            if (footer != null)
-              Padding(
-                padding: const EdgeInsets.only(top: MoxtonSpacing.tight),
-                child: footer(sheet),
-              ),
-          ],
+            ),
+          ),
         ),
       ),
-    ),
-  ),
-);
+    );
+  } finally {
+    parentStack?.popNested();
+    if (previousFocus != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted &&
+            previousFocus.context != null &&
+            previousFocus.canRequestFocus) {
+          previousFocus.requestFocus();
+        }
+      });
+    }
+  }
+}
 
 /// 首页设备卡片长按多选态作用域，所有产品插件复用 `MoxtonDeviceCard` 即可自动获得米家风格选态交互。
 class MoxtonDeviceCardSelectionScope extends InheritedWidget {

@@ -265,6 +265,30 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
   }
 }
 
+class _CostEntryControllers {
+  _CostEntryControllers({
+    String name = '',
+    String quantity = '',
+    String unit = '',
+    String unitCost = '',
+  }) : name = TextEditingController(text: name),
+       quantity = TextEditingController(text: quantity),
+       unit = TextEditingController(text: unit),
+       unitCost = TextEditingController(text: unitCost);
+
+  final TextEditingController name;
+  final TextEditingController quantity;
+  final TextEditingController unit;
+  final TextEditingController unitCost;
+
+  void dispose() {
+    name.dispose();
+    quantity.dispose();
+    unit.dispose();
+    unitCost.dispose();
+  }
+}
+
 class _TaskCompletion extends ConsumerStatefulWidget {
   const _TaskCompletion({required this.scope, required this.task});
   final RanchScope scope;
@@ -274,23 +298,34 @@ class _TaskCompletion extends ConsumerStatefulWidget {
 }
 
 class _TaskCompletionState extends ConsumerState<_TaskCompletion> {
+  static const _unitPresets = ['h', 'kg', 'L', 'm', 'pcs', 'head', 'bag', 'km'];
   final _uuid = newFieldUuid();
   final _photos = <String>[];
-  late String _actual = widget.task['actual_qty']?.toString() ?? '';
-  late final _costs = [
+  final _errorKey = GlobalKey();
+  late final TextEditingController _actualController = TextEditingController(
+    text: widget.task['actual_qty']?.toString() ?? '',
+  );
+  late final List<_CostEntryControllers> _costs = [
     for (final item in widget.task['cost_items'] as List? ?? [])
       if (item['synced_tx_id'] == null)
-        {
-          for (final key in ['item_name', 'quantity', 'unit', 'unit_cost'])
-            key: item[key]?.toString() ?? '',
-        },
+        _CostEntryControllers(
+          name: item['item_name']?.toString() ?? '',
+          quantity: item['quantity']?.toString() ?? '',
+          unit: item['unit']?.toString() ?? '',
+          unitCost: item['unit_cost']?.toString() ?? '',
+        ),
   ];
   bool _busy = false;
   bool _submitted = false;
+  bool _validatedOnce = false;
   String? _error;
 
   @override
   void dispose() {
+    _actualController.dispose();
+    for (final item in _costs) {
+      item.dispose();
+    }
     if (!_submitted) {
       for (final path in _photos) {
         unawaited(_discard(path));
@@ -325,6 +360,48 @@ class _TaskCompletionState extends ConsumerState<_TaskCompletion> {
     }
   }
 
+  Future<void> _pickUnit(_CostEntryControllers entry) async {
+    final tr = RanchStrings.of(context).text;
+    final current = entry.unit.text.trim();
+    final chosen = await showMoxtonPickerSheet<String>(
+      context,
+      title: tr('taskPickUnit'),
+      subtitle: tr('taskUnitCustomHint'),
+      items: _unitPresets,
+      selected: _unitPresets.contains(current) ? current : null,
+      label: (unit) => tr('taskUnit_$unit'),
+      detail: (unit) => unit,
+    );
+    if (!mounted || chosen == null) return;
+    setState(() {
+      entry.unit.value = TextEditingValue(
+        text: chosen,
+        selection: TextSelection.collapsed(offset: chosen.length),
+      );
+    });
+  }
+
+  bool get _actualInvalid {
+    final raw = _actualController.text.trim();
+    return raw.isNotEmpty && !RegExp(r'^\d{1,10}(\.\d{1,2})?$').hasMatch(raw);
+  }
+
+  void _scrollErrorIntoView() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _errorKey.currentContext;
+      if (ctx == null) return;
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.2,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
   Future<void> _save() async {
     final scope = widget.scope;
     final member = ref.read(activeRanchMembershipProvider);
@@ -334,16 +411,20 @@ class _TaskCompletionState extends ConsumerState<_TaskCompletion> {
         ref.read(activeRanchScopeProvider) != scope) {
       return;
     }
+    final actual = _actualController.text.trim();
     final costs = _costs.map(_cost).toList();
-    if ((_actual.isNotEmpty &&
-            !RegExp(r'^\d{1,10}(\.\d{1,2})?$').hasMatch(_actual)) ||
-        costs.contains(null)) {
-      setState(() => _error = 'taskInvalid');
+    if (_actualInvalid || costs.contains(null)) {
+      setState(() {
+        _validatedOnce = true;
+        _error = 'taskInvalid';
+      });
+      _scrollErrorIntoView();
       return;
     }
     setState(() {
       _busy = true;
       _submitted = true;
+      _error = null;
     });
     try {
       await ref
@@ -353,7 +434,7 @@ class _TaskCompletionState extends ConsumerState<_TaskCompletion> {
             taskId: widget.task['id'] as String,
             clientUuid: _uuid,
             status: 'DONE',
-            actualQty: num.tryParse(_actual),
+            actualQty: num.tryParse(actual),
             photoPaths: _photos,
             costItems:
                 costs.isEmpty &&
@@ -369,14 +450,15 @@ class _TaskCompletionState extends ConsumerState<_TaskCompletion> {
           _busy = false;
           _error = 'failureGeneric';
         });
+        _scrollErrorIntoView();
       }
     }
   }
 
-  Map<String, dynamic>? _cost(Map<String, String> item) {
-    final name = item['item_name']?.trim() ?? '';
-    final qty = item['quantity'] ?? '';
-    final price = item['unit_cost'] ?? '';
+  Map<String, dynamic>? _cost(_CostEntryControllers item) {
+    final name = item.name.text.trim();
+    final qty = item.quantity.text.trim();
+    final price = item.unitCost.text.trim();
     final valid = RegExp(r'^\d{1,8}(\.\d{1,4})?$');
     if (name.isEmpty || !valid.hasMatch(qty) || !valid.hasMatch(price)) {
       return null;
@@ -395,7 +477,7 @@ class _TaskCompletionState extends ConsumerState<_TaskCompletion> {
     if (cents >= BigInt.from(100000000000000)) return null;
     return {
       'item_name': name,
-      'unit': item['unit']?.trim() ?? '',
+      'unit': item.unit.text.trim(),
       'quantity': num.parse(qty),
       'unit_cost': num.parse(price),
       'total_cost': cents.toInt() / 100,
@@ -414,19 +496,36 @@ class _TaskCompletionState extends ConsumerState<_TaskCompletion> {
     }
     const number = TextInputType.numberWithOptions(decimal: true);
     const gap = SizedBox(height: MoxtonSpacing.tight);
+    final validNumber = RegExp(r'^\d{1,8}(\.\d{1,4})?$');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(widget.task['title'] as String),
+        if (_error != null) ...[
+          gap,
+          KeyedSubtree(
+            key: _errorKey,
+            child: MoxtonInlineAlert(
+              type: MoxtonAlertType.error,
+              message: tr(_error!),
+              onDismiss: () => setState(() => _error = null),
+            ),
+          ),
+        ],
         gap,
         TextFormField(
-          initialValue: _actual,
+          controller: _actualController,
           keyboardType: number,
           decoration: InputDecoration(
             labelText: tr('taskActual'),
             suffixText: widget.task['qty_unit'] as String?,
+            errorText: _validatedOnce && _actualInvalid
+                ? tr('taskInvalid')
+                : null,
           ),
-          onChanged: (v) => _actual = v.trim(),
+          onChanged: (_) {
+            if (_error != null || _validatedOnce) setState(() {});
+          },
         ),
         for (final item in _costs) ...[
           gap,
@@ -435,32 +534,84 @@ class _TaskCompletionState extends ConsumerState<_TaskCompletion> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final field in const {
-                  'item_name': 'taskCostName',
-                  'quantity': 'taskQuantity',
-                  'unit': 'taskUnit',
-                  'unit_cost': 'taskUnitCost',
-                }.entries) ...[
-                  TextFormField(
-                    initialValue: item[field.key],
-                    keyboardType:
-                        const {'quantity', 'unit_cost'}.contains(field.key)
-                        ? number
-                        : TextInputType.text,
-                    maxLength: switch (field.key) {
-                      'unit' => 16,
-                      'item_name' => 100,
-                      _ => null,
-                    },
-                    decoration: InputDecoration(
-                      labelText: tr(field.value),
-                      counterText: '',
-                    ),
-                    onChanged: (v) =>
-                        setState(() => item[field.key] = v.trim()),
+                TextFormField(
+                  controller: item.name,
+                  keyboardType: TextInputType.text,
+                  maxLength: 100,
+                  decoration: InputDecoration(
+                    labelText: tr('taskCostName'),
+                    counterText: '',
+                    errorText: _validatedOnce && item.name.text.trim().isEmpty
+                        ? tr('taskInvalid')
+                        : null,
                   ),
-                  gap,
-                ],
+                  onChanged: (_) => setState(() {}),
+                ),
+                gap,
+                TextFormField(
+                  controller: item.quantity,
+                  keyboardType: number,
+                  decoration: InputDecoration(
+                    labelText: tr('taskQuantity'),
+                    errorText:
+                        _validatedOnce &&
+                            !validNumber.hasMatch(item.quantity.text.trim())
+                        ? tr('taskInvalid')
+                        : null,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+                gap,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: item.unit,
+                        keyboardType: TextInputType.text,
+                        maxLength: 16,
+                        decoration: InputDecoration(
+                          labelText: tr('taskUnit'),
+                          counterText: '',
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                    const SizedBox(width: MoxtonSpacing.iconGap),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: MoxtonColors.surfaceRaised,
+                          borderRadius: BorderRadius.circular(
+                            MoxtonRadius.control,
+                          ),
+                          border: Border.all(color: MoxtonColors.border),
+                        ),
+                        child: IconButton(
+                          tooltip: tr('taskPickUnit'),
+                          onPressed: _busy ? null : () => _pickUnit(item),
+                          icon: const Icon(Icons.unfold_more_rounded),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                gap,
+                TextFormField(
+                  controller: item.unitCost,
+                  keyboardType: number,
+                  decoration: InputDecoration(
+                    labelText: tr('taskUnitCost'),
+                    errorText:
+                        _validatedOnce &&
+                            !validNumber.hasMatch(item.unitCost.text.trim())
+                        ? tr('taskInvalid')
+                        : null,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+                gap,
                 Row(
                   children: [
                     Expanded(
@@ -470,13 +621,19 @@ class _TaskCompletionState extends ConsumerState<_TaskCompletion> {
                               _cost(item)?['total_cost']?.toStringAsFixed(2) ??
                               '—',
                         }),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontFeatures: MoxtonType.figures,
+                        ),
                       ),
                     ),
                     IconButton(
                       tooltip: tr('delete'),
                       onPressed: _busy
                           ? null
-                          : () => setState(() => _costs.remove(item)),
+                          : () {
+                              setState(() => _costs.remove(item));
+                              item.dispose();
+                            },
                       icon: const Icon(Icons.remove_circle_outline),
                     ),
                   ],
@@ -489,7 +646,7 @@ class _TaskCompletionState extends ConsumerState<_TaskCompletion> {
         OutlinedButton.icon(
           onPressed: _busy
               ? null
-              : () => setState(() => _costs.add(<String, String>{})),
+              : () => setState(() => _costs.add(_CostEntryControllers())),
           icon: const Icon(Icons.add),
           label: Text(tr('taskAddCost')),
         ),
@@ -502,10 +659,6 @@ class _TaskCompletionState extends ConsumerState<_TaskCompletion> {
         if (_photos.isNotEmpty) ...[
           gap,
           Text(tr('assetPhotoCount', {'count': _photos.length})),
-        ],
-        if (_error != null) ...[
-          gap,
-          Text(tr(_error!), style: const TextStyle(color: MoxtonColors.error)),
         ],
         gap,
         FilledButton(

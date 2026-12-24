@@ -345,6 +345,8 @@ void main() {
           )
           .first,
     );
+    await tester.ensureVisible(find.text('AU-0001'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('AU-0001'));
     await tester.pumpAndSettle();
     expect(find.byType(WoolRecordPage), findsOneWidget);

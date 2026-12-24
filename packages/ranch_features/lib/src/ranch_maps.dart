@@ -118,7 +118,7 @@ LatLng _visualCenter(List<ZoneVertex> points) {
 
 Set<Polygon> _polygons(
   Map<String, List<ZoneVertex>> boundaries,
-  String? selected, {
+  Set<String> selectedIds, {
   Map<String, Color> zoneColors = const {},
   ValueChanged<String>? onSelected,
 }) => {
@@ -129,13 +129,13 @@ Set<Polygon> _polygons(
       strokeColor: zoneColors[entry.key] ?? MoxtonColors.accentBright,
       fillColor: (zoneColors[entry.key] ?? MoxtonColors.accentBright)
           .withValues(
-            alpha: selected == entry.key
-                ? .18
-                : selected == null
+            alpha: selectedIds.contains(entry.key)
+                ? .22
+                : selectedIds.isEmpty
                 ? .15
-                : .12,
+                : .10,
           ),
-      strokeWidth: 2,
+      strokeWidth: selectedIds.contains(entry.key) ? 3 : 2,
       consumeTapEvents: onSelected != null,
       onTap: onSelected == null ? null : () => onSelected(entry.key),
     ),
@@ -147,9 +147,12 @@ class RanchMapCard extends ConsumerStatefulWidget {
     required this.scope,
     required this.zones,
     this.selectedZoneId,
+    this.selectedZoneIds = const {},
     this.deviceCounts = const {},
     this.zoneColors = const {},
     this.fitAllTrigger = 0,
+    this.panelExpansion = 0.5,
+    this.statusToast,
     this.onSelected,
     this.onFitAll,
     this.onCollapse,
@@ -159,9 +162,12 @@ class RanchMapCard extends ConsumerStatefulWidget {
   final RanchScope scope;
   final List<LocalZone> zones;
   final String? selectedZoneId;
+  final Set<String> selectedZoneIds;
   final Map<String, int> deviceCounts;
   final Map<String, Color> zoneColors;
   final int fitAllTrigger;
+  final double panelExpansion;
+  final String? statusToast;
   final ValueChanged<String>? onSelected;
   final VoidCallback? onFitAll;
   final VoidCallback? onCollapse;
@@ -178,6 +184,12 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   int _markerEpoch = 0;
   String? _markerSignature;
 
+  Set<String> get _selectedIds => {
+    if (widget.selectedZoneId != null && widget.selectedZoneId!.isNotEmpty)
+      widget.selectedZoneId!,
+    ...widget.selectedZoneIds,
+  };
+
   Map<String, Color> get _resolvedColors => widget.zoneColors.isNotEmpty
       ? widget.zoneColors
       : _zoneColors(widget.zones);
@@ -191,13 +203,23 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   @override
   void didUpdateWidget(covariant RanchMapCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldSelected = {
+      if (oldWidget.selectedZoneId != null &&
+          oldWidget.selectedZoneId!.isNotEmpty)
+        oldWidget.selectedZoneId!,
+      ...oldWidget.selectedZoneIds,
+    };
+    final newSelected = _selectedIds;
     if (oldWidget.scope != widget.scope) {
       _map = null;
       _markerSignature = null;
       _deviceMarkers = {};
     } else if (oldWidget.fitAllTrigger != widget.fitAllTrigger) {
       if (!_restoringCamera) unawaited(_fitAll());
-    } else if (oldWidget.selectedZoneId != widget.selectedZoneId) {
+    } else if (!setEquals(oldSelected, newSelected)) {
+      if (!_restoringCamera) unawaited(_fitSelection());
+    } else if ((oldWidget.panelExpansion - widget.panelExpansion).abs() >=
+        0.18) {
       if (!_restoringCamera) unawaited(_fitSelection());
     } else if (_boundaries(oldWidget.zones).isEmpty &&
         _boundaries(widget.zones).isNotEmpty &&
@@ -216,12 +238,14 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   void _scheduleMarkerRefresh() {
     final boundaries = _boundaries(widget.zones);
     final colors = _resolvedColors;
+    final selectedIds = _selectedIds;
     final ratio = MediaQuery.devicePixelRatioOf(context);
     final scaler = MediaQuery.textScalerOf(context);
+    final sortedSelected = selectedIds.toList()..sort();
     final parts = <String>[
       '$ratio',
       '${scaler.scale(11)}',
-      widget.selectedZoneId ?? '',
+      sortedSelected.join(','),
       for (final zone in widget.zones)
         if (boundaries.containsKey(zone.zoneId))
           '${zone.zoneId}:${zone.name}:${widget.deviceCounts[zone.zoneId] ?? 0}:${colors[zone.zoneId]?.toARGB32()}:${zone.boundaryGeoJson}',
@@ -229,12 +253,15 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     final sig = parts.join('|');
     if (sig == _markerSignature) return;
     _markerSignature = sig;
-    unawaited(_rebuildDeviceMarkers(boundaries, colors, ratio, scaler));
+    unawaited(
+      _rebuildDeviceMarkers(boundaries, colors, selectedIds, ratio, scaler),
+    );
   }
 
   Future<void> _rebuildDeviceMarkers(
     Map<String, List<ZoneVertex>> boundaries,
     Map<String, Color> colors,
+    Set<String> selectedIds,
     double ratio,
     TextScaler scaler,
   ) async {
@@ -261,7 +288,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
             count: entry.count,
             zoneLabel: entry.zone.name,
             zoneColor: colors[entry.zone.zoneId] ?? MoxtonColors.accentBright,
-            selected: widget.selectedZoneId == entry.zone.zoneId,
+            selected: selectedIds.contains(entry.zone.zoneId),
             ratio: ratio,
             textScaler: scaler,
           ),
@@ -280,9 +307,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
               onTap: widget.onSelected == null
                   ? null
                   : () => widget.onSelected!(entries[i].zone.zoneId),
-              zIndexInt: widget.selectedZoneId == entries[i].zone.zoneId
-                  ? 3
-                  : 2,
+              zIndexInt: selectedIds.contains(entries[i].zone.zoneId) ? 3 : 2,
             ),
         };
       });
@@ -292,21 +317,26 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   }
 
   Future<void> _fitAll() async {
+    final animate = !mounted || !MediaQuery.disableAnimationsOf(context);
     final allPoints = _boundaries(
       widget.zones,
     ).values.expand((p) => p).toList();
+    final pad = widget.height < 180 ? 20.0 : 32.0;
     if (_map != null && allPoints.isNotEmpty) {
       ref.read(ranchMapViewProvider(widget.scope)).fittedZones = true;
-      await _fitMap(_map, allPoints, padding: 32);
+      await _fitMap(_map, allPoints, padding: pad, animate: animate);
       return;
     }
     if (_map != null) {
       try {
-        await _map!.animateCamera(
-          CameraUpdate.newCameraPosition(
-            _defaultRanchCamera(ref, widget.scope),
-          ),
+        final update = CameraUpdate.newCameraPosition(
+          _defaultRanchCamera(ref, widget.scope),
         );
+        if (animate) {
+          await _map!.animateCamera(update);
+        } else {
+          await _map!.moveCamera(update);
+        }
       } on Object {
         /* 离开页面后不再操纵已释放的原生控制器。 */
       }
@@ -314,14 +344,20 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   }
 
   Future<void> _fitSelection() {
+    final selectedIds = _selectedIds;
+    if (selectedIds.isEmpty) return _fitAll();
     final boundaries = _boundaries(widget.zones);
-    if (widget.selectedZoneId == null) return _fitAll();
-    final selectedPoints = boundaries[widget.selectedZoneId];
-    if (selectedPoints == null || selectedPoints.isEmpty) return Future.value();
+    final selectedPoints = <ZoneVertex>[
+      for (final id in selectedIds)
+        if (boundaries[id] case final pts?) ...pts,
+    ];
+    if (selectedPoints.isEmpty) return Future.value();
+    final animate = !mounted || !MediaQuery.disableAnimationsOf(context);
+    final pad = widget.height < 180 ? 20.0 : 32.0;
     if (_map != null) {
       ref.read(ranchMapViewProvider(widget.scope)).fittedZones = true;
     }
-    return _fitMap(_map, selectedPoints, padding: 32);
+    return _fitMap(_map, selectedPoints, padding: pad, animate: animate);
   }
 
   void _handleFitAllTap() {
@@ -329,7 +365,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
       widget.onFitAll!();
       return;
     }
-    if (widget.selectedZoneId != null) {
+    if (_selectedIds.isNotEmpty) {
       widget.onSelected?.call('');
     }
     unawaited(_fitAll());
@@ -337,12 +373,15 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
 
   Future<void> _expand() async {
     final scope = widget.scope;
+    final selectedIds = _selectedIds;
     final selected = await Navigator.of(context, rootNavigator: true)
         .push<String>(
           MaterialPageRoute(
             builder: (_) => RanchMapWorkspacePage(
               scope: widget.scope,
-              selectedZoneId: widget.selectedZoneId,
+              selectedZoneId: selectedIds.length == 1
+                  ? selectedIds.single
+                  : null,
             ),
           ),
         );
@@ -376,6 +415,13 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     final compact = widget.height < 216;
     final boundaries = _boundaries(widget.zones);
     final colors = _resolvedColors;
+    final selectedIds = _selectedIds;
+    final mapCameraPadding = MoxtonMapCameraMath.unoccludedMapPadding(
+      topChrome: compact ? 36 : 48,
+      bottomPanelHeight: compact ? 16 : 24,
+      horizontal: 12,
+      extraBottom: 0,
+    );
     return ClipRRect(
       borderRadius: BorderRadius.circular(MoxtonRadius.card),
       child: SizedBox(
@@ -393,6 +439,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                         boundaries.values.expand((p) => p),
                       ),
                       mapType: view.type,
+                      padding: mapCameraPadding,
                       gestureRecognizers: {
                         Factory<OneSequenceGestureRecognizer>(
                           () => EagerGestureRecognizer(),
@@ -409,7 +456,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                       onCameraMove: (camera) => view.camera = camera,
                       polygons: _polygons(
                         boundaries,
-                        widget.selectedZoneId,
+                        selectedIds,
                         zoneColors: colors,
                         onSelected: widget.onSelected,
                       ),
@@ -436,7 +483,11 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                         ),
                         child: RanchOfflineOutline(
                           boundaries: boundaries,
-                          selectedZoneId: widget.selectedZoneId,
+                          selectedZoneId: selectedIds.length == 1
+                              ? selectedIds.single
+                              : null,
+                          selectedZoneIds: selectedIds,
+                          panelExpansion: widget.panelExpansion,
                           zoneColors: colors,
                           deviceCounts: widget.deviceCounts,
                           zoneNames: {
@@ -561,6 +612,20 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                 visible: refresh.isLoading && online && configured,
               ),
             ),
+            if (widget.statusToast != null && widget.statusToast!.isNotEmpty)
+              Positioned(
+                bottom: MoxtonSpacing.tight,
+                left: MoxtonSpacing.tight,
+                right: MoxtonSpacing.mapActionOffset,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: MoxtonMapStatusToast(
+                    visible: online && configured,
+                    label: widget.statusToast!,
+                    onTap: _handleFitAllTap,
+                  ),
+                ),
+              ),
             if (refresh.hasError && online && configured)
               Positioned(
                 top: MoxtonSpacing.mapActionOffset,
@@ -581,10 +646,13 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   }
 }
 
-class RanchOfflineOutline extends StatelessWidget {
+class RanchOfflineOutline extends StatefulWidget {
   const RanchOfflineOutline({
     required this.boundaries,
     this.selectedZoneId,
+    this.selectedZoneIds = const {},
+    this.panelExpansion = 0.5,
+    this.bottomOcclusion = 0.0,
     this.zoneColors = const {},
     this.deviceCounts = const {},
     this.zoneNames = const {},
@@ -592,76 +660,146 @@ class RanchOfflineOutline extends StatelessWidget {
   });
   final Map<String, List<ZoneVertex>> boundaries;
   final String? selectedZoneId;
+  final Set<String> selectedZoneIds;
+  final double panelExpansion;
+  final double bottomOcclusion;
   final Map<String, Color> zoneColors;
   final Map<String, int> deviceCounts;
   final Map<String, String> zoneNames;
+
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: [
-      RanchStrings.of(context).text('mapOffline'),
-      for (final id in boundaries.keys)
-        if (zoneNames[id] != null) zoneNames[id]!,
-    ].join(', '),
-    child: boundaries.isEmpty
-        ? Center(
-            child: Padding(
-              padding: MoxtonSpacing.cardPadding,
-              child: Text(
-                RanchStrings.of(context).text('mapEmpty'),
-                textAlign: TextAlign.center,
+  State<RanchOfflineOutline> createState() => _RanchOfflineOutlineState();
+}
+
+class _RanchOfflineOutlineState extends State<RanchOfflineOutline> {
+  Set<String> get _selectedIds => {
+    if (widget.selectedZoneId != null && widget.selectedZoneId!.isNotEmpty)
+      widget.selectedZoneId!,
+    ...widget.selectedZoneIds,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedIds = _selectedIds;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final duration = reduced
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+    final targetFocus = selectedIds.isNotEmpty ? 1.0 : 0.0;
+    final targetZoom = MoxtonMapCameraMath.outlineZoomFactor(
+      panelExpansion: widget.panelExpansion,
+      hasSelection: selectedIds.isNotEmpty,
+    );
+    return Semantics(
+      label: [
+        RanchStrings.of(context).text('mapOffline'),
+        for (final id in widget.boundaries.keys)
+          if (widget.zoneNames[id] != null) widget.zoneNames[id]!,
+      ].join(', '),
+      child: widget.boundaries.isEmpty
+          ? Center(
+              child: Padding(
+                padding: MoxtonSpacing.cardPadding,
+                child: Text(
+                  RanchStrings.of(context).text('mapEmpty'),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            )
+          : TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: targetFocus),
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              builder: (context, focusT, _) => TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: targetZoom),
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                builder: (context, zoomT, _) => TweenAnimationBuilder<double>(
+                  tween: Tween<double>(end: widget.bottomOcclusion),
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  builder: (context, occlusionT, _) => CustomPaint(
+                    painter: _BoundaryPainter(
+                      widget.boundaries,
+                      selectedIds,
+                      widget.zoneColors,
+                      widget.deviceCounts,
+                      widget.zoneNames,
+                      MediaQuery.textScalerOf(context),
+                      focusBlend: focusT,
+                      zoomFactor: zoomT,
+                      bottomOcclusion: occlusionT,
+                    ),
+                    size: Size.infinite,
+                  ),
+                ),
               ),
             ),
-          )
-        : CustomPaint(
-            painter: _BoundaryPainter(
-              boundaries,
-              selectedZoneId,
-              zoneColors,
-              deviceCounts,
-              zoneNames,
-              MediaQuery.textScalerOf(context),
-            ),
-            size: Size.infinite,
-          ),
-  );
+    );
+  }
 }
 
 class _BoundaryPainter extends CustomPainter {
   const _BoundaryPainter(
     this.boundaries,
-    this.selectedZoneId,
+    this.selectedZoneIds,
     this.zoneColors,
     this.deviceCounts,
     this.zoneNames,
-    this.textScaler,
-  );
+    this.textScaler, {
+    this.focusBlend = 0.0,
+    this.zoomFactor = 1.0,
+    this.bottomOcclusion = 0.0,
+  });
   final Map<String, List<ZoneVertex>> boundaries;
-  final String? selectedZoneId;
+  final Set<String> selectedZoneIds;
   final Map<String, Color> zoneColors;
   final Map<String, int> deviceCounts;
   final Map<String, String> zoneNames;
   final TextScaler textScaler;
+  final double focusBlend;
+  final double zoomFactor;
+  final double bottomOcclusion;
   @override
   void paint(Canvas canvas, Size size) {
     final all = boundaries.values.expand((p) => p).toList();
     if (all.isEmpty) return;
-    final minX = all.map((p) => p.longitude).reduce(math.min),
-        maxX = all.map((p) => p.longitude).reduce(math.max);
-    final minY = all.map((p) => p.latitude).reduce(math.min),
-        maxY = all.map((p) => p.latitude).reduce(math.max);
+    final usableHeight = math.max(
+      40.0,
+      size.height - bottomOcclusion.clamp(0.0, size.height * 0.65),
+    );
+    final allMinX = all.map((p) => p.longitude).reduce(math.min),
+        allMaxX = all.map((p) => p.longitude).reduce(math.max);
+    final allMinY = all.map((p) => p.latitude).reduce(math.min),
+        allMaxY = all.map((p) => p.latitude).reduce(math.max);
+    final selectedPts = <ZoneVertex>[
+      for (final id in selectedZoneIds)
+        if (boundaries[id] case final pts?) ...pts,
+    ];
+    final targetPts = selectedPts.isNotEmpty ? selectedPts : all;
+    final selMinX = targetPts.map((p) => p.longitude).reduce(math.min),
+        selMaxX = targetPts.map((p) => p.longitude).reduce(math.max);
+    final selMinY = targetPts.map((p) => p.latitude).reduce(math.min),
+        selMaxY = targetPts.map((p) => p.latitude).reduce(math.max);
+    final blend = focusBlend.clamp(0.0, 1.0);
+    final minX = allMinX + (selMinX - allMinX) * blend;
+    final maxX = allMaxX + (selMaxX - allMaxX) * blend;
+    final minY = allMinY + (selMinY - allMinY) * blend;
+    final maxY = allMaxY + (selMaxY - allMaxY) * blend;
     final longitudeScale = math
         .cos((minY + maxY) / 2 * math.pi / 180)
         .abs()
         .clamp(.01, 1.0);
     final width = math.max((maxX - minX) * longitudeScale, 1e-8),
         height = math.max(maxY - minY, 1e-8);
-    final scale = math.min(
+    final baseScale = math.min(
       (size.width - 24) / width,
-      (size.height - 24) / height,
+      (usableHeight - 24) / height,
     );
+    final scale = baseScale * zoomFactor.clamp(0.92, 1.26);
     final origin = Offset(
       (size.width - width * scale) / 2,
-      (size.height - height * scale) / 2,
+      (usableHeight - height * scale) / 2,
     );
     Offset project(double lng, double lat) => Offset(
       origin.dx + (lng - minX) * longitudeScale * scale,
@@ -682,14 +820,14 @@ class _BoundaryPainter extends CustomPainter {
       path.close();
       extents[entry.key] = path.getBounds();
       final color = zoneColors[entry.key] ?? MoxtonColors.accentBright;
-      final selected = selectedZoneId == entry.key;
+      final selected = selectedZoneIds.contains(entry.key);
       canvas.drawPath(
         path,
         Paint()
           ..color = color.withValues(
             alpha: selected
                 ? .24
-                : selectedZoneId == null
+                : selectedZoneIds.isEmpty
                 ? .18
                 : .11,
           ),
@@ -704,7 +842,7 @@ class _BoundaryPainter extends CustomPainter {
     }
     final placed = <Rect>[];
     for (final entry in boundaries.entries) {
-      if (entry.value.isEmpty || size.width < 32 || size.height < 24) continue;
+      if (entry.value.isEmpty || size.width < 32 || usableHeight < 24) continue;
       final count = deviceCounts[entry.key] ?? 0;
       final name = zoneNames[entry.key]?.trim() ?? '';
       if (name.isEmpty && count <= 0) continue;
@@ -731,7 +869,7 @@ class _BoundaryPainter extends CustomPainter {
         textScaler: textScaler,
       )..layout(maxWidth: math.min(size.width - 24, 156));
       final width = label.width + 16,
-          height = math.min(size.height, label.height + 8);
+          height = math.min(usableHeight, label.height + 8);
       // 小轮廓旁挂名称，避免首页的胶囊遮住整个地块。
       final bounds = extents[entry.key]!;
       final alignLeft = center.dx < size.width / 2;
@@ -745,7 +883,7 @@ class _BoundaryPainter extends CustomPainter {
       final x = side ? outside : center.dx - width / 2;
       Rect position(double offset) => Rect.fromLTWH(
         x.clamp(0.0, size.width - width),
-        (center.dy - height / 2 + offset).clamp(0.0, size.height - height),
+        (center.dy - height / 2 + offset).clamp(0.0, usableHeight - height),
         width,
         height,
       );
@@ -777,7 +915,7 @@ class _BoundaryPainter extends CustomPainter {
         Paint()
           ..color = color
           ..style = PaintingStyle.stroke
-          ..strokeWidth = selectedZoneId == entry.key ? 2 : 1,
+          ..strokeWidth = selectedZoneIds.contains(entry.key) ? 2 : 1,
       );
       label.paint(
         canvas,
@@ -790,11 +928,14 @@ class _BoundaryPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _BoundaryPainter oldDelegate) =>
       oldDelegate.boundaries != boundaries ||
-      oldDelegate.selectedZoneId != selectedZoneId ||
+      !setEquals(oldDelegate.selectedZoneIds, selectedZoneIds) ||
       oldDelegate.zoneColors != zoneColors ||
       oldDelegate.zoneNames != zoneNames ||
       oldDelegate.textScaler != textScaler ||
-      oldDelegate.deviceCounts != deviceCounts;
+      oldDelegate.deviceCounts != deviceCounts ||
+      (oldDelegate.focusBlend - focusBlend).abs() > 0.001 ||
+      (oldDelegate.zoomFactor - zoomFactor).abs() > 0.001 ||
+      (oldDelegate.bottomOcclusion - bottomOcclusion).abs() > 0.5;
 }
 
 enum _ZoneAction { rename, boundary, delete }

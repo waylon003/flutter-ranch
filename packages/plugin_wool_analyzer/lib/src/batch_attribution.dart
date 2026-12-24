@@ -149,7 +149,46 @@ class _Picker extends StatefulWidget {
 }
 
 class _PickerState extends State<_Picker> {
+  static const _clearSentinel = '__moxton_batch_clear__';
   String? flock, zone;
+
+  Future<void> _pickFlock(BuildContext context) async {
+    final options = widget.options;
+    final t = RanchStrings.of(context).text;
+    final chosen = await showMoxtonPickerSheet<String>(
+      context,
+      title: t('batchFlock'),
+      items: [_clearSentinel, ...options.flocks.keys],
+      label: (id) =>
+          id == _clearSentinel ? t('batchNoFlock') : (options.flocks[id] ?? id),
+      selected: flock ?? _clearSentinel,
+      searchable: options.flocks.length > 6,
+    );
+    if (!mounted || chosen == null) return;
+    setState(() {
+      flock = chosen == _clearSentinel ? null : chosen;
+      zone = flock == null ? null : options.flockZones[flock];
+    });
+  }
+
+  Future<void> _pickZone(BuildContext context) async {
+    final options = widget.options;
+    final t = RanchStrings.of(context).text;
+    final chosen = await showMoxtonPickerSheet<String>(
+      context,
+      title: t('batchZone'),
+      items: [_clearSentinel, ...options.zones.keys],
+      label: (id) =>
+          id == _clearSentinel ? t('batchNoZone') : (options.zones[id] ?? id),
+      selected: zone ?? _clearSentinel,
+      searchable: options.zones.length > 6,
+    );
+    if (!mounted || chosen == null) return;
+    setState(() {
+      zone = chosen == _clearSentinel ? null : chosen;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final options = widget.options;
@@ -162,34 +201,41 @@ class _PickerState extends State<_Picker> {
         Text(t('batchHelp')),
         if (options.flocks.isNotEmpty) ...[
           gap,
-          Text(t('batchFlock')),
-          MoxtonFilter(
-            label: t('batchNoFlock'),
-            value: flock,
-            items: options.flocks.keys.toList(),
-            labels: options.flocks,
-            onChanged: (v) => setState(() {
-              flock = v;
-              zone = options.flockZones[v];
-            }),
+          MoxtonSheetPickerField(
+            label: t('batchFlock'),
+            valueText: flock != null
+                ? (options.flocks[flock] ?? flock!)
+                : t('batchNoFlock'),
+            hasValue: flock != null,
+            icon: Icons.pets_outlined,
+            onTap: () => _pickFlock(context),
           ),
         ],
         if (options.zones.isNotEmpty) ...[
           gap,
-          Text(t('batchZone')),
           if (fixed == null)
-            MoxtonFilter(
-              label: t('batchNoZone'),
-              value: zone,
-              items: options.zones.keys.toList(),
-              labels: options.zones,
-              onChanged: (v) => setState(() => zone = v),
+            MoxtonSheetPickerField(
+              label: t('batchZone'),
+              valueText: zone != null
+                  ? (options.zones[zone] ?? zone!)
+                  : t('batchNoZone'),
+              hasValue: zone != null,
+              icon: Icons.place_outlined,
+              onTap: () => _pickZone(context),
             )
-          else
+          else ...[
+            Text(
+              t('batchZone'),
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: MoxtonColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: MoxtonSpacing.inline),
             Text(
               options.zones[fixed]!,
               style: Theme.of(context).textTheme.titleMedium,
             ),
+          ],
         ],
         if (flock != null) ...[gap, Text(t('batchInherit'))],
         const SizedBox(height: MoxtonSpacing.section),

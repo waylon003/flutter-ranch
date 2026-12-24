@@ -1011,4 +1011,232 @@ void main() {
     expect(find.byType(MoxtonDeviceConnectionSurface), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  for (final locale in const [Locale('zh', 'CN'), Locale('en', 'AU')]) {
+    testWidgets(
+      'Shots 0423: CounterPage 应用本次计数展开 4 动作块网格、收起为紧凑悬浮胶囊并排队提交 (${locale.languageCode})',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final db = RanchDatabase.memory();
+        addTearDown(db.close);
+        await db.cacheDevices(scope, const [
+          {
+            'ranch_id': 'ranch-a',
+            'id': 'cam-1',
+            'device_sn': 'SC-018',
+            'name': 'North Counter',
+            'product_type': 'ai_camera',
+            'status': 'active',
+          },
+        ]);
+        final cloud = CloudHttpClient(
+          Uri.parse('https://cloud.invalid'),
+          credentials: const CloudCredential('test'),
+          transport: MockClient((req) async {
+            if (req.url.path.endsWith('/devices')) {
+              return http.Response(
+                jsonEncode([
+                  {
+                    'ranch_id': 'ranch-a',
+                    'id': 'cam-1',
+                    'device_sn': 'SC-018',
+                    'name': 'North Counter',
+                    'product_type': 'ai_camera',
+                    'status': 'active',
+                  },
+                ]),
+                200,
+              );
+            }
+            if (req.url.path.endsWith('/flocks')) {
+              return http.Response(
+                jsonEncode([
+                  {
+                    'id': 'flock-1',
+                    'name': 'Merino Ewes',
+                    'quantity': 40,
+                    'zone_id': 'z1',
+                    'zone_name': 'North paddock',
+                  },
+                ]),
+                200,
+              );
+            }
+            if (req.url.path.endsWith('/zones')) {
+              return http.Response(
+                jsonEncode([
+                  {'id': 'z1', 'name': 'North paddock'},
+                  {'id': 'z2', 'name': 'South creek'},
+                ]),
+                200,
+              );
+            }
+            if (req.url.path.endsWith('/tasks')) {
+              return http.Response(
+                jsonEncode([
+                  {
+                    'id': 'task-1',
+                    'title': 'Count weaning mob',
+                    'status': 'TODO',
+                    'assignee_user_id': 'user-a',
+                  },
+                ]),
+                200,
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'items': [
+                  {
+                    'id': 'cs-9',
+                    'session_id': 9,
+                    'started_at_ms': DateTime.utc(
+                      2026,
+                      12,
+                      22,
+                      8,
+                      15,
+                    ).millisecondsSinceEpoch,
+                    'ended_at_ms': DateTime.utc(
+                      2026,
+                      12,
+                      22,
+                      8,
+                      40,
+                    ).millisecondsSinceEpoch,
+                    'total': 42,
+                    'videos': const [],
+                  },
+                ],
+              }),
+              200,
+            );
+          }),
+        );
+        addTearDown(cloud.close);
+        final localDevice = LocalDevice(
+          accountId: scope.userId,
+          ranchId: scope.ranchId,
+          deviceSn: 'SC-018',
+          productType: 'ai_camera',
+          name: 'North Counter',
+          status: 'active',
+          updatedAt: DateTime.utc(2026, 12, 22),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              ranchAuthSessionProvider.overrideWith(
+                (_) => RanchAuthSession(
+                  userId: scope.userId,
+                  accessToken: 'token',
+                  expiresAt: DateTime.utc(2100),
+                ),
+              ),
+              activeRanchIdProvider.overrideWith((_) => scope.ranchId),
+              ranchMembershipsProvider.overrideWith(
+                (_) => const [
+                  RanchMembership(
+                    ranch: {'id': 'ranch-a', 'name': 'Demo Ranch'},
+                    role: RanchRole.owner,
+                    effectivePerms: {
+                      'asset': {'level': 'admin'},
+                      'task': {'level': 'admin', 'scope': 'all'},
+                    },
+                  ),
+                ],
+              ),
+              cloudHttpClientProvider.overrideWithValue(cloud),
+              ranchIdentityControllerProvider.overrideWith(
+                (ref) => RanchIdentityController(ref),
+              ),
+            ],
+            child: MaterialApp(
+              theme: moxtonTheme(),
+              locale: locale,
+              supportedLocales: ranchSupportedLocales,
+              localizationsDelegates: ranchLocalizationsDelegates,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  disableAnimations: locale.languageCode == 'en',
+                  textScaler: const TextScaler.linear(1.3),
+                ),
+                child: child!,
+              ),
+              home: CounterPage(
+                scope: scope,
+                database: db,
+                device: localDevice,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final strings = RanchStrings.of(
+          tester.element(find.byType(CounterPage)),
+        );
+        final listScroll = find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        );
+        await tester.scrollUntilVisible(
+          find.text(strings.text('cameraApplyCount')),
+          200,
+          scrollable: listScroll,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(strings.text('cameraApplyCount')));
+        await tester.pumpAndSettle();
+
+        // 展开 4 动作半屏弹层。
+        expect(find.byType(MoxtonQuickActionsSheet<String>), findsOneWidget);
+        expect(find.text(strings.text('cameraCountTransfer')), findsOneWidget);
+        expect(find.text(strings.text('cameraCountAdjust')), findsOneWidget);
+        expect(find.text(strings.text('cameraCountTrade')), findsOneWidget);
+        expect(find.text(strings.text('cameraCountTask')), findsOneWidget);
+
+        // 切到「盘点校准」并通过嵌套选择器选羊群。
+        await tester.tap(find.text(strings.text('cameraCountAdjust')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(strings.text('cameraCountPickFlock')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Merino Ewes'));
+        await tester.pumpAndSettle();
+
+        // 收起为紧凑悬浮胶囊条，再重新展开，已选羊群与差值不丢失。
+        await tester.tap(find.byTooltip(strings.text('quickActionsCollapse')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byTooltip(strings.text('quickActionsExpand')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byTooltip(strings.text('quickActionsExpand')));
+        await tester.pumpAndSettle();
+        expect(find.text('Merino Ewes'), findsOneWidget);
+
+        // 点击品牌橙主按钮提交入离线队列。
+        final submitBtn = find.widgetWithText(
+          FilledButton,
+          strings.text('cameraApplyCount'),
+        );
+        expect(tester.getSize(submitBtn).height, greaterThanOrEqualTo(48));
+        await tester.tap(submitBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(MoxtonQuickActionsSheet<String>), findsNothing);
+        final queued = await db.pendingFieldMutations(scope);
+        expect(queued, hasLength(1));
+        expect(
+          jsonDecode(queued.single.payloadJson)['event_type'],
+          'COUNT_ADJUST',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

@@ -779,4 +779,100 @@ void main() {
       await tester.pump();
     },
   );
+
+  for (final reduced in const [false, true]) {
+    testWidgets(
+      'Shots 1466: 报表时间/批次筛选弹窗支持分段切换维度、确认收起与英文 1.3x 防溢出 (reduced=$reduced)',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await database.persistBoardImport(
+          BoardImport.fromJson(
+            scope: scope,
+            deviceSn: 'WA-007',
+            item: fixtures.item(recordId, 'AU-9301')..['batch_name'] = 'Spring',
+          ),
+        );
+        await database.persistBoardImport(
+          BoardImport.fromJson(
+            scope: scope,
+            deviceSn: 'WA-008',
+            item: fixtures.item(
+              '33333333-3333-4333-8333-333333333333',
+              'AU-9302',
+            )..['batch_name'] = 'Autumn',
+          ),
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [woolDatabaseProvider.overrideWithValue(database)],
+            child: MaterialApp(
+              theme: moxtonTheme(),
+              locale: const Locale('en', 'AU'),
+              localizationsDelegates: ranchLocalizationsDelegates,
+              supportedLocales: ranchSupportedLocales,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  disableAnimations: reduced,
+                  textScaler: const TextScaler.linear(1.3),
+                ),
+                child: child!,
+              ),
+              home: const WoolReportsPage(scope: scope),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final strings = RanchStrings.of(
+          tester.element(find.byType(WoolReportsPage)),
+        );
+        final datesPill = find.text(strings.text('filterDates'));
+        await tester.ensureVisible(datesPill);
+        await tester.tap(datesPill);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(MoxtonSegmentedFilterSheet), findsOneWidget);
+        expect(find.text('Month'), findsOneWidget);
+        expect(find.text('Year'), findsOneWidget);
+        expect(find.text('Batch'), findsOneWidget);
+
+        // 切至按年与按批次维度并选中 Autumn。
+        await tester.tap(find.text('Year'));
+        await tester.pumpAndSettle();
+        expect(find.text('All years'), findsOneWidget);
+
+        await tester.tap(find.text('Batch'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Autumn').last);
+        await tester.pumpAndSettle();
+
+        // 点击品牌橙主按钮确认并顺滑收起。
+        final applyBtn = find.widgetWithText(
+          FilledButton,
+          strings.text('reportFilterApply'),
+        );
+        expect(tester.getSize(applyBtn).height, greaterThanOrEqualTo(48));
+        await tester.tap(applyBtn);
+        await tester.pumpAndSettle();
+        expect(find.byType(MoxtonSegmentedFilterSheet), findsNothing);
+        expect(find.text('Autumn'), findsWidgets);
+        await tester.scrollUntilVisible(
+          find.text('AU-9302'),
+          200,
+          scrollable: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        );
+        expect(find.text('AU-9302'), findsWidgets);
+        expect(find.text('AU-9301'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+  }
 }
