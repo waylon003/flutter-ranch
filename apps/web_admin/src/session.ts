@@ -44,6 +44,29 @@ async function request<T>(scope: Scope, path: string, method: string, body?: unk
   return data
 }
 
+async function requestBlob(scope: Scope, path: string, token?: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string }> {
+  const headers = new Headers()
+  if (token) headers.set('Authorization', 'Bearer ' + token)
+  const apiPrefix = scope === 'ranch' && path.startsWith('/api/v2/') ? '' : prefix[scope]
+  const response = await fetch(apiPrefix + path, {
+    signal, method: 'GET', headers, credentials: 'omit', redirect: 'error',
+  })
+  if (!response.ok) {
+    let code = 'LOAD_ERROR'
+    try {
+      const parsed = JSON.parse(await response.text())
+      if (parsed && typeof parsed.code === 'string') code = parsed.code
+    } catch {
+      // Non-JSON error response
+    }
+    throw new ApiError(response.status, code)
+  }
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i)
+  const filename = match ? decodeURIComponent(match[1].replace(/"/g, '').trim()) : 'export.csv'
+  return { blob: await response.blob(), filename }
+}
+
 export function publicApi<T>(scope: Scope, path: string, body?: unknown, signal?:AbortSignal) {
   return request<T>(scope, path, body ? 'POST' : 'GET', body,undefined,signal)
 }
@@ -91,6 +114,23 @@ export const useSession = defineStore('sessions', () => {
     }
   }
 
+  async function download(scope: Scope, path: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string }> {
+    const current = sessions.value[scope]
+    if (!current) throw new ApiError(401, 'UNAUTHORIZED')
+    try {
+      return await requestBlob(scope, path, current.access_token, signal)
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 401) throw error
+      if (sessions.value[scope] === current) {
+        refreshing[scope] ??= refresh(scope, current)
+        await refreshing[scope]
+      }
+      const next = sessions.value[scope]
+      if (!next) throw error
+      return requestBlob(scope, path, next.access_token, signal)
+    }
+  }
+
   async function logout(scope: Scope) {
     try {
       await api(scope, '/auth/sessions/current', 'DELETE')
@@ -99,5 +139,5 @@ export const useSession = defineStore('sessions', () => {
     }
   }
 
-  return { sessions, save, api, logout }
+  return { sessions, save, api, download, logout }
 })

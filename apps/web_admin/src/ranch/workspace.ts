@@ -30,7 +30,7 @@ export interface Zone {
 }
 export interface Flock {
   id: string; name: string; number: string; breed: string; flock_type: string; zone_id: string | null
-  quantity: number | null; tag_count?: number; test_count?: number; status: Status; health_status: string; version: number
+  quantity: number | null; total_dse?: number | null; tag_count?: number; test_count?: number; status: Status; health_status: string; version: number
   enterprise_id?: string | null; species?: string; livestock_class?: string
   dse_per_head?: number | null; book_value_per_head?: number | null; has_movements?: boolean
 }
@@ -53,6 +53,7 @@ export function useRanch() {
   const { ranch, role } = current
   const api: Get = (path, method, body,signal) => session.api('ranch', '/ranches/' + ranch.id + path, method, body,signal)
   const apiV2: Get = (path, method, body, signal) => session.api('ranch', '/api/v2/ranches/' + ranch.id + path, method, body, signal)
+  const downloadV2 = (path: string, signal?: AbortSignal) => session.download('ranch', '/api/v2/ranches/' + ranch.id + path, signal)
   const maintain = role === 'owner' || role === 'admin'
   const assetLevel = current.effective_perms?.asset?.level ?? ({ owner: 'admin', admin: 'admin', operator: 'operate', viewer: 'read' } as const)[role]
   const canReadAssets = ['read', 'operate', 'admin'].includes(assetLevel)
@@ -71,7 +72,7 @@ export function useRanch() {
   const canCreateTasks = canAdminTasks && taskScope !== 'assigned_only'
   const date=(value:string|number|null)=>formatDate(value,ranch.time_zone,locale.value)
   return {
-    ranch, role, api, apiV2, maintain, effectivePerms: current.effective_perms,
+    ranch, role, api, apiV2, downloadV2, maintain, effectivePerms: current.effective_perms,
     canReadAssets, canOperateAssets, canAdminAssets,
     canReadFinance, canOperateFinance, canAdminFinance, canSeeFinanceSensitive,
     canReadTasks, canOperateTasks, canAdminTasks, canCreateTasks,

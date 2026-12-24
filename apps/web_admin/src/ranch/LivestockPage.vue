@@ -31,7 +31,9 @@ import {
 } from '../components/ui'
 import { area } from './geometry'
 import IconGlyph from './IconGlyph.vue'
+import LivestockReconciliationTab from './LivestockReconciliationTab.vue'
 import TablePager from './TablePager.vue'
+import { datePickerFormat, endOfTodayTimestamp, formatDisplayDate, todayIso } from './date'
 import { hexAlpha, zoneColorMap } from './zoneColors'
 import {
   byId,
@@ -100,8 +102,14 @@ const router = useRouter()
 const zones = ref<Zone[]>([])
 const enterprises = ref<Enterprise[]>([])
 const flocks = ref<Flock[]>([])
-const tab = ref<'flocks' | 'sheep'>('flocks')
+const tab = ref<'flocks' | 'sheep' | 'reconciliation'>('flocks')
 const viewMode = ref<'cards' | 'table'>('cards')
+const reconciliationRef = ref<InstanceType<typeof LivestockReconciliationTab>>()
+
+const today = ref(todayIso())
+const asOfDate = ref(today.value)
+const isHistoricalSnapshot = computed(() => Boolean(asOfDate.value && asOfDate.value !== today.value))
+const isFutureDate = (ts: number) => ts > endOfTodayTimestamp()
 
 const q = ref('')
 const zone = ref('')
@@ -151,7 +159,7 @@ const movements = ref<Movement[]>([])
 const movementFlock = ref<Flock>()
 const movementForm = ref({
   event_type: 'BIRTH',
-  event_date: new Date().toISOString().slice(0, 10),
+  event_date: todayIso(),
   headcount_delta: 1,
   notes: '',
   unit_price: null as number | null,
@@ -209,8 +217,13 @@ const paddockCards = computed<PaddockCard[]>(() => {
     const zFlocks = activeFlocksSource.filter(f => f.zone_id === z.id)
     const areaHa = zoneAreaHa(z)
     const totalHead = zFlocks.reduce((sum, f) => sum + (f.quantity ?? 0), 0)
-    const hasDse = zFlocks.some(f => f.dse_per_head != null && f.dse_per_head > 0)
-    const totalDse = zFlocks.reduce((sum, f) => sum + (f.quantity ?? 0) * (f.dse_per_head ?? 1), 0)
+    const hasDse = zFlocks.some(
+      f => (f.total_dse != null && Number(f.total_dse) > 0) || (f.dse_per_head != null && f.dse_per_head > 0),
+    )
+    const totalDse = zFlocks.reduce((sum, f) => {
+      if (f.total_dse != null) return sum + Number(f.total_dse)
+      return sum + (f.quantity ?? 0) * (f.dse_per_head ?? 1)
+    }, 0)
     const rate = areaHa && areaHa > 0 ? (hasDse ? totalDse / areaHa : totalHead / areaHa) : null
     return { z, zFlocks, areaHa, totalHead, totalDse, hasDse, rate }
   })
@@ -390,7 +403,13 @@ watch([q, zone, statusFilter], () => {
 watch(
   () => route.query,
   params => {
-    tab.value = params.tab === 'sheep' || params.animal_id ? 'sheep' : 'flocks'
+    if (params.tab === 'reconciliation' && canReadAssets) {
+      tab.value = 'reconciliation'
+    } else if (params.tab === 'sheep' || params.animal_id) {
+      tab.value = 'sheep'
+    } else {
+      tab.value = 'flocks'
+    }
     zone.value = String(params.zone_id || '')
     q.value = String(params.q || '')
     statusFilter.value = String(params.status || '')
@@ -436,6 +455,7 @@ function showSheep(id = '') {
 }
 
 async function open(f?: Flock, presetZoneId?: string | null) {
+  if (isHistoricalSnapshot.value) return
   error.value = ''
   form.value = f ? { ...f } : { ...blank(), zone_id: presetZoneId ?? null }
   isCountLocked.value =
@@ -455,10 +475,11 @@ async function showMovements(f: Flock) {
 }
 
 function openMovement(f?: Flock) {
+  if (isHistoricalSnapshot.value) return
   if (f) movementFlock.value = f
   movementForm.value = {
     event_type: 'BIRTH',
-    event_date: new Date().toISOString().slice(0, 10),
+    event_date: todayIso(),
     headcount_delta: 1,
     notes: '',
     unit_price: null,
@@ -484,6 +505,7 @@ async function saveMovement() {
 }
 
 function changeStatus(f: Flock) {
+  if (isHistoricalSnapshot.value) return
   error.value = ''
   const deactivate = f.status === 'active'
   form.value = { ...f, status: deactivate ? 'inactive' : 'active' }
@@ -657,7 +679,7 @@ const flockColumns = computed<DataTableColumns<Flock>>(() => [
           : null,
         maintain
           ? h(RowActions, {
-              disabled: busy.value,
+              disabled: busy.value || isHistoricalSnapshot.value,
               items: ['edit', f.status === 'active' ? 'deactivateFlock' : 'restoreFlock'],
               danger: ['deactivateFlock'],
               onSelect: (key: string) => (key === 'edit' ? void open(f) : changeStatus(f)),
@@ -745,7 +767,7 @@ const movementColumns = computed<DataTableColumns<Movement>>(() => [
     key: 'date',
     title: t('eventDate'),
     width: 118,
-    render: item => h('span', { class: 'm-cell-num' }, item.event_date),
+    render: item => h('span', { class: 'm-cell-num' }, formatDisplayDate(item.event_date, locale.value)),
   },
   {
     key: 'delta',
@@ -765,12 +787,39 @@ const movementColumns = computed<DataTableColumns<Movement>>(() => [
 ])
 
 const { busy: initial, run: read, error: readError } = useAction()
+const loadFlocks = () =>
+  isHistoricalSnapshot.value
+    ? apiV2<Flock[]>(query('/flocks', { as_of: asOfDate.value }))
+    : api<Flock[]>('/flocks')
+
 const refresh = () =>
   read(async () => {
-    ;[flocks.value, zones.value] = await Promise.all([api<Flock[]>('/flocks'), api<Zone[]>('/zones')])
+    ;[flocks.value, zones.value] = await Promise.all([loadFlocks(), api<Zone[]>('/zones')])
     enterprises.value = await apiV2<Enterprise[]>('/enterprises').catch(() => [])
     if (tab.value === 'sheep') await (listError.value ? fetchRows() : refreshRows())
+    if (tab.value === 'reconciliation') await reconciliationRef.value?.reload()
   })
+
+function handleAsOfChange(val: string | null) {
+  today.value = todayIso()
+  asOfDate.value = val || today.value
+  void read(async () => {
+    flocks.value = await loadFlocks()
+  })
+}
+
+function resetAsOfToday() {
+  today.value = todayIso()
+  if (asOfDate.value === today.value) return
+  asOfDate.value = today.value
+  void read(async () => {
+    flocks.value = await loadFlocks()
+  })
+}
+
+function openReconciliationTab() {
+  void router.push({ query: { tab: 'reconciliation' } })
+}
 
 onMounted(refresh)
 </script>
@@ -780,7 +829,7 @@ onMounted(refresh)
     :busy="initial || busy"
     :error="!modal ? (error || readError) : ''"
     :kpis="kpis"
-    :frameless="tab === 'flocks' && viewMode === 'cards'"
+    :frameless="(tab === 'flocks' && viewMode === 'cards') || tab === 'reconciliation'"
     refresh-test-id="livestock-refresh-btn"
     @refresh="refresh"
     @kpi-click="handleKpiClick"
@@ -790,7 +839,7 @@ onMounted(refresh)
         v-if="maintain && tab === 'flocks'"
         type="primary"
         data-testid="livestock-add-flock-btn"
-        :disabled="busy"
+        :disabled="busy || isHistoricalSnapshot"
         @click="open()"
       >
         <template #icon><IconGlyph name="plus" /></template>
@@ -817,6 +866,15 @@ onMounted(refresh)
         >
           {{ t('taggedSheep') }}
         </button>
+        <button
+          v-if="canReadAssets"
+          type="button"
+          data-testid="livestock-tab-reconciliation"
+          :aria-pressed="tab === 'reconciliation'"
+          @click="openReconciliationTab"
+        >
+          {{ t('livestockTabReconciliation') }}
+        </button>
       </div>
     </template>
 
@@ -842,6 +900,30 @@ onMounted(refresh)
         data-testid="livestock-status-filter"
         :aria-label="t('status')"
       />
+      <div class="as-of-group">
+        <NDatePicker
+          :key="'as-of-' + locale"
+          :formatted-value="asOfDate || null"
+          type="date"
+          value-format="yyyy-MM-dd"
+          :format="datePickerFormat(locale)"
+          :is-date-disabled="isFutureDate"
+          class="as-of-picker"
+          :placeholder="t('livestockAsOfDate')"
+          data-testid="livestock-as-of-picker"
+          @update:formatted-value="handleAsOfChange"
+        />
+        <NButton
+          size="small"
+          :type="isHistoricalSnapshot ? 'primary' : 'default'"
+          :ghost="isHistoricalSnapshot"
+          :disabled="initial || busy"
+          data-testid="livestock-as-of-today-btn"
+          @click="resetAsOfToday"
+        >
+          {{ t('livestockBackToToday') }}
+        </NButton>
+      </div>
     </template>
 
     <template v-if="tab === 'flocks'" #toolbar-end>
@@ -880,6 +962,33 @@ onMounted(refresh)
 
     <!-- TAB 1: Flocks & Paddocks -->
     <template v-if="tab === 'flocks'">
+      <!-- Historical Snapshot Read-Only Banner -->
+      <div
+        v-if="isHistoricalSnapshot"
+        class="snapshot-banner"
+        role="status"
+        data-testid="livestock-snapshot-banner"
+      >
+        <div class="snapshot-banner__main">
+          <span class="snapshot-banner__icon" aria-hidden="true">
+            <IconGlyph name="history" />
+          </span>
+          <div class="snapshot-banner__text">
+            <strong data-testid="livestock-snapshot-banner-title">
+              {{ t('livestockSnapshotBannerTitle') }} · {{ formatDisplayDate(asOfDate, locale) }}
+            </strong>
+            <span>{{ t('livestockSnapshotBannerDesc', { date: formatDisplayDate(asOfDate, locale) }) }}</span>
+          </div>
+        </div>
+        <NButton
+          size="small"
+          data-testid="livestock-snapshot-exit-btn"
+          @click="resetAsOfToday"
+        >
+          {{ t('livestockBackToToday') }}
+        </NButton>
+      </div>
+
       <!-- 8-Color Paddock Card Grid -->
       <template v-if="viewMode === 'cards'">
         <div v-if="initial && !paddockCards.length" class="paddock-grid">
@@ -960,7 +1069,7 @@ onMounted(refresh)
 
         <section v-else class="m-surface-card">
           <EmptyState :filtered="hasFlockFilters" :busy="initial" icon="flocks" @clear="clearFlockFilters">
-            <NButton v-if="maintain" size="small" type="primary" @click="open()">{{ t('addFlock') }}</NButton>
+            <NButton v-if="maintain" size="small" type="primary" :disabled="isHistoricalSnapshot" @click="open()">{{ t('addFlock') }}</NButton>
           </EmptyState>
         </section>
 
@@ -981,7 +1090,7 @@ onMounted(refresh)
           @clear="clearFlockFilters"
         >
           <template #empty-action>
-            <NButton v-if="maintain" size="small" type="primary" @click="open()">{{ t('addFlock') }}</NButton>
+            <NButton v-if="maintain" size="small" type="primary" :disabled="isHistoricalSnapshot" @click="open()">{{ t('addFlock') }}</NButton>
           </template>
         </MDataTable>
         <p class="paddock-footnote">{{ t('flockHint') }}</p>
@@ -989,7 +1098,7 @@ onMounted(refresh)
     </template>
 
     <!-- TAB 2: Tagged Sheep -->
-    <template v-else>
+    <template v-else-if="tab === 'sheep'">
       <form class="sheep-toolbar" @submit.prevent="search">
         <NInput
           v-model:value="animal"
@@ -1040,6 +1149,13 @@ onMounted(refresh)
 
       <TablePager :page="page" :busy="loading" :next="next" @back="back" @forward="forward" />
     </template>
+
+    <!-- TAB 3: Livestock Reconciliation Report -->
+    <LivestockReconciliationTab
+      v-else
+      ref="reconciliationRef"
+      :enterprises="enterprises"
+    />
   </MPageShell>
 
   <!-- Paddock Detail Right Drawer -->
@@ -1079,6 +1195,8 @@ onMounted(refresh)
           <NButton
             v-if="maintain"
             size="small"
+            :disabled="busy || isHistoricalSnapshot"
+            data-testid="paddock-drawer-add-flock-btn"
             @click="open(undefined, activePaddock.zone?.id ?? null)"
           >
             {{ t('addFlockHere') }}
@@ -1116,8 +1234,25 @@ onMounted(refresh)
             <div class="paddock-flock-item__actions">
               <button type="button" class="text-btn" @click="modal = ''; showSheep(f.id)">{{ t('taggedSheep') }}</button>
               <button v-if="canReadAssets" type="button" class="text-btn" @click="showMovements(f)">{{ t('movementAudit') }}</button>
-              <button v-if="canOperateAssets" type="button" class="text-btn" @click="openMovement(f)">{{ t('newMovement') }}</button>
-              <button v-if="maintain" type="button" class="text-btn" @click="open(f)">{{ t('edit') }}</button>
+              <button
+                v-if="canOperateAssets"
+                type="button"
+                class="text-btn"
+                :disabled="busy || isHistoricalSnapshot"
+                data-testid="paddock-drawer-new-movement-btn"
+                @click="openMovement(f)"
+              >
+                {{ t('newMovement') }}
+              </button>
+              <button
+                v-if="maintain"
+                type="button"
+                class="text-btn"
+                :disabled="busy || isHistoricalSnapshot"
+                @click="open(f)"
+              >
+                {{ t('edit') }}
+              </button>
             </div>
           </div>
         </div>
@@ -1136,7 +1271,7 @@ onMounted(refresh)
                 {{ t('movement_' + item.event_type) }} · {{ item.flockName }}
               </span>
               <span class="m-cell-secondary">
-                {{ item.event_date }}{{ item.notes ? ' · ' + item.notes : '' }}
+                {{ formatDisplayDate(item.event_date, locale) }}{{ item.notes ? ' · ' + item.notes : '' }}
               </span>
             </div>
             <span
@@ -1363,7 +1498,15 @@ onMounted(refresh)
     @cancel="modal = ''; error = ''"
   >
     <template v-if="canOperateAssets" #header-extra>
-            <NButton type="primary" size="small" data-testid="flock-new-movement-btn" @click="openMovement()">{{ t('newMovement') }}</NButton>
+            <NButton
+              type="primary"
+              size="small"
+              :disabled="busy || isHistoricalSnapshot"
+              data-testid="flock-new-movement-btn"
+              @click="openMovement()"
+            >
+              {{ t('newMovement') }}
+            </NButton>
     </template>
 
     <MDataTable
@@ -1399,9 +1542,11 @@ onMounted(refresh)
       </NFormItem>
       <NFormItem :label="t('eventDate')" required>
         <NDatePicker
+          :key="'movement-date-' + locale"
           :formatted-value="movementForm.event_date || null"
           type="date"
           value-format="yyyy-MM-dd"
+          :format="datePickerFormat(locale)"
           data-testid="movement-date-input"
           @update:formatted-value="v => { movementForm.event_date = v ?? '' }"
         />
@@ -1451,6 +1596,63 @@ onMounted(refresh)
 }
 .livestock-search {
   width: min(250px, 100%);
+}
+.as-of-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.as-of-picker {
+  width: 152px;
+}
+.snapshot-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  background: var(--warning-bg);
+  border: 1px solid #F3D19E;
+  color: #7C3A06;
+}
+.m-surface-card > .snapshot-banner {
+  margin-bottom: 14px;
+}
+.snapshot-banner__main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+.snapshot-banner__icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: rgba(180, 83, 9, 0.14);
+  color: var(--warning);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.snapshot-banner__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.snapshot-banner__text strong {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: #7C3A06;
+  font-variant-numeric: tabular-nums;
+}
+.snapshot-banner__text span {
+  font-size: 12.5px;
+  color: #92400E;
+  line-height: 1.45;
 }
 .view-toggle {
   display: inline-flex;

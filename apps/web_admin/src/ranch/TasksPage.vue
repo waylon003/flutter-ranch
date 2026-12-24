@@ -14,6 +14,7 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import {
@@ -26,6 +27,7 @@ import {
   type PageKpiItem,
 } from '../components/ui'
 import { useSession } from '../session'
+import { datePickerFormat, formatDisplayDate } from './date'
 import IconGlyph from './IconGlyph.vue'
 import { zoneColorMap } from './zoneColors'
 import {
@@ -91,6 +93,7 @@ interface Asset {
 }
 
 const { t, locale } = useI18n()
+const route = useRoute()
 const { api, apiV2, effectivePerms } = useRanch()
 const session = useSession()
 
@@ -292,6 +295,9 @@ async function refresh() {
     if (selected.value) {
       const updated = rows.value.find(item => item.id === selected.value!.id)
       if (updated) selected.value = updated
+    } else if (route.query.task_id) {
+      const target = rows.value.find(item => item.id === String(route.query.task_id))
+      if (target) openDetail(target)
     }
   } catch {
     loadError.value = 'loadError'
@@ -409,7 +415,7 @@ const tableColumns = computed<DataTableColumns<FarmTask>>(() => [
     key: 'planned_date',
     title: t('plannedDate'),
     width: 118,
-    render: item => h('span', { class: 'm-cell-num' }, item.planned_date || '—'),
+    render: item => h('span', { class: 'm-cell-num' }, formatDisplayDate(item.planned_date, locale.value)),
   },
   {
     key: 'target',
@@ -538,9 +544,11 @@ onMounted(refresh)
         :aria-label="t('taskCategory')"
       />
       <NDatePicker
+        :key="'task-filter-date-' + locale"
         :formatted-value="dateFilter || null"
         type="date"
         value-format="yyyy-MM-dd"
+        :format="datePickerFormat(locale)"
         clearable
         class="task-date-filter"
         :placeholder="t('plannedDate')"
@@ -651,7 +659,7 @@ onMounted(refresh)
                   <span>{{ targetName(item) }}</span>
                 </span>
                 <span>· {{ memberName(item.assignee_user_id) }}</span>
-                <span v-if="item.planned_date" class="m-cell-num">· {{ item.planned_date }}</span>
+                <span v-if="item.planned_date" class="m-cell-num">· {{ formatDisplayDate(item.planned_date, locale) }}</span>
               </div>
 
               <!-- Line 3: Compact Actions & 1-Click Progression -->
@@ -796,9 +804,11 @@ onMounted(refresh)
       </NFormItem>
       <NFormItem :label="t('plannedDate')">
         <NDatePicker
+          :key="'task-planned-date-' + locale"
           :formatted-value="form.planned_date || null"
           type="date"
           value-format="yyyy-MM-dd"
+          :format="datePickerFormat(locale)"
           clearable
           data-testid="task-planned-date-input"
           @update:formatted-value="v => { form.planned_date = v ?? '' }"
@@ -846,7 +856,7 @@ onMounted(refresh)
     <div v-if="selected" class="task-detail-body">
       <div class="detail-kv-grid">
         <div><span>{{ t('taskCategory') }}</span><b>{{ t('taskCategory_' + selected.task_category) }}</b></div>
-        <div><span>{{ t('plannedDate') }}</span><b class="m-cell-num">{{ selected.planned_date || '—' }}</b></div>
+        <div><span>{{ t('plannedDate') }}</span><b class="m-cell-num">{{ formatDisplayDate(selected.planned_date, locale) }}</b></div>
         <div><span>{{ t('taskTarget') }}</span><b>{{ targetName(selected) }}</b></div>
         <div><span>{{ t('taskAssignee') }}</span><b>{{ memberName(selected.assignee_user_id) }}</b></div>
         <div v-if="selected.enterprise_id"><span>{{ t('enterprise') }}</span><b>{{ byId(enterprises, selected.enterprise_id) }}</b></div>

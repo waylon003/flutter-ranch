@@ -20,6 +20,7 @@ import { RouterLink } from 'vue-router'
 import Choice from '../../Choice.vue'
 import { MFormDrawer, MStatusTag, inputTestAttrs } from '../../components/ui'
 import IconGlyph from '../IconGlyph.vue'
+import { datePickerFormat, formatDisplayDate } from '../date'
 import { byId, useAction, useRanch, type Device, type Enterprise, type Flock, type Zone } from '../workspace'
 import { effectiveDsePerHa, effectiveZoneAreaHa, stockingTierTone } from './coloring'
 import type { MapMemberItem, MapMovementItem, MapSummaryDevice, MapSummaryTransfer, MapSummaryZone, MapTaskItem } from './types'
@@ -161,7 +162,7 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
       id: 'mov-' + m.id,
       kind: 'movement',
       sortKey: `${m.event_date}T${m.created_at}`,
-      dateText: m.event_date,
+      dateText: formatDisplayDate(m.event_date, locale.value),
       title: t('movement_' + m.event_type),
       subtitle: subtitleParts.join(' · '),
       deltaText:
@@ -186,7 +187,7 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
       id: 'tr-' + tr.id,
       kind: 'transfer',
       sortKey: `${tr.event_date}T${tr.created_at}`,
-      dateText: tr.event_date,
+      dateText: formatDisplayDate(tr.event_date, locale.value),
       title: t('movement_TRANSFER'),
       subtitle: `${tr.flock_name} · ${routeText}`,
       deltaText:
@@ -208,7 +209,7 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
       id: 'task-' + task.id,
       kind: 'task',
       sortKey: `${taskDate || '0000-00-00'}T${task.completed_at || ''}`,
-      dateText: taskDate || '—',
+      dateText: formatDisplayDate(taskDate, locale.value),
       title: task.title,
       subtitle: `${t('taskCategory_' + task.task_category)} · ${memberName(task.assignee_user_id)}`,
       badgeStatus: task.status,
@@ -639,7 +640,7 @@ defineExpose({ reloadMovements: loadMovements })
                       <span>{{ t('taskCategory_' + task.task_category) }}</span>
                       <span>·</span>
                       <span>{{ memberName(task.assignee_user_id) }}</span>
-                      <span v-if="task.planned_date" class="tabular">· {{ task.planned_date }}</span>
+                      <span v-if="task.planned_date" class="tabular">· {{ formatDisplayDate(task.planned_date, locale) }}</span>
                     </div>
                   </div>
                   <div class="item-card__actions">
@@ -749,9 +750,11 @@ defineExpose({ reloadMovements: loadMovements })
       </NFormItem>
       <NFormItem :label="t('eventDate')" required>
         <NDatePicker
+          :key="'zone-move-date-' + locale"
           :formatted-value="movementForm.event_date || null"
           type="date"
           value-format="yyyy-MM-dd"
+          :format="datePickerFormat(locale)"
           data-testid="quick-movement-date-input"
           @update:formatted-value="v => { movementForm.event_date = v ?? '' }"
         />
@@ -847,9 +850,11 @@ defineExpose({ reloadMovements: loadMovements })
       </NFormItem>
       <NFormItem :label="t('plannedDate')">
         <NDatePicker
+          :key="'zone-task-date-' + locale"
           :formatted-value="taskForm.planned_date || null"
           type="date"
           value-format="yyyy-MM-dd"
+          :format="datePickerFormat(locale)"
           clearable
           data-testid="quick-task-date-input"
           @update:formatted-value="v => { taskForm.planned_date = v ?? '' }"

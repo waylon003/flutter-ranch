@@ -23,6 +23,7 @@ const router = createRouter({
     { path: '/ranch/camera', component: () => import('./ranch/CameraPage.vue') },
     { path: '/ranch/livestock', component: () => import('./ranch/LivestockPage.vue') },
     { path: '/ranch/tasks', component: () => import('./ranch/TasksPage.vue') },
+    { path: '/ranch/calendar', component: () => import('./ranch/CalendarPage.vue') },
     { path: '/ranch/assets', component: () => import('./ranch/FixedAssetsPage.vue') },
     { path: '/ranch/enterprises', component: () => import('./ranch/EnterprisesPage.vue') },
     { path: '/ranch/finance', component: () => import('./ranch/FinancePage.vue') },
