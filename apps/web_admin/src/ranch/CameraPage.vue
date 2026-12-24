@@ -127,7 +127,7 @@ onMounted(refresh)
           <td class="num">{{ s.started_at_ms ? duration(s.ended_at_ms - s.started_at_ms) : '—' }}</td>
           <td class="num"><b>{{ s.total ?? t('unknown') }}</b></td>
           <td>
-            <button v-if="canOperateAssets && s.total !== null && !deviceError" class="text-btn" :disabled="busy||loading" @click="openCount(s)">{{t('confirmCount')}}</button>
+            <button v-if="canOperateAssets && s.total !== null && !deviceError" class="text-btn" :data-testid="'camera-confirm-count-' + s.session_id" :disabled="busy||loading" @click="openCount(s)">{{t('confirmCount')}}</button>
             <small v-if="!s.videos.length">{{ t('noVideos') }}</small>
             <div v-for="(v,i) in s.videos" :key="v.id" class="cluster">
               <small>{{ t('video',{n:i+1}) }} · {{ duration(v.duration_ms) }} · {{ (v.byte_size / 1048576).toFixed(2) }} MB</small>
@@ -158,7 +158,7 @@ onMounted(refresh)
       <NButton size="small" :disabled="busy" @click="download(selected,current)">{{ t('download') }}</NButton>
     </div>
   </PanelDialog>
-  <PanelDialog v-else-if="countingSession" :title="t('confirmCount')" :busy="countingBusy" :error="countingError" action="confirmCount" :disabled="!countingFlock" @submit="confirmCount" @cancel="countingSession=undefined;countingError=''">
+  <PanelDialog v-else-if="countingSession" :title="t('confirmCount')" :busy="countingBusy" :error="countingError" action="confirmCount" submit-test-id="camera-confirm-count-submit-btn" :disabled="!countingFlock" @submit="confirmCount" @cancel="countingSession=undefined;countingError=''">
     <p>{{t('cameraCountExplain',{count:countingSession.total})}}</p>
     <NForm label-placement="top" :show-feedback="false">
       <NFormItem :label="t('flocks')" required>

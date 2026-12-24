@@ -648,6 +648,7 @@ const flockColumns = computed<DataTableColumns<Flock>>(() => [
               {
                 type: 'button',
                 class: 'text-btn',
+                'data-testid': 'flock-movement-audit-' + f.id,
                 disabled: loading.value,
                 onClick: () => void showMovements(f),
               },
@@ -1216,6 +1217,7 @@ onMounted(refresh)
     :busy="busy"
     :error="error"
     action="save"
+    submit-test-id="flock-drawer-submit-btn"
     :disabled="(modal === 'changeFlock' || modal === 'bulkMove') && moving.every(s => s.flock_id === assigned)"
     @cancel="modal = ''; error = ''"
     @submit="save"
@@ -1361,7 +1363,7 @@ onMounted(refresh)
     @cancel="modal = ''; error = ''"
   >
     <template v-if="canOperateAssets" #header-extra>
-      <NButton type="primary" size="small" @click="openMovement()">{{ t('newMovement') }}</NButton>
+            <NButton type="primary" size="small" data-testid="flock-new-movement-btn" @click="openMovement()">{{ t('newMovement') }}</NButton>
     </template>
 
     <MDataTable
@@ -1382,6 +1384,7 @@ onMounted(refresh)
     :busy="busy"
     :error="error"
     action="save"
+    submit-test-id="movement-submit-btn"
     @cancel="modal = ''; error = ''"
     @submit="saveMovement"
   >

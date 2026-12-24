@@ -19,7 +19,7 @@
 .work-nav a.router-link-active { background:var(--bg-subtle);box-shadow:inset 3px 0 var(--brand-accent);color:var(--ink);font-weight:700 }
 .role-summary { padding: 16px 10px 0; margin-top: auto; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere }
 .role-summary b { display: block; color: var(--ink); padding: 18px 0 5px; font-size: 14px; border-top: 1px solid var(--line) }
-.work-main { min-width: 0; padding: 30px clamp(18px, 3vw, 54px) 44px; width: 100%; max-width: 1680px; margin-inline: auto }
+.work-main { min-width: 0; padding: 24px clamp(20px, 2.5vw, 36px) 40px; width: 100%; max-width: none }
 .work-main.no-nav { grid-column: 1/-1 }
 .work-main h1 { margin: 0; font-size: 27px; font-weight: 650 }
 .workbench h2 { font-size: 17px; overflow-wrap: anywhere }

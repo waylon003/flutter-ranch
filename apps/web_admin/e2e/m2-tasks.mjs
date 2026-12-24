@@ -2,17 +2,29 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { capture, fillDateByTestId, fillInputByTestId, selectOptionByTestId } from './controls.mjs'
 
-const origin = 'http://localhost:5173'
+const origin = () => process.env.MOXTON_WEB_ORIGIN || 'http://localhost:5173'
 const nav = async (page, name) => {
   await page.getByTestId('nav-' + name).click()
   await page.waitForURL('**/ranch/' + name)
 }
 const dialog = page => page.locator('.panel-dialog:visible').last()
 async function login(page, account) {
-  await page.goto(origin + '/login')
+  await page.goto(origin() + '/login')
   await page.getByTestId('login-account-field').locator('input').fill(account + '@example.test')
   await page.getByTestId('login-password-field').locator('input').fill('workspace-fixture-2026')
+  const response = page.waitForResponse(request => new URL(request.url()).pathname.endsWith('/auth/sessions'))
   await page.getByTestId('login-submit-btn').click()
+  const result = await response
+  if (result.status() === 400 && (await result.json()).code === 'LEGAL_VERSION_REQUIRED') {
+    await page.locator('#accept').check()
+    const retry = page.waitForResponse(request => new URL(request.url()).pathname.endsWith('/auth/sessions'))
+    await page.getByTestId('login-submit-btn').click()
+    const retried = await retry
+    if (!retried.ok()) throw new Error(`login failed: HTTP ${retried.status()} ${JSON.stringify(await retried.json())}`)
+  } else if (!result.ok()) {
+    const errors = await page.locator('[role="alert"]:visible').allTextContents()
+    throw new Error(`login failed: HTTP ${result.status()} ${JSON.stringify(errors)}`)
+  }
   await page.waitForURL('**/ranch/overview')
 }
 

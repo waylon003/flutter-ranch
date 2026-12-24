@@ -89,6 +89,7 @@ function remove(){
 </template>
 <style scoped>
 .ranch-settings,.ranch-grid{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
+.ranch-settings{width:100%;max-width:1200px;margin-inline:auto}
 .ranch-grid{grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:12px}
 .zone-choice{border:1px solid var(--line);border-radius:10px}
 .zone-choice[aria-pressed=true]{border-color:var(--brand-accent)}

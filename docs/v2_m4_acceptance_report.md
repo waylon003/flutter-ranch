@@ -2,7 +2,7 @@
 
 ## 验收范围
 
-本轮覆盖空牧场删除保护、经营收支 BvA 性能门槛，以及独立 PostgreSQL schema 上从 V1 存量数据升级至 V2 财务迁移的准备性预演。未修改 `apps/web_admin/`，未运行浏览器 E2E。
+本轮覆盖空牧场删除保护、经营收支 BvA 性能门槛、独立 PostgreSQL schema 迁移预演，以及 Web 构建和 M1/M2/M3 定向 Playwright 验收。没有修改业务后端逻辑。
 
 ## 空牧场删除保护
 
@@ -49,3 +49,8 @@
 - `go test ./... -count=1` 通过，包含 M3-C 收据上传和新增 M4 删除、BvA、迁移集成测试。
 - `go vet ./...` 通过。
 - OpenAPI 与已注册路由精确匹配测试通过。
+- `apps/web_admin` 的 `pnpm typecheck`、`pnpm lint`、`pnpm build` 全部通过。
+- M1 定向 Playwright 通过，覆盖固定资产创建、成本脱敏、畜群异动和数羊仪重复确认。
+- M2 定向 Playwright 通过，覆盖任务指派、`assigned_only` 可见性、完工费用录入和管理员复核。
+- M3 定向 Playwright 通过，覆盖澳洲模板应用、预算方案和驱动预算行保存、待审流水补选科目确认、BvA 预算/实际展示，以及 `finance.sensitive=false` 下的 `LABOUR` 和全盘净收支隐藏。
+- M1/M2/M3 E2E 交互定位使用 `data-testid`，没有通过可见文案执行点击或选择。

@@ -17,7 +17,15 @@ export async function select(p, root, field, label) {
 
 export async function selectOptionByTestId(p, root, testId, label) {
   const trigger = root.getByTestId(testId)
-  await pickFromSelect(p, trigger, label)
+  await trigger.click()
+  const input = trigger.locator('input')
+  if (await input.count()) {
+    await input.fill(label)
+    await input.press('Enter')
+    return
+  }
+  await trigger.press('ArrowDown')
+  await trigger.press('Enter')
 }
 
 async function pickFromSelect(p, trigger, label) {
