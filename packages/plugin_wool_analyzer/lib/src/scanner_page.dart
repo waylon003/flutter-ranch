@@ -34,6 +34,10 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
     autoStart: widget.initialRawCode == null,
   );
   bool _busy = false;
+  MoxtonConnectionPhase _phase = MoxtonConnectionPhase.scanning;
+  DeviceConnectionTarget? _target;
+  double? _progress;
+  String? _stageKey;
   RanchFailure? _failure;
   DeviceSession? _pendingSession;
 
@@ -66,18 +70,28 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
     final target = parseWoolConnectionCode(raw);
     if (target == null) {
       if (mounted) {
-        setState(
-          () => _failure = const RanchFailure(
+        setState(() {
+          _phase = MoxtonConnectionPhase.failed;
+          _target = null;
+          _progress = null;
+          _stageKey = null;
+          _failure = const RanchFailure(
             FailureKind.validation,
             code: 'INVALID_DEVICE_CODE',
-          ),
-        );
+          );
+        });
       }
       return;
     }
     MoxtonHaptics.light();
     setState(() {
       _busy = true;
+      _target = target;
+      _phase = MoxtonConnectionPhase.connecting;
+      _progress = target.mode == DeviceConnectionMode.ap ? 0.25 : 0.4;
+      _stageKey = target.mode == DeviceConnectionMode.ap
+          ? 'woolConnectStageHotspot'
+          : 'woolConnectStageValidating';
       _failure = null;
     });
     await _controller.stop();
@@ -102,7 +116,13 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
         );
         if (continueToSettings != true) {
           if (mounted) {
-            setState(() => _busy = false);
+            setState(() {
+              _busy = false;
+              _phase = MoxtonConnectionPhase.scanning;
+              _target = null;
+              _progress = null;
+              _stageKey = null;
+            });
             await _controller.start();
           }
           return;
@@ -117,6 +137,10 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
         }
         if (!mounted) return;
       }
+      setState(() {
+        _progress = 0.62;
+        _stageKey = 'woolConnectStageValidating';
+      });
       final session = await WoolAnalyzerConnectionService().connect(
         target,
         DeviceConnectContext(scope: widget.scope, role: 'operator'),
@@ -137,6 +161,10 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
         deviceSn: session.identity.deviceSn,
         mode: target.mode,
       );
+      setState(() {
+        _progress = 0.84;
+        _stageKey = 'uiQRReadValidatingAndSyncing34f269';
+      });
       final result = await WoolAnalyzerSyncService(
         widget.database,
       ).synchronize(session, expectedWriteEpoch: writeEpoch);
@@ -144,6 +172,11 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
         await session.close();
         return;
       }
+      setState(() {
+        _phase = MoxtonConnectionPhase.connected;
+        _progress = 1.0;
+        _stageKey = 'woolConnectStageReady';
+      });
       showMoxtonToast(
         context,
         RanchStrings.of(context).text('uiImportedDuplicates7734e8', {
@@ -157,6 +190,9 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
       if (!mounted) return;
       setState(() {
         _failure = failure;
+        _phase = MoxtonConnectionPhase.failed;
+        _progress = null;
+        _stageKey = null;
         _busy = false;
       });
       await _controller.start();
@@ -164,10 +200,25 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
       if (!mounted) return;
       setState(() {
         _failure = const RanchFailure(FailureKind.network);
+        _phase = MoxtonConnectionPhase.failed;
+        _progress = null;
+        _stageKey = null;
         _busy = false;
       });
       await _controller.start();
     }
+  }
+
+  Future<void> _resetToScanning() async {
+    setState(() {
+      _failure = null;
+      _target = null;
+      _progress = null;
+      _stageKey = null;
+      _phase = MoxtonConnectionPhase.scanning;
+      _busy = false;
+    });
+    await _controller.start();
   }
 
   @override
@@ -231,68 +282,86 @@ class _WoolScannerPageState extends State<WoolScannerPage> {
           ),
           Align(
             alignment: Alignment.bottomCenter,
-            child: Material(
-              color: MoxtonColors.overlay,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: MoxtonSpacing.page,
-                  vertical: MoxtonSpacing.regular,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _busy
-                          ? RanchStrings.of(
-                              context,
-                            ).text('uiQRReadValidatingAndSyncing34f269')
-                          : RanchStrings.of(
-                              context,
-                            ).text('uiScanTheDeviceCodeToSyncThrough3251eb'),
-                      style: Theme.of(context).textTheme.bodyLarge,
-                      textAlign: TextAlign.center,
-                    ),
-                    if (_failure != null) ...[
-                      const SizedBox(height: MoxtonSpacing.tight),
-                      Text(
-                        switch (_failure!.code) {
-                          'INVALID_DEVICE_CODE' => RanchStrings.of(
-                            context,
-                          ).text('uiInvalidQRCodeScanAWoolAnalyzerd0939e'),
-                          'PHOTO_GONE' => RanchStrings.of(
-                            context,
-                          ).text('uiTheDeviceRemovedThisImageTheTestce6dae'),
-                          _ => RanchStrings.of(context).text(
-                            'uiDeviceConnectionInterruptedSavedRecordsAreSafe233624',
+            child: Builder(
+              builder: (context) {
+                final strings = RanchStrings.of(context);
+                final target = _target;
+                final deviceCard = target == null
+                    ? const <MoxtonConnectionDevice>[]
+                    : [
+                        MoxtonConnectionDevice(
+                          id: target.localBaseUri.toString(),
+                          name:
+                              target.hotspot?.ssid ??
+                              strings.text('woolAnalyzer'),
+                          subtitle: target.localBaseUri.host,
+                          icon: Icons.sensors_outlined,
+                          transportLabel: strings.text(
+                            target.mode == DeviceConnectionMode.ap
+                                ? 'connectionTransportQrWifi'
+                                : 'connectionTransportWifi',
                           ),
-                        },
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: MoxtonColors.error,
                         ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                    if (_pendingSession != null && _failure != null)
-                      FilledButton.icon(
-                        onPressed: () =>
-                            Navigator.of(context).pop(_pendingSession),
-                        icon: const Icon(Icons.sync),
-                        label: Text(
-                          RanchStrings.of(
-                            context,
-                          ).text('uiContinuePreviousDeviceSync7bf36c'),
+                      ];
+                final failureMessage = _failure == null
+                    ? null
+                    : switch (_failure!.code) {
+                        'INVALID_DEVICE_CODE' => strings.text(
+                          'uiInvalidQRCodeScanAWoolAnalyzerd0939e',
                         ),
-                      ),
-                  ],
-                ),
-              ),
+                        'PHOTO_GONE' => strings.text(
+                          'uiTheDeviceRemovedThisImageTheTestce6dae',
+                        ),
+                        _ => strings.text(
+                          'uiDeviceConnectionInterruptedSavedRecordsAreSafe233624',
+                        ),
+                      };
+                final canContinue = _pendingSession != null && _failure != null;
+                return MoxtonDeviceConnectionSurface(
+                  elevatedContainer: true,
+                  compact: true,
+                  radarIcon: Icons.qr_code_scanner,
+                  state: MoxtonConnectionSheetState(
+                    phase: _phase,
+                    title: strings.text('woolConnectSheetTitle'),
+                    statusText: _stageKey != null
+                        ? strings.text(_stageKey!)
+                        : (_busy
+                              ? strings.text(
+                                  'uiQRReadValidatingAndSyncing34f269',
+                                )
+                              : null),
+                    helperText: strings.text(
+                      'uiScanTheDeviceCodeToSyncThrough3251eb',
+                    ),
+                    errorMessage: failureMessage,
+                    devices: deviceCard,
+                    selectedDeviceId: deviceCard.firstOrNull?.id,
+                    progress: _progress,
+                    primaryActionLabel: _phase == MoxtonConnectionPhase.failed
+                        ? (canContinue
+                              ? strings.text(
+                                  'uiContinuePreviousDeviceSync7bf36c',
+                                )
+                              : strings.text('connectionActionRescan'))
+                        : null,
+                    secondaryActionLabel: canContinue
+                        ? strings.text('connectionActionRescan')
+                        : null,
+                  ),
+                  onPrimaryAction: _phase == MoxtonConnectionPhase.failed
+                      ? () {
+                          if (canContinue) {
+                            Navigator.of(context).pop(_pendingSession);
+                          } else {
+                            _resetToScanning();
+                          }
+                        }
+                      : null,
+                  onSecondaryAction: canContinue ? _resetToScanning : null,
+                );
+              },
             ),
-          ),
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: MoxtonTopProgressBar(visible: _busy),
           ),
         ],
       ),

@@ -369,6 +369,10 @@ class _CounterPageState extends ConsumerState<CounterPage> {
   _Source _source = _Source.cloud;
   bool _hasMore = false, _album = false, _editNetwork = false;
   int _revision = 0;
+  int _timelineIndex = 0;
+  bool _filterByTimeline = false;
+  ValueNotifier<MoxtonConnectionSheetState>? _connectionSheet;
+  bool _connectionSheetOpen = false;
   CameraJson? _transfer;
   List<CameraLocalUpdateItem> _cachedUpdates = const [];
   CameraRemoteUpdateInfo? _remoteUpdates;
@@ -789,6 +793,144 @@ class _CounterPageState extends ConsumerState<CounterPage> {
     }
   }
 
+  Future<void> _connectWithSheet(
+    Future<void> Function() task, {
+    required bool bleFlow,
+  }) async {
+    if (!mounted || _busy || _archive == null) return;
+    final device = widget.device;
+    final ble = ref.read(cameraBleControllerProvider);
+    final bleReady = _matchesBle(ble);
+    final connDevice = MoxtonConnectionDevice(
+      id: _archive!.sn,
+      name: device?.name ?? _archive!.sn,
+      subtitle: bleFlow
+          ? _archive!.sn
+          : (_hotspotSsid.text.trim().isNotEmpty
+                ? '${_hotspotSsid.text.trim()} · ${_host.text.trim()}'
+                : _host.text.trim()),
+      icon: Icons.filter_center_focus_outlined,
+      transportLabel: _t(
+        bleFlow ? 'connectionTransportBleWifi' : 'connectionTransportWifi',
+      ),
+    );
+
+    MoxtonConnectionSheetState initialState() => MoxtonConnectionSheetState(
+      phase: bleFlow && !bleReady
+          ? MoxtonConnectionPhase.scanning
+          : MoxtonConnectionPhase.connecting,
+      title: _t('cameraConnectSheetTitle'),
+      statusText: _t(bleFlow ? 'cameraStageSearch' : 'cameraStageWifi'),
+      helperText: _t('addHubDistanceTip'),
+      devices: bleFlow && !bleReady ? const [] : [connDevice],
+      selectedDeviceId: connDevice.id,
+      progress: bleFlow ? 0.14 : 0.35,
+      canDismiss: false,
+    );
+
+    final notifier = ValueNotifier<MoxtonConnectionSheetState>(initialState());
+    _connectionSheet?.dispose();
+    _connectionSheet = notifier;
+    _connectionSheetOpen = true;
+
+    Future<void> executeAttempt() async {
+      if (!mounted || !_connectionSheetOpen) return;
+      notifier.value = initialState();
+      await _run(task, connecting: true);
+      if (!mounted || !_connectionSheetOpen) return;
+      if (_board != null && _error == null) {
+        notifier.value = notifier.value.copyWith(
+          phase: MoxtonConnectionPhase.connected,
+          devices: [connDevice],
+          selectedDeviceId: connDevice.id,
+          progress: 1.0,
+          statusText: _t('cameraConnectStageReady'),
+          clearErrorMessage: true,
+          canDismiss: true,
+        );
+        final reduced = MediaQuery.disableAnimationsOf(context);
+        if (!reduced) {
+          await Future<void>.delayed(const Duration(milliseconds: 260));
+        }
+        if (mounted && _connectionSheetOpen) {
+          Navigator.of(context, rootNavigator: true).pop();
+        }
+      } else {
+        notifier.value = notifier.value.copyWith(
+          phase: MoxtonConnectionPhase.failed,
+          devices: [connDevice],
+          selectedDeviceId: connDevice.id,
+          clearProgress: true,
+          errorMessage: _error != null ? _t(_error!) : _t('cameraFailed'),
+          primaryActionLabel: _t('connectionActionRetry'),
+          secondaryActionLabel: _t('cameraConnectManualFallback'),
+          canDismiss: true,
+        );
+      }
+    }
+
+    unawaited(executeAttempt());
+    try {
+      await showMoxtonConnectionSheet<void>(
+        context,
+        stateListenable: notifier,
+        radarIcon: Icons.filter_center_focus_outlined,
+        onPrimaryAction: () => unawaited(executeAttempt()),
+        onSecondaryAction: () {
+          Navigator.of(context, rootNavigator: true).pop();
+          if (mounted) {
+            setState(() => _editNetwork = true);
+          }
+        },
+      );
+    } finally {
+      _connectionSheetOpen = false;
+      if (_connectionSheet == notifier) {
+        _connectionSheet = null;
+      }
+      notifier.dispose();
+    }
+  }
+
+  void _updateConnectionSheetStage(String stageKey) {
+    final notifier = _connectionSheet;
+    if (notifier == null || !_connectionSheetOpen || !mounted) return;
+    final sn = _archive?.sn ?? '';
+    final connDevice = MoxtonConnectionDevice(
+      id: sn,
+      name: widget.device?.name ?? sn,
+      subtitle: sn,
+      icon: Icons.filter_center_focus_outlined,
+      transportLabel: _t('connectionTransportBleWifi'),
+    );
+    final (phase, progress, showCard) = switch (stageKey) {
+      'cameraStageSearch' => (MoxtonConnectionPhase.scanning, 0.14, false),
+      'cameraStageSync' => (MoxtonConnectionPhase.connecting, 0.26, true),
+      'cameraStageConnect' => (MoxtonConnectionPhase.connecting, 0.34, true),
+      'cameraStagePair' => (MoxtonConnectionPhase.connecting, 0.46, true),
+      'cameraStageSecure' => (MoxtonConnectionPhase.connecting, 0.58, true),
+      'cameraStagePermissions' => (
+        MoxtonConnectionPhase.connecting,
+        0.64,
+        true,
+      ),
+      'cameraStageWait' => (MoxtonConnectionPhase.connecting, 0.72, true),
+      'cameraStageWifi' => (MoxtonConnectionPhase.connecting, 0.84, true),
+      'cameraStageSession' => (MoxtonConnectionPhase.connecting, 0.92, true),
+      'cameraStageStart' => (MoxtonConnectionPhase.connecting, 0.97, true),
+      _ => (MoxtonConnectionPhase.connecting, 0.5, true),
+    };
+    notifier.value = notifier.value.copyWith(
+      phase: phase,
+      statusText: _t(stageKey),
+      progress: progress,
+      devices: showCard ? [connDevice] : const [],
+      selectedDeviceId: showCard ? connDevice.id : null,
+      clearErrorMessage: true,
+      canDismiss: false,
+    );
+  }
+
   Future<void> _connectByBle() async {
     if (!_control) return;
     final ble = ref.read(cameraBleControllerProvider);
@@ -798,7 +940,10 @@ class _CounterPageState extends ConsumerState<CounterPage> {
       scope: widget.scope,
       authorize: _requireControl,
       onStage: (stage) {
-        if (mounted) setState(() => _stageText = _t(stage));
+        if (mounted) {
+          setState(() => _stageText = _t(stage));
+          _updateConnectionSheetStage(stage);
+        }
       },
     );
     _joinedHotspot = result.apSsid.isNotEmpty;
@@ -1412,6 +1557,9 @@ class _CounterPageState extends ConsumerState<CounterPage> {
       );
     }
     unawaited(_releaseHotspot());
+    _connectionSheetOpen = false;
+    _connectionSheet?.dispose();
+    _connectionSheet = null;
     _host.dispose();
     _hotspotSsid.dispose();
     _hotspotPsk.dispose();
@@ -1426,6 +1574,8 @@ class _CounterPageState extends ConsumerState<CounterPage> {
         _sessions = [];
         _hasMore = false;
         _cloudNotice = null;
+        _timelineIndex = 0;
+        _filterByTimeline = false;
         _revision++;
       }
     });
@@ -1865,9 +2015,12 @@ class _CounterPageState extends ConsumerState<CounterPage> {
         MediaQuery.sizeOf(context).width < 360 ||
         MediaQuery.textScalerOf(context).scale(16) > 19;
     final columns = compact ? 1 : 2;
+    final visibleSessions = _sessions.length >= 2 && _filterByTimeline
+        ? [_sessions[_timelineIndex.clamp(0, _sessions.length - 1)]]
+        : _sessions;
     final groups = <String, List<CameraClip>>{};
     final counts = <String, List<CameraJson>>{};
-    for (final s in _sessions) {
+    for (final s in visibleSessions) {
       final stamp = s['started_at_ms'] ?? 0;
       final date = stamp > 0
           ? DateTime.fromMillisecondsSinceEpoch(
@@ -2330,9 +2483,9 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                                               _connectHotspotAndBoard,
                                           onPressed: _busy
                                               ? null
-                                              : () => _run(
+                                              : () => _connectWithSheet(
                                                   _connectHotspotAndBoard,
-                                                  connecting: true,
+                                                  bleFlow: false,
                                                 ),
                                           label: _t('cameraHotspotJoin'),
                                         ),
@@ -2343,13 +2496,12 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                                     ),
                                     MoxtonButton(
                                       icon: Icons.link,
-
                                       loading: _currentConnection == _connect,
                                       onPressed: _busy
                                           ? null
-                                          : () => _run(
+                                          : () => _connectWithSheet(
                                               _connect,
-                                              connecting: true,
+                                              bleFlow: false,
                                             ),
                                       label: _t('cameraConnect'),
                                     ),
@@ -2366,9 +2518,9 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                                             _currentConnection == _connectByBle,
                                         onPressed: _busy
                                             ? null
-                                            : () => _run(
+                                            : () => _connectWithSheet(
                                                 _connectByBle,
-                                                connecting: true,
+                                                bleFlow: true,
                                               ),
                                         label: _t('cameraBleConnect'),
                                       ),
@@ -2811,6 +2963,97 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                           ),
                           icon: Icons.history,
                         ),
+                      if (_sessions.length >= 2) ...[
+                        Builder(
+                          builder: (context) {
+                            final clampedIdx = _timelineIndex.clamp(
+                              0,
+                              _sessions.length - 1,
+                            );
+                            final maxTotal = _sessions.fold<double>(1, (
+                              best,
+                              item,
+                            ) {
+                              final t =
+                                  (item['total'] as num?)?.toDouble() ?? 1.0;
+                              return t > best ? t : best;
+                            });
+                            return MoxtonTimelineRuler(
+                              title: _t('timelineTitleCounter'),
+                              selectedIndex: clampedIdx,
+                              onSelected: (index) =>
+                                  setState(() => _timelineIndex = index),
+                              trailingAction: MoxtonFilterPill(
+                                label: _t(
+                                  _filterByTimeline
+                                      ? 'timelineShowAll'
+                                      : 'timelineFilterStop',
+                                ),
+                                active: _filterByTimeline,
+                                trailingIcon: null,
+                                onTap: () => setState(
+                                  () => _filterByTimeline = !_filterByTimeline,
+                                ),
+                              ),
+                              stops: [
+                                for (final (i, s) in _sessions.indexed)
+                                  () {
+                                    final stamp =
+                                        (s['started_at_ms'] as num?)?.toInt() ??
+                                        0;
+                                    final dt = stamp > 0
+                                        ? DateTime.fromMillisecondsSinceEpoch(
+                                            stamp,
+                                          )
+                                        : null;
+                                    String two(int n) =>
+                                        n.toString().padLeft(2, '0');
+                                    final tick = dt != null
+                                        ? '${two(dt.month)}/${two(dt.day)}'
+                                        : '#${s['session_id'] ?? i + 1}';
+                                    final header = dt != null
+                                        ? '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}'
+                                        : _t('timelineSessionBadge', {
+                                            'number':
+                                                s['session_id'] ?? (i + 1),
+                                          });
+                                    final total = s['total'];
+                                    final clipCount =
+                                        (s['videos'] as List?)?.length ?? 0;
+                                    final detail = clipCount > 0
+                                        ? _t('timelineClipsSummary', {
+                                            'count': clipCount,
+                                          })
+                                        : _t('timelineSessionBadge', {
+                                            'number':
+                                                s['session_id'] ?? (i + 1),
+                                          });
+                                    final level = total is num
+                                        ? (total.toDouble() / maxTotal).clamp(
+                                            0.18,
+                                            1.0,
+                                          )
+                                        : 0.45;
+                                    return MoxtonTimelineStop(
+                                      id: '${s['id'] ?? s['session_id'] ?? i}',
+                                      tickLabel: tick,
+                                      headerLabel: header,
+                                      primaryValue: total != null
+                                          ? '$total'
+                                          : '#${s['session_id'] ?? (i + 1)}',
+                                      primaryUnit: total != null
+                                          ? _t('cameraSheep')
+                                          : null,
+                                      detailText: detail,
+                                      activityLevel: level,
+                                    );
+                                  }(),
+                              ],
+                            );
+                          },
+                        ),
+                        const SizedBox(height: MoxtonSpacing.tight),
+                      ],
                       ..._history(context),
                       if (_source == _Source.device &&
                           _board?.collector != true &&

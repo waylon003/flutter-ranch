@@ -11,3 +11,6 @@ export 'src/moxton_dialog.dart';
 export 'src/moxton_haptics.dart';
 export 'src/moxton_transitions.dart';
 export 'src/moxton_picker.dart';
+export 'src/moxton_connection_sheet.dart';
+export 'src/moxton_chart_scrub.dart';
+export 'src/moxton_timeline_ruler.dart';

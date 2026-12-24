@@ -667,4 +667,116 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets(
+    '31/256-bin histogram scrubs with synchronized readout and reduced motion',
+    (tester) async {
+      final bins31 = List<int>.filled(31, 0)
+        ..[18] = 24
+        ..[19] = 42
+        ..[20] = 14;
+      int? activeBin;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: moxtonTheme(),
+          locale: const Locale('zh', 'CN'),
+          localizationsDelegates: ranchLocalizationsDelegates,
+          supportedLocales: ranchSupportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: true,
+              textScaler: const TextScaler.linear(1.3),
+            ),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: MoxtonSpacing.pageSides,
+              child: WoolHistogramChart(
+                bins: bins31,
+                binWidthUm: 1,
+                stepLabel: '31 档 · 1 μm',
+                plotHeight: 176,
+                onBinSelected: (index) => activeBin = index,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // 静息态显示总纤维根数与峰值区间。
+      expect(find.text('19–20 μm'), findsOneWidget);
+
+      // 步进查点切换至分箱 0，再横向拖动吸附到更高分箱。
+      await tester.tap(find.byTooltip('下一分箱'));
+      await tester.pumpAndSettle();
+      expect(activeBin, 0);
+      expect(find.text('0–1 μm'), findsWidgets);
+
+      final chartBox = tester.getRect(find.byType(WoolHistogramChart));
+      final drag = await tester.startGesture(
+        Offset(chartBox.left + 80, chartBox.center.dy),
+      );
+      await drag.moveBy(const Offset(120, 0));
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(activeBin, isNotNull);
+      expect(activeBin!, greaterThan(0));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'WoolReportsPage caliper timeline scrubs records and toggles focus',
+    (tester) async {
+      await database.persistBoardImport(
+        BoardImport.fromJson(
+          scope: scope,
+          deviceSn: 'WA-007',
+          item: fixtures.item(recordId, 'AU-9101')..['batch_name'] = 'Spring',
+        ),
+      );
+      await database.persistBoardImport(
+        BoardImport.fromJson(
+          scope: scope,
+          deviceSn: 'WA-007',
+          item: fixtures.item('22222222-2222-4222-8222-222222222222', 'AU-9102')
+            ..['batch_name'] = 'Autumn',
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [woolDatabaseProvider.overrideWithValue(database)],
+          child: MaterialApp(
+            theme: moxtonTheme(),
+            locale: const Locale('zh', 'CN'),
+            localizationsDelegates: ranchLocalizationsDelegates,
+            supportedLocales: ranchSupportedLocales,
+            home: const WoolReportsPage(scope: scope),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MoxtonTimelineRuler), findsOneWidget);
+      expect(find.text('仅看此项'), findsOneWidget);
+
+      // 切换时间轴步进并开启单条聚焦。
+      await tester.tap(find.byTooltip('下一条记录'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('仅看此项'));
+      await tester.pumpAndSettle();
+      expect(find.text('看全部'), findsOneWidget);
+
+      // 恢复看全部。
+      await tester.tap(find.text('看全部'));
+      await tester.pumpAndSettle();
+      expect(find.text('仅看此项'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 }

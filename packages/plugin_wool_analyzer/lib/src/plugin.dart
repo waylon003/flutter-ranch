@@ -108,6 +108,7 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
   bool _openingSettings = false;
   bool _connecting = false;
   bool _cloudBusy = false;
+  int _historyTimelineIndex = 0;
   RanchFailure? _failure;
 
   RanchScope get _scope => _session?.scope ?? widget.scope!;
@@ -362,6 +363,17 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
     String two(int n) => n.toString().padLeft(2, '0');
     return '${parsed.year}-${two(parsed.month)}-${two(parsed.day)} '
         '${two(parsed.hour)}:${two(parsed.minute)}';
+  }
+
+  String _compactTickTime(Object? raw, {required int fallbackIndex}) {
+    if (raw is String && raw.trim().isNotEmpty) {
+      final parsed = DateTime.tryParse(raw.trim())?.toLocal();
+      if (parsed != null) {
+        String two(int n) => n.toString().padLeft(2, '0');
+        return '${two(parsed.month)}/${two(parsed.day)}';
+      }
+    }
+    return '#$fallbackIndex';
   }
 
   @override
@@ -735,53 +747,128 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
                     ),
                   );
                 }
-                return MoxtonCard(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    children: [
-                      for (final (index, record) in records.indexed) ...[
-                        if (index > 0)
-                          const Divider(
-                            indent: MoxtonSpacing.card,
-                            endIndent: MoxtonSpacing.card,
-                          ),
-                        ListTile(
-                          title: Text(
-                            record.animalId,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          subtitle: Text(
-                            '${_formatTime(record.record['time'])}  ·  ${record.batchName}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              MoxtonMeasurement(
-                                '${(record.record['stats'] as Map)['mean']}',
-                                unit: strings.text('metricMicrons'),
-                              ),
-                              const SizedBox(width: MoxtonSpacing.inline),
-                              const Icon(
-                                Icons.chevron_right,
-                                color: MoxtonColors.textMuted,
-                              ),
-                            ],
-                          ),
-                          onTap: () =>
+                final clampedTimeline = _historyTimelineIndex.clamp(
+                  0,
+                  records.length - 1,
+                );
+                final focusedRecord = records[clampedTimeline];
+                final maxPoints = records.fold<double>(1, (best, item) {
+                  final pts =
+                      ((item.record['stats'] as Map?)?['points'] as num?)
+                          ?.toDouble() ??
+                      1.0;
+                  return pts > best ? pts : best;
+                });
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (records.length >= 2) ...[
+                      MoxtonTimelineRuler(
+                        title: strings.text('timelineTitleWool'),
+                        selectedIndex: clampedTimeline,
+                        onSelected: (index) =>
+                            setState(() => _historyTimelineIndex = index),
+                        trailingAction: TextButton(
+                          onPressed: () =>
                               Navigator.of(context, rootNavigator: true).push(
                                 MaterialPageRoute<void>(
                                   builder: (_) => WoolRecordPage(
-                                    recordId: record.recordId,
+                                    recordId: focusedRecord.recordId,
                                     scope: _scope,
                                   ),
                                 ),
                               ),
+                          child: Text(strings.text('timelineOpenRecord')),
                         ),
-                      ],
+                        stops: [
+                          for (final (i, item) in records.indexed)
+                            MoxtonTimelineStop(
+                              id: item.recordId,
+                              tickLabel: _compactTickTime(
+                                item.record['time'],
+                                fallbackIndex: i + 1,
+                              ),
+                              headerLabel: _formatTime(item.record['time']),
+                              primaryValue:
+                                  '${(item.record['stats'] as Map)['mean']}',
+                              primaryUnit: strings.text('metricMicrons'),
+                              detailText:
+                                  '${item.animalId} · ${item.batchName}',
+                              activityLevel:
+                                  ((((item.record['stats'] as Map?)?['points']
+                                                      as num?)
+                                                  ?.toDouble() ??
+                                              1.0) /
+                                          maxPoints)
+                                      .clamp(0.18, 1.0),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: MoxtonSpacing.tight),
                     ],
-                  ),
+                    MoxtonCard(
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: [
+                          for (final (index, record) in records.indexed) ...[
+                            if (index > 0)
+                              const Divider(
+                                indent: MoxtonSpacing.card,
+                                endIndent: MoxtonSpacing.card,
+                              ),
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                color:
+                                    records.length >= 2 &&
+                                        index == clampedTimeline
+                                    ? MoxtonColors.surfaceSelected
+                                    : Colors.transparent,
+                              ),
+                              child: ListTile(
+                                title: Text(
+                                  record.animalId,
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.titleMedium,
+                                ),
+                                subtitle: Text(
+                                  '${_formatTime(record.record['time'])}  ·  ${record.batchName}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    MoxtonMeasurement(
+                                      '${(record.record['stats'] as Map)['mean']}',
+                                      unit: strings.text('metricMicrons'),
+                                    ),
+                                    const SizedBox(width: MoxtonSpacing.inline),
+                                    const Icon(
+                                      Icons.chevron_right,
+                                      color: MoxtonColors.textMuted,
+                                    ),
+                                  ],
+                                ),
+                                onTap: () =>
+                                    Navigator.of(
+                                      context,
+                                      rootNavigator: true,
+                                    ).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => WoolRecordPage(
+                                          recordId: record.recordId,
+                                          scope: _scope,
+                                        ),
+                                      ),
+                                    ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                 );
               },
             ),

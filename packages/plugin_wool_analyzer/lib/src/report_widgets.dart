@@ -43,6 +43,8 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
       ref.read(batchOptionsProvider(widget.scope)).valueOrNull?.names ?? {};
   DateTimeRange? _dates;
   var _measuredTime = false;
+  int _timelineIndex = 0;
+  bool _filterByTimeline = false;
   bool _refreshing = false;
   bool _backingUp = false;
   Object? _cloudError;
@@ -118,6 +120,8 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
       _zone = null;
       _dates = null;
       _measuredTime = false;
+      _timelineIndex = 0;
+      _filterByTimeline = false;
       _refreshing = false;
       _backingUp = false;
       _cloudError = null;
@@ -150,6 +154,8 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
     _zone = null;
     _dates = null;
     _measuredTime = false;
+    _timelineIndex = 0;
+    _filterByTimeline = false;
   });
 
   Future<void> _pickOption({
@@ -454,7 +460,97 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                 )
               else ...[
                 _summary(context, filtered),
-                for (final group in _groupByBatch(filtered).values) ...[
+                if (filtered.length >= 2) ...[
+                  const SizedBox(height: MoxtonSpacing.tight),
+                  Builder(
+                    builder: (context) {
+                      final clampedIdx = _timelineIndex.clamp(
+                        0,
+                        filtered.length - 1,
+                      );
+                      final focused = filtered[clampedIdx];
+                      final maxPoints = filtered.fold<double>(1, (best, item) {
+                        final pts =
+                            ((item.record['stats'] as Map?)?['points'] as num?)
+                                ?.toDouble() ??
+                            1.0;
+                        return pts > best ? pts : best;
+                      });
+                      return MoxtonTimelineRuler(
+                        title: strings.text('timelineTitleWool'),
+                        selectedIndex: clampedIdx,
+                        onSelected: (index) =>
+                            setState(() => _timelineIndex = index),
+                        trailingAction: Wrap(
+                          spacing: MoxtonSpacing.inline,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            MoxtonFilterPill(
+                              label: strings.text(
+                                _filterByTimeline
+                                    ? 'timelineShowAll'
+                                    : 'timelineFilterStop',
+                              ),
+                              active: _filterByTimeline,
+                              trailingIcon: null,
+                              onTap: () => setState(
+                                () => _filterByTimeline = !_filterByTimeline,
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.of(
+                                    context,
+                                    rootNavigator: true,
+                                  ).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => WoolRecordPage(
+                                        recordId: focused.recordId,
+                                        scope: widget.scope,
+                                      ),
+                                    ),
+                                  ),
+                              child: Text(strings.text('timelineOpenRecord')),
+                            ),
+                          ],
+                        ),
+                        stops: [
+                          for (final (i, item) in filtered.indexed)
+                            MoxtonTimelineStop(
+                              id: item.recordId,
+                              tickLabel: _timelineTickLabel(
+                                _date(item),
+                                fallbackIndex: i + 1,
+                              ),
+                              headerLabel: _formatReadableTime(
+                                _measuredTime
+                                    ? item.record['measured_at']
+                                    : item.receivedAt,
+                                fallback: _date(item),
+                              ),
+                              primaryValue:
+                                  '${(item.record['stats'] as Map)['mean']}',
+                              primaryUnit: strings.text('metricMicrons'),
+                              detailText:
+                                  '${item.animalId} · ${item.batchName}',
+                              activityLevel:
+                                  ((((item.record['stats'] as Map?)?['points']
+                                                      as num?)
+                                                  ?.toDouble() ??
+                                              1.0) /
+                                          maxPoints)
+                                      .clamp(0.18, 1.0),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+                for (final group in _groupByBatch(
+                  filtered.length >= 2 && _filterByTimeline
+                      ? [filtered[_timelineIndex.clamp(0, filtered.length - 1)]]
+                      : filtered,
+                ).values) ...[
                   const SizedBox(height: MoxtonSpacing.section),
                   _batchReport(
                     context,
@@ -470,6 +566,14 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
                       widget.scope,
                       record,
                       measuredTime: _measuredTime,
+                      highlighted:
+                          filtered.length >= 2 &&
+                          record.recordId ==
+                              filtered[_timelineIndex.clamp(
+                                    0,
+                                    filtered.length - 1,
+                                  )]
+                                  .recordId,
                     ),
                 ],
               ],
@@ -527,6 +631,12 @@ String _twoDigits(int n) => n.toString().padLeft(2, '0');
 
 String _shortDate(DateTime date) =>
     '${_twoDigits(date.month)}/${_twoDigits(date.day)}';
+
+String _timelineTickLabel(DateTime? date, {required int fallbackIndex}) {
+  if (date == null) return '#$fallbackIndex';
+  final local = date.toLocal();
+  return '${_twoDigits(local.month)}/${_twoDigits(local.day)}';
+}
 
 String _formatReadableTime(Object? raw, {DateTime? fallback}) {
   DateTime? parsed;
@@ -830,12 +940,13 @@ Widget _batchReport(
           ],
         ),
         if (merged != null)
-          SizedBox(
-            height: expanded ? 210 : 160,
+          Padding(
+            padding: const EdgeInsets.only(top: MoxtonSpacing.tight),
             child: WoolHistogramChart(
               bins: merged.bins,
               binWidthUm: merged.binWidthUm,
               stepLabel: merged.stepLabel,
+              plotHeight: expanded ? 200 : 156,
             ),
           ),
         Align(
@@ -997,6 +1108,7 @@ Widget _recordRow(
   RanchScope scope,
   LocalWoolRecord record, {
   bool measuredTime = false,
+  bool highlighted = false,
 }) {
   final formatted = _formatReadableTime(
     measuredTime ? record.record['measured_at'] : record.receivedAt,
@@ -1004,8 +1116,10 @@ Widget _recordRow(
   final stamp = formatted.isEmpty
       ? RanchStrings.of(context).text('notInCloud')
       : formatted;
-  return ListTile(
-    contentPadding: EdgeInsets.zero,
+  final tile = ListTile(
+    contentPadding: highlighted
+        ? const EdgeInsets.symmetric(horizontal: MoxtonSpacing.tight)
+        : EdgeInsets.zero,
     title: Wrap(
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -1037,6 +1151,18 @@ Widget _recordRow(
       MaterialPageRoute<void>(
         builder: (_) => WoolRecordPage(recordId: record.recordId, scope: scope),
       ),
+    ),
+  );
+  if (!highlighted) return tile;
+  return Padding(
+    padding: const EdgeInsets.only(top: MoxtonSpacing.inline),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: MoxtonColors.surfaceSelected,
+        borderRadius: BorderRadius.circular(MoxtonRadius.control),
+        border: Border.all(color: MoxtonColors.accent.withValues(alpha: 0.55)),
+      ),
+      child: tile,
     ),
   );
 }
@@ -1493,11 +1619,11 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
         _histogramCard(
           title: RanchStrings.of(context).text('ui31BinOverview503795'),
           subtitle: RanchStrings.of(context).text('ui1MPerBin498338'),
-          height: 184,
           chart: WoolHistogramChart(
             bins: record.statsBins,
             binWidthUm: 1,
             stepLabel: RanchStrings.of(context).text('ui31Bins1Mda7a8a'),
+            plotHeight: 176,
           ),
         ),
         const SizedBox(height: MoxtonSpacing.regular),
@@ -1506,13 +1632,13 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
           subtitle: RanchStrings.of(
             context,
           ).text('uiMPerBin822c18', {'p0': '${record.binWidthUm}'}),
-          height: 220,
           chart: WoolHistogramChart(
             bins: record.distributionBins,
             binWidthUm: record.binWidthUm,
             stepLabel: RanchStrings.of(
               context,
             ).text('histogramStep', {'step': record.binWidthUm}),
+            plotHeight: 204,
           ),
         ),
         const SizedBox(height: MoxtonSpacing.section),
@@ -1770,7 +1896,6 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
 Widget _histogramCard({
   required String title,
   required String subtitle,
-  required double height,
   required WoolHistogramChart chart,
 }) => MoxtonCard(
   child: Column(
@@ -1785,7 +1910,8 @@ Widget _histogramCard({
           size: MoxtonIconSize.regular,
         ),
       ),
-      SizedBox(height: height, child: chart),
+      const SizedBox(height: MoxtonSpacing.tight),
+      chart,
     ],
   ),
 );
@@ -1795,20 +1921,51 @@ class WoolHistogramChart extends StatelessWidget {
     required this.bins,
     required this.binWidthUm,
     required this.stepLabel,
+    this.plotHeight,
+    this.onBinSelected,
     super.key,
   });
+
   final List<int> bins;
   final double binWidthUm;
   final String stepLabel;
+  final double? plotHeight;
+  final ValueChanged<int?>? onBinSelected;
 
   @override
   Widget build(BuildContext context) {
-    final maximum = bins.fold<int>(
-      0,
-      (value, count) => count > value ? count : value,
-    );
     final strings = RanchStrings.of(context);
     final overview = bins.length == 31;
+    var maximum = 0;
+    var peakIndex = 0;
+    var totalFibers = 0;
+    final cumulative = List<int>.filled(bins.length, 0);
+    for (var i = 0; i < bins.length; i++) {
+      final count = bins[i];
+      totalFibers += count;
+      cumulative[i] = totalFibers;
+      if (count > maximum) {
+        maximum = count;
+        peakIndex = i;
+      }
+    }
+
+    String rangeFor(int index) {
+      if (overview) {
+        return index == 30
+            ? strings.text('histogramLastBin')
+            : strings.text('histogramRange', {
+                'start': index,
+                'end': index + 1,
+              });
+      }
+      return distributionBinLabel(index, binWidthUm);
+    }
+
+    String pct(int count) => totalFibers <= 0
+        ? '0.0%'
+        : '${(count * 100 / totalFibers).toStringAsFixed(1)}%';
+
     final yInterval = maximum <= 3 ? 1.0 : (maximum / 3).ceilToDouble();
     final maxY = maximum <= 1 ? 1.0 : (maximum / yInterval).ceil() * yInterval;
     final scaler = MediaQuery.textScalerOf(context);
@@ -1829,149 +1986,221 @@ class WoolHistogramChart extends StatelessWidget {
           ? strings.text('histogramLastTick')
           : '${(255 * binWidthUm).toInt()}',
     );
-    return Semantics(
-      label: RanchStrings.of(
-        context,
-      ).text('uiBinHistogramb0b0bb', {'p0': '${bins.length}', 'p1': stepLabel}),
-      child: Padding(
-        padding: EdgeInsetsDirectional.only(
-          top: MoxtonSpacing.regular,
-          end: tickWidth / 2,
+    final bottomAxisHeight =
+        scaler.scale(MoxtonType.axis.fontSize!) * 1.2 + MoxtonSpacing.iconGap;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final fiberUnit = strings.text('chartFiberUnit');
+    final restingMeta = MoxtonChartBinMeta(
+      rangeLabel: stepLabel,
+      primaryValue: '$totalFibers',
+      primaryUnit: fiberUnit,
+      details: [
+        MoxtonChartMetricDetail(
+          label: strings.text('chartDetailPeak'),
+          value: bins.isEmpty ? '—' : rangeFor(peakIndex),
+          highlight: true,
         ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final plotWidth = (constraints.maxWidth - axisWidth).clamp(
-              1.0,
-              double.infinity,
-            );
-            final pitch = plotWidth / bins.length;
-            final barWidth = pitch * (overview ? .72 : .92);
-            var showInterval = overview ? 5 : 32;
-            while (showInterval < bins.length &&
-                showInterval * pitch < tickWidth + MoxtonSpacing.tight) {
-              showInterval *= 2;
-            }
-            return BarChart(
-              BarChartData(
-                maxY: maxY,
-                minY: 0,
-                alignment: BarChartAlignment.spaceEvenly,
-                barTouchData: BarTouchData(
-                  touchTooltipData: BarTouchTooltipData(
-                    getTooltipColor: (_) => MoxtonColors.surfaceRaised,
-                    tooltipBorderRadius: BorderRadius.circular(
-                      MoxtonRadius.label,
+        MoxtonChartMetricDetail(
+          label: strings.text('chartDetailFibers'),
+          value: bins.isEmpty ? '0' : '${bins[peakIndex]}',
+        ),
+        MoxtonChartMetricDetail(
+          label: strings.text('chartDetailStep'),
+          value: stepLabel,
+        ),
+      ],
+    );
+
+    return Semantics(
+      label: strings.text('uiBinHistogramb0b0bb', {
+        'p0': '${bins.length}',
+        'p1': stepLabel,
+      }),
+      child: MoxtonChartScrubFrame(
+        itemCount: bins.length,
+        plotLeftInset: axisWidth,
+        plotRightInset: tickWidth / 2,
+        plotTopInset: MoxtonSpacing.regular,
+        plotBottomInset: bottomAxisHeight,
+        plotHeight: plotHeight,
+        onSelectionChanged: onBinSelected,
+        restingSummary: restingMeta,
+        binBuilder: (index) {
+          final count = bins[index];
+          final range = rangeFor(index);
+          return MoxtonChartBinMeta(
+            rangeLabel: range,
+            primaryValue: '$count',
+            primaryUnit: fiberUnit,
+            details: [
+              MoxtonChartMetricDetail(
+                label: strings.text('chartDetailRange'),
+                value: range,
+                highlight: true,
+              ),
+              MoxtonChartMetricDetail(
+                label: strings.text('chartDetailShare'),
+                value: pct(count),
+              ),
+              MoxtonChartMetricDetail(
+                label: strings.text('chartDetailCumulative'),
+                value: pct(cumulative[index]),
+              ),
+            ],
+          );
+        },
+        chartBuilder: (context, activeIndex, isScrubbing) => Padding(
+          padding: EdgeInsetsDirectional.only(
+            top: MoxtonSpacing.regular,
+            end: tickWidth / 2,
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final plotWidth = (constraints.maxWidth - axisWidth).clamp(
+                1.0,
+                double.infinity,
+              );
+              final pitch = plotWidth / bins.length;
+              final barWidth = pitch * (overview ? .72 : .92);
+              var showInterval = overview ? 5 : 32;
+              while (showInterval < bins.length &&
+                  showInterval * pitch < tickWidth + MoxtonSpacing.tight) {
+                showInterval *= 2;
+              }
+              return BarChart(
+                BarChartData(
+                  maxY: maxY,
+                  minY: 0,
+                  alignment: BarChartAlignment.spaceEvenly,
+                  barTouchData: BarTouchData(enabled: false),
+                  titlesData: FlTitlesData(
+                    topTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
                     ),
-                    fitInsideHorizontally: true,
-                    fitInsideVertically: true,
-                    getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                      final index = group.x;
-                      final range = overview
-                          ? index == 30
-                                ? strings.text('histogramLastBin')
-                                : strings.text('histogramRange', {
-                                    'start': index,
-                                    'end': index + 1,
-                                  })
-                          : distributionBinLabel(index, binWidthUm);
-                      final count = strings.text('histogramCount', {
-                        'count': bins[index],
-                      });
-                      return BarTooltipItem(
-                        '$range\n$count',
-                        MoxtonType.tooltip,
-                      );
-                    },
-                  ),
-                ),
-                titlesData: FlTitlesData(
-                  topTitles: const AxisTitles(
-                    sideTitles: SideTitles(showTitles: false),
-                  ),
-                  rightTitles: const AxisTitles(
-                    sideTitles: SideTitles(showTitles: false),
-                  ),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: axisWidth,
-                      interval: yInterval,
-                      getTitlesWidget: (value, meta) => Text(
-                        value.toInt().toString(),
-                        style: MoxtonType.axis,
+                    rightTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: axisWidth,
+                        interval: yInterval,
+                        getTitlesWidget: (value, meta) => Text(
+                          value.toInt().toString(),
+                          style: MoxtonType.axis,
+                        ),
+                      ),
+                    ),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: bottomAxisHeight,
+                        interval: showInterval.toDouble(),
+                        getTitlesWidget: (value, meta) {
+                          final index = value.toInt();
+                          if (index < 0 ||
+                              index >= bins.length ||
+                              index % showInterval != 0) {
+                            return const SizedBox.shrink();
+                          }
+                          final highlightTick =
+                              activeIndex != null &&
+                              (activeIndex - index).abs() < showInterval / 2;
+                          return Padding(
+                            padding: const EdgeInsets.only(
+                              top: MoxtonSpacing.iconGap,
+                            ),
+                            child: Text(
+                              overview
+                                  ? (index == 30
+                                        ? strings.text('histogramLastTick')
+                                        : '$index')
+                                  : '${(index * binWidthUm).toInt()}',
+                              style: MoxtonType.axis.copyWith(
+                                color: highlightTick
+                                    ? MoxtonColors.accentBright
+                                    : MoxtonColors.textSecondary,
+                                fontWeight: highlightTick
+                                    ? FontWeight.w700
+                                    : null,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ),
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize:
-                          scaler.scale(MoxtonType.axis.fontSize!) * 1.2 +
-                          MoxtonSpacing.iconGap,
-                      interval: showInterval.toDouble(),
-                      getTitlesWidget: (value, meta) {
-                        final index = value.toInt();
-                        if (index < 0 ||
-                            index >= bins.length ||
-                            index % showInterval != 0) {
-                          return const SizedBox.shrink();
-                        }
-                        return Padding(
-                          padding: const EdgeInsets.only(
-                            top: MoxtonSpacing.iconGap,
-                          ),
-                          child: Text(
-                            bins.length == 31
-                                ? (index == 30
-                                      ? strings.text('histogramLastTick')
-                                      : '$index')
-                                : '${(index * binWidthUm).toInt()}',
-                            style: MoxtonType.axis,
-                          ),
-                        );
-                      },
+                  gridData: FlGridData(
+                    horizontalInterval: yInterval,
+                    drawVerticalLine: false,
+                    getDrawingHorizontalLine: (value) => FlLine(
+                      color: MoxtonColors.chartGrid,
+                      strokeWidth: 0.8,
+                      dashArray: const [4, 4],
                     ),
                   ),
-                ),
-                gridData: FlGridData(
-                  horizontalInterval: yInterval,
-                  drawVerticalLine: false,
-                  getDrawingHorizontalLine: (value) => FlLine(
-                    color: MoxtonColors.chartGrid,
-                    strokeWidth: 0.8,
-                    dashArray: const [4, 4],
-                  ),
-                ),
-                borderData: FlBorderData(show: false),
-                barGroups: [
-                  for (var index = 0; index < bins.length; index++)
-                    BarChartGroupData(
-                      x: index,
-                      barRods: [
-                        BarChartRodData(
-                          toY: bins[index].toDouble(),
-                          width: barWidth,
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              overview && index == 30
-                                  ? MoxtonColors.chartBarSoft
-                                  : MoxtonColors.chartBar,
-                              MoxtonColors.chartBarSoft.withValues(alpha: .78),
-                            ],
+                  borderData: FlBorderData(show: false),
+                  barGroups: [
+                    for (var index = 0; index < bins.length; index++)
+                      BarChartGroupData(
+                        x: index,
+                        barRods: [
+                          BarChartRodData(
+                            toY: bins[index].toDouble(),
+                            width: barWidth,
+                            gradient: _barGradient(
+                              overview: overview,
+                              index: index,
+                              activeIndex: activeIndex,
+                            ),
+                            borderRadius: MoxtonRadius.bar,
                           ),
-                          borderRadius: MoxtonRadius.bar,
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-              duration: const Duration(milliseconds: 140),
-            );
-          },
+                        ],
+                      ),
+                  ],
+                ),
+                duration: reducedMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 120),
+              );
+            },
+          ),
         ),
       ),
+    );
+  }
+
+  LinearGradient _barGradient({
+    required bool overview,
+    required int index,
+    required int? activeIndex,
+  }) {
+    if (activeIndex != null) {
+      if (index == activeIndex) {
+        return const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [MoxtonColors.accentBright, MoxtonColors.accent],
+        );
+      }
+      return LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          MoxtonColors.chartBarSoft.withValues(alpha: 0.36),
+          MoxtonColors.chartBarSoft.withValues(alpha: 0.2),
+        ],
+      );
+    }
+    return LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        overview && index == 30
+            ? MoxtonColors.chartBarSoft
+            : MoxtonColors.chartBar,
+        MoxtonColors.chartBarSoft.withValues(alpha: .78),
+      ],
     );
   }
 }

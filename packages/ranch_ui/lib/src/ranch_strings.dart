@@ -35,14 +35,13 @@ class _RanchStringsDelegate extends LocalizationsDelegate<RanchStrings> {
   }
 
   Future<RanchStrings> _load(String language) async {
-    final strings = RanchStrings(
-      jsonDecode(
-            await rootBundle.loadString(
-              'packages/ranch_ui/lib/l10n/app_$language.arb',
-            ),
-          )
-          as Map<String, dynamic>,
+    final data = await rootBundle.load(
+      'packages/ranch_ui/lib/l10n/app_$language.arb',
     );
+    final raw = utf8.decode(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+    );
+    final strings = RanchStrings(jsonDecode(raw) as Map<String, dynamic>);
     _cache[language] = strings;
     return strings;
   }

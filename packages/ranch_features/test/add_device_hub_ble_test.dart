@@ -2,15 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ranch_core/ranch_core.dart';
+import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_device_api/ranch_device_api.dart';
 import 'package:ranch_features/ranch_features.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
 class _FakeNearbyScanner extends RanchNearbyScanner {
-  _FakeNearbyScanner(this._snapshot, {this.inspectedSn});
+  _FakeNearbyScanner(this._snapshot, {this.inspectedSn, this.failCount = 0});
 
   NearbyScanSnapshot _snapshot;
   final String? inspectedSn;
+  int failCount;
+  int inspectCalls = 0;
   bool turnOnCalled = false;
 
   @override
@@ -48,15 +51,27 @@ class _FakeNearbyScanner extends RanchNearbyScanner {
   @override
   Future<({String? sn, DeviceProductType? productType})?> inspectDevice(
     NearbyDiscoveredDevice device,
-  ) async => (sn: inspectedSn, productType: device.productType);
+  ) async {
+    inspectCalls++;
+    if (failCount > 0) {
+      failCount--;
+      return null;
+    }
+    return (sn: inspectedSn, productType: device.productType);
+  }
 }
 
 void main() {
   const scope = RanchScope(userId: 'u1', ranchId: 'r1');
 
-  Widget buildApp(RanchNearbyScanner scanner) {
+  Widget buildApp(
+    RanchNearbyScanner scanner, {
+    bool disableAnimations = false,
+    RanchDatabase? database,
+  }) {
     return ProviderScope(
       overrides: [
+        if (database != null) ranchDatabaseProvider.overrideWithValue(database),
         ranchAuthSessionProvider.overrideWith(
           (_) => RanchAuthSession(
             userId: 'u1',
@@ -78,6 +93,12 @@ void main() {
         locale: const Locale('zh', 'CN'),
         supportedLocales: ranchSupportedLocales,
         localizationsDelegates: ranchLocalizationsDelegates,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(disableAnimations: disableAnimations),
+          child: child!,
+        ),
         home: RanchAddDeviceHubPage(
           scope: scope,
           nearbyScanner: scanner,
@@ -110,5 +131,47 @@ void main() {
     expect(scanner.turnOnCalled, isTrue);
     expect(find.text('附近发现 1 台设备'), findsOneWidget);
     expect(find.text('Moxton-Sheep-018'), findsOneWidget);
+  });
+
+  testWidgets('点击附近设备弹出连接状态底板，失败可回退并在重试后恢复连接', (tester) async {
+    final db = RanchDatabase.memory();
+    addTearDown(db.close);
+    final scanner = _FakeNearbyScanner(
+      const NearbyScanSnapshot(
+        scanning: false,
+        issue: NearbyScanIssue.none,
+        devices: [
+          NearbyDiscoveredDevice(
+            id: 'AA:BB:CC:DD:EE:FF',
+            name: 'Moxton-Sheep-018',
+            rssi: -48,
+          ),
+        ],
+      ),
+      inspectedSn: 'SC-018',
+      failCount: 1,
+    );
+    addTearDown(scanner.dispose);
+
+    await tester.pumpWidget(
+      buildApp(scanner, disableAnimations: true, database: db),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Moxton-Sheep-018'));
+    await tester.pumpAndSettle();
+
+    // 首次读取失败停留在连接弹窗失败态，提供重试与手动设置入口。
+    expect(find.byType(MoxtonDeviceConnectionSurface), findsOneWidget);
+    expect(find.text('重新连接'), findsOneWidget);
+    expect(find.text('手动设置'), findsOneWidget);
+    expect(scanner.inspectCalls, 1);
+
+    // 点击重试后读取成功，自动跳转绑定页并预填 SN。
+    await tester.tap(find.text('重新连接'));
+    await tester.pumpAndSettle();
+    expect(scanner.inspectCalls, 2);
+    expect(find.byType(RanchAddDevicePage), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

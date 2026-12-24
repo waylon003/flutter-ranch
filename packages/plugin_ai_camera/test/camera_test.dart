@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart' as basic_crypto;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -834,5 +835,180 @@ void main() {
 
     await store.deletePackage(cached.single);
     expect(await store.listCached(skuId: 'rv1126b-sheep-noscreen'), isEmpty);
+  });
+
+  testWidgets('CounterPage 历史场次支持游标卡尺时间轴回溯与连接弹窗失败回退', (tester) async {
+    final db = RanchDatabase.memory();
+    addTearDown(db.close);
+    await db.cacheDevices(scope, const [
+      {
+        'ranch_id': 'ranch-a',
+        'id': 'cam-1',
+        'device_sn': 'SC-018',
+        'name': 'North Counter',
+        'product_type': 'ai_camera',
+        'status': 'active',
+      },
+    ]);
+    final cloud = CloudHttpClient(
+      Uri.parse('https://cloud.invalid'),
+      credentials: const CloudCredential('test'),
+      transport: MockClient((req) async {
+        if (req.url.path.endsWith('/devices')) {
+          return http.Response(
+            jsonEncode([
+              {
+                'ranch_id': 'ranch-a',
+                'id': 'cam-1',
+                'device_sn': 'SC-018',
+                'name': 'North Counter',
+                'product_type': 'ai_camera',
+                'status': 'active',
+              },
+            ]),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'items': [
+              {
+                'id': 'cs-2',
+                'session_id': 202,
+                'started_at_ms': DateTime.utc(
+                  2026,
+                  12,
+                  22,
+                  8,
+                  15,
+                ).millisecondsSinceEpoch,
+                'ended_at_ms': DateTime.utc(
+                  2026,
+                  12,
+                  22,
+                  8,
+                  40,
+                ).millisecondsSinceEpoch,
+                'total': 42,
+                'videos': const [],
+              },
+              {
+                'id': 'cs-1',
+                'session_id': 201,
+                'started_at_ms': DateTime.utc(
+                  2026,
+                  12,
+                  20,
+                  9,
+                  10,
+                ).millisecondsSinceEpoch,
+                'ended_at_ms': DateTime.utc(
+                  2026,
+                  12,
+                  20,
+                  9,
+                  30,
+                ).millisecondsSinceEpoch,
+                'total': 18,
+                'videos': const [],
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    addTearDown(cloud.close);
+    final localDevice = LocalDevice(
+      accountId: scope.userId,
+      ranchId: scope.ranchId,
+      deviceSn: 'SC-018',
+      productType: 'ai_camera',
+      name: 'North Counter',
+      status: 'active',
+      updatedAt: DateTime.utc(2026, 12, 22),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ranchAuthSessionProvider.overrideWith(
+            (_) => RanchAuthSession(
+              userId: scope.userId,
+              accessToken: 'token',
+              expiresAt: DateTime.utc(2100),
+            ),
+          ),
+          activeRanchIdProvider.overrideWith((_) => scope.ranchId),
+          ranchMembershipsProvider.overrideWith(
+            (_) => const [
+              RanchMembership(
+                ranch: {'id': 'ranch-a', 'name': 'Demo Ranch'},
+                role: RanchRole.owner,
+              ),
+            ],
+          ),
+          cloudHttpClientProvider.overrideWithValue(cloud),
+          ranchIdentityControllerProvider.overrideWith(
+            (ref) => RanchIdentityController(ref),
+          ),
+        ],
+        child: MaterialApp(
+          theme: moxtonTheme(),
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: ranchSupportedLocales,
+          localizationsDelegates: ranchLocalizationsDelegates,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: true,
+              textScaler: const TextScaler.linear(1.3),
+            ),
+            child: child!,
+          ),
+          home: CounterPage(scope: scope, database: db, device: localDevice),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. 历史场次渲染游标卡尺时间轴，支持步进与聚焦筛选。
+    final strings = RanchStrings.of(tester.element(find.byType(CounterPage)));
+    final listScroll = find.byWidgetPredicate(
+      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+    );
+    await tester.scrollUntilVisible(
+      find.byType(MoxtonTimelineRuler),
+      200,
+      scrollable: listScroll,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MoxtonTimelineRuler), findsOneWidget);
+    await tester.drag(listScroll, const Offset(0, -160));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(strings.text('timelineNextStop')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(strings.text('timelineFilterStop')));
+    await tester.pumpAndSettle();
+    expect(find.text(strings.text('timelineShowAll')), findsOneWidget);
+    await tester.tap(find.text(strings.text('timelineShowAll')));
+    await tester.pumpAndSettle();
+
+    // 2. 触发连接时展示连接状态弹窗，并在无效 IP 校验失败后回退到失败态并提供网络设置入口。
+    await tester.drag(listScroll, const Offset(0, 400));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '8.8.8.8');
+    await tester.tap(find.text(strings.text('cameraConnect')));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoxtonDeviceConnectionSurface), findsOneWidget);
+    expect(find.text(strings.text('connectionActionRetry')), findsOneWidget);
+    expect(
+      find.text(strings.text('cameraConnectManualFallback')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text(strings.text('cameraConnectManualFallback')));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoxtonDeviceConnectionSurface), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }
