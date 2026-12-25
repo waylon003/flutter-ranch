@@ -175,15 +175,16 @@ class _FinancePageState extends ConsumerState<FinancePage> {
 
   Future<void> _addTransaction() async {
     if (!_canWrite || _accounts.isEmpty) return;
-    final submission = await showMoxtonSheet<Map<String, dynamic>>(
-      context,
-      (sheetContext) => _QuickFinanceEntrySheet(
-        scope: scope,
-        accounts: _accounts,
-        enterprises: _enterprises,
-      ),
-      title: tr('financeAddTransaction'),
-    );
+    final submission = await Navigator.of(context, rootNavigator: true)
+        .push<Map<String, dynamic>>(
+          MaterialPageRoute<Map<String, dynamic>>(
+            builder: (_) => FinanceQuickEntryPage(
+              scope: scope,
+              accounts: _accounts,
+              enterprises: _enterprises,
+            ),
+          ),
+        );
     if (submission == null || !mounted) return;
     final clientUuid = newFieldUuid();
     final photo = submission['photo'] as String?;
@@ -522,12 +523,13 @@ class _FinancePageState extends ConsumerState<FinancePage> {
   String _money(Object? value) => _number(value).toStringAsFixed(2);
 }
 
-/// M3-C 现场财务快速记账单手表单（Shots 1760 骨架 + Moxton 深炭黑/语义微调皮肤）。
-class _QuickFinanceEntrySheet extends StatefulWidget {
-  const _QuickFinanceEntrySheet({
+/// M3-C 现场财务快速记账独立全屏页（Shots 1760 骨架 + Moxton 深炭黑/语义微调皮肤）。
+class FinanceQuickEntryPage extends StatefulWidget {
+  const FinanceQuickEntryPage({
     required this.scope,
     required this.accounts,
     required this.enterprises,
+    super.key,
   });
 
   final RanchScope scope;
@@ -535,11 +537,10 @@ class _QuickFinanceEntrySheet extends StatefulWidget {
   final List<Map<String, dynamic>> enterprises;
 
   @override
-  State<_QuickFinanceEntrySheet> createState() =>
-      _QuickFinanceEntrySheetState();
+  State<FinanceQuickEntryPage> createState() => _FinanceQuickEntryPageState();
 }
 
-class _QuickFinanceEntrySheetState extends State<_QuickFinanceEntrySheet> {
+class _FinanceQuickEntryPageState extends State<FinanceQuickEntryPage> {
   final _amount = TextEditingController();
   final _note = TextEditingController();
   String _direction = 'OUT';
@@ -664,123 +665,151 @@ class _QuickFinanceEntrySheetState extends State<_QuickFinanceEntrySheet> {
     ];
     final language = Localizations.localeOf(context).languageCode;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        MoxtonDirectionPillToggle(
-          isIncome: isIncome,
-          expenseLabel: tr('financeExpense'),
-          incomeLabel: tr('financeIncome'),
-          onChanged: _setDirection,
+    return Scaffold(
+      backgroundColor: MoxtonColors.canvas,
+      appBar: AppBar(title: Text(tr('financeAddTransaction'))),
+      body: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          MoxtonSpacing.page,
+          MoxtonSpacing.tight,
+          MoxtonSpacing.page,
+          MoxtonSpacing.section,
         ),
-        const SizedBox(height: MoxtonSpacing.tight),
-        MoxtonSemanticAmountField(
-          controller: _amount,
-          isIncome: isIncome,
-          labelText: tr('financeAmount'),
-          directionHint: tr(
-            isIncome
-                ? 'financeDirectionIncomeHint'
-                : 'financeDirectionExpenseHint',
-          ),
-          errorText: _amountError,
-          onChanged: (_) {
-            if (_amountError != null) setState(() => _amountError = null);
-          },
-        ),
-        const SizedBox(height: MoxtonSpacing.tight),
-        MoxtonCategoryStripPicker(
-          label: tr('financeAccount'),
-          helperText: resolved.fallbackAll
-              ? tr('financeNoAccountForType')
-              : null,
-          prevTooltip: tr('financePrevCategory'),
-          nextTooltip: tr('financeNextCategory'),
-          accentColor: accent,
-          options: options,
-          selectedId: _accountId,
-          onSelected: (id) => setState(() {
-            _accountId = id;
-            if (isIncome) {
-              _lastIncomeAccountId = id;
-            } else {
-              _lastExpenseAccountId = id;
-            }
-          }),
-        ),
-        if (widget.enterprises.isNotEmpty) ...[
-          const SizedBox(height: MoxtonSpacing.tight),
-          MoxtonSelectField<String>(
-            label: tr('financeEnterprise'),
-            hint: tr('financeNoEnterprise'),
-            value: _enterpriseId,
-            items: [for (final e in widget.enterprises) e['id'] as String],
-            itemLabel: (id) =>
-                widget.enterprises
-                        .where((e) => e['id'] == id)
-                        .firstOrNull?['name']
-                    as String? ??
-                '',
-            allowClear: true,
-            clearLabel: tr('financeNoEnterprise'),
-            onChanged: (value) => setState(() => _enterpriseId = value),
-          ),
-        ],
-        const SizedBox(height: MoxtonSpacing.tight),
-        TextField(
-          controller: _note,
-          decoration: InputDecoration(labelText: tr('financeNote')),
-        ),
-        const SizedBox(height: MoxtonSpacing.tight),
-        Wrap(
-          spacing: MoxtonSpacing.iconGap,
-          runSpacing: MoxtonSpacing.iconGap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            OutlinedButton.icon(
-              onPressed: () async {
-                final chosen = await showMoxtonDatePicker(
-                  context,
-                  initialDate: _date,
-                  firstDate: DateTime(2000),
-                  lastDate: DateTime(2100),
-                );
-                if (chosen != null) setState(() => _date = chosen);
-              },
-              icon: const Icon(Icons.calendar_today_outlined),
-              label: Text(_displayDate(_date, language)),
+            MoxtonDirectionPillToggle(
+              isIncome: isIncome,
+              expenseLabel: tr('financeExpense'),
+              incomeLabel: tr('financeIncome'),
+              onChanged: _setDirection,
             ),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final path = await captureFieldPhoto(widget.scope);
-                if (path != null && mounted) setState(() => _photo = path);
-              },
-              icon: const Icon(Icons.camera_alt_outlined),
-              label: Text(
-                _photo == null
-                    ? tr('financeTakeReceipt')
-                    : tr('financeReceiptAttached'),
+            const SizedBox(height: MoxtonSpacing.tight),
+            MoxtonSemanticAmountField(
+              controller: _amount,
+              isIncome: isIncome,
+              labelText: tr('financeAmount'),
+              directionHint: tr(
+                isIncome
+                    ? 'financeDirectionIncomeHint'
+                    : 'financeDirectionExpenseHint',
               ),
+              errorText: _amountError,
+              onChanged: (_) {
+                if (_amountError != null) setState(() => _amountError = null);
+              },
+            ),
+            const SizedBox(height: MoxtonSpacing.tight),
+            MoxtonCategoryStripPicker(
+              label: tr('financeAccount'),
+              helperText: resolved.fallbackAll
+                  ? tr('financeNoAccountForType')
+                  : null,
+              prevTooltip: tr('financePrevCategory'),
+              nextTooltip: tr('financeNextCategory'),
+              accentColor: accent,
+              options: options,
+              selectedId: _accountId,
+              onSelected: (id) => setState(() {
+                _accountId = id;
+                if (isIncome) {
+                  _lastIncomeAccountId = id;
+                } else {
+                  _lastExpenseAccountId = id;
+                }
+              }),
+            ),
+            if (widget.enterprises.isNotEmpty) ...[
+              const SizedBox(height: MoxtonSpacing.tight),
+              MoxtonSelectField<String>(
+                label: tr('financeEnterprise'),
+                hint: tr('financeNoEnterprise'),
+                value: _enterpriseId,
+                items: [for (final e in widget.enterprises) e['id'] as String],
+                itemLabel: (id) =>
+                    widget.enterprises
+                            .where((e) => e['id'] == id)
+                            .firstOrNull?['name']
+                        as String? ??
+                    '',
+                allowClear: true,
+                clearLabel: tr('financeNoEnterprise'),
+                onChanged: (value) => setState(() => _enterpriseId = value),
+              ),
+            ],
+            const SizedBox(height: MoxtonSpacing.tight),
+            TextField(
+              controller: _note,
+              decoration: InputDecoration(labelText: tr('financeNote')),
+            ),
+            const SizedBox(height: MoxtonSpacing.tight),
+            Wrap(
+              spacing: MoxtonSpacing.iconGap,
+              runSpacing: MoxtonSpacing.iconGap,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final chosen = await showMoxtonDatePicker(
+                      context,
+                      initialDate: _date,
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime(2100),
+                    );
+                    if (chosen != null) setState(() => _date = chosen);
+                  },
+                  icon: const Icon(Icons.calendar_today_outlined),
+                  label: Text(_displayDate(_date, language)),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final path = await captureFieldPhoto(widget.scope);
+                    if (path != null && mounted) setState(() => _photo = path);
+                  },
+                  icon: const Icon(Icons.camera_alt_outlined),
+                  label: Text(
+                    _photo == null
+                        ? tr('financeTakeReceipt')
+                        : tr('financeReceiptAttached'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
-        const SizedBox(height: MoxtonSpacing.regular),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(tr('cancel')),
-              ),
+      ),
+      bottomNavigationBar: Material(
+        color: MoxtonColors.surface,
+        shape: const Border(top: BorderSide(color: MoxtonColors.border)),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              MoxtonSpacing.page,
+              MoxtonSpacing.tight,
+              MoxtonSpacing.page,
+              MoxtonSpacing.tight,
             ),
-            const SizedBox(width: MoxtonSpacing.tight),
-            Expanded(
-              flex: 2,
-              child: FilledButton(onPressed: _submit, child: Text(tr('save'))),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(tr('cancel')),
+                  ),
+                ),
+                const SizedBox(width: MoxtonSpacing.tight),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton(
+                    onPressed: _submit,
+                    child: Text(tr('save')),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
-      ],
+      ),
     );
   }
 }

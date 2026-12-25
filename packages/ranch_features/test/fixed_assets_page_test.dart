@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_features/ranch_features.dart';
@@ -118,16 +120,23 @@ void main() {
     expect(find.byType(FilledButton), findsOneWidget);
     expect(find.text('记录施用'), findsNothing);
 
-    // 3. 打开新建资产抽屉：子类型标签为「子类型 / 型号」，计量方式无裸英文枚举。
+    // 3. 打开新建资产独立全屏页（非底抽屉）：子类型标签为「子类型 / 型号」，计量方式无裸英文枚举。
     await tester.tap(find.text('新增固定资产'));
     await tester.pumpAndSettle();
+    expect(find.byType(FixedAssetFormPage), findsOneWidget);
+    expect(find.byType(MoxtonSheetStackSurface), findsNothing);
+    expect(find.text('基本信息'), findsOneWidget);
+    expect(find.text('位置与状态'), findsOneWidget);
+    expect(find.text('计量与成本'), findsOneWidget);
+    expect(find.text('资产照片'), findsOneWidget);
     expect(find.text('子类型 / 型号'), findsOneWidget);
     expect(find.text('计量方式'), findsOneWidget);
     expect(find.text('NONE'), findsNothing);
     expect(find.text('无'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('计量方式'));
-    await tester.tap(find.text('计量方式'));
+    final meterField = find.widgetWithText(MoxtonSelectField<String>, '计量方式');
+    await tester.ensureVisible(meterField);
+    await tester.tap(meterField);
     await tester.pumpAndSettle();
     expect(find.text('公里 (km)'), findsOneWidget);
     expect(find.text('小时 (h)'), findsOneWidget);
@@ -246,5 +255,322 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  // 最小合法 1x1 PNG 字节，供 Image.file 在无头测试下即时解码而不阻塞。
+  const tinyPngBytes = <int>[
+    0x89,
+    0x50,
+    0x4E,
+    0x47,
+    0x0D,
+    0x0A,
+    0x1A,
+    0x0A,
+    0x00,
+    0x00,
+    0x00,
+    0x0D,
+    0x49,
+    0x48,
+    0x44,
+    0x52,
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x08,
+    0x06,
+    0x00,
+    0x00,
+    0x00,
+    0x1F,
+    0x15,
+    0xC4,
+    0x89,
+    0x00,
+    0x00,
+    0x00,
+    0x0A,
+    0x49,
+    0x44,
+    0x41,
+    0x54,
+    0x78,
+    0x9C,
+    0x63,
+    0x00,
+    0x01,
+    0x00,
+    0x00,
+    0x05,
+    0x00,
+    0x01,
+    0x0D,
+    0x0A,
+    0x2D,
+    0xB4,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x49,
+    0x45,
+    0x4E,
+    0x44,
+    0xAE,
+    0x42,
+    0x60,
+    0x82,
+  ];
+
+  testWidgets('新建固定资产独立页支持拍照/相册选图与删图，保存按 POST -> 上传 -> PATCH 更新 photos', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final temp = Directory.systemTemp.createTempSync('asset-form-create-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final camFile = File('${temp.path}/cam.png')
+      ..writeAsBytesSync(tinyPngBytes);
+    final galFile = File('${temp.path}/gal.png')
+      ..writeAsBytesSync(tinyPngBytes);
+
+    final calls = <String>[];
+    Map<String, dynamic>? patchBody;
+    final client = CloudHttpClient(
+      Uri.parse('https://api.example.test'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((request) async {
+        calls.add('${request.method} ${request.url.path}');
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/fixed-assets')) {
+          return http.Response(
+            jsonEncode({'id': 'asset-new', 'version': 1, 'photos': []}),
+            201,
+          );
+        }
+        if (request.method == 'PATCH' &&
+            request.url.path.endsWith('/fixed-assets/asset-new')) {
+          patchBody = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'id': 'asset-new',
+              'version': 2,
+              'photos': patchBody!['photos'],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+    addTearDown(client.close);
+
+    final uploadedPaths = <String>[];
+    bool? popResult;
+    await tester.pumpWidget(
+      buildPage(
+        client: client,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () async {
+                  popResult = await Navigator.push<bool>(
+                    context,
+                    MaterialPageRoute<bool>(
+                      builder: (_) => FixedAssetFormPage(
+                        scope: scope,
+                        zones: const [
+                          {'id': 'z1', 'name': 'North Paddock'},
+                        ],
+                        canSeeCost: true,
+                        photoPicker: (s, source) async =>
+                            source == ImageSource.camera
+                            ? camFile.path
+                            : galFile.path,
+                        photoUploader:
+                            ({
+                              required scope,
+                              required assetId,
+                              required file,
+                              required client,
+                              required media,
+                            }) async {
+                              uploadedPaths.add(file.path);
+                              return 'verified/fixed-assets/$assetId/upload-${uploadedPaths.length}';
+                            },
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('OPEN_CREATE_ASSET'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('OPEN_CREATE_ASSET'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('asset-form-name-field')),
+      'John Deere Tractor',
+    );
+    await tester.pumpAndSettle();
+
+    // 添加两张照片（拍照 + 相册），再删除第一张，仅剩相册照片上传。
+    final camBtn = find.byKey(const ValueKey('asset-photo-camera-btn'));
+    await tester.ensureVisible(camBtn);
+    await tester.tap(camBtn);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final galBtn = find.byKey(const ValueKey('asset-photo-gallery-btn'));
+    await tester.ensureVisible(galBtn);
+    await tester.tap(galBtn);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byKey(const ValueKey('asset-photo-tile-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('asset-photo-tile-1')), findsOneWidget);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('asset-photo-tile-0')),
+        matching: find.byIcon(Icons.close),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('asset-photo-tile-1')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('asset-form-save-btn')));
+    await tester.pumpAndSettle();
+
+    expect(popResult, isTrue);
+    expect(calls, [
+      'POST /api/v1/ranches/ranch-assets/fixed-assets',
+      'PATCH /api/v1/ranches/ranch-assets/fixed-assets/asset-new',
+    ]);
+    expect(uploadedPaths, [galFile.path]);
+    expect(patchBody?['version'], 1);
+    expect(patchBody?['photos'], ['verified/fixed-assets/asset-new/upload-1']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('编辑固定资产保留未删旧图并与新增上传照片合并 PATCH', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final temp = Directory.systemTemp.createTempSync('asset-form-edit-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final newPhoto = File('${temp.path}/new.png')
+      ..writeAsBytesSync(tinyPngBytes);
+
+    Map<String, dynamic>? patchBody;
+    final client = CloudHttpClient(
+      Uri.parse('https://api.example.test'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((request) async {
+        if (request.method == 'PATCH' &&
+            request.url.path.endsWith('/fixed-assets/a1')) {
+          patchBody = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(jsonEncode({'id': 'a1', 'version': 4}), 200);
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+    addTearDown(client.close);
+
+    bool? popResult;
+    await tester.pumpWidget(
+      buildPage(
+        client: client,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () async {
+                  popResult = await Navigator.push<bool>(
+                    context,
+                    MaterialPageRoute<bool>(
+                      builder: (_) => FixedAssetFormPage(
+                        scope: scope,
+                        asset: const {
+                          'id': 'a1',
+                          'name': 'Shearing Shed',
+                          'asset_group': 'BUILDING',
+                          'status': 'ACTIVE',
+                          'meter_type': 'NONE',
+                          'version': 3,
+                          'photos': [
+                            'verified/fixed-assets/a1/old-1',
+                            'verified/fixed-assets/a1/old-2',
+                          ],
+                        },
+                        zones: const [],
+                        canSeeCost: false,
+                        photoPicker: (s, source) async => newPhoto.path,
+                        photoUploader:
+                            ({
+                              required scope,
+                              required assetId,
+                              required file,
+                              required client,
+                              required media,
+                            }) async => 'verified/fixed-assets/$assetId/new-3',
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('OPEN_EDIT_ASSET'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('OPEN_EDIT_ASSET'));
+    await tester.pumpAndSettle();
+
+    // 删除第 1 张旧照片，新增 1 张本地照片。
+    final firstTile = find.byKey(const ValueKey('asset-photo-tile-0'));
+    await tester.ensureVisible(firstTile);
+    await tester.tap(
+      find.descendant(of: firstTile, matching: find.byIcon(Icons.close)),
+    );
+    await tester.pump();
+
+    final galBtn = find.byKey(const ValueKey('asset-photo-gallery-btn'));
+    await tester.ensureVisible(galBtn);
+    await tester.tap(galBtn);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.tap(find.byKey(const ValueKey('asset-form-save-btn')));
+    await tester.pumpAndSettle();
+
+    expect(popResult, isTrue);
+    expect(patchBody?['version'], 3);
+    expect(patchBody?['photos'], [
+      'verified/fixed-assets/a1/old-2',
+      'verified/fixed-assets/a1/new-3',
+    ]);
+    expect(tester.takeException(), isNull);
   });
 }

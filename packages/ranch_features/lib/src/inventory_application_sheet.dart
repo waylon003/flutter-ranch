@@ -13,8 +13,10 @@ import 'ranch_database_provider.dart';
 Future<void> showInventoryApplicationSheet(
   BuildContext context,
   WidgetRef ref,
-  RanchScope scope,
-) async {
+  RanchScope scope, {
+  String? initialTargetType,
+  String? initialTargetId,
+}) async {
   final client = ref.read(cloudHttpClientProvider);
   final root = '/ranches/${Uri.encodeComponent(scope.ranchId)}';
   List<Map<String, dynamic>> inventories = [];
@@ -88,20 +90,62 @@ Future<void> showInventoryApplicationSheet(
             .toList();
   }
   if (!context.mounted) return;
-  final strings = RanchStrings.of(context);
-  String tr(String key, [Map<String, Object> args = const {}]) =>
-      strings.text(key, args);
-  await showMoxtonSheet<void>(
-    context,
-    (sheet) => _InventoryForm(
-      scope: scope,
-      ref: ref,
-      inventories: inventories,
-      flocks: flocks,
-      zones: zones,
+  await Navigator.of(context, rootNavigator: true).push<void>(
+    MaterialPageRoute<void>(
+      builder: (_) => InventoryApplicationPage(
+        scope: scope,
+        inventories: inventories,
+        flocks: flocks,
+        zones: zones,
+        initialTargetType: initialTargetType,
+        initialTargetId: initialTargetId,
+      ),
     ),
-    title: tr('inventoryTitle'),
   );
+}
+
+/// 农资 / 兽药施用登记独立全屏页，保留库存余量、停药期警告卡与二次核对确认流。
+class InventoryApplicationPage extends ConsumerWidget {
+  const InventoryApplicationPage({
+    required this.scope,
+    required this.inventories,
+    required this.flocks,
+    required this.zones,
+    this.initialTargetType,
+    this.initialTargetId,
+    super.key,
+  });
+
+  final RanchScope scope;
+  final List<Map<String, dynamic>> inventories;
+  final List<Map<String, dynamic>> flocks;
+  final List<Map<String, dynamic>> zones;
+  final String? initialTargetType;
+  final String? initialTargetId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final strings = RanchStrings.of(context);
+    return Scaffold(
+      backgroundColor: MoxtonColors.canvas,
+      appBar: AppBar(title: Text(strings.text('inventoryTitle'))),
+      body: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: MoxtonSpacing.pageInsets(context),
+          child: _InventoryForm(
+            scope: scope,
+            ref: ref,
+            inventories: inventories,
+            flocks: flocks,
+            zones: zones,
+            initialTargetType: initialTargetType,
+            initialTargetId: initialTargetId,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _InventoryForm extends StatefulWidget {
@@ -111,10 +155,14 @@ class _InventoryForm extends StatefulWidget {
     required this.inventories,
     required this.flocks,
     required this.zones,
+    this.initialTargetType,
+    this.initialTargetId,
   });
   final RanchScope scope;
   final WidgetRef ref;
   final List<Map<String, dynamic>> inventories, flocks, zones;
+  final String? initialTargetType;
+  final String? initialTargetId;
   @override
   State<_InventoryForm> createState() => _InventoryFormState();
 }
@@ -123,12 +171,19 @@ class _InventoryFormState extends State<_InventoryForm> {
   String? _category = 'LIVESTOCK_TREATMENT';
   String? _inventoryId;
   String? _targetId;
-  String _targetType = 'FLOCK';
+  late String _targetType;
   DateTime _date = DateTime.now();
   MoxtonMorphStage _stage = MoxtonMorphStage.entry;
   String? _validationError;
   bool _submitting = false;
   final _quantity = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _targetType = widget.initialTargetType == 'ZONE' ? 'ZONE' : 'FLOCK';
+    _targetId = widget.initialTargetId;
+  }
 
   @override
   void dispose() {

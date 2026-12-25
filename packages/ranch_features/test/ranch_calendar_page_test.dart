@@ -190,4 +190,80 @@ void main() {
       },
     );
   }
+
+  testWidgets('牧场日程新建记录在日期按钮与标题/降雨量输入框、标题与内容输入框之间保持 MoxtonSpacing.tight 间距', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const scope = RanchScope(userId: 'user-cal', ranchId: 'ranch-cal');
+    final db = RanchDatabase.memory();
+    addTearDown(db.close);
+    final client = CloudHttpClient(
+      Uri.parse('https://api.example.test'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((_) async => http.Response('[]', 200)),
+    );
+    addTearDown(client.close);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ranchDatabaseProvider.overrideWithValue(db),
+          cloudHttpClientProvider.overrideWithValue(client),
+          activeRanchMembershipProvider.overrideWithValue(
+            const RanchMembership(
+              ranch: {'id': 'ranch-cal', 'name': 'Cal Ranch'},
+              role: RanchRole.owner,
+              effectivePerms: {
+                'task': {'level': 'operate', 'scope': 'all'},
+              },
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: moxtonTheme(),
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: ranchSupportedLocales,
+          localizationsDelegates: ranchLocalizationsDelegates,
+          home: const RanchCalendarPage(scope: scope),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpAndSettle();
+
+    final dateBtn = find.byIcon(Icons.calendar_today);
+    final dateButtonWidget = find.ancestor(
+      of: dateBtn,
+      matching: find.byWidgetPredicate((w) => w is OutlinedButton),
+    );
+    final titleField = find.widgetWithText(TextField, '标题');
+    final contentField = find.widgetWithText(TextField, '详情');
+
+    final dateBottom = tester.getBottomLeft(dateButtonWidget).dy;
+    final titleTop = tester.getTopLeft(titleField).dy;
+    final titleBottom = tester.getBottomLeft(titleField).dy;
+    final contentTop = tester.getTopLeft(contentField).dy;
+
+    expect(titleTop - dateBottom, closeTo(MoxtonSpacing.tight, 0.5));
+    expect(contentTop - titleBottom, closeTo(MoxtonSpacing.tight, 0.5));
+
+    // 切换到降雨类型，验证日期按钮与降雨量输入框间距同样为 MoxtonSpacing.tight。
+    await tester.tap(find.byType(MoxtonSelectField<RanchCalendarType>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('降雨').last);
+    await tester.pumpAndSettle();
+
+    final rainField = find.widgetWithText(TextField, '降雨量（毫米）');
+    final rainDateBottom = tester.getBottomLeft(dateButtonWidget).dy;
+    final rainTop = tester.getTopLeft(rainField).dy;
+    expect(rainTop - rainDateBottom, closeTo(MoxtonSpacing.tight, 0.5));
+    expect(tester.takeException(), isNull);
+  });
 }

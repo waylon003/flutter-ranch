@@ -565,24 +565,25 @@ class _CalendarEntryFormState extends State<_CalendarEntryForm> {
             ),
           ),
         ),
-        if (_type != RanchCalendarType.rainfall)
+        const SizedBox(height: MoxtonSpacing.tight),
+        if (_type != RanchCalendarType.rainfall) ...[
           TextField(
             controller: _title,
             decoration: InputDecoration(labelText: tr('calendarTitleField')),
             maxLength: 120,
           ),
-        if (_type == RanchCalendarType.rainfall)
-          TextField(
-            controller: _rain,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(labelText: tr('calendarRainMm')),
-          ),
-        if (_type != RanchCalendarType.rainfall)
+          const SizedBox(height: MoxtonSpacing.tight),
           TextField(
             controller: _content,
             decoration: InputDecoration(labelText: tr('calendarContent')),
             maxLength: 500,
             maxLines: 3,
+          ),
+        ] else
+          TextField(
+            controller: _rain,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: tr('calendarRainMm')),
           ),
         const SizedBox(height: MoxtonSpacing.tight),
         FilledButton(

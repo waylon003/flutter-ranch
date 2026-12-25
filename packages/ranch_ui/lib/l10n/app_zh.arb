@@ -1185,5 +1185,15 @@
   "profileLegalPrivacy": "法律与隐私",
   "profileFeedback": "问题反馈",
   "profileVersionInfo": "版本信息",
-  "socialDivider": "第三方登录"
+  "socialDivider": "第三方登录",
+  "assetSectionBasic": "基本信息",
+  "assetSectionLocationStatus": "位置与状态",
+  "assetSectionMeterCost": "计量与成本",
+  "assetSectionPhotos": "资产照片",
+  "assetNameRequired": "请填写资产名称",
+  "pickFromGallery": "从相册选图",
+  "assetPhotosEmpty": "可拍摄或从相册添加资产实拍图，保存时自动上传",
+  "assetPhotoUploadedTag": "已上传",
+  "assetPhotoPendingTag": "待上传",
+  "assetPhotoRemoveTooltip": "移除照片"
 }

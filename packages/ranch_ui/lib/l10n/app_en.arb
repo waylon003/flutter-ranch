@@ -1185,5 +1185,15 @@
   "profileLegalPrivacy": "Legal & privacy",
   "profileFeedback": "Feedback",
   "profileVersionInfo": "Version info",
-  "socialDivider": "Or continue with"
+  "socialDivider": "Or continue with",
+  "assetSectionBasic": "Basic details",
+  "assetSectionLocationStatus": "Location & status",
+  "assetSectionMeterCost": "Metering & cost",
+  "assetSectionPhotos": "Asset photos",
+  "assetNameRequired": "Enter an asset name",
+  "pickFromGallery": "Choose from gallery",
+  "assetPhotosEmpty": "Take or choose photos of this asset; they upload when saved",
+  "assetPhotoUploadedTag": "Uploaded",
+  "assetPhotoPendingTag": "Pending",
+  "assetPhotoRemoveTooltip": "Remove photo"
 }
