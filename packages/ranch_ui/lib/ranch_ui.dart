@@ -26,3 +26,4 @@ export 'src/moxton_swipe_check_card.dart';
 export 'src/moxton_calendar_slide_view.dart';
 export 'src/moxton_sync_queue_sheet.dart';
 export 'src/moxton_external_data_cards.dart';
+export 'src/moxton_social_logos.dart';

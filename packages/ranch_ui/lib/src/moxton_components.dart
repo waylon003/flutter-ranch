@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'moxton_theme.dart';
 import 'moxton_haptics.dart';
+import 'moxton_picker.dart';
 import 'moxton_sheet_stack.dart';
 import 'moxton_transitions.dart';
 import 'ranch_strings.dart';
@@ -412,48 +413,15 @@ class MoxtonFilter extends StatelessWidget {
   final Map<String, String> labels;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: MoxtonColors.surfaceRaised,
-      borderRadius: BorderRadius.circular(MoxtonRadius.control),
-      border: Border.all(color: MoxtonColors.border),
-    ),
-    child: Padding(
-      padding: const EdgeInsetsDirectional.only(
-        start: MoxtonSpacing.tight,
-        end: MoxtonSpacing.iconGap,
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String?>(
-          value: value,
-          isExpanded: true,
-          hint: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-          dropdownColor: MoxtonColors.surfaceRaised,
-          borderRadius: BorderRadius.circular(MoxtonRadius.control),
-          icon: const Icon(Icons.expand_more, size: MoxtonIconSize.regular),
-          iconEnabledColor: MoxtonColors.textSecondary,
-          style: Theme.of(
-            context,
-          ).textTheme.bodyMedium?.copyWith(color: MoxtonColors.textPrimary),
-          items: [
-            DropdownMenuItem<String?>(
-              value: null,
-              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-            for (final item in items)
-              DropdownMenuItem<String?>(
-                value: item,
-                child: Text(
-                  labels[item] ?? item,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-          ],
-          onChanged: onChanged,
-        ),
-      ),
-    ),
+  Widget build(BuildContext context) => MoxtonSelectField<String>(
+    label: label,
+    value: value,
+    hint: label,
+    items: items,
+    itemLabel: (item) => labels[item] ?? item,
+    allowClear: true,
+    clearLabel: label,
+    onChanged: onChanged,
   );
 }
 

@@ -241,4 +241,145 @@ void main() {
     expect(find.text('Working'), findsNothing);
     expect(find.text('home'), findsOneWidget);
   });
+
+  testWidgets('MoxtonSelectField 收起焦点、选项超 6 项自动启用搜索、支持清空与空态及禁用态', (
+    tester,
+  ) async {
+    String? selected = 'opt-1';
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    final items = [for (var i = 1; i <= 7; i++) 'opt-$i'];
+
+    await tester.pumpWidget(
+      StatefulBuilder(
+        builder: (context, setState) => MaterialApp(
+          theme: moxtonTheme(),
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: ranchSupportedLocales,
+          localizationsDelegates: ranchLocalizationsDelegates,
+          home: Scaffold(
+            body: Padding(
+              padding: MoxtonSpacing.cardPadding,
+              child: Column(
+                children: [
+                  TextField(focusNode: focusNode),
+                  const SizedBox(height: MoxtonSpacing.tight),
+                  MoxtonSelectField<String>(
+                    key: const ValueKey('select-many'),
+                    label: '选择分区',
+                    hint: '未分配',
+                    value: selected,
+                    items: items,
+                    itemLabel: (v) => '牧区 $v',
+                    allowClear: true,
+                    clearLabel: '未分配',
+                    onChanged: (v) => setState(() => selected = v),
+                  ),
+                  const SizedBox(height: MoxtonSpacing.tight),
+                  MoxtonSelectField<String>(
+                    key: const ValueKey('select-empty'),
+                    label: '空选项',
+                    value: null,
+                    items: const [],
+                    itemLabel: (v) => v,
+                    emptyLabel: '暂无数据项',
+                    onChanged: (_) {},
+                  ),
+                  const SizedBox(height: MoxtonSpacing.tight),
+                  MoxtonSelectField<String>(
+                    key: const ValueKey('select-disabled'),
+                    label: '禁用项',
+                    value: 'opt-1',
+                    items: items,
+                    itemLabel: (v) => '牧区 $v',
+                    enabled: false,
+                    onChanged: (_) => fail('disabled select must not open'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 先聚焦文本框，点击选择框时必须先收起软键盘焦点。
+    focusNode.requestFocus();
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('select-many')));
+    await tester.pumpAndSettle();
+    expect(focusNode.hasFocus, isFalse);
+
+    // 超过 6 项自动启用搜索框，可过滤并选中。
+    final searchField = find.descendant(
+      of: find.byType(MoxtonSheetStackSurface),
+      matching: find.byType(TextField),
+    );
+    expect(searchField, findsOneWidget);
+    await tester.enterText(searchField, 'opt-7');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('牧区 opt-7'));
+    await tester.pumpAndSettle();
+    expect(selected, 'opt-7');
+
+    // 支持清空回到 null。
+    await tester.tap(find.byKey(const ValueKey('select-many')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('未分配').last);
+    await tester.pumpAndSettle();
+    expect(selected, isNull);
+
+    // 空态弹窗展示空态文案。
+    await tester.tap(find.byKey(const ValueKey('select-empty')));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无数据项'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    // 禁用态点击不弹出选择器。
+    await tester.tap(find.byKey(const ValueKey('select-disabled')));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoxtonSheetStackSurface), findsNothing);
+  });
+
+  testWidgets('showMoxtonDatePicker 渲染深色日期弹窗并返回所选日期', (tester) async {
+    DateTime? picked;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: moxtonTheme(),
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: ranchSupportedLocales,
+        localizationsDelegates: ranchLocalizationsDelegates,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: FilledButton(
+                onPressed: () async {
+                  picked = await showMoxtonDatePicker(
+                    context,
+                    initialDate: DateTime(2026, 6, 15),
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime(2030),
+                  );
+                },
+                child: const Text('OPEN_DATE'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OPEN_DATE'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    await tester.tap(find.text('16'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(picked, DateTime(2026, 6, 16));
+  });
 }
