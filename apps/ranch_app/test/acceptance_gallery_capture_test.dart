@@ -820,27 +820,33 @@ void main() {
       locale: const Locale('zh', 'CN'),
       home: const RanchCalendarPage(scope: _scope),
     );
-    expect(find.byType(MoxtonWeatherPillBar), findsOneWidget);
+    expect(find.byType(MoxtonCalendarDayBlock), findsNWidgets(2));
     await captureBoundary(
       tester,
       keyZh,
       id: 'flutter-07-calendar-weather-0090',
-      shotTag: 'Shots 0090 + 天气',
-      title: '牧场日程轴与顶部天气胶囊条（0090）',
+      shotTag: 'Shots 0090 · 日程',
+      title: '牧场日程轴与紧凑视图切换（0090）',
       locale: 'zh-CN',
-      description: '顶部紧凑天气胶囊条显示 22°C 局部多云、温区风速与琥珀色「降雨预警」徽标，下方展示按日分组的日程卡片块。',
+      description: '顶部精简为日程轴/月视图切换与事件类型胶囊，释放列表可视区，下方展示按日分组的日程卡片块。',
       assertions: [
-        'MoxtonWeatherPillBar 高度 ≥ 48dp，色标克制无满屏色块',
+        '精简顶部堆叠并移除重复新建 FAB，仅保留顶栏清晰入口',
         '日程轴按日分组展示任务、14.5 mm 降雨与羊群转场记录',
       ],
     );
 
-    // Mount en-AU and tap weather pill to open 7-day forecast sheet
+    // Mount en-AU weather pill section and tap to open 7-day forecast sheet
     final keyEn = await mountPhone(
       tester,
       overrides: overrides,
       locale: const Locale('en', 'AU'),
-      home: const RanchCalendarPage(scope: _scope),
+      home: Scaffold(
+        appBar: AppBar(title: const Text('Weather')),
+        body: const Padding(
+          padding: MoxtonSpacing.pageSides,
+          child: RanchWeatherPillSection(scope: _scope),
+        ),
+      ),
     );
     await tester.tap(find.byType(MoxtonWeatherPillBar));
     await tester.pumpAndSettle();
@@ -993,21 +999,16 @@ void main() {
       ],
     );
 
-    // Switch back to Assets tab and open Inventory Application Sheet -> morph to confirm stage (Shots 1402)
-    await tester.tap(
-      find.descendant(
-        of: find.byType(SegmentedButton<String>),
-        matching: find.text(strings.text('fixedAssets')),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(strings.text('inventoryApply')));
+    // Open Inventory Application Sheet directly from Livestock tab -> morph to confirm stage (Shots 1402)
+    final applyBtn = find.byKey(const ValueKey('inventory-apply-entry-btn'));
+    await tester.ensureVisible(applyBtn);
+    await tester.tap(applyBtn);
     await tester.pumpAndSettle();
 
     // Select medicine, target flock, enter dosage 3.5 -> click review to enter confirm stage with red W badge
     final sheetDropdowns = find.descendant(
       of: find.byType(MoxtonValueConfirmMorph),
-      matching: find.byType(DropdownButtonFormField<String>),
+      matching: find.byType(MoxtonSelectField<String>),
     );
     await tester.ensureVisible(sheetDropdowns.at(0));
     await tester.tap(sheetDropdowns.at(0));

@@ -201,16 +201,17 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
             ),
           ),
         const SizedBox(height: MoxtonSpacing.tight),
-        DropdownButtonFormField<String>(
+        MoxtonSelectField<String>(
           key: ValueKey(_id),
-          isExpanded: true,
-          initialValue: _zone,
-          decoration: InputDecoration(labelText: strings.text('deviceZone')),
-          items: [
-            DropdownMenuItem(value: null, child: Text(strings.text('noZone'))),
-            for (final z in _zones)
-              DropdownMenuItem(value: z.zoneId, child: Text(z.name)),
-          ],
+          label: strings.text('deviceZone'),
+          hint: strings.text('noZone'),
+          value: _zone,
+          items: [for (final z in _zones) z.zoneId],
+          itemLabel: (id) =>
+              _zones.where((z) => z.zoneId == id).firstOrNull?.name ?? id,
+          allowClear: true,
+          clearLabel: strings.text('noZone'),
+          enabled: allowed && !_busy,
           onChanged: allowed && !_busy
               ? (v) => setState(() {
                   _zone = v;

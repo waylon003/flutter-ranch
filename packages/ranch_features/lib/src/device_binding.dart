@@ -835,50 +835,31 @@ class _RanchAddDevicePageState extends ConsumerState<RanchAddDevicePage> {
                 ),
               ),
               const SizedBox(height: MoxtonSpacing.regular),
-              DropdownButtonFormField<String?>(
+              MoxtonSelectField<String>(
                 key: ValueKey(
                   '${_zones.length}:${_zones.any((z) => z.zoneId == _zoneId) ? _zoneId : null}',
                 ),
-                isExpanded: true,
-                initialValue: _zones.any((z) => z.zoneId == _zoneId)
-                    ? _zoneId
-                    : null,
-                decoration: InputDecoration(
-                  labelText: strings.text('deviceZone'),
-                  prefixIcon: const Icon(Icons.map_outlined),
-                ),
-                items: [
-                  DropdownMenuItem<String?>(
-                    value: null,
-                    child: Text(strings.text('noZone')),
-                  ),
-                  for (final z in _zones)
-                    DropdownMenuItem<String?>(
-                      value: z.zoneId,
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: MoxtonColors.zoneColor(
-                                z.zoneId,
-                                _zones.map((e) => e.zoneId),
-                              ),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              z.name,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
+                label: strings.text('deviceZone'),
+                hint: strings.text('noZone'),
+                prefixIcon: const Icon(Icons.map_outlined),
+                value: _zones.any((z) => z.zoneId == _zoneId) ? _zoneId : null,
+                items: [for (final z in _zones) z.zoneId],
+                itemLabel: (id) =>
+                    _zones.where((z) => z.zoneId == id).firstOrNull?.name ?? id,
+                itemLeading: (id) => Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: MoxtonColors.zoneColor(
+                      id,
+                      _zones.map((e) => e.zoneId),
                     ),
-                ],
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                allowClear: true,
+                clearLabel: strings.text('noZone'),
+                enabled: allowed && !_busy,
                 onChanged: allowed && !_busy
                     ? (v) => setState(() {
                         _zoneId = v;

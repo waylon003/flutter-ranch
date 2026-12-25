@@ -248,7 +248,7 @@ void main() {
         expect(find.text(strings.text('inventorySelectItem')), findsOneWidget);
 
         // 选择药品与羊群，并验证 sensitive=false 隐藏单位成本。
-        final itemDropdown = find.byType(DropdownButtonFormField<String>).first;
+        final itemDropdown = find.byType(MoxtonSelectField<String>).first;
         await tester.ensureVisible(itemDropdown);
         await tester.tap(itemDropdown);
         await tester.pumpAndSettle();
@@ -256,9 +256,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.textContaining('50.0'), findsNothing);
 
-        final targetDropdown = find
-            .byType(DropdownButtonFormField<String>)
-            .at(1);
+        final targetDropdown = find.byType(MoxtonSelectField<String>).at(1);
         await tester.ensureVisible(targetDropdown);
         await tester.tap(targetDropdown);
         await tester.pumpAndSettle();

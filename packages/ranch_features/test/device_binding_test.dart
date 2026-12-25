@@ -210,7 +210,7 @@ void main() {
 
       await tester.enterText(find.byType(TextField).first, 'WA-2026-01');
       await tester.pump();
-      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.tap(find.byType(MoxtonSelectField<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('North paddock').last);
       await tester.pumpAndSettle();

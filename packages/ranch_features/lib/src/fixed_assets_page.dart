@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -155,31 +156,24 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                 decoration: InputDecoration(labelText: tr('assetName')),
               ),
               const SizedBox(height: MoxtonSpacing.tight),
-              DropdownButtonFormField<String>(
-                initialValue: group,
-                decoration: InputDecoration(labelText: tr('assetGroup')),
-                items: [
-                  for (final value in const [
-                    'BUILDING',
-                    'VEHICLE',
-                    'STRUCTURE',
-                    'PLANT',
-                    'EQUIPMENT',
-                  ])
-                    DropdownMenuItem(
-                      value: value,
-                      child: Text(tr('assetType_$value')),
-                    ),
+              MoxtonSelectField<String>(
+                label: tr('assetGroup'),
+                value: group,
+                items: const [
+                  'BUILDING',
+                  'VEHICLE',
+                  'STRUCTURE',
+                  'PLANT',
+                  'EQUIPMENT',
                 ],
+                itemLabel: (value) => tr('assetType_$value'),
                 onChanged: (value) => update(() => group = value ?? group),
               ),
               const SizedBox(height: MoxtonSpacing.tight),
               TextField(
                 controller: subtype,
                 maxLength: 40,
-                decoration: InputDecoration(
-                  labelText: tr('assetType_EQUIPMENT'),
-                ),
+                decoration: InputDecoration(labelText: tr('assetSubType')),
               ),
               const SizedBox(height: MoxtonSpacing.tight),
               TextField(
@@ -188,38 +182,25 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                 decoration: InputDecoration(labelText: tr('identifier')),
               ),
               const SizedBox(height: MoxtonSpacing.tight),
-              DropdownButtonFormField<String?>(
-                initialValue: zoneId,
-                decoration: InputDecoration(labelText: tr('zone')),
-                items: [
-                  DropdownMenuItem<String?>(
-                    value: null,
-                    child: Text(tr('unassigned')),
-                  ),
-                  for (final zone in _zones)
-                    DropdownMenuItem<String?>(
-                      value: zone['id'] as String,
-                      child: Text(zone['name'] as String),
-                    ),
-                ],
+              MoxtonSelectField<String>(
+                label: tr('zone'),
+                hint: tr('unassigned'),
+                value: zoneId,
+                items: [for (final zone in _zones) zone['id'] as String],
+                itemLabel: (id) =>
+                    _zones.where((z) => z['id'] == id).firstOrNull?['name']
+                        as String? ??
+                    id,
+                allowClear: true,
+                clearLabel: tr('unassigned'),
                 onChanged: (value) => update(() => zoneId = value),
               ),
               const SizedBox(height: MoxtonSpacing.tight),
-              DropdownButtonFormField<String>(
-                initialValue: status,
-                decoration: InputDecoration(labelText: tr('status')),
-                items: [
-                  for (final value in const [
-                    'ACTIVE',
-                    'MAINTENANCE',
-                    'BROKEN',
-                    'DISPOSED',
-                  ])
-                    DropdownMenuItem(
-                      value: value,
-                      child: Text(tr('assetStatus_$value')),
-                    ),
-                ],
+              MoxtonSelectField<String>(
+                label: tr('status'),
+                value: status,
+                items: const ['ACTIVE', 'MAINTENANCE', 'BROKEN', 'DISPOSED'],
+                itemLabel: (value) => tr('assetStatus_$value'),
                 onChanged: (value) => update(() => status = value ?? status),
               ),
               if (_canSeeCost) ...[
@@ -233,13 +214,11 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                 ),
               ],
               const SizedBox(height: MoxtonSpacing.tight),
-              DropdownButtonFormField<String>(
-                initialValue: meter,
-                decoration: InputDecoration(labelText: tr('meterType')),
-                items: [
-                  for (final value in const ['NONE', 'KM', 'HOURS'])
-                    DropdownMenuItem(value: value, child: Text(value)),
-                ],
+              MoxtonSelectField<String>(
+                label: tr('meterType'),
+                value: meter,
+                items: const ['NONE', 'KM', 'HOURS'],
+                itemLabel: (value) => tr('meterType_$value'),
                 onChanged: (value) => update(() => meter = value ?? meter),
               ),
               const SizedBox(height: MoxtonSpacing.tight),
@@ -441,12 +420,43 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
 
   Future<void> _deleteAsset(Map<String, dynamic> asset) async {
     if (!_canAdmin) return;
-    final confirmed = await showMoxtonConfirmDialog(
+    final confirmed = await showMoxtonSheet<bool>(
       context,
+      (sheet) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MoxtonInlineAlert(
+            type: MoxtonAlertType.error,
+            message: tr('confirmDeleteAsset'),
+          ),
+          const SizedBox(height: MoxtonSpacing.regular),
+          Row(
+            children: [
+              Expanded(
+                child: MoxtonButton(
+                  variant: MoxtonButtonVariant.secondary,
+                  label: tr('cancel'),
+                  onPressed: () => Navigator.pop(sheet, false),
+                ),
+              ),
+              const SizedBox(width: MoxtonSpacing.tight),
+              Expanded(
+                child: MoxtonButton(
+                  variant: MoxtonButtonVariant.destructive,
+                  label: tr('delete'),
+                  onPressed: () {
+                    MoxtonHaptics.warning();
+                    Navigator.pop(sheet, true);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
       title: tr('assetDelete'),
-      confirmLabel: tr('delete'),
-      message: tr('confirmDeleteAsset'),
-      destructive: true,
+      subtitle: asset['name'] as String?,
     );
     if (confirmed != true) return;
     try {
@@ -535,23 +545,18 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            DropdownButtonFormField<String>(
-              initialValue: type,
-              decoration: InputDecoration(labelText: tr('movementType')),
-              items: [
-                for (final value in const [
-                  'BIRTH',
-                  'PURCHASE',
-                  'SALE',
-                  'DEATH',
-                  'RECLASS',
-                  'COUNT_ADJUST',
-                ])
-                  DropdownMenuItem(
-                    value: value,
-                    child: Text(tr('movement_$value')),
-                  ),
+            MoxtonSelectField<String>(
+              label: tr('movementType'),
+              value: type,
+              items: const [
+                'BIRTH',
+                'PURCHASE',
+                'SALE',
+                'DEATH',
+                'RECLASS',
+                'COUNT_ADJUST',
               ],
+              itemLabel: (value) => tr('movement_$value'),
               onChanged: (value) => update(() => type = value ?? type),
             ),
             const SizedBox(height: MoxtonSpacing.tight),
@@ -577,24 +582,43 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                   flock['withholding_until'],
                 );
                 if (type == 'SALE' && withholding) {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (dialogContext) => AlertDialog(
-                      title: Text(tr('withholdingBadge', {'date': until})),
-                      content: Text(
-                        tr('withholdingSaleWarning', {'date': until}),
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(dialogContext, false),
-                          child: Text(tr('cancel')),
+                  final confirmed = await showMoxtonSheet<bool>(
+                    context,
+                    (confirmSheet) => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        MoxtonInlineAlert(
+                          type: MoxtonAlertType.error,
+                          message: tr('withholdingSaleWarning', {
+                            'date': until,
+                          }),
                         ),
-                        FilledButton(
-                          onPressed: () => Navigator.pop(dialogContext, true),
-                          child: Text(tr('withholdingConfirm')),
+                        const SizedBox(height: MoxtonSpacing.regular),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: MoxtonButton(
+                                variant: MoxtonButtonVariant.secondary,
+                                label: tr('cancel'),
+                                onPressed: () =>
+                                    Navigator.pop(confirmSheet, false),
+                              ),
+                            ),
+                            const SizedBox(width: MoxtonSpacing.tight),
+                            Expanded(
+                              child: MoxtonButton(
+                                variant: MoxtonButtonVariant.destructive,
+                                label: tr('withholdingConfirm'),
+                                onPressed: () =>
+                                    Navigator.pop(confirmSheet, true),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
+                    title: tr('withholdingBadge', {'date': until}),
                   );
                   if (confirmed != true || !context.mounted) return;
                 }
@@ -713,11 +737,26 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
         ],
       ),
       body: _loading && _assets.isEmpty && _flocks.isEmpty
-          ? const Center(child: CircularProgressIndicator())
+          ? Padding(
+              padding: MoxtonSpacing.pageInsets(context),
+              child: const MoxtonSkeletonList(count: 3),
+            )
+          : _error != null && _assets.isEmpty && _flocks.isEmpty
+          ? RanchStateView(
+              state: RanchViewState.error,
+              title: tr(_error!),
+              actionLabel: tr('retry'),
+              onAction: _load,
+            )
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
-                padding: MoxtonSpacing.pageInsets(context),
+                padding: EdgeInsets.fromLTRB(
+                  MoxtonSpacing.page,
+                  MoxtonSpacing.tight,
+                  MoxtonSpacing.page,
+                  math.max(96.0, MediaQuery.paddingOf(context).bottom + 84.0),
+                ),
                 children: [
                   SegmentedButton<String>(
                     showSelectedIcon: false,
@@ -765,33 +804,18 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                   ],
                   if (_error != null) ...[
                     const SizedBox(height: MoxtonSpacing.tight),
-                    MoxtonCard(
-                      backgroundColor: MoxtonColors.surface,
-                      child: Text(
-                        tr(_error!),
-                        style: const TextStyle(color: MoxtonColors.error),
-                      ),
+                    MoxtonInlineAlert(
+                      type: MoxtonAlertType.error,
+                      message: tr(_error!),
+                      actionLabel: tr('retry'),
+                      onRetry: _load,
                     ),
                   ],
                   const SizedBox(height: MoxtonSpacing.section),
                   if (_tab == 'assets') ...[
-                    if (_canOperate)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: FilledButton.icon(
-                          onPressed: () => showInventoryApplicationSheet(
-                            context,
-                            ref,
-                            scope,
-                          ),
-                          icon: const Icon(Icons.medication_outlined),
-                          label: Text(tr('inventoryApply')),
-                        ),
-                      ),
-                    const SizedBox(height: MoxtonSpacing.tight),
                     MoxtonSectionTitle(
                       title: tr('fixedAssets'),
-                      subtitle: tr('assetPhotoCount', {
+                      subtitle: tr('assetItemCount', {
                         'count': visibleAssets.length,
                       }),
                       trailing: _canAdmin
@@ -803,55 +827,37 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                           : null,
                     ),
                     const SizedBox(height: MoxtonSpacing.tight),
-                    DropdownButtonFormField<String>(
-                      initialValue: _group.isEmpty ? null : _group,
-                      decoration: InputDecoration(
-                        labelText: tr('filterGroup'),
-                        hintText: tr('assetGroupFilterAll'),
-                      ),
-                      items: [
-                        DropdownMenuItem<String>(
-                          value: '',
-                          child: Text(tr('assetGroupFilterAll')),
-                        ),
-                        for (final value in const [
-                          'BUILDING',
-                          'VEHICLE',
-                          'STRUCTURE',
-                          'PLANT',
-                          'EQUIPMENT',
-                        ])
-                          DropdownMenuItem(
-                            value: value,
-                            child: Text(tr('assetType_$value')),
-                          ),
+                    MoxtonSelectField<String>(
+                      label: tr('filterGroup'),
+                      hint: tr('assetGroupFilterAll'),
+                      value: _group.isEmpty ? null : _group,
+                      items: const [
+                        'BUILDING',
+                        'VEHICLE',
+                        'STRUCTURE',
+                        'PLANT',
+                        'EQUIPMENT',
                       ],
+                      itemLabel: (value) => tr('assetType_$value'),
+                      allowClear: true,
+                      clearLabel: tr('assetGroupFilterAll'),
                       onChanged: (value) =>
                           setState(() => _group = value ?? ''),
                     ),
                     const SizedBox(height: MoxtonSpacing.tight),
-                    DropdownButtonFormField<String>(
-                      initialValue: _status.isEmpty ? null : _status,
-                      decoration: InputDecoration(
-                        labelText: tr('filterStatus'),
-                        hintText: tr('assetStatusFilterAll'),
-                      ),
-                      items: [
-                        DropdownMenuItem<String>(
-                          value: '',
-                          child: Text(tr('assetStatusFilterAll')),
-                        ),
-                        for (final value in const [
-                          'ACTIVE',
-                          'MAINTENANCE',
-                          'BROKEN',
-                          'DISPOSED',
-                        ])
-                          DropdownMenuItem(
-                            value: value,
-                            child: Text(tr('assetStatus_$value')),
-                          ),
+                    MoxtonSelectField<String>(
+                      label: tr('filterStatus'),
+                      hint: tr('assetStatusFilterAll'),
+                      value: _status.isEmpty ? null : _status,
+                      items: const [
+                        'ACTIVE',
+                        'MAINTENANCE',
+                        'BROKEN',
+                        'DISPOSED',
                       ],
+                      itemLabel: (value) => tr('assetStatus_$value'),
+                      allowClear: true,
+                      clearLabel: tr('assetStatusFilterAll'),
                       onChanged: (value) =>
                           setState(() => _status = value ?? ''),
                     ),
@@ -912,6 +918,9 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                                       child: Text(tr('edit')),
                                     ),
                                     TextButton(
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: MoxtonColors.error,
+                                      ),
                                       onPressed: () => _deleteAsset(asset),
                                       child: Text(tr('delete')),
                                     ),
@@ -928,6 +937,18 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                     MoxtonSectionTitle(
                       title: tr('livestock'),
                       subtitle: tr('movementRequiredHint'),
+                      trailing: _canOperate
+                          ? OutlinedButton.icon(
+                              key: const ValueKey('inventory-apply-entry-btn'),
+                              onPressed: () => showInventoryApplicationSheet(
+                                context,
+                                ref,
+                                scope,
+                              ),
+                              icon: const Icon(Icons.medication_outlined),
+                              label: Text(tr('inventoryApply')),
+                            )
+                          : null,
                     ),
                     const SizedBox(height: MoxtonSpacing.regular),
                     for (final flock in _flocks) ...[

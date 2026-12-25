@@ -330,20 +330,14 @@ class _InventoryFormState extends State<_InventoryForm> {
             }),
           ),
           const SizedBox(height: MoxtonSpacing.tight),
-          DropdownButtonFormField<String>(
-            initialValue: _inventoryId,
-            isExpanded: true,
-            decoration: InputDecoration(labelText: tr('inventoryTitle')),
-            items: [
-              for (final item in items)
-                DropdownMenuItem(
-                  value: item['id'] as String,
-                  child: Text(
-                    item['name'] as String? ?? '',
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-            ],
+          MoxtonSelectField<String>(
+            label: tr('inventoryTitle'),
+            value: _inventoryId,
+            items: [for (final item in items) item['id'] as String],
+            itemLabel: (id) =>
+                items.where((v) => v['id'] == id).firstOrNull?['name']
+                    as String? ??
+                '',
             onChanged: (value) => setState(() {
               _inventoryId = value;
               _validationError = null;
@@ -418,20 +412,14 @@ class _InventoryFormState extends State<_InventoryForm> {
             }),
           ),
           const SizedBox(height: MoxtonSpacing.tight),
-          DropdownButtonFormField<String>(
-            initialValue: _targetId,
-            isExpanded: true,
-            decoration: InputDecoration(labelText: tr('inventoryTarget')),
-            items: [
-              for (final item in targets)
-                DropdownMenuItem(
-                  value: item['id'] as String,
-                  child: Text(
-                    item['name'] as String? ?? '',
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-            ],
+          MoxtonSelectField<String>(
+            label: tr('inventoryTarget'),
+            value: _targetId,
+            items: [for (final item in targets) item['id'] as String],
+            itemLabel: (id) =>
+                targets.where((v) => v['id'] == id).firstOrNull?['name']
+                    as String? ??
+                '',
             onChanged: (value) => setState(() {
               _targetId = value;
               _validationError = null;
@@ -463,8 +451,8 @@ class _InventoryFormState extends State<_InventoryForm> {
           const SizedBox(height: MoxtonSpacing.tight),
           OutlinedButton.icon(
             onPressed: () async {
-              final value = await showDatePicker(
-                context: context,
+              final value = await showMoxtonDatePicker(
+                context,
                 initialDate: _date,
                 firstDate: DateTime(2000),
                 lastDate: DateTime(2100),

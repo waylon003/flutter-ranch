@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -243,13 +244,27 @@ class _FinancePageState extends ConsumerState<FinancePage> {
         title: Text(tr('financeTitle')),
         actions: [
           if (_canRead && _plans.isNotEmpty)
-            IconButton(
-              tooltip: tr('financeCashOnly'),
-              onPressed: () {
-                setState(() => _cashOnly = !_cashOnly);
-                _load();
-              },
-              icon: Icon(_cashOnly ? Icons.payments : Icons.account_balance),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(
+                end: MoxtonSpacing.tight,
+              ),
+              child: Tooltip(
+                message: tr('financeToggleBasisTooltip'),
+                child: MoxtonFilterPill(
+                  key: const ValueKey('finance-cash-basis-pill'),
+                  label: tr(_cashOnly ? 'financeCashOnly' : 'financeAllBasis'),
+                  active: _cashOnly,
+                  leadingIcon: _cashOnly
+                      ? Icons.payments_outlined
+                      : Icons.account_balance_outlined,
+                  trailingIcon: null,
+                  onTap: () {
+                    MoxtonHaptics.selection();
+                    setState(() => _cashOnly = !_cashOnly);
+                    _load();
+                  },
+                ),
+              ),
             ),
         ],
       ),
@@ -261,33 +276,46 @@ class _FinancePageState extends ConsumerState<FinancePage> {
             )
           : null,
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? Padding(
+              padding: MoxtonSpacing.pageInsets(context),
+              child: const MoxtonSkeletonList(count: 3),
+            )
           : _error != null
-          ? Center(child: Text(_error!))
+          ? RanchStateView(
+              state: RanchViewState.error,
+              title: tr(_error!),
+              actionLabel: tr('retry'),
+              onAction: () {
+                setState(() {
+                  _loading = true;
+                  _error = null;
+                });
+                _load();
+              },
+            )
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
-                padding: MoxtonSpacing.pageSides.copyWith(
-                  top: MoxtonSpacing.tight,
-                  bottom: 100,
+                padding: EdgeInsets.fromLTRB(
+                  MoxtonSpacing.page,
+                  MoxtonSpacing.tight,
+                  MoxtonSpacing.page,
+                  math.max(104.0, MediaQuery.paddingOf(context).bottom + 96.0),
                 ),
                 children: [
                   if (_plans.isNotEmpty)
-                    DropdownButtonFormField<String>(
-                      initialValue: _planId,
-                      isExpanded: true,
-                      decoration: InputDecoration(labelText: tr('financePlan')),
-                      items: [
-                        for (final plan in _plans)
-                          DropdownMenuItem(
-                            value: plan['id'] as String,
-                            child: Text(
-                              plan['name'] as String? ?? '',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
+                    MoxtonSelectField<String>(
+                      label: tr('financePlan'),
+                      value: _planId,
+                      items: [for (final plan in _plans) plan['id'] as String],
+                      itemLabel: (id) =>
+                          _plans
+                                  .where((p) => p['id'] == id)
+                                  .firstOrNull?['name']
+                              as String? ??
+                          '',
                       onChanged: (value) {
+                        if (value == null) return;
                         setState(() => _planId = value);
                         _load();
                       },
@@ -683,27 +711,19 @@ class _QuickFinanceEntrySheetState extends State<_QuickFinanceEntrySheet> {
         ),
         if (widget.enterprises.isNotEmpty) ...[
           const SizedBox(height: MoxtonSpacing.tight),
-          DropdownButtonFormField<String?>(
-            initialValue: _enterpriseId,
-            isExpanded: true,
-            decoration: InputDecoration(labelText: tr('financeEnterprise')),
-            items: [
-              DropdownMenuItem(
-                value: null,
-                child: Text(
-                  tr('financeNoEnterprise'),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              for (final e in widget.enterprises)
-                DropdownMenuItem(
-                  value: e['id'] as String,
-                  child: Text(
-                    e['name'] as String? ?? '',
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-            ],
+          MoxtonSelectField<String>(
+            label: tr('financeEnterprise'),
+            hint: tr('financeNoEnterprise'),
+            value: _enterpriseId,
+            items: [for (final e in widget.enterprises) e['id'] as String],
+            itemLabel: (id) =>
+                widget.enterprises
+                        .where((e) => e['id'] == id)
+                        .firstOrNull?['name']
+                    as String? ??
+                '',
+            allowClear: true,
+            clearLabel: tr('financeNoEnterprise'),
             onChanged: (value) => setState(() => _enterpriseId = value),
           ),
         ],
@@ -719,8 +739,8 @@ class _QuickFinanceEntrySheetState extends State<_QuickFinanceEntrySheet> {
           children: [
             OutlinedButton.icon(
               onPressed: () async {
-                final chosen = await showDatePicker(
-                  context: context,
+                final chosen = await showMoxtonDatePicker(
+                  context,
                   initialDate: _date,
                   firstDate: DateTime(2000),
                   lastDate: DateTime(2100),

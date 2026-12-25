@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -191,60 +192,90 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     final hidden = changes.keys
         .where((id) => !visible.any((task) => task['id'] == id))
         .length;
+    final bottomInset = math.max(
+      96.0,
+      MediaQuery.paddingOf(context).bottom + 84.0,
+    );
+    final listPadding = EdgeInsets.fromLTRB(
+      MoxtonSpacing.page,
+      widget.embedded ? MoxtonSpacing.inline : MoxtonSpacing.tight,
+      MoxtonSpacing.page,
+      bottomInset,
+    );
     final content = MoxtonTopToastHost(
       controller: _topToast,
-      child: RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: MoxtonSpacing.pageInsets(
-            context,
-            top: widget.embedded ? MoxtonSpacing.inline : MoxtonSpacing.tight,
-          ),
-          children: [
-            if (_loading) const LinearProgressIndicator(),
-            if (tasks.hasError || mutations.hasError)
-              Text(tr('failureGeneric'))
-            else if (_notice == 'permissionDenied')
-              Text(tr('permissionDenied'))
-            else if (tasks.hasValue && mutations.hasValue) ...[
-              if (_notice != null && visible.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                  child: Text(
-                    tr(_notice!),
-                    style: const TextStyle(color: MoxtonColors.offline),
-                  ),
+      child: tasks.hasError || mutations.hasError
+          ? RanchStateView(
+              state: RanchViewState.error,
+              title: tr('failureGeneric'),
+              actionLabel: tr('retry'),
+              onAction: _refresh,
+            )
+          : _notice == 'permissionDenied'
+          ? RanchStateView(
+              state: RanchViewState.error,
+              title: tr('permissionDenied'),
+              actionLabel: tr('retry'),
+              onAction: _refresh,
+            )
+          : (!tasks.hasValue || !mutations.hasValue)
+          ? Padding(
+              padding: listPadding,
+              child: const MoxtonSkeletonList(count: 3),
+            )
+          : MoxtonTopProgressBar(
+              visible: _loading,
+              child: RefreshIndicator(
+                onRefresh: _refresh,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: listPadding,
+                  children: [
+                    if (_notice != null && visible.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: MoxtonSpacing.tight,
+                        ),
+                        child: Text(
+                          tr(_notice!),
+                          style: const TextStyle(color: MoxtonColors.offline),
+                        ),
+                      ),
+                    if (member.canOperateTasks && visible.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: MoxtonSpacing.tight,
+                        ),
+                        child: Text(
+                          tr('taskQuickCompleteHint'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    if (hidden > 0)
+                      MoxtonCard(
+                        child: Text(tr('taskBlocked', {'count': hidden})),
+                      ),
+                    if (visible.isEmpty && !_loading && hidden == 0)
+                      MoxtonCard(
+                        child: Text(
+                          tr(_notice == null ? 'taskEmpty' : 'taskNoCache'),
+                        ),
+                      ),
+                    for (final task in visible)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: MoxtonSpacing.tight,
+                        ),
+                        child: _card(
+                          task,
+                          changes[task['id']],
+                          member.canOperateTasks,
+                        ),
+                      ),
+                  ],
                 ),
-              if (member.canOperateTasks && visible.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                  child: Text(
-                    tr('taskQuickCompleteHint'),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              if (hidden > 0)
-                MoxtonCard(child: Text(tr('taskBlocked', {'count': hidden}))),
-              if (visible.isEmpty && !_loading && hidden == 0)
-                MoxtonCard(
-                  child: Text(
-                    tr(_notice == null ? 'taskEmpty' : 'taskNoCache'),
-                  ),
-                ),
-              for (final task in visible)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                  child: _card(
-                    task,
-                    changes[task['id']],
-                    member.canOperateTasks,
-                  ),
-                ),
-            ],
-          ],
-        ),
-      ),
+              ),
+            ),
     );
     if (widget.embedded) return content;
     return Scaffold(
