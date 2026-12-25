@@ -65,13 +65,32 @@ class FailedOnceDraftRepository extends RanchZoneRepository {
 }
 
 class CachedZonesRepository extends RanchZoneRepository {
-  CachedZonesRepository(RanchDatabase db, CloudHttpClient client)
-    : super(database: db, client: client, canManage: (_) => true);
+  CachedZonesRepository(
+    RanchDatabase db,
+    CloudHttpClient client, {
+    this.summary = const ZoneMapSummary(
+      zones: [],
+      devices: [],
+      recentTransfers: [],
+    ),
+    this.mapContext = const ZoneMapContext(),
+  }) : super(database: db, client: client, canManage: (_) => true);
+  final ZoneMapSummary summary;
+  final ZoneMapContext mapContext;
   final refreshes = <RanchScope>[];
   @override
   Future<void> refresh(RanchScope scope) async {
     refreshes.add(scope);
   }
+
+  @override
+  Future<ZoneMapSummary> refreshMapSummary(RanchScope scope) async => summary;
+
+  @override
+  Future<ZoneMapSummary> loadMapSummary(RanchScope scope) async => summary;
+
+  @override
+  Future<ZoneMapContext> loadMapContext(RanchScope scope) async => mapContext;
 }
 
 void main() {
@@ -121,6 +140,9 @@ void main() {
           ),
         ranchInternetProvider.overrideWith(
           (ref) => connectivity ?? Stream.value(online),
+        ),
+        ranchZoneMapRefreshProvider.overrideWith(
+          (ref, s) => const Stream<int>.empty(),
         ),
         ranchMapsConfiguredProvider.overrideWith((ref) async => configured),
         ranchAuthSessionProvider.overrideWith(
@@ -705,6 +727,332 @@ void main() {
     expect(find.textContaining('devices ·'), findsNothing);
     expect(find.byType(MoxtonMapStatusToast), findsOneWidget);
     expect(find.text('1 zones · 0 devices'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('V2.1 图层着色支持分区色、业务线归属与 5 档放牧密度热力', () {
+    final zoneA = cachedZone();
+    final zoneB = LocalZone(
+      accountId: scope.userId,
+      ranchId: scope.ranchId,
+      zoneId: 'zone-b',
+      name: 'South paddock',
+      boundaryGeoJson: jsonEncode(boundary),
+      version: 1,
+      updatedAt: DateTime.utc(2026),
+    );
+    final zoneC = LocalZone(
+      accountId: scope.userId,
+      ranchId: scope.ranchId,
+      zoneId: 'zone-c',
+      name: 'East paddock',
+      boundaryGeoJson: null,
+      version: 1,
+      updatedAt: DateTime.utc(2026),
+    );
+    final zones = [zoneA, zoneB, zoneC];
+    final boundaries = {
+      'zone-a': ZoneGeometry.read(zoneA.boundaryGeoJson)!,
+      'zone-b': ZoneGeometry.read(zoneB.boundaryGeoJson)!,
+    };
+    final summary = ZoneMapSummary(
+      zones: [
+        const ZoneMapZoneSummary(
+          id: 'zone-a',
+          name: 'North paddock',
+          areaHa: 10,
+          totalHead: 120,
+          totalDse: 240,
+          dsePerHa: 24.0,
+          flocks: [],
+        ),
+        const ZoneMapZoneSummary(
+          id: 'zone-b',
+          name: 'South paddock',
+          areaHa: 10,
+          totalHead: 40,
+          totalDse: 50,
+          dsePerHa: 5.0,
+          flocks: [],
+        ),
+      ],
+      devices: const [],
+      recentTransfers: const [],
+    );
+    const ctx = ZoneMapContext(
+      zoneEnterpriseIds: {'zone-a': 'ent-sheep', 'zone-b': 'ent-cattle'},
+      enterpriseCategories: {'ent-sheep': 'SHEEP', 'ent-cattle': 'CATTLE'},
+    );
+
+    final entColors = computeRanchZoneColors(
+      mode: RanchMapLayerMode.enterprise,
+      zones: zones,
+      boundaries: boundaries,
+      summary: summary,
+      context: ctx,
+    );
+    expect(entColors['zone-a'], const Color(0xFFF39A50));
+    expect(entColors['zone-b'], const Color(0xFFE05A47));
+    expect(entColors['zone-c'], const Color(0xFF8C8984));
+
+    final heatColors = computeRanchZoneColors(
+      mode: RanchMapLayerMode.stocking,
+      zones: zones,
+      boundaries: boundaries,
+      summary: summary,
+      context: ctx,
+    );
+    expect(heatColors['zone-a'], const Color(0xFFEF4444));
+    expect(heatColors['zone-b'], const Color(0xFF4ADE80));
+    expect(heatColors['zone-c'], const Color(0xFF8C8984));
+  });
+
+  test('V2.1 72h 转场虚线箭头 Polyline 生成过滤无效起点，输出虚线弧与箭头', () {
+    final north = ZoneGeometry.read(boundary)!;
+    final south = [
+      const ZoneVertex(150.05, -30.05),
+      const ZoneVertex(150.07, -30.05),
+      const ZoneVertex(150.07, -30.07),
+      const ZoneVertex(150.05, -30.07),
+    ];
+    final polylines = buildTransferPolylines(
+      transfers: [
+        ZoneMapTransferSummary(
+          id: 'tr-1',
+          fromZoneId: 'zone-a',
+          toZoneId: 'zone-b',
+          flockId: 'flock-1',
+          flockName: 'Merino Ewes',
+          headcountDelta: 65,
+          sourceRefType: 'MANUAL',
+          eventDate: DateTime.utc(2026, 12, 24),
+          createdAt: DateTime.utc(2026, 12, 24, 9),
+        ),
+        ZoneMapTransferSummary(
+          id: 'tr-ignored',
+          fromZoneId: null,
+          toZoneId: 'zone-b',
+          flockId: 'flock-1',
+          flockName: 'Merino Ewes',
+          headcountDelta: 20,
+          sourceRefType: 'MANUAL',
+          eventDate: DateTime.utc(2026, 12, 24),
+          createdAt: DateTime.utc(2026, 12, 24, 10),
+        ),
+      ],
+      boundaries: {'zone-a': north, 'zone-b': south},
+    );
+
+    expect(polylines, hasLength(2));
+    final dashed = polylines.firstWhere(
+      (p) => p.polylineId.value == 'transfer-line-tr-1',
+    );
+    final arrow = polylines.firstWhere(
+      (p) => p.polylineId.value == 'transfer-arrow-tr-1',
+    );
+    expect(dashed.patterns, isNotEmpty);
+    expect(dashed.points.length, greaterThan(4));
+    expect(arrow.points, hasLength(3));
+  });
+
+  testWidgets('V2.1 全屏地图支持图层切换与 72h 开关，点击分区弹出含畜群/停药期/待办任务与一键动作的现场摘要抽屉并支持转场入队', (
+    tester,
+  ) async {
+    final southBoundary = ZoneGeometry.polygon([
+      const ZoneVertex(150.04, -30.04),
+      const ZoneVertex(150.06, -30.04),
+      const ZoneVertex(150.06, -30.06),
+      const ZoneVertex(150.04, -30.06),
+    ]);
+    final v2Summary = ZoneMapSummary(
+      zones: [
+        ZoneMapZoneSummary(
+          id: 'zone-a',
+          name: 'North paddock',
+          areaHa: 18.5,
+          totalHead: 145,
+          totalDse: 290,
+          dsePerHa: 15.7,
+          flocks: [
+            ZoneMapFlockSummary(
+              id: 'flock-1',
+              name: 'Merino Ewes',
+              quantity: 145,
+              dsePerHead: 2.0,
+              inWithholding: true,
+              withholdingUntil: DateTime.utc(2026, 12, 31),
+            ),
+          ],
+        ),
+        const ZoneMapZoneSummary(
+          id: 'zone-b',
+          name: 'South paddock',
+          areaHa: 12.0,
+          totalHead: 0,
+          totalDse: 0,
+          dsePerHa: 0,
+          flocks: [],
+        ),
+      ],
+      devices: const [
+        ZoneMapDeviceSummary(
+          id: 'dev-1',
+          name: 'Counter A',
+          productType: 'ai_camera',
+          status: 'active',
+          zoneId: 'zone-a',
+          online: true,
+        ),
+      ],
+      recentTransfers: [
+        ZoneMapTransferSummary(
+          id: 'tr-72',
+          fromZoneId: 'zone-b',
+          toZoneId: 'zone-a',
+          flockId: 'flock-1',
+          flockName: 'Merino Ewes',
+          headcountDelta: 145,
+          sourceRefType: 'MANUAL',
+          eventDate: DateTime.utc(2026, 12, 24),
+          createdAt: DateTime.utc(2026, 12, 24, 12),
+        ),
+      ],
+    );
+    const v2Context = ZoneMapContext(
+      zoneEnterpriseIds: {'zone-a': 'ent-1'},
+      enterpriseCategories: {'ent-1': 'SHEEP'},
+      pendingTasksByZone: {'zone-a': 2},
+      pendingTasksByFlock: {'flock-1': 1},
+    );
+
+    final container = await mount(
+      tester,
+      const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
+      online: true,
+      scale: 1.3,
+      role: RanchRole.owner,
+      repositoryFactory: (db, client) => CachedZonesRepository(
+        db,
+        client,
+        summary: v2Summary,
+        mapContext: v2Context,
+      ),
+      seed: (db) async {
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-a',
+            'North paddock',
+            jsonEncode(boundary),
+          ],
+        );
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-b',
+            'South paddock',
+            jsonEncode(southBoundary),
+          ],
+        );
+      },
+    );
+
+    // 1. 顶部图层切换胶囊与 72h 转场开关可见并可平滑切换。
+    expect(find.byKey(const ValueKey('map-layer-zone')), findsOneWidget);
+    expect(find.byKey(const ValueKey('map-layer-enterprise')), findsOneWidget);
+    expect(find.byKey(const ValueKey('map-layer-stocking')), findsOneWidget);
+    expect(find.byKey(const ValueKey('map-transfers-toggle')), findsOneWidget);
+
+    final stockingPill = find.byKey(const ValueKey('map-layer-stocking'));
+    await tester.ensureVisible(stockingPill);
+    await tester.tap(stockingPill);
+    await tester.pumpAndSettle();
+    expect(
+      container.read(ranchMapViewProvider(scope)).layerMode,
+      RanchMapLayerMode.stocking,
+    );
+
+    final transfersPill = find.byKey(const ValueKey('map-transfers-toggle'));
+    await tester.ensureVisible(transfersPill);
+    await tester.tap(transfersPill);
+    await tester.pumpAndSettle();
+    expect(container.read(ranchMapViewProvider(scope)).showTransfers, false);
+
+    // 2. 现场作业摘要抽屉展示面积、设备数、待办任务数、畜群头数与停药期到期日。
+    expect(find.textContaining('18.50'), findsOneWidget);
+    expect(find.textContaining('1 devices'), findsOneWidget);
+    expect(find.text('3 open tasks'), findsOneWidget);
+    expect(find.text('Merino Ewes'), findsOneWidget);
+    expect(find.text('145 hd'), findsOneWidget);
+    expect(find.textContaining('31/12/2026'), findsOneWidget);
+
+    // 3. 高频一键动作按钮全部可见（管理员可见「编辑围栏」）。
+    expect(
+      find.byKey(const ValueKey('map-action-transfer-btn')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('map-action-apply-btn')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('map-action-edit-zone-btn')),
+      findsOneWidget,
+    );
+
+    // 4. 点击「畜群转场」并确认提交，将 TRANSFER 异动写入离线队列。
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('map-action-transfer-btn')),
+    );
+    await tester.tap(find.byKey(const ValueKey('map-action-transfer-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('map-transfer-confirm-btn')));
+    await tester.pumpAndSettle();
+
+    final db = container.read(ranchDatabaseProvider);
+    final history = await db.fieldMutationHistory(scope);
+    expect(history, hasLength(1));
+    final payload = jsonDecode(history.single.payloadJson) as Map;
+    expect(payload['event_type'], 'TRANSFER');
+    expect(payload['from_zone_id'], 'zone-a');
+    expect(payload['to_zone_id'], 'zone-b');
+    expect(payload['headcount_delta'], 145);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('V2.1 非管理员（operator）在分区摘要抽屉可见转场与施用，隐藏编辑围栏，且离线 1.3x 零溢出', (
+    tester,
+  ) async {
+    await mount(
+      tester,
+      const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
+      online: false,
+      scale: 1.3,
+      role: RanchRole.operator,
+      repositoryFactory: (db, client) => CachedZonesRepository(db, client),
+      seed: (db) async {
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-a',
+            'North paddock',
+            jsonEncode(boundary),
+          ],
+        );
+      },
+    );
+    expect(
+      find.byKey(const ValueKey('map-action-transfer-btn')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('map-action-apply-btn')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('map-action-edit-zone-btn')),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
   });
 }

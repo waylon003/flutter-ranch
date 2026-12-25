@@ -307,6 +307,304 @@ class ZoneMapBitmaps {
     });
   }
 
+  /// V2.1 分区中心紧凑现场状态气泡：畜群总头数 + 红底 W 停药期角标 + 设备数小标 + 分区名称。
+  Future<BitmapDescriptor> zoneFieldStatusBadge({
+    required int headcount,
+    required bool hasWithholding,
+    required int deviceCount,
+    required Color zoneColor,
+    required bool selected,
+    required double ratio,
+    required TextScaler textScaler,
+    String? zoneLabel,
+    String headUnit = 'hd',
+  }) {
+    final shortLabel = zoneLabel?.trim();
+    if (headcount <= 0 &&
+        !hasWithholding &&
+        deviceCount <= 0 &&
+        shortLabel != null &&
+        shortLabel.isNotEmpty) {
+      return zoneNameBadge(
+        name: shortLabel,
+        zoneColor: zoneColor,
+        selected: selected,
+        ratio: ratio,
+        textScaler: textScaler,
+      );
+    }
+    final devText = deviceCount > 99 ? '99+' : '$deviceCount';
+    final headText = headcount > 9999 ? '9999+' : '$headcount';
+    final key =
+        'zone-status-$headText-$headUnit-$hasWithholding-$devText-${zoneColor.toARGB32()}-$selected-${shortLabel ?? ''}-$ratio-${textScaler.scale(11)}';
+    return _cached(key, () async {
+      final clampedScaler = textScaler.clamp(
+        minScaleFactor: 1.0,
+        maxScaleFactor: 1.25,
+      );
+
+      TextPainter? headPainter;
+      if (headcount > 0 || (deviceCount == 0 && !hasWithholding)) {
+        headPainter = TextPainter(
+          text: TextSpan(
+            children: [
+              TextSpan(
+                text: headText,
+                style: const TextStyle(
+                  fontFeatures: MoxtonType.figures,
+                  fontSize: 12.5,
+                  height: 1.0,
+                  fontWeight: FontWeight.w700,
+                  color: MoxtonColors.textPrimary,
+                ),
+              ),
+              if (headUnit.isNotEmpty)
+                TextSpan(
+                  text: ' $headUnit',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    height: 1.0,
+                    fontWeight: FontWeight.w500,
+                    color: MoxtonColors.textSecondary,
+                  ),
+                ),
+            ],
+          ),
+          textDirection: TextDirection.ltr,
+          textScaler: clampedScaler,
+        )..layout();
+      }
+
+      TextPainter? withholdingPainter;
+      if (hasWithholding) {
+        withholdingPainter = TextPainter(
+          text: const TextSpan(
+            text: 'W',
+            style: TextStyle(
+              fontSize: 11,
+              height: 1.0,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFFFFFFFF),
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          textScaler: clampedScaler,
+        )..layout();
+      }
+
+      TextPainter? devicePainter;
+      if (deviceCount > 0) {
+        devicePainter = TextPainter(
+          text: TextSpan(
+            text: devText,
+            style: TextStyle(
+              fontFeatures: MoxtonType.figures,
+              fontSize: 10.5,
+              height: 1.0,
+              fontWeight: FontWeight.w700,
+              color: zoneColor,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          textScaler: clampedScaler,
+        )..layout();
+      }
+
+      TextPainter? labelPainter;
+      if (shortLabel != null && shortLabel.isNotEmpty) {
+        labelPainter = TextPainter(
+          text: TextSpan(text: shortLabel, style: MoxtonType.tooltip),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          ellipsis: '…',
+          textScaler: textScaler,
+        )..layout(maxWidth: 144);
+      }
+
+      const dotSize = 7.0;
+      const gap = 5.0;
+      const hPad = 9.0;
+      final wBadgeSize = withholdingPainter == null
+          ? 0.0
+          : math.max(18.0, withholdingPainter.height + 6);
+      final devChipWidth = devicePainter == null
+          ? 0.0
+          : 12.0 + devicePainter.width + 6;
+      final devChipHeight = devicePainter == null
+          ? 0.0
+          : math.max(18.0, devicePainter.height + 5);
+
+      var contentWidth = dotSize;
+      if (headPainter != null) contentWidth += gap + headPainter.width;
+      if (withholdingPainter != null) contentWidth += gap + wBadgeSize;
+      if (devicePainter != null) contentWidth += gap + devChipWidth;
+
+      final pillWidth = contentWidth + hPad * 2;
+      final pillHeight = math.max(
+        26.0,
+        math.max(
+          (headPainter?.height ?? 0) + 10,
+          math.max(wBadgeSize + 6, devChipHeight + 6),
+        ),
+      );
+      final labelBoxWidth = labelPainter == null
+          ? 0.0
+          : labelPainter.width + 14;
+      final labelBoxHeight = labelPainter == null
+          ? 0.0
+          : labelPainter.height + 6;
+      final canvasWidth = math.max(
+        48.0,
+        math.max(pillWidth + 10, labelBoxWidth + 8),
+      );
+      final totalContentHeight =
+          pillHeight + (labelPainter == null ? 0 : labelBoxHeight + 4);
+      final canvasHeight = math.max(48.0, totalContentHeight + 10);
+      final size = Size(canvasWidth, canvasHeight);
+
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)..scale(ratio);
+
+      final topOffset = (canvasHeight - totalContentHeight) / 2;
+      final pillRect = Rect.fromLTWH(
+        (canvasWidth - pillWidth) / 2,
+        topOffset,
+        pillWidth,
+        pillHeight,
+      );
+      final pillRRect = RRect.fromRectAndRadius(
+        pillRect,
+        Radius.circular(pillHeight / 2),
+      );
+
+      if (selected) {
+        canvas.drawRRect(
+          pillRRect.inflate(3),
+          Paint()..color = zoneColor.withValues(alpha: 0.34),
+        );
+      }
+
+      canvas.drawRRect(pillRRect, Paint()..color = MoxtonColors.overlay);
+      canvas.drawRRect(
+        pillRRect.deflate(0.9),
+        Paint()
+          ..color = hasWithholding ? const Color(0xFFE0483E) : zoneColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = selected ? 2.2 : 1.6,
+      );
+
+      var cursorX = pillRect.left + hPad;
+      final centerY = pillRect.center.dy;
+
+      // 1. 分区色圆点
+      canvas.drawCircle(
+        Offset(cursorX + dotSize / 2, centerY),
+        dotSize / 2,
+        Paint()..color = zoneColor,
+      );
+      cursorX += dotSize;
+
+      // 2. 畜群总头数
+      if (headPainter != null) {
+        cursorX += gap;
+        headPainter.paint(
+          canvas,
+          Offset(cursorX, centerY - headPainter.height / 2),
+        );
+        cursorX += headPainter.width;
+        headPainter.dispose();
+      }
+
+      // 3. 红底 W 停药期角标
+      if (withholdingPainter != null) {
+        cursorX += gap;
+        final wCenter = Offset(cursorX + wBadgeSize / 2, centerY);
+        canvas.drawCircle(
+          wCenter,
+          wBadgeSize / 2,
+          Paint()..color = const Color(0xFFD9382E),
+        );
+        withholdingPainter.paint(
+          canvas,
+          Offset(
+            wCenter.dx - withholdingPainter.width / 2,
+            wCenter.dy - withholdingPainter.height / 2,
+          ),
+        );
+        withholdingPainter.dispose();
+        cursorX += wBadgeSize;
+      }
+
+      // 4. 设备数小标
+      if (devicePainter != null) {
+        cursorX += gap;
+        final devRect = Rect.fromLTWH(
+          cursorX,
+          centerY - devChipHeight / 2,
+          devChipWidth,
+          devChipHeight,
+        );
+        final devRRect = RRect.fromRectAndRadius(
+          devRect,
+          Radius.circular(devChipHeight / 2),
+        );
+        canvas.drawRRect(devRRect, Paint()..color = MoxtonColors.surfaceRaised);
+        canvas.drawRRect(
+          devRRect.deflate(0.5),
+          Paint()
+            ..color = zoneColor.withValues(alpha: 0.65)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1,
+        );
+        // 微型硬件信号点
+        canvas.drawCircle(
+          Offset(devRect.left + 6.5, centerY),
+          2.2,
+          Paint()..color = zoneColor,
+        );
+        devicePainter.paint(
+          canvas,
+          Offset(devRect.left + 11.5, centerY - devicePainter.height / 2),
+        );
+        devicePainter.dispose();
+      }
+
+      // 5. 分区名称胶囊
+      if (labelPainter != null) {
+        final labelRect = Rect.fromCenter(
+          center: Offset(
+            canvasWidth / 2,
+            pillRect.bottom + 4 + labelBoxHeight / 2,
+          ),
+          width: labelBoxWidth,
+          height: labelBoxHeight,
+        );
+        final labelRRect = RRect.fromRectAndRadius(
+          labelRect,
+          const Radius.circular(6),
+        );
+        canvas.drawRRect(labelRRect, Paint()..color = MoxtonColors.overlay);
+        canvas.drawRRect(
+          labelRRect.deflate(0.5),
+          Paint()
+            ..color = zoneColor.withValues(alpha: 0.72)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1,
+        );
+        labelPainter.paint(
+          canvas,
+          Offset(
+            labelRect.center.dx - labelPainter.width / 2,
+            labelRect.center.dy - labelPainter.height / 2,
+          ),
+        );
+        labelPainter.dispose();
+      }
+
+      return _bitmap(recorder, size, ratio);
+    });
+  }
+
   Future<BitmapDescriptor> _cached(
     String key,
     Future<BitmapDescriptor> Function() create,

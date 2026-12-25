@@ -93,4 +93,115 @@ void main() {
       expect(badgeB.height, greaterThan(badgeA.height!));
     });
   });
+
+  testWidgets('V2.1 分区中心现场状态气泡展示头数、红底 W 停药期角标与设备数小标，满足 48dp 并按状态缓存', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final renderer = ZoneMapBitmaps();
+      final withWhp =
+          await renderer.zoneFieldStatusBadge(
+                headcount: 180,
+                hasWithholding: true,
+                deviceCount: 2,
+                zoneColor: MoxtonColors.zonePalette[0],
+                selected: true,
+                zoneLabel: 'North paddock',
+                headUnit: '头',
+                ratio: 2,
+                textScaler: TextScaler.noScaling,
+              )
+              as BytesMapBitmap;
+      final withWhpCached =
+          await renderer.zoneFieldStatusBadge(
+                headcount: 180,
+                hasWithholding: true,
+                deviceCount: 2,
+                zoneColor: MoxtonColors.zonePalette[0],
+                selected: true,
+                zoneLabel: 'North paddock',
+                headUnit: '头',
+                ratio: 2,
+                textScaler: TextScaler.noScaling,
+              )
+              as BytesMapBitmap;
+      final withoutWhp =
+          await renderer.zoneFieldStatusBadge(
+                headcount: 180,
+                hasWithholding: false,
+                deviceCount: 2,
+                zoneColor: MoxtonColors.zonePalette[0],
+                selected: true,
+                zoneLabel: 'North paddock',
+                headUnit: '头',
+                ratio: 2,
+                textScaler: TextScaler.noScaling,
+              )
+              as BytesMapBitmap;
+      final withWhpCompact =
+          await renderer.zoneFieldStatusBadge(
+                headcount: 180,
+                hasWithholding: true,
+                deviceCount: 2,
+                zoneColor: MoxtonColors.zonePalette[0],
+                selected: true,
+                headUnit: '头',
+                ratio: 2,
+                textScaler: TextScaler.noScaling,
+              )
+              as BytesMapBitmap;
+      final withoutWhpCompact =
+          await renderer.zoneFieldStatusBadge(
+                headcount: 180,
+                hasWithholding: false,
+                deviceCount: 2,
+                zoneColor: MoxtonColors.zonePalette[0],
+                selected: true,
+                headUnit: '头',
+                ratio: 2,
+                textScaler: TextScaler.noScaling,
+              )
+              as BytesMapBitmap;
+      final emptyFallback =
+          await renderer.zoneFieldStatusBadge(
+                headcount: 0,
+                hasWithholding: false,
+                deviceCount: 0,
+                zoneColor: MoxtonColors.zonePalette[1],
+                selected: false,
+                zoneLabel: 'Resting paddock',
+                headUnit: 'hd',
+                ratio: 2,
+                textScaler: TextScaler.noScaling,
+              )
+              as BytesMapBitmap;
+
+      expect(withWhp.width, greaterThanOrEqualTo(48));
+      expect(withWhp.height, greaterThanOrEqualTo(48));
+      expect(withWhpCached, same(withWhp));
+      expect(withoutWhp, isNot(same(withWhp)));
+      expect(withWhpCompact.width!, greaterThan(withoutWhpCompact.width!));
+      expect(emptyFallback.width, greaterThanOrEqualTo(48));
+      expect(emptyFallback.height, greaterThanOrEqualTo(48));
+
+      // 验证停药期红底 W 像素确实绘制在位图中。
+      final codec = await ui.instantiateImageCodec(withWhp.byteData);
+      final image = (await codec.getNextFrame()).image;
+      final raw = (await image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!.buffer.asUint8List();
+      var redPixels = 0;
+      for (var i = 0; i < raw.length; i += 4) {
+        if (raw[i] > 195 &&
+            raw[i + 1] < 85 &&
+            raw[i + 2] < 85 &&
+            raw[i + 3] > 200) {
+          redPixels++;
+        }
+      }
+      expect(redPixels, greaterThan(40));
+      image.dispose();
+      codec.dispose();
+    });
+  });
 }

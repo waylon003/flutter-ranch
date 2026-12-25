@@ -10,7 +10,11 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
+import 'field_mutation_sync.dart';
+import 'field_photo.dart';
 import 'identity_pages.dart';
+import 'inventory_application_sheet.dart';
+import 'ranch_database_provider.dart';
 import 'ranch_pages.dart';
 import 'zone_geometry.dart';
 import 'zone_repository.dart';
@@ -21,11 +25,239 @@ part 'ranch_map_workspace.dart';
 part 'ranch_map_search.dart';
 part 'zone_editor.dart';
 
+const _unassignedMapColor = Color(0xFF8C8984);
+const _withholdingBadgeRed = Color(0xFFD9382E);
+const _enterpriseCategoryColors = <String, Color>{
+  'SHEEP': Color(0xFFF39A50),
+  'CATTLE': Color(0xFFE05A47),
+  'CROP': Color(0xFF5BD196),
+  'FODDER': Color(0xFFA8D85B),
+  'PASTURE': Color(0xFF4FD1D9),
+  'OVERHEAD': Color(0xFFB58BFF),
+};
+
 bool _manager(WidgetRef ref, RanchScope scope) =>
     ref.watch(ranchAuthSessionProvider)?.userId == scope.userId &&
     ref
         .watch(ranchMembershipsProvider)
         .any((r) => r.id == scope.ranchId && r.role.canManageDevices);
+
+bool _canOperateAssets(WidgetRef ref, RanchScope scope) {
+  if (ref.watch(ranchAuthSessionProvider)?.userId != scope.userId) return false;
+  final membership = ref
+      .watch(ranchMembershipsProvider)
+      .where((r) => r.id == scope.ranchId)
+      .firstOrNull;
+  if (membership == null) return false;
+  final assetLevel =
+      (membership.effectivePerms['asset'] as Map?)?['level'] as String?;
+  if (assetLevel != null) {
+    return const {'operate', 'admin'}.contains(assetLevel);
+  }
+  return membership.role != RanchRole.viewer;
+}
+
+/// 按 V2.1 图层模式计算分区着色（与 Web coloring.ts 保持同口径同色带）。
+Map<String, Color> computeRanchZoneColors({
+  required RanchMapLayerMode mode,
+  required List<LocalZone> zones,
+  required Map<String, List<ZoneVertex>> boundaries,
+  ZoneMapSummary? summary,
+  ZoneMapContext? context,
+}) {
+  if (mode == RanchMapLayerMode.zone) {
+    return _zoneColors(zones);
+  }
+  if (mode == RanchMapLayerMode.enterprise) {
+    final zoneEnt = context?.zoneEnterpriseIds ?? const <String, String>{};
+    final entCat = context?.enterpriseCategories ?? const <String, String>{};
+    final distinctEnterpriseIds = zoneEnt.values.toSet().toList()..sort();
+    return {
+      for (final zone in zones)
+        zone.zoneId: () {
+          final entId = zoneEnt[zone.zoneId];
+          if (entId == null || entId.isEmpty) return _unassignedMapColor;
+          final cat = entCat[entId];
+          if (cat != null && _enterpriseCategoryColors.containsKey(cat)) {
+            return _enterpriseCategoryColors[cat]!;
+          }
+          final idx = distinctEnterpriseIds.indexOf(entId);
+          return idx >= 0
+              ? MoxtonColors.zonePalette[idx % MoxtonColors.zonePalette.length]
+              : _unassignedMapColor;
+        }(),
+    };
+  }
+  final byZone = {
+    for (final item in summary?.zones ?? const <ZoneMapZoneSummary>[])
+      item.id: item,
+  };
+  return {
+    for (final zone in zones)
+      zone.zoneId: () {
+        final item = byZone[zone.zoneId];
+        double? dsePerHa = item?.dsePerHa;
+        if (dsePerHa == null && item != null) {
+          final pts = boundaries[zone.zoneId];
+          final areaHa = (item.areaHa != null && item.areaHa! > 0)
+              ? item.areaHa!
+              : (pts != null && pts.length >= 3
+                    ? ZoneDrawing(pts).hectares
+                    : 0.0);
+          if (areaHa > 0) {
+            dsePerHa = item.totalDse / areaHa;
+          }
+        }
+        return stockingDensityColor(dsePerHa);
+      }(),
+  };
+}
+
+/// 放牧密度（DSE/ha）5 档热力着色，与 Web coloring.ts 严格对齐。
+Color stockingDensityColor(double? dsePerHa) {
+  if (dsePerHa == null || !dsePerHa.isFinite) return _unassignedMapColor;
+  if (dsePerHa <= 0) return const Color(0xFF60A5FA);
+  if (dsePerHa < 8) return const Color(0xFF4ADE80);
+  if (dsePerHa < 15) return const Color(0xFFFACC15);
+  if (dsePerHa < 22) return const Color(0xFFFB923C);
+  return const Color(0xFFEF4444);
+}
+
+List<LatLng> _curvedTransferPoints(LatLng from, LatLng to, int curveIndex) {
+  final dLat = to.latitude - from.latitude;
+  final dLng = to.longitude - from.longitude;
+  final midLat = (from.latitude + to.latitude) / 2;
+  final midLng = (from.longitude + to.longitude) / 2;
+  final cosLat = math.cos(midLat * math.pi / 180).abs().clamp(0.15, 1.0);
+  final dx = dLng * cosLat;
+  final dy = dLat;
+  final dist = math.sqrt(dx * dx + dy * dy);
+  if (dist < 1e-8) return [from, to];
+  final bendSign = curveIndex.isEven ? 1.0 : -1.0;
+  final bendMag = dist * (0.14 + (curveIndex ~/ 2) * 0.07);
+  final perpX = -dy / dist * bendMag * bendSign;
+  final perpY = dx / dist * bendMag * bendSign;
+  final ctrlLat = midLat + perpY;
+  final ctrlLng = midLng + perpX / cosLat;
+
+  const steps = 12;
+  return [
+    for (var i = 0; i <= steps; i++)
+      () {
+        final t = i / steps;
+        final inv = 1 - t;
+        final lat =
+            inv * inv * from.latitude +
+            2 * inv * t * ctrlLat +
+            t * t * to.latitude;
+        final lng =
+            inv * inv * from.longitude +
+            2 * inv * t * ctrlLng +
+            t * t * to.longitude;
+        return LatLng(lat, lng);
+      }(),
+  ];
+}
+
+List<LatLng> _transferArrowhead(List<LatLng> curve) {
+  if (curve.length < 2) return const [];
+  final tip = curve.last;
+  final prev = curve[curve.length - 2];
+  final cosLat = math.cos(tip.latitude * math.pi / 180).abs().clamp(0.15, 1.0);
+  final dx = (tip.longitude - prev.longitude) * cosLat;
+  final dy = tip.latitude - prev.latitude;
+  final segLen = math.sqrt(dx * dx + dy * dy);
+  if (segLen < 1e-9) return const [];
+  final totalDx = (curve.last.longitude - curve.first.longitude) * cosLat;
+  final totalDy = curve.last.latitude - curve.first.latitude;
+  final totalLen = math.sqrt(totalDx * totalDx + totalDy * totalDy);
+  final headLen = (totalLen * 0.14).clamp(0.0004, 0.0045);
+  final ux = dx / segLen;
+  final uy = dy / segLen;
+  const wingAngle = 0.52; // ~30 deg
+  final cosA = math.cos(wingAngle);
+  final sinA = math.sin(wingAngle);
+  final leftX = -(ux * cosA - uy * sinA) * headLen;
+  final leftY = -(ux * sinA + uy * cosA) * headLen;
+  final rightX = -(ux * cosA + uy * sinA) * headLen;
+  final rightY = -(-ux * sinA + uy * cosA) * headLen;
+  return [
+    LatLng(tip.latitude + leftY, tip.longitude + leftX / cosLat),
+    tip,
+    LatLng(tip.latitude + rightY, tip.longitude + rightX / cosLat),
+  ];
+}
+
+/// 将近 72h 畜群转场记录构造成虚线弧线与方向箭头 Polyline 集合。
+Set<Polyline> buildTransferPolylines({
+  required List<ZoneMapTransferSummary> transfers,
+  required Map<String, List<ZoneVertex>> boundaries,
+}) {
+  final result = <Polyline>{};
+  final pairCounts = <String, int>{};
+  for (final transfer in transfers) {
+    final fromId = transfer.fromZoneId;
+    final toId = transfer.toZoneId;
+    if (fromId == null || fromId.isEmpty || fromId == toId) continue;
+    final fromPts = boundaries[fromId];
+    final toPts = boundaries[toId];
+    if (fromPts == null || toPts == null) continue;
+    final pairKey = '$fromId->$toId';
+    final curveIndex = pairCounts[pairKey] ?? 0;
+    pairCounts[pairKey] = curveIndex + 1;
+    final curve = _curvedTransferPoints(
+      _visualCenter(fromPts),
+      _visualCenter(toPts),
+      curveIndex,
+    );
+    final isCamera = transfer.sourceRefType == 'CAMERA_SESSION';
+    final color = isCamera ? MoxtonColors.info : MoxtonColors.accentBright;
+    result.add(
+      Polyline(
+        polylineId: PolylineId('transfer-line-${transfer.id}'),
+        points: curve,
+        color: color,
+        width: 3,
+        patterns: [PatternItem.dash(18), PatternItem.gap(10)],
+        startCap: Cap.roundCap,
+        endCap: Cap.roundCap,
+        zIndex: 4,
+      ),
+    );
+    final head = _transferArrowhead(curve);
+    if (head.length == 3) {
+      result.add(
+        Polyline(
+          polylineId: PolylineId('transfer-arrow-${transfer.id}'),
+          points: head,
+          color: color,
+          width: 3,
+          startCap: Cap.roundCap,
+          endCap: Cap.roundCap,
+          zIndex: 5,
+        ),
+      );
+    }
+  }
+  return result;
+}
+
+Map<String, int> _resolveDeviceCounts(
+  Map<String, int> fallback,
+  ZoneMapSummary? summary,
+) {
+  if (summary == null || (summary.devices.isEmpty && fallback.isNotEmpty)) {
+    return fallback;
+  }
+  final counts = <String, int>{};
+  for (final device in summary.devices) {
+    final zoneId = device.zoneId;
+    if (zoneId != null && zoneId.isNotEmpty) {
+      counts[zoneId] = (counts[zoneId] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
 
 Map<String, List<ZoneVertex>> _boundaries(List<LocalZone> zones) {
   final result = <String, List<ZoneVertex>>{};
@@ -197,7 +429,12 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _scheduleMarkerRefresh();
+    _scheduleMarkerRefresh(
+      colors: _resolvedColors,
+      deviceCounts: widget.deviceCounts,
+      zoneSummaries: const {},
+      headUnit: RanchStrings.of(context).text('mapHeadUnit'),
+    );
   }
 
   @override
@@ -226,7 +463,6 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
         !ref.read(ranchMapViewProvider(widget.scope)).fittedZones) {
       unawaited(_fitSelection());
     }
-    _scheduleMarkerRefresh();
   }
 
   @override
@@ -235,9 +471,13 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     super.dispose();
   }
 
-  void _scheduleMarkerRefresh() {
+  void _scheduleMarkerRefresh({
+    required Map<String, Color> colors,
+    required Map<String, int> deviceCounts,
+    required Map<String, ZoneMapZoneSummary> zoneSummaries,
+    required String headUnit,
+  }) {
     final boundaries = _boundaries(widget.zones);
-    final colors = _resolvedColors;
     final selectedIds = _selectedIds;
     final ratio = MediaQuery.devicePixelRatioOf(context);
     final scaler = MediaQuery.textScalerOf(context);
@@ -245,16 +485,31 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     final parts = <String>[
       '$ratio',
       '${scaler.scale(11)}',
+      headUnit,
       sortedSelected.join(','),
       for (final zone in widget.zones)
         if (boundaries.containsKey(zone.zoneId))
-          '${zone.zoneId}:${zone.name}:${widget.deviceCounts[zone.zoneId] ?? 0}:${colors[zone.zoneId]?.toARGB32()}:${zone.boundaryGeoJson}',
+          () {
+            final summary = zoneSummaries[zone.zoneId];
+            final head = summary?.totalHead ?? 0;
+            final whp = summary?.flocks.any((f) => f.inWithholding) ?? false;
+            return '${zone.zoneId}:${zone.name}:$head:$whp:${deviceCounts[zone.zoneId] ?? 0}:${colors[zone.zoneId]?.toARGB32()}:${zone.boundaryGeoJson}';
+          }(),
     ];
     final sig = parts.join('|');
     if (sig == _markerSignature) return;
     _markerSignature = sig;
     unawaited(
-      _rebuildDeviceMarkers(boundaries, colors, selectedIds, ratio, scaler),
+      _rebuildDeviceMarkers(
+        boundaries,
+        colors,
+        selectedIds,
+        deviceCounts,
+        zoneSummaries,
+        headUnit,
+        ratio,
+        scaler,
+      ),
     );
   }
 
@@ -262,19 +517,37 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     Map<String, List<ZoneVertex>> boundaries,
     Map<String, Color> colors,
     Set<String> selectedIds,
+    Map<String, int> deviceCounts,
+    Map<String, ZoneMapZoneSummary> zoneSummaries,
+    String headUnit,
     double ratio,
     TextScaler scaler,
   ) async {
     final epoch = ++_markerEpoch;
-    final entries = <({LocalZone zone, List<ZoneVertex> points, int count})>[
-      for (final zone in widget.zones)
-        if (boundaries[zone.zoneId] case final points?)
-          (
-            zone: zone,
-            points: points,
-            count: widget.deviceCounts[zone.zoneId] ?? 0,
-          ),
-    ];
+    final entries =
+        <
+          ({
+            LocalZone zone,
+            List<ZoneVertex> points,
+            int headcount,
+            bool hasWithholding,
+            int deviceCount,
+          })
+        >[
+          for (final zone in widget.zones)
+            if (boundaries[zone.zoneId] case final points?)
+              () {
+                final summary = zoneSummaries[zone.zoneId];
+                return (
+                  zone: zone,
+                  points: points,
+                  headcount: summary?.totalHead ?? 0,
+                  hasWithholding:
+                      summary?.flocks.any((f) => f.inWithholding) ?? false,
+                  deviceCount: deviceCounts[zone.zoneId] ?? 0,
+                );
+              }(),
+        ];
     if (entries.isEmpty) {
       if (mounted && _deviceMarkers.isNotEmpty) {
         setState(() => _deviceMarkers = {});
@@ -284,9 +557,12 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     try {
       final icons = await Future.wait([
         for (final entry in entries)
-          _bitmaps.zoneDeviceBadge(
-            count: entry.count,
+          _bitmaps.zoneFieldStatusBadge(
+            headcount: entry.headcount,
+            hasWithholding: entry.hasWithholding,
+            deviceCount: entry.deviceCount,
             zoneLabel: entry.zone.name,
+            headUnit: headUnit,
             zoneColor: colors[entry.zone.zoneId] ?? MoxtonColors.accentBright,
             selected: selectedIds.contains(entry.zone.zoneId),
             ratio: ratio,
@@ -406,6 +682,13 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context), scope = widget.scope;
     final refresh = ref.watch(ranchHomeZoneRefreshProvider(scope));
+    ref.watch(ranchZoneMapRefreshProvider(scope));
+    final mapSummary = ref
+        .watch(ranchZoneMapSummaryProvider(scope))
+        .valueOrNull;
+    final mapContext = ref
+        .watch(ranchZoneMapContextProvider(scope))
+        .valueOrNull;
     final internet = ref.watch(ranchInternetProvider),
         online = internet.valueOrNull == true,
         configured = ref.watch(ranchMapsConfiguredProvider).valueOrNull == true;
@@ -414,8 +697,39 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     final showNative = configured && (online || view.loadedNativeOnce);
     final compact = widget.height < 216;
     final boundaries = _boundaries(widget.zones);
-    final colors = _resolvedColors;
+    final zoneSummaries = {
+      for (final z in mapSummary?.zones ?? const <ZoneMapZoneSummary>[])
+        z.id: z,
+    };
+    final effectiveDeviceCounts = _resolveDeviceCounts(
+      widget.deviceCounts,
+      mapSummary,
+    );
+    final colors = view.layerMode == RanchMapLayerMode.zone
+        ? _resolvedColors
+        : computeRanchZoneColors(
+            mode: view.layerMode,
+            zones: widget.zones,
+            boundaries: boundaries,
+            summary: mapSummary,
+            context: mapContext,
+          );
     final selectedIds = _selectedIds;
+    final headUnit = strings.text('mapHeadUnit');
+    final transferPolylines = view.showTransfers && mapSummary != null
+        ? buildTransferPolylines(
+            transfers: mapSummary.recentTransfers,
+            boundaries: boundaries,
+          )
+        : const <Polyline>{};
+    if (showNative) {
+      _scheduleMarkerRefresh(
+        colors: colors,
+        deviceCounts: effectiveDeviceCounts,
+        zoneSummaries: zoneSummaries,
+        headUnit: headUnit,
+      );
+    }
     final mapCameraPadding = MoxtonMapCameraMath.unoccludedMapPadding(
       topChrome: compact ? 36 : 48,
       bottomPanelHeight: compact ? 16 : 24,
@@ -460,6 +774,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                         zoneColors: colors,
                         onSelected: widget.onSelected,
                       ),
+                      polylines: transferPolylines,
                       markers: _deviceMarkers,
                     )
                   : ColoredBox(
@@ -489,7 +804,11 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                           selectedZoneIds: selectedIds,
                           panelExpansion: widget.panelExpansion,
                           zoneColors: colors,
-                          deviceCounts: widget.deviceCounts,
+                          deviceCounts: effectiveDeviceCounts,
+                          zoneSummaries: zoneSummaries,
+                          transfers: mapSummary?.recentTransfers ?? const [],
+                          showTransfers: view.showTransfers,
+                          headUnit: headUnit,
                           zoneNames: {
                             for (final z in widget.zones) z.zoneId: z.name,
                           },
@@ -656,6 +975,10 @@ class RanchOfflineOutline extends StatefulWidget {
     this.zoneColors = const {},
     this.deviceCounts = const {},
     this.zoneNames = const {},
+    this.zoneSummaries = const {},
+    this.transfers = const [],
+    this.showTransfers = false,
+    this.headUnit = 'hd',
     super.key,
   });
   final Map<String, List<ZoneVertex>> boundaries;
@@ -666,6 +989,10 @@ class RanchOfflineOutline extends StatefulWidget {
   final Map<String, Color> zoneColors;
   final Map<String, int> deviceCounts;
   final Map<String, String> zoneNames;
+  final Map<String, ZoneMapZoneSummary> zoneSummaries;
+  final List<ZoneMapTransferSummary> transfers;
+  final bool showTransfers;
+  final String headUnit;
 
   @override
   State<RanchOfflineOutline> createState() => _RanchOfflineOutlineState();
@@ -726,6 +1053,10 @@ class _RanchOfflineOutlineState extends State<RanchOfflineOutline> {
                       widget.deviceCounts,
                       widget.zoneNames,
                       MediaQuery.textScalerOf(context),
+                      zoneSummaries: widget.zoneSummaries,
+                      transfers: widget.transfers,
+                      showTransfers: widget.showTransfers,
+                      headUnit: widget.headUnit,
                       focusBlend: focusT,
                       zoomFactor: zoomT,
                       bottomOcclusion: occlusionT,
@@ -747,6 +1078,10 @@ class _BoundaryPainter extends CustomPainter {
     this.deviceCounts,
     this.zoneNames,
     this.textScaler, {
+    this.zoneSummaries = const {},
+    this.transfers = const [],
+    this.showTransfers = false,
+    this.headUnit = 'hd',
     this.focusBlend = 0.0,
     this.zoomFactor = 1.0,
     this.bottomOcclusion = 0.0,
@@ -756,6 +1091,10 @@ class _BoundaryPainter extends CustomPainter {
   final Map<String, Color> zoneColors;
   final Map<String, int> deviceCounts;
   final Map<String, String> zoneNames;
+  final Map<String, ZoneMapZoneSummary> zoneSummaries;
+  final List<ZoneMapTransferSummary> transfers;
+  final bool showTransfers;
+  final String headUnit;
   final TextScaler textScaler;
   final double focusBlend;
   final double zoomFactor;
@@ -840,12 +1179,74 @@ class _BoundaryPainter extends CustomPainter {
           ..strokeWidth = selected ? 3 : 2,
       );
     }
+    // 近 72h 转场虚线箭头（离线轮廓态同步展示）。
+    if (showTransfers && transfers.isNotEmpty) {
+      final pairCounts = <String, int>{};
+      for (final transfer in transfers) {
+        final fromId = transfer.fromZoneId;
+        final toId = transfer.toZoneId;
+        if (fromId == null || fromId.isEmpty || fromId == toId) continue;
+        final fromPts = boundaries[fromId];
+        final toPts = boundaries[toId];
+        if (fromPts == null || toPts == null) continue;
+        final pairKey = '$fromId->$toId';
+        final curveIndex = pairCounts[pairKey] ?? 0;
+        pairCounts[pairKey] = curveIndex + 1;
+        final curve = _curvedTransferPoints(
+          _visualCenter(fromPts),
+          _visualCenter(toPts),
+          curveIndex,
+        );
+        final projected = [
+          for (final p in curve) project(p.longitude, p.latitude),
+        ];
+        final color = transfer.sourceRefType == 'CAMERA_SESSION'
+            ? MoxtonColors.info
+            : MoxtonColors.accentBright;
+        final stroke = Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0
+          ..strokeCap = StrokeCap.round;
+        for (var i = 0; i + 1 < projected.length; i += 2) {
+          canvas.drawLine(projected[i], projected[i + 1], stroke);
+        }
+        if (projected.length >= 2) {
+          final tip = projected.last;
+          final prev = projected[projected.length - 2];
+          final dir = tip - prev;
+          final len = dir.distance;
+          if (len > 1e-3) {
+            final u = dir / len;
+            const headLen = 8.0;
+            const wing = 0.52;
+            final left = Offset(
+              -(u.dx * math.cos(wing) - u.dy * math.sin(wing)) * headLen,
+              -(u.dx * math.sin(wing) + u.dy * math.cos(wing)) * headLen,
+            );
+            final right = Offset(
+              -(u.dx * math.cos(wing) + u.dy * math.sin(wing)) * headLen,
+              -(-u.dx * math.sin(wing) + u.dy * math.cos(wing)) * headLen,
+            );
+            canvas.drawLine(tip + left, tip, stroke);
+            canvas.drawLine(tip + right, tip, stroke);
+          }
+        }
+      }
+    }
+
     final placed = <Rect>[];
     for (final entry in boundaries.entries) {
       if (entry.value.isEmpty || size.width < 32 || usableHeight < 24) continue;
+      final summary = zoneSummaries[entry.key];
+      final headcount = summary?.totalHead ?? 0;
+      final hasWithholding =
+          summary?.flocks.any((f) => f.inWithholding) ?? false;
       final count = deviceCounts[entry.key] ?? 0;
       final name = zoneNames[entry.key]?.trim() ?? '';
-      if (name.isEmpty && count <= 0) continue;
+      if (name.isEmpty && count <= 0 && headcount <= 0 && !hasWithholding) {
+        continue;
+      }
       final color = zoneColors[entry.key] ?? MoxtonColors.accentBright;
       final geo = _visualCenter(entry.value);
       final center = project(geo.longitude, geo.latitude);
@@ -853,6 +1254,14 @@ class _BoundaryPainter extends CustomPainter {
         text: TextSpan(
           style: MoxtonType.tooltip,
           children: [
+            if (headcount > 0)
+              TextSpan(
+                text: '$headcount$headUnit ',
+                style: const TextStyle(
+                  color: MoxtonColors.textPrimary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             if (count > 0)
               TextSpan(
                 text:
@@ -868,7 +1277,8 @@ class _BoundaryPainter extends CustomPainter {
         ellipsis: '…',
         textScaler: textScaler,
       )..layout(maxWidth: math.min(size.width - 24, 156));
-      final width = label.width + 16,
+      final wBadgeSpace = hasWithholding ? 18.0 : 0.0;
+      final width = label.width + 16 + wBadgeSpace,
           height = math.min(usableHeight, label.height + 8);
       // 小轮廓旁挂名称，避免首页的胶囊遮住整个地块。
       final bounds = extents[entry.key]!;
@@ -913,13 +1323,36 @@ class _BoundaryPainter extends CustomPainter {
       canvas.drawRRect(
         pill,
         Paint()
-          ..color = color
+          ..color = hasWithholding ? _withholdingBadgeRed : color
           ..style = PaintingStyle.stroke
           ..strokeWidth = selectedZoneIds.contains(entry.key) ? 2 : 1,
       );
+      var textStartX = rect.left + 8;
+      if (hasWithholding) {
+        final wCenter = Offset(textStartX + 7, rect.center.dy);
+        canvas.drawCircle(wCenter, 7, Paint()..color = _withholdingBadgeRed);
+        final wPainter = TextPainter(
+          text: const TextSpan(
+            text: 'W',
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFFFFFFFF),
+              height: 1.0,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        wPainter.paint(
+          canvas,
+          wCenter - Offset(wPainter.width / 2, wPainter.height / 2),
+        );
+        wPainter.dispose();
+        textStartX += wBadgeSpace;
+      }
       label.paint(
         canvas,
-        rect.center - Offset(label.width / 2, label.height / 2),
+        Offset(textStartX, rect.center.dy - label.height / 2),
       );
       label.dispose();
     }
@@ -931,6 +1364,10 @@ class _BoundaryPainter extends CustomPainter {
       !setEquals(oldDelegate.selectedZoneIds, selectedZoneIds) ||
       oldDelegate.zoneColors != zoneColors ||
       oldDelegate.zoneNames != zoneNames ||
+      oldDelegate.zoneSummaries != zoneSummaries ||
+      oldDelegate.transfers != transfers ||
+      oldDelegate.showTransfers != showTransfers ||
+      oldDelegate.headUnit != headUnit ||
       oldDelegate.textScaler != textScaler ||
       oldDelegate.deviceCounts != deviceCounts ||
       (oldDelegate.focusBlend - focusBlend).abs() > 0.001 ||

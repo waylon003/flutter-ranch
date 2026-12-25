@@ -282,6 +282,42 @@ final ranchZoneListRefreshProvider = Provider.autoDispose
       };
     });
 
+class ZoneMapContext {
+  const ZoneMapContext({
+    this.zoneEnterpriseIds = const {},
+    this.enterpriseCategories = const {},
+    this.pendingTasksByZone = const {},
+    this.pendingTasksByFlock = const {},
+  });
+
+  final Map<String, String> zoneEnterpriseIds;
+  final Map<String, String> enterpriseCategories;
+  final Map<String, int> pendingTasksByZone;
+  final Map<String, int> pendingTasksByFlock;
+
+  int pendingTasksForZone(String zoneId, Iterable<String> flockIds) {
+    var total = pendingTasksByZone[zoneId] ?? 0;
+    for (final flockId in flockIds) {
+      total += pendingTasksByFlock[flockId] ?? 0;
+    }
+    return total;
+  }
+}
+
+final ranchZoneMapContextProvider = FutureProvider.autoDispose
+    .family<ZoneMapContext, RanchScope>(
+      (ref, scope) => ref
+          .watch(ranchZoneMapRefreshProvider(scope))
+          .when(
+            data: (_) =>
+                ref.watch(ranchZoneRepositoryProvider).loadMapContext(scope),
+            loading: () =>
+                ref.watch(ranchZoneRepositoryProvider).loadMapContext(scope),
+            error: (_, _) =>
+                ref.watch(ranchZoneRepositoryProvider).loadMapContext(scope),
+          ),
+    );
+
 final ranchZoneMapSummaryProvider = FutureProvider.autoDispose
     .family<ZoneMapSummary, RanchScope>(
       (ref, scope) => ref
@@ -452,6 +488,15 @@ class RanchZoneRepository {
     );
     final zones = (jsonDecode(response.body) as List)
         .cast<Map<String, dynamic>>();
+    final zoneMeta = <String, String>{};
+    for (final zone in zones) {
+      final id = zone['id'] as String?;
+      final enterpriseId = zone['enterprise_id'] as String?;
+      if (id != null && enterpriseId != null && enterpriseId.isNotEmpty) {
+        zoneMeta[id] = enterpriseId;
+      }
+    }
+    await database.putCloudCache(scope, _zoneMetaKey(scope), zoneMeta);
     // 网络或解析错误不会清掉之前已保存的数据。
     await database.transaction(() async {
       final current = await _versions(scope);
@@ -507,6 +552,110 @@ class RanchZoneRepository {
 
   static String _mapSummaryKey(RanchScope scope) =>
       'zone-map-summary:${scope.ranchId}';
+  static String _zoneMetaKey(RanchScope scope) =>
+      'zone-enterprise-meta:${scope.ranchId}';
+  static String _mapEnterprisesKey(RanchScope scope) =>
+      'zone-map-enterprises:${scope.ranchId}';
+  static String _mapTasksKey(RanchScope scope) =>
+      'zone-map-tasks:${scope.ranchId}';
+
+  Future<ZoneMapContext> loadMapContext(RanchScope scope) async {
+    final zoneMetaRaw = await database.readCloudCache(
+      scope,
+      _zoneMetaKey(scope),
+    );
+    final zoneEnterpriseIds = <String, String>{};
+    if (zoneMetaRaw is Map) {
+      for (final entry in zoneMetaRaw.entries) {
+        if (entry.key is String &&
+            entry.value is String &&
+            (entry.value as String).isNotEmpty) {
+          zoneEnterpriseIds[entry.key as String] = entry.value as String;
+        }
+      }
+    }
+
+    List<Map<String, dynamic>> enterprises = const [];
+    try {
+      final res = await client.request(
+        'GET',
+        '/ranches/${scope.ranchId}/enterprises',
+        scope: scope,
+      );
+      final parsed = (jsonDecode(res.body) as List)
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList(growable: false);
+      enterprises = parsed;
+      await database.putCloudCache(scope, _mapEnterprisesKey(scope), parsed);
+    } on Object {
+      final cached = await database.readCloudCache(
+        scope,
+        _mapEnterprisesKey(scope),
+      );
+      if (cached is List) {
+        enterprises = cached
+            .whereType<Map>()
+            .map((e) => e.cast<String, dynamic>())
+            .toList(growable: false);
+      }
+    }
+
+    List<Map<String, dynamic>> tasks = const [];
+    try {
+      final res = await client.request(
+        'GET',
+        '/ranches/${scope.ranchId}/tasks',
+        scope: scope,
+      );
+      final parsed = (jsonDecode(res.body) as List)
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList(growable: false);
+      tasks = parsed;
+      await database.putCloudCache(scope, _mapTasksKey(scope), parsed);
+    } on Object {
+      final cached = await database.readCloudCache(scope, _mapTasksKey(scope));
+      if (cached is List) {
+        tasks = cached
+            .whereType<Map>()
+            .map((e) => e.cast<String, dynamic>())
+            .toList(growable: false);
+      }
+    }
+
+    final enterpriseCategories = <String, String>{};
+    for (final enterprise in enterprises) {
+      final id = enterprise['id'] as String?;
+      final category = enterprise['category'] as String?;
+      if (id != null && category != null && category.isNotEmpty) {
+        enterpriseCategories[id] = category;
+      }
+    }
+
+    final pendingTasksByZone = <String, int>{};
+    final pendingTasksByFlock = <String, int>{};
+    for (final task in tasks) {
+      final status = (task['status'] as String? ?? '').toUpperCase();
+      if (status != 'TODO' && status != 'IN_PROGRESS') continue;
+      final targetType = (task['target_type'] as String? ?? '').toUpperCase();
+      final targetId = task['target_id'] as String?;
+      if (targetId == null || targetId.isEmpty) continue;
+      if (targetType == 'ZONE') {
+        pendingTasksByZone[targetId] = (pendingTasksByZone[targetId] ?? 0) + 1;
+      } else if (targetType == 'FLOCK') {
+        pendingTasksByFlock[targetId] =
+            (pendingTasksByFlock[targetId] ?? 0) + 1;
+      }
+    }
+
+    return ZoneMapContext(
+      zoneEnterpriseIds: zoneEnterpriseIds,
+      enterpriseCategories: enterpriseCategories,
+      pendingTasksByZone: pendingTasksByZone,
+      pendingTasksByFlock: pendingTasksByFlock,
+    );
+  }
 
   Future<ZoneMapSummary?> readCachedMapSummary(RanchScope scope) async {
     final cached = await database.readCloudCache(scope, _mapSummaryKey(scope));
