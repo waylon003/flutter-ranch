@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, reactive, ref, watch } from 'vue'
+import { cloneVNode, computed, h, reactive, ref, watch, type VNode } from 'vue'
 import {
   NButton,
   NCheckbox,
@@ -8,10 +8,12 @@ import {
   NFormItem,
   NInput,
   NInputNumber,
+  NSelect,
   NSwitch,
   NTag,
   useMessage,
   type DataTableColumns,
+  type SelectOption,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import Choice from '../../Choice.vue'
@@ -125,17 +127,29 @@ async function applyTemplate(template: FinanceTemplate) {
   })
 }
 
-// Create Budget Plan drawer
+// Create / Edit Budget Plan drawer
 const planDrawerOpen = ref(false)
+const editingPlan = ref<BudgetPlan | null>(null)
 const planForm = reactive({
   name: '',
   fiscal_year_start: '',
   fiscal_year_end: '',
-  currency: 'AUD',
+  currency: 'AUD' as 'AUD' | 'NZD',
 })
 
+const currencyOptions = computed<SelectOption[]>(() => [
+  { value: 'AUD', label: t('financeCurrency_AUD') },
+  { value: 'NZD', label: t('financeCurrency_NZD') },
+])
+
+function renderCurrencyOption({ node, option }: { node: VNode; option: SelectOption }) {
+  return cloneVNode(node, { 'data-testid': `finance-plan-currency-select-option-${String(option.value)}` })
+}
+
 function openCreatePlan() {
+  if (!props.accounts.length) return
   saveAction.error.value = ''
+  editingPlan.value = null
   const def = defaultAuFiscalYear()
   planForm.name = def.name
   planForm.fiscal_year_start = def.start
@@ -144,17 +158,31 @@ function openCreatePlan() {
   planDrawerOpen.value = true
 }
 
+function openEditPlan(plan: BudgetPlan) {
+  saveAction.error.value = ''
+  editingPlan.value = plan
+  planForm.name = plan.name
+  planForm.fiscal_year_start = normalizeDate(plan.fiscal_year_start)
+  planForm.fiscal_year_end = normalizeDate(plan.fiscal_year_end)
+  planForm.currency = plan.currency === 'NZD' ? 'NZD' : 'AUD'
+  planDrawerOpen.value = true
+}
+
 function submitPlan() {
   void saveAction.run(async () => {
-    const created = await api<BudgetPlan>('/finance/plans', 'POST', {
+    const payload = {
       name: planForm.name.trim(),
       fiscal_year_start: planForm.fiscal_year_start,
       fiscal_year_end: planForm.fiscal_year_end,
-      currency: planForm.currency.trim() || 'AUD',
-    })
+      currency: planForm.currency === 'NZD' ? 'NZD' : 'AUD',
+    }
+    const saved = editingPlan.value
+      ? await api<BudgetPlan>(`/finance/plans/${editingPlan.value.id}`, 'PATCH', payload)
+      : await api<BudgetPlan>('/finance/plans', 'POST', payload)
     planDrawerOpen.value = false
-    emit('planCreated', created)
-    emit('update:selectedPlanId', created.id)
+    editingPlan.value = null
+    emit('planCreated', saved)
+    emit('update:selectedPlanId', saved.id)
     toast.success(t('saved'))
   })
 }
@@ -463,6 +491,16 @@ defineExpose({ openCreatePlan, reload: loadLines })
         </div>
         <div class="budget-toolbar-end">
           <NButton
+            v-if="canOperate && activePlan"
+            size="small"
+            quaternary
+            data-testid="finance-edit-plan-btn"
+            @click="openEditPlan(activePlan)"
+          >
+            <template #icon><IconGlyph name="edit" :size="15" /></template>
+            {{ t('financeEditPlan') }}
+          </NButton>
+          <NButton
             v-if="canOperate && activePlan && selectableAccounts.length && activeEnterprises.length"
             type="primary"
             data-testid="finance-budget-add-line-btn"
@@ -477,13 +515,18 @@ defineExpose({ openCreatePlan, reload: loadLines })
       <p v-if="readAction.error.value" class="alert" role="alert">{{ t(readAction.error.value) }}</p>
 
       <div v-if="!plans.length" class="budget-empty">
-        <p class="muted">{{ t('financeNoPlans') }}</p>
+        <p v-if="!accounts.length" class="budget-locked-hint" data-testid="finance-budget-step2-locked">
+          <IconGlyph name="lock" :size="15" />
+          <span>{{ t('financeStep2LockedHint') }}</span>
+        </p>
+        <p v-else class="muted">{{ t('financeNoPlans') }}</p>
         <NButton
           v-if="canOperate"
-          type="primary"
+          :disabled="!accounts.length"
           data-testid="finance-plan-create-empty-btn"
           @click="openCreatePlan"
         >
+          <template v-if="!accounts.length" #icon><IconGlyph name="lock" :size="14" /></template>
           {{ t('financeCreatePlan') }}
         </NButton>
       </div>
@@ -513,10 +556,10 @@ defineExpose({ openCreatePlan, reload: loadLines })
       </MDataTable>
     </section>
 
-    <!-- Create Budget Plan Drawer -->
+    <!-- Create / Edit Budget Plan Drawer -->
     <MFormDrawer
       :show="planDrawerOpen"
-      :title="t('financeCreatePlan')"
+      :title="t(editingPlan ? 'financeEditPlan' : 'financeCreatePlan')"
       :busy="saveAction.busy.value"
       :error="saveAction.error.value"
       action="save"
@@ -558,12 +601,15 @@ defineExpose({ openCreatePlan, reload: loadLines })
             />
           </NFormItem>
         </div>
-        <NFormItem :label="t('financeCurrency')">
-          <NInput
+        <NFormItem :label="t('financeCurrency')" required>
+          <NSelect
             v-model:value="planForm.currency"
-            clearable
-            :maxlength="8"
-            :input-props="inputTestAttrs('finance-plan-currency-input', { 'aria-label': t('financeCurrency') })"
+            :options="currencyOptions"
+            :render-option="renderCurrencyOption"
+            :filterable="false"
+            :clearable="false"
+            data-testid="finance-plan-currency-select"
+            :aria-label="t('financeCurrency')"
           />
         </NFormItem>
       </NForm>
@@ -785,6 +831,12 @@ defineExpose({ openCreatePlan, reload: loadLines })
   width: 190px;
   max-width: 100%;
 }
+.budget-toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .budget-empty {
   display: flex;
   flex-direction: column;
@@ -792,6 +844,14 @@ defineExpose({ openCreatePlan, reload: loadLines })
   gap: 12px;
   padding: 44px 16px;
   text-align: center;
+}
+.budget-locked-hint {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
 }
 
 .drawer-stack {

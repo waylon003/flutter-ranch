@@ -115,9 +115,17 @@ const { t } = useI18n()
 
 <style scoped>
 .m-page-shell {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 16px;
   min-width: 0;
+  min-height: calc(100dvh - 184px);
+}
+.m-page-shell__header,
+.m-page-shell__lead,
+.m-kpi-strip,
+.m-page-shell__error {
+  flex: none;
 }
 .m-page-shell__header {
   display: flex;
@@ -215,6 +223,9 @@ const { t } = useI18n()
 }
 
 .m-surface-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
@@ -222,9 +233,31 @@ const { t } = useI18n()
   box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04);
   min-width: 0;
 }
+.m-surface-card > .m-page-shell__tabs,
+.m-surface-card > .m-page-shell__toolbar,
+.m-surface-card > .m-page-shell__footer {
+  flex: none;
+}
+.m-surface-card > :deep(.m-data-table) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+.m-surface-card > :deep(.m-data-table .m-data-table__empty) {
+  flex: 1 0 auto;
+}
+.m-surface-card > :deep(.empty) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
 .m-page-shell__body.is-frameless {
   display: grid;
   gap: 16px;
+  align-content: start;
   min-width: 0;
 }
 .m-page-shell__tabs {
@@ -274,6 +307,11 @@ const { t } = useI18n()
 @media (max-width: 960px) {
   .m-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 767px) {
+  .m-page-shell {
+    min-height: calc(100dvh - 164px);
   }
 }
 @media (max-width: 640px) {

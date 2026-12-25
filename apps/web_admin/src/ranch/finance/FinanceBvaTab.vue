@@ -35,6 +35,7 @@ const props = defineProps<{
   plans: BudgetPlan[]
   enterprises: Enterprise[]
   selectedPlanId: string
+  hasAccounts: boolean
   canOperate: boolean
   canSeeSensitive: boolean
 }>()
@@ -372,8 +373,18 @@ defineExpose({ reload: loadReport })
     <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
 
     <section v-if="!plans.length" class="m-surface-card bva-empty">
-      <p class="muted">{{ t('financeNoPlans') }}</p>
-      <NButton v-if="canOperate" type="primary" data-testid="finance-bva-create-plan-btn" @click="emit('createPlan')">
+      <p v-if="!hasAccounts" class="bva-locked-hint" data-testid="finance-bva-step2-locked">
+        <IconGlyph name="lock" :size="15" />
+        <span>{{ t('financeStep2LockedHint') }}</span>
+      </p>
+      <p v-else class="muted">{{ t('financeNoPlans') }}</p>
+      <NButton
+        v-if="canOperate"
+        :disabled="!hasAccounts"
+        data-testid="finance-bva-create-plan-btn"
+        @click="emit('createPlan')"
+      >
+        <template v-if="!hasAccounts" #icon><IconGlyph name="lock" :size="14" /></template>
         {{ t('financeCreatePlan') }}
       </NButton>
     </section>
@@ -533,6 +544,14 @@ defineExpose({ reload: loadReport })
   gap: 12px;
   padding: 48px 16px;
   text-align: center;
+}
+.bva-locked-hint {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
 }
 .bva-bento {
   display: grid;

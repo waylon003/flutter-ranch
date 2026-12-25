@@ -29,11 +29,16 @@ const {
 const { busy, error, run } = useAction()
 
 const tab = ref<FinanceTab>('bva')
+const loaded = ref(false)
 const accounts = ref<FinanceAccount[]>([])
 const plans = ref<BudgetPlan[]>([])
 const enterprises = ref<Enterprise[]>([])
 const transactions = ref<FinanceTransaction[]>([])
 const selectedPlanId = ref('')
+
+const hasAccounts = computed(() => accounts.value.length > 0)
+const hasPlans = computed(() => plans.value.length > 0)
+const showOnboarding = computed(() => loaded.value && (!hasAccounts.value || !hasPlans.value))
 
 const bvaRef = ref<InstanceType<typeof FinanceBvaTab>>()
 const budgetRef = ref<InstanceType<typeof FinanceBudgetTab>>()
@@ -74,6 +79,7 @@ async function refresh() {
     if (!selectedPlanId.value || !planList.some(p => p.id === selectedPlanId.value)) {
       selectedPlanId.value = planList[0]?.id ?? ''
     }
+    loaded.value = true
   })
   if (tab.value === 'bva') void bvaRef.value?.reload()
   if (tab.value === 'budget') void budgetRef.value?.reload()
@@ -85,6 +91,7 @@ function handlePlanCreated(created: BudgetPlan) {
 }
 
 function openCreatePlanFromBva() {
+  if (!hasAccounts.value) return
   selectTab('budget')
   requestAnimationFrame(() => budgetRef.value?.openCreatePlan())
 }
@@ -105,12 +112,13 @@ onMounted(refresh)
     <template #actions>
       <NButton
         v-if="tab === 'budget' && canOperateFinance"
-        type="primary"
+        :type="hasAccounts ? 'primary' : 'default'"
         data-testid="finance-create-plan-btn"
-        :disabled="busy"
+        :disabled="busy || !hasAccounts"
+        :title="!hasAccounts ? t('financeStep2LockedHint') : undefined"
         @click="budgetRef?.openCreatePlan()"
       >
-        <template #icon><IconGlyph name="plus" /></template>
+        <template #icon><IconGlyph :name="hasAccounts ? 'plus' : 'lock'" :size="15" /></template>
         {{ t('financeCreatePlan') }}
       </NButton>
       <NButton
@@ -165,12 +173,109 @@ onMounted(refresh)
     <!-- Compact AU MLA Market Ticker (auto-hides when available=false) -->
     <MlaMarketTicker />
 
+    <!-- Cold-start 3-step sequential onboarding bar -->
+    <section v-if="showOnboarding" class="finance-onboarding" data-testid="finance-onboarding-bar">
+      <div class="finance-onboarding__head">
+        <h2>{{ t('financeOnboardingTitle') }}</h2>
+        <p>{{ t('financeOnboardingSubtitle') }}</p>
+      </div>
+      <ol class="finance-stepper">
+        <li
+          class="finance-step"
+          :class="hasAccounts ? 'is-done' : 'is-active'"
+          data-testid="finance-onboarding-step-1"
+        >
+          <div class="finance-step__top">
+            <span class="finance-step__num" aria-hidden="true">
+              <IconGlyph v-if="hasAccounts" name="check" :size="14" />
+              <template v-else>1</template>
+            </span>
+            <strong class="finance-step__title">{{ t('financeStep1Title') }}</strong>
+            <NTag v-if="hasAccounts" size="tiny" round :bordered="false" type="success">
+              {{ t('financeStepDoneTag') }}
+            </NTag>
+          </div>
+          <p class="finance-step__desc">{{ t(hasAccounts ? 'financeStep1Done' : 'financeStep1Desc') }}</p>
+          <div v-if="!hasAccounts" class="finance-step__foot">
+            <NButton
+              v-if="tab !== 'budget' && tab !== 'accounts'"
+              size="small"
+              type="primary"
+              data-testid="finance-onboarding-step1-btn"
+              @click="selectTab('budget')"
+            >
+              {{ t('financeStep1Action') }}
+            </NButton>
+            <span v-else class="finance-step__hint">{{ t('financeStep1Current') }}</span>
+          </div>
+        </li>
+
+        <li
+          class="finance-step"
+          :class="hasPlans ? 'is-done' : hasAccounts ? 'is-active' : 'is-locked'"
+          data-testid="finance-onboarding-step-2"
+        >
+          <div class="finance-step__top">
+            <span class="finance-step__num" aria-hidden="true">
+              <IconGlyph v-if="hasPlans" name="check" :size="14" />
+              <IconGlyph v-else-if="!hasAccounts" name="lock" :size="13" />
+              <template v-else>2</template>
+            </span>
+            <strong class="finance-step__title">{{ t('financeStep2Title') }}</strong>
+            <NTag v-if="hasPlans" size="tiny" round :bordered="false" type="success">
+              {{ t('financeStepDoneTag') }}
+            </NTag>
+            <NTag v-else-if="!hasAccounts" size="tiny" round :bordered="false">
+              {{ t('financeStepLockedTag') }}
+            </NTag>
+          </div>
+          <p class="finance-step__desc">
+            {{ t(hasPlans ? 'financeStep2Done' : hasAccounts ? 'financeStep2Desc' : 'financeStep2LockedHint') }}
+          </p>
+          <div v-if="!hasPlans && canOperateFinance" class="finance-step__foot">
+            <NButton
+              size="small"
+              :type="hasAccounts && tab !== 'budget' ? 'primary' : 'default'"
+              :disabled="!hasAccounts || busy"
+              data-testid="finance-onboarding-create-plan-btn"
+              @click="openCreatePlanFromBva"
+            >
+              <template v-if="!hasAccounts" #icon><IconGlyph name="lock" :size="13" /></template>
+              {{ t('financeCreatePlan') }}
+            </NButton>
+          </div>
+        </li>
+
+        <li
+          class="finance-step"
+          :class="hasPlans ? 'is-active' : 'is-locked'"
+          data-testid="finance-onboarding-step-3"
+        >
+          <div class="finance-step__top">
+            <span class="finance-step__num" aria-hidden="true">
+              <IconGlyph v-if="!hasPlans" name="lock" :size="13" />
+              <template v-else>3</template>
+            </span>
+            <strong class="finance-step__title">{{ t('financeStep3Title') }}</strong>
+            <NTag v-if="!hasPlans" size="tiny" round :bordered="false">
+              {{ t('financeStepLockedTag') }}
+            </NTag>
+          </div>
+          <p class="finance-step__desc">{{ t('financeStep3Desc') }}</p>
+          <div v-if="!hasPlans" class="finance-step__foot">
+            <span class="finance-step__hint">{{ t('financeStep3LockedHint') }}</span>
+          </div>
+        </li>
+      </ol>
+    </section>
+
     <FinanceBvaTab
       v-if="tab === 'bva'"
       ref="bvaRef"
       v-model:selected-plan-id="selectedPlanId"
       :plans="plans"
       :enterprises="enterprises"
+      :has-accounts="hasAccounts"
       :can-operate="canOperateFinance"
       :can-see-sensitive="canSeeFinanceSensitive"
       @create-plan="openCreatePlanFromBva"
@@ -235,5 +340,110 @@ onMounted(refresh)
 }
 .finance-tab-badge {
   font-variant-numeric: tabular-nums;
+}
+.finance-onboarding {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  padding: 18px 20px;
+  display: grid;
+  gap: 14px;
+}
+.finance-onboarding__head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.finance-onboarding__head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.finance-stepper {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.finance-step {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--nav);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+.finance-step.is-active {
+  background: linear-gradient(180deg, #FFFBF6 0%, #FFFFFF 100%);
+  border-color: #EAB686;
+}
+.finance-step.is-done {
+  background: #F6FBF8;
+  border-color: #CBE7D8;
+}
+.finance-step.is-locked {
+  opacity: 0.72;
+}
+.finance-step__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.finance-step__num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  flex: none;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+.finance-step.is-active .finance-step__num {
+  background: var(--brand-accent);
+  color: #FFFFFF;
+}
+.finance-step.is-done .finance-step__num {
+  background: var(--success);
+  color: #FFFFFF;
+}
+.finance-step__title {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.finance-step__desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  flex: 1;
+}
+.finance-step__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.finance-step__hint {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--accent-text);
+}
+.finance-step.is-locked .finance-step__hint {
+  color: var(--text-muted);
+}
+@media (max-width: 900px) {
+  .finance-stepper {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

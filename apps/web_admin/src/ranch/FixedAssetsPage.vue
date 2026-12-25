@@ -393,7 +393,7 @@ onMounted(refresh)
     :busy="busy"
     :error="!modal ? error : ''"
     :kpis="kpis"
-    :frameless="viewMode === 'cards'"
+    :frameless="viewMode === 'cards' && filtered.length > 0"
     refresh-test-id="asset-refresh-btn"
     @refresh="refresh"
     @kpi-click="handleKpiClick"
@@ -582,11 +582,9 @@ onMounted(refresh)
         </article>
       </div>
 
-      <section v-else class="m-surface-card">
-        <EmptyState :filtered="hasFilters" :busy="busy" @clear="clearFilters">
-          <NButton v-if="canAdminAssets" size="small" type="primary" @click="edit()">{{ t('assetCreate') }}</NButton>
-        </EmptyState>
-      </section>
+      <EmptyState v-else :filtered="hasFilters" :busy="busy" @clear="clearFilters">
+        <NButton v-if="canAdminAssets" size="small" type="primary" @click="edit()">{{ t('assetCreate') }}</NButton>
+      </EmptyState>
     </template>
 
     <!-- Compact Table View -->
