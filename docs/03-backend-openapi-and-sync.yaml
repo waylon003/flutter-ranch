@@ -5,15 +5,15 @@ info:
   version: 2.0.0
   description: |
     定稿日期 2026-12-10。PC 牧小童管理系统与 Flutter App 共用 Go + Gin 模块化单体、PostgreSQL 和对象存储。
-    牧场 V1 API 默认前缀为 /api/v1，V2 业务模块使用 /api/v2；/api/admin/v1 路径覆盖为云端根地址。
-    牧场账号和租户数据在 V1 与 V2 共用；设备技术身份、绑定、转移和解绑由 Ling Next 管理。
+    牧场业务 API 统一使用 /api/v1；/api/admin/v1 路径覆盖为云端根地址。
+    牧场账号和租户数据统一管理；设备技术身份、绑定、转移和解绑由 Ling Next 管理。
     云端以 ranch_id 隔离租户，角色为 owner/admin/operator/viewer。保留 9 张核心表，另设 6 张平台运营表及第三方身份关联表。
     本文中的本地协议是基于用户提供的真实字段制定的新增固件契约，不能据此声称旧固件已经支持新增路径。
     结构化记录、31 档 stats.bins、256 档 distribution 在手机 SQLite 事务成功后立即 ACK；图片绝不阻塞 ACK。
     ACK 仅使板端进入 MC_SYNC_DELIVERED，不表示云端备份、不立即清理。图片按需取图和独立备份。
     直径已为 μm，cv 已为百分数；任何端不得再次换算。31/256 档口径与 mode/source/light 枚举已由板端源码核实。
 servers:
-  - url: https://{host}/api/v1
+  - url: https://{host}
     description: 云端正式部署时替换 host；示例保留域不可用于生产
     variables:
       host:
@@ -31,7 +31,7 @@ tags:
 security:
   - CloudBearer: []
 x-product-boundary:
-  phase: V1 与 V2 底座及资产模块
+  phase: 牧场业务底座与资产模块
   clients: [PC牧小童管理系统, FlutterAndroid, FlutteriOS]
   modules: [auth_system, ranch_zone, livestock, device_wool, device_camera, enterprise, fixed_asset, admin]
   excluded: [任务管理, 低代码引擎, 剪毛管理, 单设备授权, 商城业务, 旧uni-app接口兼容层]
@@ -47,7 +47,7 @@ x-rbac:
     admin 只能邀请/维护 operator 和 viewer，不能操作 owner 或其他 admin。
     查询、对象签名和引用外键均校验资源所属 ranch_id；跨租户目标返回 404，牧场内角色不足返回 403。
     手机离线使用缓存权限，云端重新校验；远程撤权后本机未上传数据不静默删除或转投其他牧场。
-    V2 固定资产和畜群异动按 asset 模块授权。read 可查，operate 可报修和登记异动，admin 可维护固定资产。
+    固定资产和畜群异动按 asset 模块授权。read 可查，operate 可报修和登记异动，admin 可维护固定资产。
     所有固定资产响应仅在 finance.level 至少为 read 且 sensitive 为 true 时包含 purchase_cost。
 x-data-model:
   tables:
@@ -154,7 +154,7 @@ x-contract-validation:
     - 所有租户路径带 ranchId 且服务端验成员关系，图片签名绑定 record_id 和租户
     - 重复 UUID 不新增 sheep；无效耳标不 ACK；所有引用须同牧场
 paths:
-  /api/v2/ranches/{ranchId}/weather:
+  /api/v1/ranches/{ranchId}/weather:
     servers: [{url: https://api.moxton.invalid}]
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
@@ -175,7 +175,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/RanchWeather'}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/market/livestock-indicators:
+  /api/v1/market/livestock-indicators:
     servers: [{url: https://api.moxton.invalid}]
     get:
       tags: [牧场与分区]
@@ -211,7 +211,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/HealthResponse'}
         default: {$ref: '#/components/responses/Error'}
-  /system/app-version:
+  /api/v1/system/app-version:
     get:
       tags: [身份与系统]
       operationId: getAppVersion
@@ -225,7 +225,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AppVersionResponse'}
         default: {$ref: '#/components/responses/Error'}
-  /auth/social:
+  /api/v1/auth/social:
     get:
       tags: [身份与系统]
       operationId: socialAvailability
@@ -245,7 +245,7 @@ paths:
                     type: array
                     items: {type: string, enum: [google, apple]}
         default: {$ref: '#/components/responses/Error'}
-  /auth/social/start:
+  /api/v1/auth/social/start:
     post:
       tags: [身份与系统]
       operationId: startSocial
@@ -263,7 +263,7 @@ paths:
             application/json:
               schema: {type: object, required: [url, proof], properties: {url: {type: string, format: uri}, proof: {type: string, minLength: 32}}}
         default: {$ref: '#/components/responses/Error'}
-  /auth/social/callback:
+  /api/v1/auth/social/callback:
     get:
       tags: [身份与系统]
       operationId: googleCallback
@@ -296,7 +296,7 @@ paths:
       responses:
         '303': {description: 返回发起端}
         default: {$ref: '#/components/responses/Error'}
-  /auth/social/sessions:
+  /api/v1/auth/social/sessions:
     post:
       tags: [身份与系统]
       operationId: socialSession
@@ -320,7 +320,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ApiError'}
         default: {$ref: '#/components/responses/Error'}
-  /me/identities:
+  /api/v1/me/identities:
     get:
       tags: [身份与系统]
       operationId: listIdentities
@@ -332,7 +332,7 @@ paths:
             application/json:
               schema: {type: array, items: {$ref: '#/components/schemas/LinkedIdentity'}}
         default: {$ref: '#/components/responses/Error'}
-  /me/identities/link:
+  /api/v1/me/identities/link:
     post:
       tags: [身份与系统]
       operationId: linkIdentity
@@ -350,7 +350,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/LinkedIdentity'}
         default: {$ref: '#/components/responses/Error'}
-  /me/identities/{identityId}/unlink:
+  /api/v1/me/identities/{identityId}/unlink:
     parameters:
       - {in: path, name: identityId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
     post:
@@ -370,7 +370,7 @@ paths:
             application/json:
               schema: {type: object, required: [removed], properties: {removed: {const: true}}}
         default: {$ref: '#/components/responses/Error'}
-  /auth/challenges:
+  /api/v1/auth/challenges:
     post:
       tags: [身份与系统]
       operationId: createLoginChallenge
@@ -389,7 +389,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Challenge'}
         default: {$ref: '#/components/responses/Error'}
-  /auth/sessions:
+  /api/v1/auth/sessions:
     post:
       tags: [身份与系统]
       operationId: createSession
@@ -408,7 +408,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Session'}
         default: {$ref: '#/components/responses/Error'}
-  /auth/sessions/refresh:
+  /api/v1/auth/sessions/refresh:
     post:
       tags: [身份与系统]
       operationId: refreshSession
@@ -431,7 +431,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Session'}
         default: {$ref: '#/components/responses/Error'}
-  /auth/sessions/current:
+  /api/v1/auth/sessions/current:
     delete:
       tags: [身份与系统]
       operationId: revokeCurrentSession
@@ -439,7 +439,7 @@ paths:
       responses:
         '204': {description: 会话已撤销，不删除手机未上传记录}
         default: {$ref: '#/components/responses/Error'}
-  /auth/password-reset:
+  /api/v1/auth/password-reset:
     post:
       tags: [身份与系统]
       operationId: resetPassword
@@ -460,7 +460,7 @@ paths:
       responses:
         '204': {description: 重置成功并撤销旧会话；只接受 purpose=reset_password 的验证码}
         default: {$ref: '#/components/responses/Error'}
-  /me:
+  /api/v1/me:
     get:
       tags: [身份与系统]
       operationId: getMe
@@ -509,7 +509,7 @@ paths:
       responses:
         '204': {description: 注销完成}
         default: {$ref: '#/components/responses/Error'}
-  /me/identifier-challenges:
+  /api/v1/me/identifier-challenges:
     post:
       tags: [身份与系统]
       operationId: createIdentifierChangeChallenge
@@ -532,7 +532,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Challenge'}
         default: {$ref: '#/components/responses/Error'}
-  /me/identifiers:
+  /api/v1/me/identifiers:
     put:
       tags: [身份与系统]
       operationId: changeIdentifier
@@ -555,7 +555,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/User'}
         default: {$ref: '#/components/responses/Error'}
-  /system/legal:
+  /api/v1/system/legal:
     get:
       tags: [身份与系统]
       operationId: getLegalDocuments
@@ -579,7 +579,7 @@ paths:
                   privacy_markdown: {type: string}
                   terms_markdown: {type: string}
         default: {$ref: '#/components/responses/Error'}
-  /system/au-localities:
+  /api/v1/system/au-localities:
     get:
       tags: [牧场与分区]
       operationId: searchAuLocalities
@@ -607,7 +607,7 @@ paths:
                     name: {type: string}
                     postcode: {type: string}
         default: {$ref: '#/components/responses/Error'}
-  /system/address-autocomplete:
+  /api/v1/system/address-autocomplete:
     get:
       tags: [牧场与分区]
       operationId: searchAddressAutocomplete
@@ -650,7 +650,7 @@ paths:
                         main_text: {type: string}
                         secondary_text: {type: string}
         default: {$ref: '#/components/responses/Error'}
-  /system/address-details:
+  /api/v1/system/address-details:
     get:
       tags: [牧场与分区]
       operationId: getAddressDetails
@@ -687,7 +687,7 @@ paths:
                   longitude: {type: [number, 'null']}
                   time_zone: {type: string}
         default: {$ref: '#/components/responses/Error'}
-  /me/feedback-uploads:
+  /api/v1/me/feedback-uploads:
     post:
       tags: [身份与系统]
       operationId: signFeedbackAttachment
@@ -711,7 +711,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SignedUpload'}
         default: {$ref: '#/components/responses/Error'}
-  /me/feedback:
+  /api/v1/me/feedback:
     post:
       tags: [身份与系统]
       operationId: submitFeedback
@@ -749,7 +749,7 @@ paths:
                 properties:
                   feedback_id: {$ref: '#/components/schemas/UUID'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches:
+  /api/v1/ranches:
     get:
       tags: [牧场与分区]
       operationId: listRanches
@@ -779,7 +779,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/RanchMembership'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}:
+  /api/v1/ranches/{ranchId}:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
     get:
@@ -816,7 +816,7 @@ paths:
       responses:
         '204': {description: 已删除；有依赖返回 409，不级联清理历史}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/members:
+  /api/v1/ranches/{ranchId}/members:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
     get:
@@ -863,7 +863,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Member'}
         default: {$ref: '#/components/responses/Error'}
-  /me/ranch-invitations:
+  /api/v1/me/ranch-invitations:
     get:
       tags: [身份与系统]
       operationId: listMyInvitations
@@ -877,7 +877,7 @@ paths:
                 type: array
                 items: {$ref: '#/components/schemas/Invitation'}
         default: {$ref: '#/components/responses/Error'}
-  /me/ranch-invitations/{invitationId}/accept:
+  /api/v1/me/ranch-invitations/{invitationId}/accept:
     parameters:
       - in: path
         name: invitationId
@@ -895,7 +895,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/RanchMembership'}
         default: {$ref: '#/components/responses/Error'}
-  /me/ranch-invitations/accept-code:
+  /api/v1/me/ranch-invitations/accept-code:
     post:
       tags: [身份与系统]
       operationId: acceptInvitationByCode
@@ -913,7 +913,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/RanchMembership'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/members/{memberId}:
+  /api/v1/ranches/{ranchId}/members/{memberId}:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - in: path
@@ -955,7 +955,7 @@ paths:
       responses:
         '204': {description: 已移除；owner 不可删除；admin 仅可移除 operator/viewer}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/zones:
+  /api/v1/ranches/{ranchId}/zones:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
     get:
@@ -987,10 +987,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Zone'}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/enterprises:
+  /api/v1/ranches/{ranchId}/enterprises:
     servers:
       - url: https://api.moxton.invalid
-        description: V2 模块路由保留显式 /api/v2 前缀
+        description: 路由显式使用统一 /api/v1 前缀
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
     get:
@@ -1022,7 +1022,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Enterprise'}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/notes:
+  /api/v1/ranches/{ranchId}/notes:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     get:
@@ -1038,7 +1038,7 @@ paths:
       responses:
         '201': {description: 已创建, content: {application/json: {schema: {$ref: '#/components/schemas/FarmNote'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/calendar:
+  /api/v1/ranches/{ranchId}/calendar:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     get:
@@ -1052,7 +1052,7 @@ paths:
       responses:
         '200': {description: 聚合事件, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/CalendarEvent'}}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/flocks:
+  /api/v1/ranches/{ranchId}/flocks:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     get:
@@ -1063,7 +1063,7 @@ paths:
       responses:
         '200': {description: 羊群与存栏快照, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/HistoricalFlock'}}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/notes/{noteId}:
+  /api/v1/ranches/{ranchId}/notes/{noteId}:
     servers: [{url: https://api.moxton.invalid}]
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
@@ -1079,7 +1079,7 @@ paths:
       operationId: deleteFarmNoteRecord
       summary: 软删除场务备忘
       responses: {'204': {description: 已删除}, default: {$ref: '#/components/responses/Error'}}
-  /api/v2/ranches/{ranchId}/reports/livestock-reconciliation:
+  /api/v1/ranches/{ranchId}/reports/livestock-reconciliation:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     get:
@@ -1093,10 +1093,10 @@ paths:
       responses:
         '200': {description: JSON 或 UTF-8 BOM CSV 对账报表, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ReconciliationRow'}}}, text/csv: {schema: {type: string}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/enterprises/{enterpriseId}:
+  /api/v1/ranches/{ranchId}/enterprises/{enterpriseId}:
     servers:
       - url: https://api.moxton.invalid
-        description: V2 模块路由保留显式 /api/v2 前缀
+        description: 路由显式使用统一 /api/v1 前缀
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - in: path
@@ -1119,7 +1119,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Enterprise'}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/inventories:
+  /api/v1/ranches/{ranchId}/inventories:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     get:
@@ -1137,7 +1137,7 @@ paths:
       responses:
         '201': {description: 已创建, content: {application/json: {schema: {$ref: '#/components/schemas/FarmInventory'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/inventories/{invId}:
+  /api/v1/ranches/{ranchId}/inventories/{invId}:
     servers: [{url: https://api.moxton.invalid}]
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
@@ -1160,7 +1160,7 @@ paths:
       responses:
         '204': {description: 已删除}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/inventories/{invId}/applications:
+  /api/v1/ranches/{ranchId}/inventories/{invId}/applications:
     servers: [{url: https://api.moxton.invalid}]
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
@@ -1175,7 +1175,7 @@ paths:
       responses:
         '200': {description: 施用流水, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/InventoryApplication'}}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/inventories/{invId}/apply:
+  /api/v1/ranches/{ranchId}/inventories/{invId}/apply:
     servers: [{url: https://api.moxton.invalid}]
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
@@ -1193,7 +1193,7 @@ paths:
         '200': {description: 幂等重放, content: {application/json: {schema: {$ref: '#/components/schemas/InventoryApplication'}}}}
         '409': {description: 库存不足, content: {application/json: {schema: {$ref: '#/components/schemas/ApiError'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/fixed-assets:
+  /api/v1/ranches/{ranchId}/fixed-assets:
     servers:
       - url: https://api.moxton.invalid
     parameters:
@@ -1227,7 +1227,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/FixedAsset'}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/fixed-assets/{assetId}:
+  /api/v1/ranches/{ranchId}/fixed-assets/{assetId}:
     servers:
       - url: https://api.moxton.invalid
     parameters:
@@ -1272,7 +1272,7 @@ paths:
       responses:
         '204': {description: 已软删除，保留历史引用}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/fixed-assets/{assetId}/report-issue:
+  /api/v1/ranches/{ranchId}/fixed-assets/{assetId}/report-issue:
     servers:
       - url: https://api.moxton.invalid
     parameters:
@@ -1302,7 +1302,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/FixedAsset'}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/fixed-assets/{assetId}/photo-uploads:
+  /api/v1/ranches/{ranchId}/fixed-assets/{assetId}/photo-uploads:
     servers:
       - url: https://api.moxton.invalid
     parameters:
@@ -1331,7 +1331,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SignedUpload'}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/fixed-assets/{assetId}/photo-uploads/{uploadId}/complete:
+  /api/v1/ranches/{ranchId}/fixed-assets/{assetId}/photo-uploads/{uploadId}/complete:
     servers:
       - url: https://api.moxton.invalid
     parameters:
@@ -1367,7 +1367,7 @@ paths:
                   photo_id: {$ref: '#/components/schemas/UUID'}
                   object_key: {type: string, minLength: 1, maxLength: 1024}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/zones/map-summary:
+  /api/v1/ranches/{ranchId}/zones/map-summary:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     get:
@@ -1381,7 +1381,7 @@ paths:
       responses:
         '200': {description: 地图聚合态势, content: {application/json: {schema: {$ref: '#/components/schemas/ZoneMapSummary'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/flocks/{flockId}/movements:
+  /api/v1/ranches/{ranchId}/flocks/{flockId}/movements:
     servers:
       - url: https://api.moxton.invalid
     parameters:
@@ -1430,7 +1430,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/LivestockMovement'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/zones/{zoneId}:
+  /api/v1/ranches/{ranchId}/zones/{zoneId}:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - in: path
@@ -1481,7 +1481,7 @@ paths:
       responses:
         '204': {description: 已删除；有引用返回 409，不清除历史关联}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/flocks:
+  /api/v1/ranches/{ranchId}/flocks:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
     get:
@@ -1517,7 +1517,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Flock'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/flocks/{flockId}:
+  /api/v1/ranches/{ranchId}/flocks/{flockId}:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - in: path
@@ -1558,7 +1558,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Flock'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/sheep:
+  /api/v1/ranches/{ranchId}/sheep:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
     get:
@@ -1630,7 +1630,7 @@ paths:
                 properties:
                   updated: {type: integer, minimum: 1}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/sheep/{sheepId}:
+  /api/v1/ranches/{ranchId}/sheep/{sheepId}:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - in: path
@@ -1659,7 +1659,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Sheep'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/devices:
+  /api/v1/ranches/{ranchId}/devices:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
     get:
@@ -1711,7 +1711,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Device'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/devices/{deviceId}:
+  /api/v1/ranches/{ranchId}/devices/{deviceId}:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - in: path
@@ -1753,7 +1753,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ApiError'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/dashboard:
+  /api/v1/ranches/{ranchId}/dashboard:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
     get:
@@ -1768,7 +1768,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Dashboard'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/devices/{deviceId}/camera-sessions:
+  /api/v1/ranches/{ranchId}/devices/{deviceId}/camera-sessions:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
@@ -1802,7 +1802,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CameraSession'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/devices/{deviceId}/camera-sessions/{sessionId}/video-uploads:
+  /api/v1/ranches/{ranchId}/devices/{deviceId}/camera-sessions/{sessionId}/video-uploads:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
@@ -1823,7 +1823,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SignedUpload'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/devices/{deviceId}/camera-sessions/{sessionId}/video-uploads/{uploadId}/complete:
+  /api/v1/ranches/{ranchId}/devices/{deviceId}/camera-sessions/{sessionId}/video-uploads/{uploadId}/complete:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
@@ -1845,7 +1845,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CameraVideo'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/devices/{deviceId}/camera-sessions/{sessionId}/videos/{videoId}/download:
+  /api/v1/ranches/{ranchId}/devices/{deviceId}/camera-sessions/{sessionId}/videos/{videoId}/download:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
@@ -1862,7 +1862,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CameraDownload'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/wool-batches:
+  /api/v1/ranches/{ranchId}/wool-batches:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
     get:
@@ -1934,7 +1934,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ApiError'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/wool-batches/{batchId}:
+  /api/v1/ranches/{ranchId}/wool-batches/{batchId}:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - in: path
@@ -1962,7 +1962,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/WoolBatch'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/wool-records:ingest:
+  /api/v1/ranches/{ranchId}/wool-records:ingest:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
     post:
@@ -2001,7 +2001,7 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/IngestResult'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/wool-records:
+  /api/v1/ranches/{ranchId}/wool-records:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
     get:
@@ -2064,7 +2064,7 @@ paths:
                     items: {$ref: '#/components/schemas/WoolRecord'}
                   next_cursor: {$ref: '#/components/schemas/NullableCursor'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/wool-records/{recordId}:
+  /api/v1/ranches/{ranchId}/wool-records/{recordId}:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - {$ref: '#/components/parameters/RecordId'}
@@ -2079,7 +2079,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/WoolRecord'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/wool-records/{recordId}/photo-uploads:
+  /api/v1/ranches/{ranchId}/wool-records/{recordId}/photo-uploads:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - {$ref: '#/components/parameters/RecordId'}
@@ -2103,7 +2103,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SignedUpload'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/wool-records/{recordId}/photo-uploads/{uploadId}/complete:
+  /api/v1/ranches/{ranchId}/wool-records/{recordId}/photo-uploads/{uploadId}/complete:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - {$ref: '#/components/parameters/RecordId'}
@@ -2140,7 +2140,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CloudPhoto'}
         default: {$ref: '#/components/responses/Error'}
-  /ranches/{ranchId}/wool-records/{recordId}/photos/{photoIndex}/download:
+  /api/v1/ranches/{ranchId}/wool-records/{recordId}/photos/{photoIndex}/download:
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
       - {$ref: '#/components/parameters/RecordId'}
@@ -2886,7 +2886,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/LegalResult'}
         default: {$ref: '#/components/responses/Error'}
-  /:
+  /api/v1/:
     servers:
       - url: http://{device_host}:8080
         variables:
@@ -3036,7 +3036,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/BoardAckResponse'}
         default: {$ref: '#/components/responses/Error'}
-  /api/record:
+  /api/v1/api/record:
     servers:
       - url: http://{device_host}:8080
         variables:
@@ -3093,7 +3093,7 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/BoardPhoto'}
         default: {$ref: '#/components/responses/Error'}
-  /api/photo:
+  /api/v1/api/photo:
     servers:
       - url: http://{device_host}:8080
         variables:
@@ -3138,7 +3138,7 @@ paths:
             image/png:
               schema: {type: string, format: binary}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/tasks:
+  /api/v1/ranches/{ranchId}/tasks:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     get:
@@ -3156,7 +3156,7 @@ paths:
       responses:
         '201': {description: 创建成功, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/tasks/{taskId}:
+  /api/v1/ranches/{ranchId}/tasks/{taskId}:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {$ref: '#/components/parameters/TaskId'}]
     patch:
@@ -3167,7 +3167,7 @@ paths:
       responses:
         '200': {description: 更新成功, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/tasks/{taskId}/photo-uploads:
+  /api/v1/ranches/{ranchId}/tasks/{taskId}/photo-uploads:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {$ref: '#/components/parameters/TaskId'}]
     post:
@@ -3190,7 +3190,7 @@ paths:
       responses:
         '201': {description: 仅允许写入临时对象, content: {application/json: {schema: {$ref: '#/components/schemas/SignedUpload'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/tasks/{taskId}/photo-uploads/{uploadId}/complete:
+  /api/v1/ranches/{ranchId}/tasks/{taskId}/photo-uploads/{uploadId}/complete:
     servers: [{url: https://api.moxton.invalid}]
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
@@ -3223,7 +3223,7 @@ paths:
                   photo_id: {$ref: '#/components/schemas/UUID'}
                   object_key: {type: string, pattern: '^verified/tasks/[0-9a-f-]{36}/[0-9a-f-]{36}$'}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/tasks/{taskId}/photos/{photoId}/download:
+  /api/v1/ranches/{ranchId}/tasks/{taskId}/photos/{photoId}/download:
     servers: [{url: https://api.moxton.invalid}]
     parameters:
       - {$ref: '#/components/parameters/RanchId'}
@@ -3245,7 +3245,7 @@ paths:
                   download_url: {type: string, format: uri}
                   expires_at: {type: string, format: date-time}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/tasks/sync-batch:
+  /api/v1/ranches/{ranchId}/tasks/sync-batch:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     post:
@@ -3256,7 +3256,7 @@ paths:
       responses:
         '200': {description: 批次结果, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskSyncResult'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/tasks/{taskId}/complete:
+  /api/v1/ranches/{ranchId}/tasks/{taskId}/complete:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {$ref: '#/components/parameters/TaskId'}]
     post:
@@ -3267,7 +3267,7 @@ paths:
       responses:
         '200': {description: 已完工, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/tasks/{taskId}/apply-camera-count:
+  /api/v1/ranches/{ranchId}/tasks/{taskId}/apply-camera-count:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {$ref: '#/components/parameters/TaskId'}]
     post:
@@ -3289,7 +3289,7 @@ paths:
       responses:
         '200': {description: actual_qty 与数羊来源已原子保存, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/finance/templates/apply:
+  /api/v1/ranches/{ranchId}/finance/templates/apply:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     post:
@@ -3298,7 +3298,7 @@ paths:
       summary: 幂等应用澳洲财务科目模板
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [template], properties: {template: {type: string, enum: [AU_LIVESTOCK_ONLY, AU_MIXED_FARM]}}}}}}
       responses: {'201': {description: 模板已应用, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
-  /api/v2/ranches/{ranchId}/finance/accounts:
+  /api/v1/ranches/{ranchId}/finance/accounts:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     get:
@@ -3312,7 +3312,7 @@ paths:
       summary: 创建财务科目
       requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
       responses: {'201': {description: 科目, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
-  /api/v2/ranches/{ranchId}/finance/accounts/{accountId}:
+  /api/v1/ranches/{ranchId}/finance/accounts/{accountId}:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {name: accountId, in: path, required: true, schema: {type: string, format: uuid}}]
     patch:
@@ -3326,7 +3326,7 @@ paths:
       operationId: deactivateFinanceAccount
       summary: 停用财务科目
       responses: {'200': {description: 已停用, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
-  /api/v2/ranches/{ranchId}/finance/plans:
+  /api/v1/ranches/{ranchId}/finance/plans:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     get:
@@ -3340,7 +3340,7 @@ paths:
       summary: 创建预算方案
       requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
       responses: {'201': {description: 方案, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
-  /api/v2/ranches/{ranchId}/finance/plans/{planId}/lines:
+  /api/v1/ranches/{ranchId}/finance/plans/{planId}/lines:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {name: planId, in: path, required: true, schema: {type: string, format: uuid}}]
     put:
@@ -3354,7 +3354,7 @@ paths:
       operationId: listBudgetLines
       summary: 查询预算方案明细，按敏感权限过滤人工科目
       responses: {'200': {description: 预算行列表, content: {application/json: {schema: {type: array, items: {type: object}}}}}, default: {$ref: '#/components/responses/Error'}}
-  /api/v2/ranches/{ranchId}/finance/transactions:
+  /api/v1/ranches/{ranchId}/finance/transactions:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     get:
@@ -3368,7 +3368,7 @@ paths:
       summary: 录入待审核流水
       requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
       responses: {'201': {description: 待审流水, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
-  /api/v2/ranches/{ranchId}/finance/transactions/{txId}/review:
+  /api/v1/ranches/{ranchId}/finance/transactions/{txId}/review:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {name: txId, in: path, required: true, schema: {type: string, format: uuid}}]
     post:
@@ -3377,7 +3377,7 @@ paths:
       summary: 审核或作废流水
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [status], properties: {status: {type: string, enum: [CONFIRMED, VOID]}, account_id: {$ref: '#/components/schemas/UUID'}, enterprise_id: {$ref: '#/components/schemas/UUID'}}}}}}
       responses: {'200': {description: 已审核, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
-  /api/v2/ranches/{ranchId}/finance/reports/operating-bva:
+  /api/v1/ranches/{ranchId}/finance/reports/operating-bva:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {name: plan_id, in: query, required: true, schema: {type: string, format: uuid}}, {name: enterprise_id, in: query, required: false, schema: {type: string, format: uuid}}, {name: cash_only, in: query, required: false, schema: {type: boolean}}]
     get:
@@ -3387,7 +3387,7 @@ paths:
       responses:
         '200': {description: 经营收支报表，含财年汇总与按月趋势数据, content: {application/json: {schema: {type: object, required: [excludes_stock_valuation, budget, actual, months], properties: {excludes_stock_valuation: {type: boolean, const: true}, budget: {type: object}, actual: {type: object}, operating_net: {type: number}, months: {type: array, items: {type: object, required: [month_date, budget, actual], properties: {month_date: {type: string, format: date}, budget: {type: object}, actual: {type: object}, operating_net: {type: number}}}}}}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/v2/ranches/{ranchId}/finance/receipts/sign-upload:
+  /api/v1/ranches/{ranchId}/finance/receipts/sign-upload:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
     post:
@@ -3396,7 +3396,7 @@ paths:
       summary: 获取私有收据上传签名
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [content_type, byte_size, sha256], properties: {content_type: {type: string, enum: [image/jpeg, image/png, image/webp]}, byte_size: {type: integer, minimum: 1, maximum: 20971520}, sha256: {$ref: '#/components/schemas/Sha256'}}}}}}
       responses: {'201': {description: 上传签名，客户端使用返回的 PUT URL 和 headers 直传临时对象, content: {application/json: {schema: {$ref: '#/components/schemas/SignedUpload'}}}}, default: {$ref: '#/components/responses/Error'}}
-  /api/v2/ranches/{ranchId}/finance/receipts/{uploadId}/complete:
+  /api/v1/ranches/{ranchId}/finance/receipts/{uploadId}/complete:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {name: uploadId, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}]
     post:
@@ -3405,7 +3405,7 @@ paths:
       summary: 校验上传内容并确认私有收据
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [completion_token], properties: {completion_token: {type: string, minLength: 32, maxLength: 4096}}}}}}
       responses: {'200': {description: 已校验对象键, content: {application/json: {schema: {type: object, required: [photo_id, object_key], properties: {photo_id: {$ref: '#/components/schemas/UUID'}, object_key: {type: string}}}}}}, default: {$ref: '#/components/responses/Error'}}
-  /api/v2/ranches/{ranchId}/finance/transactions/{txId}/receipts/{photoId}/download:
+  /api/v1/ranches/{ranchId}/finance/transactions/{txId}/receipts/{photoId}/download:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {name: txId, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}, {name: photoId, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}]
     get:

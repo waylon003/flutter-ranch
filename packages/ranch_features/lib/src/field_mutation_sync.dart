@@ -40,7 +40,7 @@ class RanchFieldMutationSync {
             final prefix = '/ranches/${Uri.encodeComponent(scope.ranchId)}';
             final notes =
                 (jsonDecode(
-                          (await client.requestV2(
+                          (await client.request(
                             'GET',
                             '$prefix/notes',
                             scope: scope,
@@ -58,7 +58,7 @@ class RanchFieldMutationSync {
                   note['related_user_id'] == payload['related_user_id'],
             );
             if (!exists) {
-              await client.requestV2(
+              await client.request(
                 'POST',
                 '$prefix/notes',
                 scope: scope,
@@ -84,7 +84,7 @@ class RanchFieldMutationSync {
               );
             }
             payload['photos'] = keys;
-            await client.requestV2(
+            await client.request(
               'POST',
               '/ranches/${Uri.encodeComponent(scope.ranchId)}/fixed-assets/${Uri.encodeComponent(item.targetId)}/report-issue',
               scope: scope,
@@ -92,7 +92,7 @@ class RanchFieldMutationSync {
             );
           } else if (item.kind == 'livestock_movement' &&
               payload['operation'] == 'inventory_apply') {
-            await client.requestV2(
+            await client.request(
               'POST',
               '/ranches/${Uri.encodeComponent(scope.ranchId)}/inventories/${Uri.encodeComponent(item.targetId)}/apply',
               scope: scope,
@@ -100,7 +100,7 @@ class RanchFieldMutationSync {
             );
           } else if (item.kind == 'livestock_movement' &&
               payload['operation'] == 'apply_camera_count') {
-            await client.requestV2(
+            await client.request(
               'POST',
               '/ranches/${Uri.encodeComponent(scope.ranchId)}/tasks/${Uri.encodeComponent(item.targetId)}/apply-camera-count',
               scope: scope,
@@ -110,7 +110,7 @@ class RanchFieldMutationSync {
               },
             );
           } else {
-            await client.requestV2(
+            await client.request(
               'POST',
               '/ranches/${Uri.encodeComponent(scope.ranchId)}/flocks/${Uri.encodeComponent(item.targetId)}/movements',
               scope: scope,
@@ -190,7 +190,7 @@ class RanchFieldMutationSync {
         '/ranches/${Uri.encodeComponent(scope.ranchId)}/$resource/${Uri.encodeComponent(targetId)}';
     final signed =
         jsonDecode(
-              (await client.requestV2(
+              (await client.request(
                 'POST',
                 '$prefix/photo-uploads',
                 scope: scope,
@@ -205,7 +205,7 @@ class RanchFieldMutationSync {
     await media.put(signed, file).timeout(const Duration(minutes: 2));
     final completed =
         jsonDecode(
-              (await client.requestV2(
+              (await client.request(
                 'POST',
                 '$prefix/photo-uploads/${Uri.encodeComponent(signed['upload_id'] as String)}/complete',
                 scope: scope,

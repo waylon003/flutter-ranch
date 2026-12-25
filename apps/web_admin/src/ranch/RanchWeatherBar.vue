@@ -24,7 +24,7 @@ const props = withDefaults(
 )
 
 const { t, locale } = useI18n()
-const { apiV2 } = useRanch()
+const { api } = useRanch()
 
 const data = ref<WeatherResponse | null>(null)
 const loading = ref(false)
@@ -121,7 +121,7 @@ async function fetchWeather(forceRefresh = false) {
   loading.value = true
   try {
     const path = forceRefresh ? '/weather?refresh=true' : '/weather'
-    const res = await apiV2<WeatherResponse>(path, 'GET', undefined, controller.signal)
+    const res = await api<WeatherResponse>(path, 'GET', undefined, controller.signal)
     if (controller.signal.aborted) return
     if (res && typeof res.available === 'boolean') {
       data.value = res

@@ -64,7 +64,7 @@ interface AssetInput {
 }
 
 const { t, locale } = useI18n()
-const { api, apiV2, canAdminAssets, canOperateAssets, canReadAssets, effectivePerms } = useRanch()
+const { api, canAdminAssets, canOperateAssets, canReadAssets, effectivePerms } = useRanch()
 const canSeeCost = computed(() => effectivePerms?.finance?.sensitive === true)
 const { busy, error, run } = useAction()
 
@@ -109,7 +109,7 @@ const form = ref<AssetInput>(blank())
 const issue = ref({ notes: '', photos: [] as string[] })
 
 async function loadData() {
-  ;[assets.value, zones.value] = await Promise.all([apiV2<FixedAsset[]>('/fixed-assets'), api<Zone[]>('/zones')])
+  ;[assets.value, zones.value] = await Promise.all([api<FixedAsset[]>('/fixed-assets'), api<Zone[]>('/zones')])
   if (selected.value) {
     selected.value = assets.value.find(a => a.id === selected.value!.id)
   }
@@ -157,9 +157,9 @@ async function save() {
   }
   await run(async () => {
     if (selected.value && modal.value === 'edit') {
-      await apiV2('/fixed-assets/' + selected.value.id, 'PATCH', { ...payload, version: selected.value.version })
+      await api('/fixed-assets/' + selected.value.id, 'PATCH', { ...payload, version: selected.value.version })
     } else {
-      await apiV2('/fixed-assets', 'POST', { ...payload, client_uuid: crypto.randomUUID() })
+      await api('/fixed-assets', 'POST', { ...payload, client_uuid: crypto.randomUUID() })
     }
     modal.value = ''
     await loadData()
@@ -174,7 +174,7 @@ function remove(asset: FixedAsset) {
 
 async function confirmRemove() {
   await run(async () => {
-    await apiV2('/fixed-assets/' + selected.value!.id + '?version=' + selected.value!.version, 'DELETE')
+    await api('/fixed-assets/' + selected.value!.id + '?version=' + selected.value!.version, 'DELETE')
     modal.value = ''
     selected.value = undefined
     await loadData()
@@ -190,7 +190,7 @@ function report(asset: FixedAsset) {
 
 async function submitIssue() {
   await run(async () => {
-    await apiV2('/fixed-assets/' + selected.value!.id + '/report-issue', 'POST', {
+    await api('/fixed-assets/' + selected.value!.id + '/report-issue', 'POST', {
       version: selected.value!.version,
       notes: issue.value.notes,
       photos: issue.value.photos,

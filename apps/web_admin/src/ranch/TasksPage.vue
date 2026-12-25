@@ -94,7 +94,7 @@ interface Asset {
 
 const { t, locale } = useI18n()
 const route = useRoute()
-const { api, apiV2, effectivePerms } = useRanch()
+const { api, effectivePerms } = useRanch()
 const session = useSession()
 
 const level = (effectivePerms?.task?.level ?? 'none') as ModuleLevel
@@ -276,7 +276,7 @@ async function refresh() {
   loadError.value = ''
   try {
     const core = await Promise.allSettled([
-      apiV2<FarmTask[]>('/tasks'),
+      api<FarmTask[]>('/tasks'),
       api<Member[]>('/members'),
       session.api<{ id: string }>('ranch', '/me'),
     ])
@@ -288,9 +288,9 @@ async function refresh() {
     ;[zones.value, flocks.value, assets.value, devices.value, enterprises.value] = await Promise.all([
       api<Zone[]>('/zones').catch(() => []),
       api<Flock[]>('/flocks').catch(() => []),
-      apiV2<Asset[]>('/fixed-assets').catch(() => []),
+      api<Asset[]>('/fixed-assets').catch(() => []),
       api<Device[]>('/devices').catch(() => []),
-      apiV2<Enterprise[]>('/enterprises').catch(() => []),
+      api<Enterprise[]>('/enterprises').catch(() => []),
     ])
     if (selected.value) {
       const updated = rows.value.find(item => item.id === selected.value!.id)
@@ -355,8 +355,8 @@ function save() {
     for (const key of ['enterprise_id', 'target_id', 'assignee_user_id', 'planned_date', 'planned_qty']) {
       if (body[key] === null || body[key] === '') delete body[key]
     }
-    if (selected.value) await apiV2('/tasks/' + selected.value.id, 'PATCH', { ...body, version: selected.value.version })
-    else await apiV2('/tasks', 'POST', { ...body, client_uuid: crypto.randomUUID() })
+    if (selected.value) await api('/tasks/' + selected.value.id, 'PATCH', { ...body, version: selected.value.version })
+    else await api('/tasks', 'POST', { ...body, client_uuid: crypto.randomUUID() })
     dialog.value = ''
     await refresh()
   })
@@ -376,7 +376,7 @@ function complete() {
       unit_cost,
       total_cost,
     }))
-    const completed = await apiV2<FarmTask>('/tasks/' + selected.value!.id + '/complete', 'POST', {
+    const completed = await api<FarmTask>('/tasks/' + selected.value!.id + '/complete', 'POST', {
       actual_qty: actualQty.value,
       cost_items,
     })
@@ -389,7 +389,7 @@ function complete() {
 
 function startTask(item: FarmTask) {
   void action.run(async () => {
-    await apiV2('/tasks/sync-batch', 'POST', { items: [{ id: item.id, status: 'IN_PROGRESS' }] })
+    await api('/tasks/sync-batch', 'POST', { items: [{ id: item.id, status: 'IN_PROGRESS' }] })
     await refresh()
   })
 }

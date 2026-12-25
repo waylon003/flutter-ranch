@@ -15,12 +15,14 @@ import (
 
 func Register(g *gin.RouterGroup, a *p.App) {
 	root := "/ranches/:ranchId/devices/:deviceId/camera-sessions"
-	g.GET(root, a.Handle("", 200, p.Read, List))
-	g.POST(root, a.Handle("ingestCameraSession", 200, p.Import, ingest))
+	read := p.PermReq{Module: "iot", MinLevel: "read"}
+	operate := p.PermReq{Module: "iot", MinLevel: "operate"}
+	g.GET(root, a.HandlePerm("", 200, read, List))
+	g.POST(root, a.HandlePerm("ingestCameraSession", 200, operate, ingest))
 	root += "/:sessionId"
-	g.POST(root+"/video-uploads", a.Handle("signCameraVideo", 200, p.Import, sign))
-	g.POST(root+"/video-uploads/:uploadId/complete", a.Handle("completeCameraVideo", 200, p.Import, complete))
-	g.GET(root+"/videos/:videoId/download", a.Handle("", 200, p.Import, Download))
+	g.POST(root+"/video-uploads", a.HandlePerm("signCameraVideo", 200, operate, sign))
+	g.POST(root+"/video-uploads/:uploadId/complete", a.HandlePerm("completeCameraVideo", 200, operate, complete))
+	g.GET(root+"/videos/:videoId/download", a.HandlePerm("", 200, operate, Download))
 }
 
 // SessionTotal 只读取当前牧场已绑定且启用的数羊仪场次，供异动和任务回填共用。

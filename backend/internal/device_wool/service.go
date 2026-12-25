@@ -23,20 +23,24 @@ type Service struct {
 
 func (s *Service) Register(g *gin.RouterGroup) {
 	a := s.App
-	g.GET("/ranches/:ranchId/devices", a.Handle("", 200, p.Read, s.devices))
-	g.POST("/ranches/:ranchId/devices", a.Handle("claimDevice", 201, p.Maintain, s.claim))
-	g.DELETE("/ranches/:ranchId/devices/:deviceId", a.Handle("", 204, p.Maintain, s.deleteDevice))
-	g.PATCH("/ranches/:ranchId/devices/:deviceId", a.Handle("updateDevice", 200, p.Maintain, s.updateDevice))
-	g.GET("/ranches/:ranchId/wool-batches", a.Handle("", 200, p.Read, s.batches))
-	g.POST("/ranches/:ranchId/wool-batches", a.Handle("resolveWoolBatch", 201, p.Import, s.resolveBatch))
-	g.PATCH("/ranches/:ranchId/wool-batches/:batchId", a.Handle("renameWoolBatch", 200, p.Import, s.renameBatch))
-	g.POST("/ranches/:ranchId/wool-records\\:ingest", a.Handle("ingestWoolRecords", 200, p.Import, s.ingest))
-	g.GET("/ranches/:ranchId/wool-records", a.Handle("", 200, p.Read, Records))
-	g.GET("/ranches/:ranchId/wool-records/:recordId", a.Handle("", 200, p.Read, s.record))
-	g.POST("/ranches/:ranchId/wool-records/:recordId/photo-uploads", a.Handle("signWoolPhotoUpload", 201, p.Import, s.Uploads.SignWool))
-	g.POST("/ranches/:ranchId/wool-records/:recordId/photo-uploads/:uploadId/complete", a.Handle("completeWoolPhotoUpload", 200, p.Import, s.Uploads.CompleteWool))
+	iotRead := p.PermReq{Module: "iot", MinLevel: "read"}
+	iotOperate := p.PermReq{Module: "iot", MinLevel: "operate"}
+	assetRead := p.PermReq{Module: "asset", MinLevel: "read"}
+	assetOperate := p.PermReq{Module: "asset", MinLevel: "operate"}
+	g.GET("/ranches/:ranchId/devices", a.HandlePerm("", 200, iotRead, s.devices))
+	g.POST("/ranches/:ranchId/devices", a.HandlePerm("claimDevice", 201, iotOperate, s.claim))
+	g.DELETE("/ranches/:ranchId/devices/:deviceId", a.HandlePerm("", 204, iotOperate, s.deleteDevice))
+	g.PATCH("/ranches/:ranchId/devices/:deviceId", a.HandlePerm("updateDevice", 200, iotOperate, s.updateDevice))
+	g.GET("/ranches/:ranchId/wool-batches", a.HandlePerm("", 200, assetRead, s.batches))
+	g.POST("/ranches/:ranchId/wool-batches", a.HandlePerm("resolveWoolBatch", 201, assetOperate, s.resolveBatch))
+	g.PATCH("/ranches/:ranchId/wool-batches/:batchId", a.HandlePerm("renameWoolBatch", 200, assetOperate, s.renameBatch))
+	g.POST("/ranches/:ranchId/wool-records\\:ingest", a.HandlePerm("ingestWoolRecords", 200, assetOperate, s.ingest))
+	g.GET("/ranches/:ranchId/wool-records", a.HandlePerm("", 200, assetRead, Records))
+	g.GET("/ranches/:ranchId/wool-records/:recordId", a.HandlePerm("", 200, assetRead, s.record))
+	g.POST("/ranches/:ranchId/wool-records/:recordId/photo-uploads", a.HandlePerm("signWoolPhotoUpload", 201, assetOperate, s.Uploads.SignWool))
+	g.POST("/ranches/:ranchId/wool-records/:recordId/photo-uploads/:uploadId/complete", a.HandlePerm("completeWoolPhotoUpload", 200, assetOperate, s.Uploads.CompleteWool))
 	// 下载按契约的 import_and_upload 能力限制。
-	g.GET("/ranches/:ranchId/wool-records/:recordId/photos/:photoIndex/download", a.Handle("", 200, p.Import, s.Uploads.DownloadWool))
+	g.GET("/ranches/:ranchId/wool-records/:recordId/photos/:photoIndex/download", a.HandlePerm("", 200, assetOperate, s.Uploads.DownloadWool))
 }
 
 const deviceJSON = `to_jsonb(d)-'created_at'-'camera_sessions'-'unbound_at'`

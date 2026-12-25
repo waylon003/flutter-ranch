@@ -13,17 +13,15 @@ type Service struct{ App *p.App }
 
 func (s *Service) Register(g *gin.RouterGroup) {
 	a := s.App
-	g.GET("/ranches/:ranchId/flocks", a.Handle("", 200, p.Read, s.listFlocks))
-	g.POST("/ranches/:ranchId/flocks", a.Handle("createFlock", 201, p.Maintain, s.createFlock))
-	g.GET("/ranches/:ranchId/flocks/:flockId", a.Handle("", 200, p.Read, s.getFlock))
-	g.PUT("/ranches/:ranchId/flocks/:flockId", a.Handle("updateFlock", 200, p.Maintain, s.updateFlock))
-	g.GET("/ranches/:ranchId/sheep", a.Handle("", 200, p.Read, s.listSheep))
-	g.PATCH("/ranches/:ranchId/sheep", a.Handle("moveSheep", 200, p.Maintain, s.moveSheep))
-	g.PATCH("/ranches/:ranchId/sheep/:sheepId", a.Handle("updateSheepFlock", 200, p.Maintain, s.updateSheep))
-}
-
-func (s *Service) RegisterV2Snapshot(g *gin.RouterGroup) {
-	g.GET("/ranches/:ranchId/flocks", s.App.HandlePerm("", 200, p.PermReq{Module: "asset", MinLevel: "read"}, s.listFlocks))
+	assetRead := p.PermReq{Module: "asset", MinLevel: "read"}
+	assetOperate := p.PermReq{Module: "asset", MinLevel: "operate"}
+	g.GET("/ranches/:ranchId/flocks", a.HandlePerm("", 200, assetRead, s.listFlocks))
+	g.POST("/ranches/:ranchId/flocks", a.HandlePerm("createFlock", 201, assetOperate, s.createFlock))
+	g.GET("/ranches/:ranchId/flocks/:flockId", a.HandlePerm("", 200, assetRead, s.getFlock))
+	g.PUT("/ranches/:ranchId/flocks/:flockId", a.HandlePerm("updateFlock", 200, assetOperate, s.updateFlock))
+	g.GET("/ranches/:ranchId/sheep", a.HandlePerm("", 200, assetRead, s.listSheep))
+	g.PATCH("/ranches/:ranchId/sheep", a.HandlePerm("moveSheep", 200, assetOperate, s.moveSheep))
+	g.PATCH("/ranches/:ranchId/sheep/:sheepId", a.HandlePerm("updateSheepFlock", 200, assetOperate, s.updateSheep))
 }
 
 const flockQuery = `SELECT to_jsonb(f) || jsonb_build_object(

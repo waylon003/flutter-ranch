@@ -29,8 +29,7 @@ async function request<T>(scope: Scope, path: string, method: string, body?: unk
   const headers = new Headers()
   if (token) headers.set('Authorization', 'Bearer ' + token)
   if (body) headers.set('Content-Type', 'application/json')
-  const apiPrefix = scope === 'ranch' && path.startsWith('/api/v2/') ? '' : prefix[scope]
-  const response = await fetch(apiPrefix + path, {
+  const response = await fetch(prefix[scope] + path, {
     signal,method, headers, body: JSON.stringify(body), credentials: 'omit', redirect: 'error',
   })
   if (response.status === 204) return undefined as T
@@ -47,8 +46,7 @@ async function request<T>(scope: Scope, path: string, method: string, body?: unk
 async function requestBlob(scope: Scope, path: string, token?: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string }> {
   const headers = new Headers()
   if (token) headers.set('Authorization', 'Bearer ' + token)
-  const apiPrefix = scope === 'ranch' && path.startsWith('/api/v2/') ? '' : prefix[scope]
-  const response = await fetch(apiPrefix + path, {
+  const response = await fetch(prefix[scope] + path, {
     signal, method: 'GET', headers, credentials: 'omit', redirect: 'error',
   })
   if (!response.ok) {

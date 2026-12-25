@@ -36,7 +36,7 @@ const props = defineProps<{
 }>()
 
 const { t, locale } = useI18n()
-const { apiV2, downloadV2 } = useRanch()
+const { api, download } = useRanch()
 const toast = useMessage()
 const readState = useRead()
 const exportAction = useAction()
@@ -104,7 +104,7 @@ async function reload() {
     format: 'json',
   })
   await readState.run(async signal => {
-    const result = await apiV2<ReconciliationRow[]>(path, 'GET', undefined, signal)
+    const result = await api<ReconciliationRow[]>(path, 'GET', undefined, signal)
     if (signal.aborted) return
     rows.value = result.map(item => ({
       id: item.id,
@@ -166,7 +166,7 @@ async function exportCsv() {
       enterprise_id: enterpriseId.value || '',
       format: 'csv',
     })
-    const { blob, filename } = await downloadV2(path)
+    const { blob, filename } = await download(path)
     const url = URL.createObjectURL(blob)
     try {
       const link = document.createElement('a')

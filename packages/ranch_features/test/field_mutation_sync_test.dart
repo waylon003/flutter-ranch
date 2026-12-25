@@ -70,7 +70,7 @@ void main() {
     await RanchFieldMutationSync(database, client, media).sync(scope);
     expect(
       requests.single.url.path,
-      '/api/v2/ranches/ranch-a/flocks/flock-a/movements',
+      '/api/v1/ranches/ranch-a/flocks/flock-a/movements',
     );
     expect(
       jsonDecode(requests.single.body)['client_uuid'],
@@ -140,14 +140,14 @@ void main() {
       for (var i = 0; i < actions.length; i++) {
         expect(
           requests[i].url.path,
-          '/api/v2/ranches/ranch-a/flocks/flock-a/movements',
+          '/api/v1/ranches/ranch-a/flocks/flock-a/movements',
         );
         expect(jsonDecode(requests[i].body)['event_type'], actions[i]);
         expect(jsonDecode(requests[i].body)['client_uuid'], 'camera-client-$i');
       }
       expect(
         requests.last.url.path,
-        '/api/v2/ranches/ranch-a/tasks/task-a/apply-camera-count',
+        '/api/v1/ranches/ranch-a/tasks/task-a/apply-camera-count',
       );
       expect(
         (await database.fieldMutationHistory(
@@ -226,9 +226,9 @@ void main() {
     );
     await RanchFieldMutationSync(database, client, media).sync(scope);
     expect(calls, [
-      '/api/v2/ranches/ranch-a/fixed-assets/asset-a/photo-uploads',
-      '/api/v2/ranches/ranch-a/fixed-assets/asset-a/photo-uploads/photo-upload-id/complete',
-      '/api/v2/ranches/ranch-a/fixed-assets/asset-a/report-issue',
+      '/api/v1/ranches/ranch-a/fixed-assets/asset-a/photo-uploads',
+      '/api/v1/ranches/ranch-a/fixed-assets/asset-a/photo-uploads/photo-upload-id/complete',
+      '/api/v1/ranches/ranch-a/fixed-assets/asset-a/report-issue',
     ]);
     expect(
       (await database.fieldMutationHistory(scope)).single.status,
@@ -249,7 +249,7 @@ void main() {
         transport: MockClient((request) async {
           expect(
             request.url.path,
-            '/api/v2/ranches/ranch-a/finance/transactions',
+            '/api/v1/ranches/ranch-a/finance/transactions',
           );
           bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
           return http.Response('{}', 201);
@@ -366,10 +366,10 @@ void main() {
       );
       await RanchFieldMutationSync(database, client, media).sync(scope);
       expect(calls, [
-        '/api/v2/ranches/ranch-a/finance/receipts/sign-upload',
+        '/api/v1/ranches/ranch-a/finance/receipts/sign-upload',
         '/object-put',
-        '/api/v2/ranches/ranch-a/finance/receipts/receipt-a/complete',
-        '/api/v2/ranches/ranch-a/finance/transactions',
+        '/api/v1/ranches/ranch-a/finance/receipts/receipt-a/complete',
+        '/api/v1/ranches/ranch-a/finance/transactions',
       ]);
       expect(
         (await database.fieldMutationHistory(scope)).single.status,

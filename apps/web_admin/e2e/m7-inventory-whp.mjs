@@ -137,7 +137,7 @@ export async function checkM7InventoryWhp({ browser, output }) {
   })
 
   // Seed a second inventory (low stock) + feed + paddock input via API to verify 3 tabs & KPI filtering cleanly
-  const lowStockVet = await apiJson(owner, `/api/v2/ranches/${ranchId}/inventories`, 'POST', {
+  const lowStockVet = await apiJson(owner, `/api/v1/ranches/${ranchId}/inventories`, 'POST', {
     category: 'LIVESTOCK_TREATMENT',
     name: 'M7 Low Stock Vaccine',
     batch_no: 'VAC-LOW-02',
@@ -151,7 +151,7 @@ export async function checkM7InventoryWhp({ browser, output }) {
     esi_days: 0,
   })
 
-  const feedItem = await apiJson(owner, `/api/v2/ranches/${ranchId}/inventories`, 'POST', {
+  const feedItem = await apiJson(owner, `/api/v1/ranches/${ranchId}/inventories`, 'POST', {
     category: 'FEED',
     name: 'M7 Lucerne Hay',
     batch_no: 'HAY-2026',
@@ -165,7 +165,7 @@ export async function checkM7InventoryWhp({ browser, output }) {
     esi_days: 0,
   })
 
-  const paddockInput = await apiJson(owner, `/api/v2/ranches/${ranchId}/inventories`, 'POST', {
+  const paddockInput = await apiJson(owner, `/api/v1/ranches/${ranchId}/inventories`, 'POST', {
     category: 'PADDOCK_INPUT',
     name: 'M7 Superphosphate',
     batch_no: 'FERT-09',

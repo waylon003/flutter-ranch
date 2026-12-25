@@ -190,9 +190,8 @@ func TestBusinessClaimProofAndObjectRBAC(t *testing.T) {
 	body["claim_proof"] = h.proof(owner, ranch, "WOOL-002")
 	body["device_sn"] = "WOOL-002"
 	h.call("POST", root(ranch)+"/devices", admin.token, body, 409)
-	for _, a := range []account{operator, viewer} {
-		h.call("POST", root(ranch)+"/devices", a.token, body, 403)
-	}
+	h.call("POST", root(ranch)+"/devices", operator.token, body, 409)
+	h.call("POST", root(ranch)+"/devices", viewer.token, body, 403)
 	device := p.S(d, "id")
 	batch := h.batch(operator, ranch, device, 1, nil)
 	id := p.ID()

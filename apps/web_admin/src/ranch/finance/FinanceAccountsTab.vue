@@ -42,7 +42,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const { apiV2 } = useRanch()
+const { api } = useRanch()
 const toast = useMessage()
 const saveAction = useAction()
 const templateAction = useAction()
@@ -72,7 +72,7 @@ const grouped = computed(() =>
 
 async function applyTemplate(template: FinanceTemplate) {
   await templateAction.run(async () => {
-    await apiV2('/finance/templates/apply', 'POST', { template })
+    await api('/finance/templates/apply', 'POST', { template })
     toast.success(t('saved'))
     emit('changed')
   })
@@ -114,13 +114,13 @@ function openDrawer(account?: FinanceAccount, presetSection?: FinanceSection) {
 function submitAccount() {
   void saveAction.run(async () => {
     if (editing.value) {
-      await apiV2(`/finance/accounts/${editing.value.id}`, 'PATCH', {
+      await api(`/finance/accounts/${editing.value.id}`, 'PATCH', {
         name: form.name.trim(),
         section: form.section,
         is_active: form.is_active,
       })
     } else {
-      await apiV2('/finance/accounts', 'POST', {
+      await api('/finance/accounts', 'POST', {
         account_code: form.account_code.trim(),
         name: form.name.trim(),
         section: form.section,
@@ -143,7 +143,7 @@ function openDeactivate(account: FinanceAccount) {
 function confirmDeactivate() {
   if (!deactivateTarget.value) return
   void saveAction.run(async () => {
-    await apiV2(`/finance/accounts/${deactivateTarget.value!.id}`, 'DELETE')
+    await api(`/finance/accounts/${deactivateTarget.value!.id}`, 'DELETE')
     deactivateTarget.value = null
     toast.success(t('saved'))
     emit('changed')

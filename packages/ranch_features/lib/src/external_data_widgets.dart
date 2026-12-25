@@ -254,7 +254,7 @@ final ranchWeatherProvider = FutureProvider.autoDispose
     .family<RanchWeatherSnapshot?, RanchScope>((ref, scope) async {
       try {
         final client = ref.watch(cloudHttpClientProvider);
-        final response = await client.requestV2(
+        final response = await client.request(
           'GET',
           '/ranches/${Uri.encodeComponent(scope.ranchId)}/weather',
           scope: scope,
@@ -270,7 +270,7 @@ final mlaMarketIndicatorsProvider = FutureProvider.autoDispose
     .family<MlaMarketSnapshot?, RanchScope>((ref, scope) async {
       try {
         final client = ref.watch(cloudHttpClientProvider);
-        final response = await client.requestV2(
+        final response = await client.request(
           'GET',
           '/market/livestock-indicators?species=ALL',
           scope: scope,

@@ -82,7 +82,7 @@ void main() {
       expect(requests, hasLength(1));
       expect(
         requests.single.url.path,
-        '/api/v2/ranches/ranch-a/inventories/inventory-a/apply',
+        '/api/v1/ranches/ranch-a/inventories/inventory-a/apply',
       );
       expect(jsonDecode(requests.single.body)['client_uuid'], uuid);
       expect(

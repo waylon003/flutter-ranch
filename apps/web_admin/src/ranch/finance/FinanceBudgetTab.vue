@@ -63,7 +63,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
-const { apiV2 } = useRanch()
+const { api } = useRanch()
 const toast = useMessage()
 const readAction = useAction()
 const saveAction = useAction()
@@ -110,7 +110,7 @@ async function loadLines() {
     return
   }
   await readAction.run(async () => {
-    lines.value = await apiV2<BudgetLine[]>(`/finance/plans/${planId}/lines`)
+    lines.value = await api<BudgetLine[]>(`/finance/plans/${planId}/lines`)
   })
 }
 
@@ -119,7 +119,7 @@ watch(() => activePlan.value?.id, () => void loadLines(), { immediate: true })
 // Apply AU template
 async function applyTemplate(template: FinanceTemplate) {
   await templateAction.run(async () => {
-    await apiV2('/finance/templates/apply', 'POST', { template })
+    await api('/finance/templates/apply', 'POST', { template })
     toast.success(t('saved'))
     emit('templateApplied')
   })
@@ -146,7 +146,7 @@ function openCreatePlan() {
 
 function submitPlan() {
   void saveAction.run(async () => {
-    const created = await apiV2<BudgetPlan>('/finance/plans', 'POST', {
+    const created = await api<BudgetPlan>('/finance/plans', 'POST', {
       name: planForm.name.trim(),
       fiscal_year_start: planForm.fiscal_year_start,
       fiscal_year_end: planForm.fiscal_year_end,
@@ -291,7 +291,7 @@ function submitLine() {
       })
     }
 
-    await apiV2(`/finance/plans/${activePlan.value!.id}/lines`, 'PUT', { lines: payloadLines })
+    await api(`/finance/plans/${activePlan.value!.id}/lines`, 'PUT', { lines: payloadLines })
     lineDrawerOpen.value = false
     toast.success(t('saved'))
     await loadLines()

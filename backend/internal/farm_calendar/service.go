@@ -16,11 +16,12 @@ import (
 type Service struct{ App *p.App }
 
 func (s *Service) Register(g *gin.RouterGroup) {
-	g.GET("/ranches/:ranchId/notes", s.App.Handle("", 200, p.Read, s.listNotes))
+	read := p.PermReq{AnyOf: []p.PermReq{{Module: "task", MinLevel: "read"}, {Module: "asset", MinLevel: "read"}}}
+	g.GET("/ranches/:ranchId/notes", s.App.HandlePerm("", 200, read, s.listNotes))
 	g.POST("/ranches/:ranchId/notes", s.App.HandlePerm("createFarmNote", 201, p.PermReq{AnyOf: []p.PermReq{{Module: "task", MinLevel: "operate"}, {Module: "asset", MinLevel: "operate"}}}, s.createNote))
 	g.PATCH("/ranches/:ranchId/notes/:noteId", s.App.HandlePerm("patchFarmNote", 200, p.PermReq{AnyOf: []p.PermReq{{Module: "task", MinLevel: "operate"}, {Module: "asset", MinLevel: "operate"}}}, s.patchNote))
 	g.DELETE("/ranches/:ranchId/notes/:noteId", s.App.HandlePerm("", 204, p.PermReq{AnyOf: []p.PermReq{{Module: "task", MinLevel: "operate"}, {Module: "asset", MinLevel: "operate"}}}, s.deleteNote))
-	g.GET("/ranches/:ranchId/calendar", s.App.Handle("", 200, p.Read, s.calendar))
+	g.GET("/ranches/:ranchId/calendar", s.App.HandlePerm("", 200, read, s.calendar))
 	g.GET("/ranches/:ranchId/reports/livestock-reconciliation", s.App.HandlePerm("", 200, p.PermReq{Module: "asset", MinLevel: "read"}, s.report))
 }
 

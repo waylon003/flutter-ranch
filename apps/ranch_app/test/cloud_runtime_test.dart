@@ -97,7 +97,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(calls, ['/api/v2/ranches/east/tasks/sync-batch']);
+    expect(calls, ['/api/v1/ranches/east/tasks/sync-batch']);
     expect(await db.pendingFieldMutations(_scope), isEmpty);
     await db.queueTaskChange(
       _scope,

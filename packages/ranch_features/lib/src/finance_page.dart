@@ -87,7 +87,7 @@ class _FinancePageState extends ConsumerState<FinancePage> {
   Future<List<Map<String, dynamic>>> _list(String path) async {
     final result = await ref
         .read(cloudHttpClientProvider)
-        .requestV2(
+        .request(
           'GET',
           '/ranches/${Uri.encodeComponent(scope.ranchId)}$path',
           scope: scope,
@@ -140,7 +140,7 @@ class _FinancePageState extends ConsumerState<FinancePage> {
       if (plan != null) {
         final result = await ref
             .read(cloudHttpClientProvider)
-            .requestV2(
+            .request(
               'GET',
               '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/reports/operating-bva?${Uri(queryParameters: {'plan_id': plan['id'].toString(), 'cash_only': '$_cashOnly'}).query}',
               scope: scope,
@@ -792,7 +792,7 @@ Future<void> syncFinanceTransactions({
           _ => 'image/jpeg',
         };
         final digest = await sha256.bind(file.openRead()).first;
-        final ticketResponse = await client.requestV2(
+        final ticketResponse = await client.request(
           'POST',
           '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/receipts/sign-upload',
           scope: scope,
@@ -806,7 +806,7 @@ Future<void> syncFinanceTransactions({
             .cast<String, dynamic>();
         await media.put(ticket, file);
         final photoId = ticket['upload_id'] as String;
-        final complete = await client.requestV2(
+        final complete = await client.request(
           'POST',
           '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/receipts/${Uri.encodeComponent(photoId)}/complete',
           scope: scope,
@@ -824,7 +824,7 @@ Future<void> syncFinanceTransactions({
         );
       }
       payload['receipt_photos'] = keys;
-      await client.requestV2(
+      await client.request(
         'POST',
         '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/transactions',
         scope: scope,

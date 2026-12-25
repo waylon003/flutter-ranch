@@ -44,7 +44,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
-const { apiV2 } = useRanch()
+const { api } = useRanch()
 const { busy, error, run } = useAction()
 
 const enterpriseFilter = ref('')
@@ -71,7 +71,7 @@ async function loadReport() {
       enterprise_id: enterpriseFilter.value,
       cash_only: cashOnly.value ? 'true' : '',
     })
-    report.value = await apiV2<OperatingBvaReport>(path)
+    report.value = await api<OperatingBvaReport>(path)
   })
 }
 

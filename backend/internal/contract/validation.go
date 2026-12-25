@@ -95,7 +95,8 @@ func New() (*Validator, error) {
 }
 func (v *Validator) ValidateResponse(method, path string, status int, body any) error {
 	for _, route := range v.Routes {
-		if route.Method != method || !matches(route.Path, path) {
+		routePath := strings.TrimPrefix(route.Path, "/api/v1")
+		if route.Method != method || (!matches(route.Path, path) && !matches(routePath, path)) {
 			continue
 		}
 		name, ok := route.Responses[strconv.Itoa(status)]

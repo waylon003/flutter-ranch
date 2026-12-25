@@ -51,7 +51,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
-const { apiV2, maintain, ranch, date, canReadAssets, canOperateAssets, canReadTasks, canCreateTasks } = useRanch()
+const { api, maintain, ranch, date, canReadAssets, canOperateAssets, canReadTasks, canCreateTasks } = useRanch()
 const toast = useMessage()
 
 const activeTab = ref<'flocks' | 'tasks' | 'activity'>('flocks')
@@ -247,7 +247,7 @@ async function loadMovements() {
   try {
     const lists = await Promise.all(
       targetFlocks.map(async f => {
-        const items = await apiV2<MapMovementItem[]>(`/flocks/${f.id}/movements`).catch(() => [])
+        const items = await api<MapMovementItem[]>(`/flocks/${f.id}/movements`).catch(() => [])
         return items.map(item => ({ ...item, flock_name: f.name, flock_number: f.number }))
       }),
     )
@@ -367,7 +367,7 @@ function executeQuickMovement() {
         if (movementForm.total_amount != null) body.total_amount = movementForm.total_amount
       }
     }
-    await apiV2(`/flocks/${movementForm.flock_id}/movements`, 'POST', body)
+    await api(`/flocks/${movementForm.flock_id}/movements`, 'POST', body)
     saleWhpConfirmOpen.value = false
     movementModal.value = false
     toast.success(t('mapQuickMovementSaved'))
@@ -447,7 +447,7 @@ function submitQuickTask() {
     if (taskForm.enterprise_id) body.enterprise_id = taskForm.enterprise_id
     if (taskForm.assignee_user_id) body.assignee_user_id = taskForm.assignee_user_id
     if (taskForm.planned_date) body.planned_date = taskForm.planned_date
-    await apiV2('/tasks', 'POST', body)
+    await api('/tasks', 'POST', body)
     const createdTitle = taskForm.title.trim()
     taskModal.value = false
     toast.success(t('mapQuickTaskSaved', { title: createdTitle }))

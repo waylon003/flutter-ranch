@@ -11,7 +11,21 @@ import (
 	p "moxton-ranch/backend/internal/platform"
 )
 
-func assetRoot(ranch string) string { return "/api/v2/ranches/" + ranch }
+func assetRoot(ranch string) string { return "/api/v1/ranches/" + ranch }
+
+func TestAssetNoneCannotReadFlocksOrZones(t *testing.T) {
+	h := newHarness(t)
+	owner := h.login("asset-none-owner@example.com")
+	member := h.login("asset-none-member@example.com")
+	ranch := h.ranch(owner)
+	memberID := h.join(owner, member, ranch, "viewer")
+	if _, err := h.pool.Exec(t.Context(), `UPDATE ranch_members SET module_perms=$2::jsonb WHERE id=$1`, memberID,
+		`{"iot":{"level":"none"},"asset":{"level":"none"},"task":{"level":"none","scope":"assigned_only"},"finance":{"level":"none","sensitive":false}}`); err != nil {
+		t.Fatal(err)
+	}
+	h.call("GET", assetRoot(ranch)+"/flocks", member.token, nil, 403)
+	h.call("GET", assetRoot(ranch)+"/zones", member.token, nil, 403)
+}
 
 func flockInput(number string, quantity any) gin.H {
 	return gin.H{"number": number, "name": number, "flock_type": "mixed", "breed": "Merino",
@@ -492,7 +506,7 @@ func TestM5CameraTransferFinanceTaskAndMapSummary(t *testing.T) {
 	if err := h.pool.QueryRow(t.Context(), "SELECT actual_qty::int FROM farm_tasks WHERE id=$1", task["id"]).Scan(&actual); err != nil || actual != 3 {
 		t.Fatalf("camera task actual=%d err=%v", actual, err)
 	}
-	summary := h.call("GET", "/api/v2/ranches/"+ranch+"/zones/map-summary", owner.token, nil, 200)
+	summary := h.call("GET", "/api/v1/ranches/"+ranch+"/zones/map-summary", owner.token, nil, 200)
 	zones := summary["zones"].([]any)
 	foundDSE := false
 	for _, raw := range zones {

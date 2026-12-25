@@ -60,7 +60,6 @@ const { t, locale } = useI18n()
 const route = useRoute()
 const {
   api,
-  apiV2,
   maintain,
   ranch,
   canReadAssets,
@@ -616,7 +615,7 @@ function confirmPendingTransfer() {
   const req = pendingTransfer.value
   if (!req || !req.flockId || !req.toZoneId) return
   void transferAction.run(async () => {
-    await apiV2(`/flocks/${req.flockId}/movements`, 'POST', {
+    await api(`/flocks/${req.flockId}/movements`, 'POST', {
       event_type: 'TRANSFER',
       event_date: localToday(),
       from_zone_id: req.fromZoneId,
@@ -662,7 +661,7 @@ function captureSnapshot(summary: ZoneMapSummary) {
 async function refreshSummaryAndFlocks(updateBaseline = true) {
   const [nextFlocks, nextSummary] = await Promise.all([
     api<Flock[]>('/flocks').catch(() => flocks.value),
-    canReadAssets ? apiV2<ZoneMapSummary>('/zones/map-summary').catch(() => mapSummary.value) : Promise.resolve(null),
+    canReadAssets ? api<ZoneMapSummary>('/zones/map-summary').catch(() => mapSummary.value) : Promise.resolve(null),
   ])
   flocks.value = nextFlocks
   if (nextSummary) {
@@ -673,7 +672,7 @@ async function refreshSummaryAndFlocks(updateBaseline = true) {
 
 async function refreshTasks() {
   if (!canReadTasks) return
-  tasks.value = await apiV2<MapTaskItem[]>('/tasks').catch(() => tasks.value)
+  tasks.value = await api<MapTaskItem[]>('/tasks').catch(() => tasks.value)
 }
 
 function notifyLiveUpdate(messageText: string) {
@@ -692,7 +691,7 @@ async function pollMapSummary() {
   const controller = new AbortController()
   pollAbort = controller
   try {
-    const next = await apiV2<ZoneMapSummary>('/zones/map-summary', 'GET', undefined, controller.signal)
+    const next = await api<ZoneMapSummary>('/zones/map-summary', 'GET', undefined, controller.signal)
     if (controller.signal.aborted) return
 
     if (!hasSnapshot) {
@@ -802,9 +801,9 @@ onMounted(() => {
       api<Zone[]>('/zones'),
       api<Device[]>('/devices'),
       api<Flock[]>('/flocks'),
-      apiV2<Enterprise[]>('/enterprises').catch(() => [] as Enterprise[]),
-      canReadAssets ? apiV2<ZoneMapSummary>('/zones/map-summary').catch(() => null) : Promise.resolve(null),
-      canReadTasks ? apiV2<MapTaskItem[]>('/tasks').catch(() => [] as MapTaskItem[]) : Promise.resolve([] as MapTaskItem[]),
+      api<Enterprise[]>('/enterprises').catch(() => [] as Enterprise[]),
+      canReadAssets ? api<ZoneMapSummary>('/zones/map-summary').catch(() => null) : Promise.resolve(null),
+      canReadTasks ? api<MapTaskItem[]>('/tasks').catch(() => [] as MapTaskItem[]) : Promise.resolve([] as MapTaskItem[]),
       api<MapMemberItem[]>('/members').catch(() => [] as MapMemberItem[]),
     ])
     zones.value = zoneList

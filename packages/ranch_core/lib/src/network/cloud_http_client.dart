@@ -83,7 +83,7 @@ class CloudHttpClient {
     return uri;
   }
 
-  Uri _uri(String path, {RanchScope? scope, String apiPrefix = '/api/v1'}) {
+  Uri _uri(String path, {RanchScope? scope}) {
     final route = Uri.parse(path);
     if (route.hasScheme ||
         route.hasAuthority ||
@@ -106,7 +106,7 @@ class CloudHttpClient {
       );
     }
     return origin.replace(
-      path: '$apiPrefix${route.path}',
+      path: '/api/v1${route.path}',
       query: route.hasQuery ? route.query : null,
     );
   }
@@ -119,22 +119,6 @@ class CloudHttpClient {
     Map<String, String> headers = const {},
   }) =>
       _authenticated(method, path, scope: scope, body: body, headers: headers);
-
-  /// 牧场 V2 模块仍复用同一会话与牧场路径边界检查。
-  Future<http.Response> requestV2(
-    String method,
-    String path, {
-    required RanchScope scope,
-    Object? body,
-    Map<String, String> headers = const {},
-  }) => _authenticated(
-    method,
-    path,
-    scope: scope,
-    body: body,
-    headers: headers,
-    apiPrefix: '/api/v2',
-  );
 
   Future<http.Response> accountRequest(
     String method,
@@ -156,9 +140,8 @@ class CloudHttpClient {
     RanchScope? scope,
     Object? body,
     Map<String, String> headers = const {},
-    String apiPrefix = '/api/v1',
   }) async {
-    final uri = _uri(path, scope: scope, apiPrefix: apiPrefix);
+    final uri = _uri(path, scope: scope);
     var session = _session?.call();
     if (session != null && scope != null && session.userId != scope.userId) {
       throw const RanchFailure(

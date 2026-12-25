@@ -32,7 +32,7 @@ func TestFinancePermissionIsolationValidationAndReviewState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := "/api/v2" + root(ranch) + "/finance"
+	base := "/api/v1" + root(ranch) + "/finance"
 	h.call("POST", base+"/templates/apply", owner.token, gin.H{"template": "AU_MIXED_FARM"}, 201)
 	var labourID string
 	if err := h.pool.QueryRow(context.Background(), "SELECT id::text FROM finance_accounts WHERE ranch_id=$1 AND account_code='65010'", ranch).Scan(&labourID); err != nil {
@@ -46,7 +46,7 @@ func TestFinancePermissionIsolationValidationAndReviewState(t *testing.T) {
 	}
 	h.call("POST", base+"/transactions", operator.token, gin.H{"tx_date": "2025-07-01", "direction": "OUT", "amount": 10, "account_id": labourID}, 403)
 	h.call("POST", base+"/templates/apply", viewer.token, gin.H{"template": "AU_MIXED_FARM"}, 403)
-	enterprise := h.call("POST", "/api/v2"+root(ranch)+"/enterprises", owner.token, gin.H{"name": "Merino", "category": "SHEEP", "unit_basis": "HEAD"}, 201)
+	enterprise := h.call("POST", "/api/v1"+root(ranch)+"/enterprises", owner.token, gin.H{"name": "Merino", "category": "SHEEP", "unit_basis": "HEAD"}, 201)
 	plan := h.call("POST", base+"/plans", owner.token, gin.H{"name": "FY25", "fiscal_year_start": "2025-07-01", "fiscal_year_end": "2026-06-30"}, 201)
 	linesPath := base + "/plans/" + p.S(plan, "id") + "/lines"
 	bad := gin.H{"lines": []any{gin.H{"enterprise_id": p.S(enterprise, "id"), "account_id": labourID, "month_date": "2025-07-01", "calc_mode": "DRIVER", "driver_type": "PER_HEAD_TREATMENT", "driver_params": gin.H{"headcount": -1, "unit_price": 5}}}}
@@ -122,8 +122,8 @@ func TestFinancePermissionIsolationValidationAndReviewState(t *testing.T) {
 			t.Fatal("non-sensitive monthly report exposed operating net")
 		}
 	}
-	task := h.call("POST", "/api/v2"+root(ranch)+"/tasks", owner.token, gin.H{"title": "Drench flock"}, 201)
-	taskPath := "/api/v2" + root(ranch) + "/tasks/" + p.S(task, "id")
+	task := h.call("POST", "/api/v1"+root(ranch)+"/tasks", owner.token, gin.H{"title": "Drench flock"}, 201)
+	taskPath := "/api/v1" + root(ranch) + "/tasks/" + p.S(task, "id")
 	cost := gin.H{"cost_items": []any{gin.H{"item_name": "Drench", "quantity": 1, "unit": "dose", "unit_cost": 20, "total_cost": 20, "account_id": labourID}}}
 	h.call("POST", taskPath+"/complete", owner.token, cost, 200)
 	h.call("POST", taskPath+"/complete", owner.token, gin.H{}, 200)
@@ -132,7 +132,7 @@ func TestFinancePermissionIsolationValidationAndReviewState(t *testing.T) {
 		t.Fatalf("task cost sync rows=%d synced=%d err=%v", syncedCount, txCount, err)
 	}
 	flock := h.call("POST", root(ranch)+"/flocks", owner.token, flockInput("FINANCE-FLOCK", int64(10)), 201)
-	movement := h.call("POST", "/api/v2"+root(ranch)+"/flocks/"+p.S(flock, "id")+"/movements", owner.token, gin.H{"event_type": "PURCHASE", "event_date": "2025-07-01", "headcount_delta": 2, "unit_price": 100, "total_amount": 200}, 201)
+	movement := h.call("POST", "/api/v1"+root(ranch)+"/flocks/"+p.S(flock, "id")+"/movements", owner.token, gin.H{"event_type": "PURCHASE", "event_date": "2025-07-01", "headcount_delta": 2, "unit_price": 100, "total_amount": 200}, 201)
 	var movementTxCount int
 	if err := h.pool.QueryRow(context.Background(), "SELECT count(*) FROM finance_transactions WHERE ranch_id=$1 AND source_type='LIVESTOCK_MOVEMENT' AND source_id=$2", ranch, p.S(movement, "id")).Scan(&movementTxCount); err != nil || movementTxCount != 1 {
 		t.Fatalf("livestock purchase finance rows=%d err=%v", movementTxCount, err)

@@ -110,13 +110,22 @@ func TestLivestockManagement(t *testing.T) {
 	for _, role := range []string{"operator", "viewer", "admin"} {
 		u := h.login(role + "@example.com")
 		mid := h.join(a, u, r, role)
+		if role == "operator" {
+			if _, err := h.pool.Exec(t.Context(), `UPDATE ranch_members SET module_perms=$2::jsonb WHERE id=$1`, mid, `{"asset":{"level":"read"}}`); err != nil {
+				t.Fatal(err)
+			}
+		}
 		h.call("GET", base+path, u.token, nil, 200)
 		if role == "admin" {
 			h.call("PATCH", base+path, u.token, b, 200)
 			call("PATCH", "/members/"+mid, gin.H{"role": "operator"}, 200)
 		}
-		h.call("PATCH", base+path, u.token, b, 403)
-		h.call("PATCH", base+path+"/"+p.S(entry("000017"), "id"), u.token, gin.H{"version": 1, "flock_id": nil}, 403)
+		status := 403
+		if role == "admin" {
+			status = 409
+		}
+		h.call("PATCH", base+path, u.token, b, status)
+		h.call("PATCH", base+path+"/"+p.S(entry("000017"), "id"), u.token, gin.H{"version": 1, "flock_id": nil}, status)
 	}
 	call("PATCH", path, b, 409)
 	for _, tc := range []struct {

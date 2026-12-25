@@ -54,7 +54,7 @@ void main() {
           Uri.parse('https://api.example.test'),
           credentials: const CloudCredential('token'),
           transport: MockClient((request) async {
-            expect(request.url.path, '/api/v2/ranches/r-ext/weather');
+            expect(request.url.path, '/api/v1/ranches/r-ext/weather');
             return http.Response(
               jsonEncode({
                 'available': true,
@@ -132,7 +132,7 @@ void main() {
           Uri.parse('https://api.example.test'),
           credentials: const CloudCredential('token'),
           transport: MockClient((request) async {
-            expect(request.url.path, '/api/v2/market/livestock-indicators');
+            expect(request.url.path, '/api/v1/market/livestock-indicators');
             return http.Response(
               jsonEncode({
                 'available': true,

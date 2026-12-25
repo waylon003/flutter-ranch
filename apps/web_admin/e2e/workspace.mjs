@@ -28,7 +28,7 @@ const nav = async (el, path) => {
 }
 const api = (p, method, suffix) => p.waitForResponse(res => {
   const path = new URL(res.url()).pathname
-  return (path.startsWith('/api/v1/') || path.startsWith('/api/v2/')) && path.endsWith(suffix) && res.request().method() === method
+  return (path.startsWith('/api/v1/') || path.startsWith('/api/v1/')) && path.endsWith(suffix) && res.request().method() === method
 })
 async function download(p, scope, action) {
   const [file] = await Promise.all([p.waitForEvent('download'), click(scope,action)])

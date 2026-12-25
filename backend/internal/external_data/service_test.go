@@ -95,7 +95,7 @@ func TestMarketCacheTTLAndSpeciesFilter(t *testing.T) {
 	call := func(species string) MarketResponse {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
-		c.Request = httptest.NewRequest(http.MethodGet, "/api/v2/market/livestock-indicators?species="+species, nil)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/market/livestock-indicators?species="+species, nil)
 		result, err := s.marketHandler(&p.Request{C: c})
 		if err != nil {
 			t.Fatal(err)
@@ -157,7 +157,7 @@ func TestWeatherUnavailableReasonsAndRanchCache(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	noLocation := New(nil, "key", "", "")
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v2/ranches/ranch/weather", nil)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/ranches/ranch/weather", nil)
 	value, err := noLocation.weatherHandler(&p.Request{C: c, DB: fakeDB{noLocation: true}, RanchID: "ranch"})
 	if err != nil || value.(WeatherResponse).Reason != "NO_LOCATION" {
 		t.Fatalf("no location response=%#v err=%v", value, err)

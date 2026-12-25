@@ -95,7 +95,7 @@ interface PaddockCard {
 }
 
 const { t, locale } = useI18n()
-const { api, apiV2, maintain, date, canReadAssets, canOperateAssets } = useRanch()
+const { api, maintain, date, canReadAssets, canOperateAssets } = useRanch()
 const { busy, error, run } = useAction()
 const toast = useMessage()
 const route = useRoute()
@@ -380,7 +380,7 @@ async function openPaddock(card: PaddockCard) {
   try {
     const lists = await Promise.all(
       card.flocks.slice(0, 6).map(async f => {
-        const items = await apiV2<Movement[]>('/flocks/' + f.id + '/movements').catch(() => [])
+        const items = await api<Movement[]>('/flocks/' + f.id + '/movements').catch(() => [])
         return items.map(item => ({ ...item, flockName: f.name, flockNumber: f.number }))
       }),
     )
@@ -466,7 +466,7 @@ async function open(f?: Flock, presetZoneId?: string | null) {
   form.value = f ? { ...f } : { ...blank(), zone_id: presetZoneId ?? null }
   isCountLocked.value =
     !!f &&
-    (await apiV2<Movement[]>('/flocks/' + f.id + '/movements')
+    (await api<Movement[]>('/flocks/' + f.id + '/movements')
       .then(v => v.length > 0)
       .catch(() => false))
   modal.value = f ? 'editFlock' : 'addFlock'
@@ -476,7 +476,7 @@ async function showMovements(f: Flock) {
   movementFlock.value = f
   modal.value = 'movements'
   await run(async () => {
-    movements.value = await apiV2<Movement[]>('/flocks/' + f.id + '/movements')
+    movements.value = await api<Movement[]>('/flocks/' + f.id + '/movements')
   })
 }
 
@@ -501,7 +501,7 @@ async function executeSaveMovement() {
     ? -Math.abs(movementForm.value.headcount_delta)
     : Math.abs(movementForm.value.headcount_delta)
   await run(async () => {
-    await apiV2('/flocks/' + movementFlock.value!.id + '/movements', 'POST', {
+    await api('/flocks/' + movementFlock.value!.id + '/movements', 'POST', {
       ...movementForm.value,
       headcount_delta: signed,
       client_uuid: crypto.randomUUID(),
@@ -812,13 +812,13 @@ const movementColumns = computed<DataTableColumns<Movement>>(() => [
 const { busy: initial, run: read, error: readError } = useAction()
 const loadFlocks = () =>
   isHistoricalSnapshot.value
-    ? apiV2<Flock[]>(query('/flocks', { as_of: asOfDate.value }))
+    ? api<Flock[]>(query('/flocks', { as_of: asOfDate.value }))
     : api<Flock[]>('/flocks')
 
 const refresh = () =>
   read(async () => {
     ;[flocks.value, zones.value] = await Promise.all([loadFlocks(), api<Zone[]>('/zones')])
-    enterprises.value = await apiV2<Enterprise[]>('/enterprises').catch(() => [])
+    enterprises.value = await api<Enterprise[]>('/enterprises').catch(() => [])
     if (tab.value === 'sheep') await (listError.value ? fetchRows() : refreshRows())
     if (tab.value === 'reconciliation') await reconciliationRef.value?.reload()
   })

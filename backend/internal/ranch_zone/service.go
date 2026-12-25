@@ -30,14 +30,16 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.GET("/system/address-details", a.Handle("", 200, nil, s.addressDetails))
 	g.GET("/ranches", a.Handle("", 200, nil, s.list))
 	g.POST("/ranches", a.Handle("createRanch", 201, nil, s.create))
-	g.GET("/ranches/:ranchId", a.Handle("", 200, p.Read, s.get))
+	assetRead := p.PermReq{Module: "asset", MinLevel: "read"}
+	assetOperate := p.PermReq{Module: "asset", MinLevel: "operate"}
+	g.GET("/ranches/:ranchId", a.HandlePerm("", 200, assetRead, s.get))
 	g.PUT("/ranches/:ranchId", a.Handle("updateRanch", 200, p.Owner, s.update))
 	g.DELETE("/ranches/:ranchId", a.Handle("", 204, p.Owner, s.remove))
-	g.GET("/ranches/:ranchId/dashboard", a.Handle("", 200, p.Read, Dashboard))
-	g.GET("/ranches/:ranchId/zones", a.Handle("", 200, p.Read, Zones))
-	g.POST("/ranches/:ranchId/zones", a.Handle("createZone", 201, p.Maintain, s.createZone))
-	g.PATCH("/ranches/:ranchId/zones/:zoneId", a.Handle("updateZone", 200, p.Maintain, s.updateZone))
-	g.DELETE("/ranches/:ranchId/zones/:zoneId", a.Handle("", 204, p.Maintain, s.deleteZone))
+	g.GET("/ranches/:ranchId/dashboard", a.HandlePerm("", 200, assetRead, Dashboard))
+	g.GET("/ranches/:ranchId/zones", a.HandlePerm("", 200, assetRead, Zones))
+	g.POST("/ranches/:ranchId/zones", a.HandlePerm("createZone", 201, assetOperate, s.createZone))
+	g.PATCH("/ranches/:ranchId/zones/:zoneId", a.HandlePerm("updateZone", 200, assetOperate, s.updateZone))
+	g.DELETE("/ranches/:ranchId/zones/:zoneId", a.HandlePerm("", 204, assetOperate, s.deleteZone))
 }
 
 func (s *Service) RegisterMapSummary(g *gin.RouterGroup) {

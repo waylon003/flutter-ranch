@@ -47,7 +47,7 @@ var permissionLevels = map[string][]string{
 	"finance": {"none", "read", "operate", "admin"},
 }
 
-// DefaultPermsForRole maps legacy V1 roles to their V2 module permissions.
+// DefaultPermsForRole resolves the default module permissions for a ranch role.
 func DefaultPermsForRole(role string) ModulePerms {
 	switch role {
 	case "owner":

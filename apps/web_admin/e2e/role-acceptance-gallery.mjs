@@ -134,14 +134,14 @@ async function apiJson(page, path, method = 'GET', body) {
 async function installExternalMocks(context, today) {
   const weather = buildMockWeather(today)
   const market = buildMockMarket(today)
-  await context.route('**/api/v2/ranches/*/weather*', route =>
+  await context.route('**/api/v1/ranches/*/weather*', route =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify(weather),
     }),
   )
-  await context.route('**/api/v2/market/livestock-indicators*', route =>
+  await context.route('**/api/v1/market/livestock-indicators*', route =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -253,14 +253,14 @@ async function runGallery() {
     assert.ok(ranchId, 'active_ranch_id must exist')
 
     // 0.1 Verify available=false silent hiding BEFORE enabling live mock payloads
-    await ownerCtx.route('**/api/v2/ranches/*/weather*', route =>
+    await ownerCtx.route('**/api/v1/ranches/*/weather*', route =>
       route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ available: false, reason: 'NOT_CONFIGURED' }),
       }),
     )
-    await ownerCtx.route('**/api/v2/market/livestock-indicators*', route =>
+    await ownerCtx.route('**/api/v1/market/livestock-indicators*', route =>
       route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -283,8 +283,8 @@ async function runGallery() {
     await waitQuiet(owner, 250)
     assert.equal(await owner.getByTestId('mla-market-ticker').count(), 0, 'MLA ticker must silently hide when available=false')
     assert.equal(await owner.locator('[role="alert"]:visible').count(), 0, 'must not show error alert when MLA unavailable')
-    await ownerCtx.unroute('**/api/v2/ranches/*/weather*')
-    await ownerCtx.unroute('**/api/v2/market/livestock-indicators*')
+    await ownerCtx.unroute('**/api/v1/ranches/*/weather*')
+    await ownerCtx.unroute('**/api/v1/market/livestock-indicators*')
     console.log('[VERIFIED] available=false 静默隐藏断言通过（天气条与 MLA 行情条均零占位、零报错）')
 
     // 0.2 Seed Enterprises, Zones, Flocks, Movements, Inventory (with WHP), Tasks, Calendar Notes, Finance, and Finance Member
@@ -317,12 +317,12 @@ async function runGallery() {
     await apiJson(financePage, '/api/v1/me', 'PATCH', { active_ranch_id: ranchId })
 
     // Enterprises
-    const sheepEnt = await apiJson(owner, `/api/v2/ranches/${ranchId}/enterprises`, 'POST', {
+    const sheepEnt = await apiJson(owner, `/api/v1/ranches/${ranchId}/enterprises`, 'POST', {
       name: 'Merino Wool & Prime Lamb',
       category: 'SHEEP',
       unit_basis: 'DSE',
     })
-    const cattleEnt = await apiJson(owner, `/api/v2/ranches/${ranchId}/enterprises`, 'POST', {
+    const cattleEnt = await apiJson(owner, `/api/v1/ranches/${ranchId}/enterprises`, 'POST', {
       name: 'Angus Beef Herd',
       category: 'CATTLE',
       unit_basis: 'DSE',
@@ -422,7 +422,7 @@ async function runGallery() {
       { event_type: 'COUNT_ADJUST', headcount_delta: -5, event_date: today, notes: 'Gate muster audit' },
       { event_type: 'TRANSFER', headcount_delta: 0, event_date: today, from_zone_id: zoneHome.id, to_zone_id: zoneNorth.id, notes: 'Rotational grazing shift' },
     ]) {
-      await apiJson(owner, `/api/v2/ranches/${ranchId}/flocks/${ewesFlock.id}/movements`, 'POST', {
+      await apiJson(owner, `/api/v1/ranches/${ranchId}/flocks/${ewesFlock.id}/movements`, 'POST', {
         ...mv,
         client_uuid: crypto.randomUUID(),
         source_ref_type: 'MANUAL',
@@ -430,7 +430,7 @@ async function runGallery() {
     }
 
     // Inventory + WHP Application -> triggers Red W Badge on Merino Breeding Ewes
-    const drench = await apiJson(owner, `/api/v2/ranches/${ranchId}/inventories`, 'POST', {
+    const drench = await apiJson(owner, `/api/v1/ranches/${ranchId}/inventories`, 'POST', {
       category: 'LIVESTOCK_TREATMENT',
       name: 'Cydectin Oral Drench',
       batch_no: 'CYD-2026-A',
@@ -443,7 +443,7 @@ async function runGallery() {
       meat_whp_days: 7,
       esi_days: 14,
     })
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/inventories`, 'POST', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/inventories`, 'POST', {
       category: 'LIVESTOCK_TREATMENT',
       name: 'Glanvac 6-in-1 Vaccine',
       batch_no: 'GLV-2026-B',
@@ -456,7 +456,7 @@ async function runGallery() {
       meat_whp_days: 0,
       esi_days: 0,
     })
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/inventories`, 'POST', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/inventories`, 'POST', {
       category: 'FEED',
       name: 'Lucerne Hay Bales',
       batch_no: 'HAY-NSW-09',
@@ -469,7 +469,7 @@ async function runGallery() {
       meat_whp_days: 0,
       esi_days: 0,
     })
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/inventories/${drench.id}/apply`, 'POST', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/inventories/${drench.id}/apply`, 'POST', {
       client_uuid: crypto.randomUUID(),
       target_type: 'FLOCK',
       target_id: ewesFlock.id,
@@ -479,7 +479,7 @@ async function runGallery() {
     })
 
     // Tasks (operator assigned_only vs owner private)
-    const opTask1 = await apiJson(owner, `/api/v2/ranches/${ranchId}/tasks`, 'POST', {
+    const opTask1 = await apiJson(owner, `/api/v1/ranches/${ranchId}/tasks`, 'POST', {
       client_uuid: crypto.randomUUID(),
       title: '北区水槽浮球检修与围栏巡查',
       task_category: 'PADDOCK',
@@ -491,7 +491,7 @@ async function runGallery() {
       qty_unit: 'km',
       notes: '重点检查 North Creek 东北角水阀',
     })
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/tasks`, 'POST', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/tasks`, 'POST', {
       client_uuid: crypto.randomUUID(),
       title: 'Prime Trade Lambs 称重与驱虫复核',
       task_category: 'LIVESTOCK',
@@ -503,7 +503,7 @@ async function runGallery() {
       qty_unit: 'HEAD',
       notes: '同步核对停药期标签',
     })
-    const ownerOnlyTask = await apiJson(owner, `/api/v2/ranches/${ranchId}/tasks`, 'POST', {
+    const ownerOnlyTask = await apiJson(owner, `/api/v1/ranches/${ranchId}/tasks`, 'POST', {
       client_uuid: crypto.randomUUID(),
       title: '剪毛外包合同与薪资预算终审',
       task_category: 'GENERAL',
@@ -514,21 +514,21 @@ async function runGallery() {
     })
 
     // Calendar Notes (Rainfall + Farm Note + Staff Leave)
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/notes`, 'POST', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/notes`, 'POST', {
       note_date: today,
       note_type: 'RAINFALL',
       title: '主站雨量筒观测',
       content: '上午锋面阵雨，草场表层墒情改善',
       rainfall_mm: 14.5,
     })
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/notes`, 'POST', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/notes`, 'POST', {
       note_date: addDaysIso(today, 1),
       note_type: 'NOTE',
       title: '准备秋季剪毛工棚与羊毛打包机',
       content: '降雨前将主群母羊转入避雨草场',
       related_user_id: me.id,
     })
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/notes`, 'POST', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/notes`, 'POST', {
       note_date: d3,
       note_type: 'LEAVE',
       title: '现场员工轮休',
@@ -537,8 +537,8 @@ async function runGallery() {
     })
 
     // Finance: AU Livestock COA Template + Budget Plan + Driver/Fixed Lines + Sensitive Labour & Operating Tx
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/finance/templates/apply`, 'POST', { template: 'AU_LIVESTOCK_ONLY' })
-    const accounts = await apiJson(owner, `/api/v2/ranches/${ranchId}/finance/accounts`)
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/finance/templates/apply`, 'POST', { template: 'AU_LIVESTOCK_ONLY' })
+    const accounts = await apiJson(owner, `/api/v1/ranches/${ranchId}/finance/accounts`)
     const incomeAcc = accounts.find(a => a.section === 'INCOME')
     const directAcc = accounts.find(a => a.account_code === '51041') || accounts.find(a => a.section === 'DIRECT_COST')
     const labourAcc = accounts.find(a => a.section === 'LABOUR')
@@ -548,13 +548,13 @@ async function runGallery() {
     const nowDt = new Date()
     const fyStartYear = nowDt.getMonth() >= 6 ? nowDt.getFullYear() : nowDt.getFullYear() - 1
     const monthIso = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}-01`
-    const plan = await apiJson(owner, `/api/v2/ranches/${ranchId}/finance/plans`, 'POST', {
+    const plan = await apiJson(owner, `/api/v1/ranches/${ranchId}/finance/plans`, 'POST', {
       name: `FY${fyStartYear}-${String(fyStartYear + 1).slice(-2)} Glenwood Operating Budget`,
       fiscal_year_start: `${fyStartYear}-07-01`,
       fiscal_year_end: `${fyStartYear + 1}-06-30`,
       currency: 'AUD',
     })
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/finance/plans/${plan.id}/lines`, 'PUT', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/finance/plans/${plan.id}/lines`, 'PUT', {
       lines: [
         {
           account_id: incomeAcc.id,
@@ -598,7 +598,7 @@ async function runGallery() {
         },
       ],
     })
-    const txIncome = await apiJson(owner, `/api/v2/ranches/${ranchId}/finance/transactions`, 'POST', {
+    const txIncome = await apiJson(owner, `/api/v1/ranches/${ranchId}/finance/transactions`, 'POST', {
       client_uuid: crypto.randomUUID(),
       tx_date: d2,
       direction: 'IN',
@@ -611,12 +611,12 @@ async function runGallery() {
       is_cash: true,
       receipt_photos: [],
     })
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/finance/transactions/${txIncome.id}/review`, 'POST', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/finance/transactions/${txIncome.id}/review`, 'POST', {
       status: 'CONFIRMED',
       account_id: incomeAcc.id,
       enterprise_id: sheepEnt.id,
     })
-    const txDirect = await apiJson(owner, `/api/v2/ranches/${ranchId}/finance/transactions`, 'POST', {
+    const txDirect = await apiJson(owner, `/api/v1/ranches/${ranchId}/finance/transactions`, 'POST', {
       client_uuid: crypto.randomUUID(),
       tx_date: d1,
       direction: 'OUT',
@@ -629,12 +629,12 @@ async function runGallery() {
       is_cash: true,
       receipt_photos: [],
     })
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/finance/transactions/${txDirect.id}/review`, 'POST', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/finance/transactions/${txDirect.id}/review`, 'POST', {
       status: 'CONFIRMED',
       account_id: directAcc.id,
       enterprise_id: sheepEnt.id,
     })
-    const txLabour = await apiJson(owner, `/api/v2/ranches/${ranchId}/finance/transactions`, 'POST', {
+    const txLabour = await apiJson(owner, `/api/v1/ranches/${ranchId}/finance/transactions`, 'POST', {
       client_uuid: crypto.randomUUID(),
       tx_date: today,
       direction: 'OUT',
@@ -647,12 +647,12 @@ async function runGallery() {
       is_cash: true,
       receipt_photos: [],
     })
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/finance/transactions/${txLabour.id}/review`, 'POST', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/finance/transactions/${txLabour.id}/review`, 'POST', {
       status: 'CONFIRMED',
       account_id: labourAcc.id,
       enterprise_id: sheepEnt.id,
     })
-    await apiJson(owner, `/api/v2/ranches/${ranchId}/finance/transactions`, 'POST', {
+    await apiJson(owner, `/api/v1/ranches/${ranchId}/finance/transactions`, 'POST', {
       client_uuid: crypto.randomUUID(),
       tx_date: today,
       direction: 'OUT',

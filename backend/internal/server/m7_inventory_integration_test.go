@@ -29,7 +29,7 @@ func TestM7InventoryApplicationsWithholdingAndPermissions(t *testing.T) {
 	flockBody["dse_per_head"] = json.Number("1")
 	flock := h.call("POST", root(ranch)+"/flocks", owner.token, flockBody, 201)
 	foreignFlock := h.call("POST", root(foreignRanch)+"/flocks", foreignOwner.token, flockInput("Foreign flock", 10), 201)
-	path := "/api/v2/ranches/" + ranch + "/inventories"
+	path := "/api/v1/ranches/" + ranch + "/inventories"
 	input := gin.H{"category": "LIVESTOCK_TREATMENT", "name": "Drench", "batch_no": "B-1", "expiry_date": "2027-12-31", "container_size": json.Number("10"), "unit": "ml", "remaining_qty": json.Number("10"), "low_stock_threshold": json.Number("2"), "cost_per_unit": json.Number("1.235"), "meat_whp_days": json.Number("7"), "esi_days": json.Number("14")}
 	created := h.call("POST", path, owner.token, input, 201)
 	invID := p.S(created, "id")
@@ -77,15 +77,15 @@ func TestM7InventoryApplicationsWithholdingAndPermissions(t *testing.T) {
 	if _, ok := apps[0].(map[string]any)["total_cost"]; ok {
 		t.Fatalf("reader saw application cost %#v", apps[0])
 	}
-	flocks := h.array("/api/v2/ranches/"+ranch+"/flocks", owner.token, "Flock")
+	flocks := h.array("/api/v1/ranches/"+ranch+"/flocks", owner.token, "Flock")
 	if len(flocks) != 1 || flocks[0].(map[string]any)["in_withholding"] != true || flocks[0].(map[string]any)["withholding_until"] != "2027-01-07" {
 		t.Fatalf("flock withholding %#v", flocks)
 	}
-	snapshotFlocks := h.array("/api/v2/ranches/"+ranch+"/flocks?as_of=2026-12-24", owner.token, "HistoricalFlock")
+	snapshotFlocks := h.array("/api/v1/ranches/"+ranch+"/flocks?as_of=2026-12-24", owner.token, "HistoricalFlock")
 	if len(snapshotFlocks) != 1 || snapshotFlocks[0].(map[string]any)["in_withholding"] != true || snapshotFlocks[0].(map[string]any)["withholding_until"] != "2027-01-07" {
 		t.Fatalf("snapshot withholding %#v", snapshotFlocks)
 	}
-	summary := h.call("GET", "/api/v2/ranches/"+ranch+"/zones/map-summary", owner.token, nil, 200)
+	summary := h.call("GET", "/api/v1/ranches/"+ranch+"/zones/map-summary", owner.token, nil, 200)
 	found := false
 	for _, raw := range summary["zones"].([]any) {
 		zone := raw.(map[string]any)

@@ -78,7 +78,7 @@ async function fetchIndicators() {
   try {
     const res = await session.api<MarketResponse>(
       'ranch',
-      `/api/v2/market/livestock-indicators?species=${props.species}`,
+      `/api/v1/market/livestock-indicators?species=${props.species}`,
       'GET',
       undefined,
       controller.signal,

@@ -84,7 +84,7 @@ const { t, locale } = useI18n()
 const router = useRouter()
 const session = useSession()
 const toast = useMessage()
-const { api, apiV2, canOperateTasks, canOperateAssets } = useRanch()
+const { api, canOperateTasks, canOperateAssets } = useRanch()
 
 const canOperateNotes = computed(() => canOperateTasks || canOperateAssets)
 
@@ -361,7 +361,7 @@ async function loadCalendar() {
     params.user_id = selectedUserId.value
   }
   await readState.run(async signal => {
-    const result = await apiV2<CalendarEvent[]>(query('/calendar', params), 'GET', undefined, signal)
+    const result = await api<CalendarEvent[]>(query('/calendar', params), 'GET', undefined, signal)
     if (signal.aborted) return
     events.value = result.map(ev => ({ ...ev, date: normalizeIsoDate(ev.date) }))
   })
@@ -490,9 +490,9 @@ function submitNote() {
       related_user_id: noteForm.related_user_id || null,
     }
     if (drawerMode.value === 'edit' && editingNoteId.value) {
-      await apiV2('/notes/' + editingNoteId.value, 'PATCH', payload)
+      await api('/notes/' + editingNoteId.value, 'PATCH', payload)
     } else {
-      await apiV2('/notes', 'POST', payload)
+      await api('/notes', 'POST', payload)
     }
     drawerMode.value = ''
     selectedEvent.value = null
@@ -511,7 +511,7 @@ function confirmDeleteNote() {
   const noteId = strField(selectedEvent.value.item, 'id')
   if (!noteId) return
   void deleteAction.run(async () => {
-    await apiV2('/notes/' + noteId, 'DELETE')
+    await api('/notes/' + noteId, 'DELETE')
     deleteModalOpen.value = false
     drawerMode.value = ''
     selectedEvent.value = null

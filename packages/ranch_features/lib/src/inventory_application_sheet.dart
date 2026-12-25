@@ -23,7 +23,7 @@ Future<void> showInventoryApplicationSheet(
   try {
     inventories =
         (jsonDecode(
-                  (await client.requestV2(
+                  (await client.request(
                     'GET',
                     '$root/inventories',
                     scope: scope,

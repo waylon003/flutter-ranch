@@ -53,8 +53,7 @@ export function useRanch() {
   if (!current) throw new Error('No active ranch')
   const { ranch, role } = current
   const api: Get = (path, method, body,signal) => session.api('ranch', '/ranches/' + ranch.id + path, method, body,signal)
-  const apiV2: Get = (path, method, body, signal) => session.api('ranch', '/api/v2/ranches/' + ranch.id + path, method, body, signal)
-  const downloadV2 = (path: string, signal?: AbortSignal) => session.download('ranch', '/api/v2/ranches/' + ranch.id + path, signal)
+  const download = (path: string, signal?: AbortSignal) => session.download('ranch', '/ranches/' + ranch.id + path, signal)
   const maintain = role === 'owner' || role === 'admin'
   const assetLevel = current.effective_perms?.asset?.level ?? ({ owner: 'admin', admin: 'admin', operator: 'operate', viewer: 'read' } as const)[role]
   const canReadAssets = ['read', 'operate', 'admin'].includes(assetLevel)
@@ -73,7 +72,7 @@ export function useRanch() {
   const canCreateTasks = canAdminTasks && taskScope !== 'assigned_only'
   const date=(value:string|number|null)=>formatDate(value,ranch.time_zone,locale.value)
   return {
-    ranch, role, api, apiV2, downloadV2, maintain, effectivePerms: current.effective_perms,
+    ranch, role, api, download, maintain, effectivePerms: current.effective_perms,
     canReadAssets, canOperateAssets, canAdminAssets,
     canReadFinance, canOperateFinance, canAdminFinance, canSeeFinanceSensitive,
     canReadTasks, canOperateTasks, canAdminTasks, canCreateTasks,

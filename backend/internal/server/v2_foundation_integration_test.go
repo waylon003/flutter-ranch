@@ -29,13 +29,13 @@ func TestM0HandlePermKeepsFinanceLevelAndSensitivityIndependent(t *testing.T) {
 	app := &p.App{DB: h.pool, Contract: h.validator}
 	router := gin.New()
 	router.Use(apierror.Middleware())
-	router.GET("/api/v2/ranches/:ranchId/test-members/:userId/finance-write", func(c *gin.Context) {
+	router.GET("/api/v1/ranches/:ranchId/test-members/:userId/finance-write", func(c *gin.Context) {
 		c.Set("identity", p.Identity{UserID: c.Param("userId")})
 		c.Next()
 	}, app.HandlePerm("", http.StatusOK, p.PermReq{Module: "finance", MinLevel: "operate"}, func(*p.Request) (any, error) {
 		return gin.H{"allowed": true}, nil
 	}))
-	router.GET("/api/v2/ranches/:ranchId/test-members/:userId/finance-sensitive", func(c *gin.Context) {
+	router.GET("/api/v1/ranches/:ranchId/test-members/:userId/finance-sensitive", func(c *gin.Context) {
 		c.Set("identity", p.Identity{UserID: c.Param("userId")})
 		c.Next()
 	}, app.HandlePerm("", http.StatusOK, p.PermReq{Module: "finance", MinLevel: "read", RequireSensitive: true}, func(*p.Request) (any, error) {
@@ -49,8 +49,8 @@ func TestM0HandlePermKeepsFinanceLevelAndSensitivityIndependent(t *testing.T) {
 		return response
 	}
 	for _, path := range []string{
-		"/api/v2/ranches/" + ranch + "/test-members/" + readSensitive.id + "/finance-write",
-		"/api/v2/ranches/" + ranch + "/test-members/" + operatePrivate.id + "/finance-sensitive",
+		"/api/v1/ranches/" + ranch + "/test-members/" + readSensitive.id + "/finance-write",
+		"/api/v1/ranches/" + ranch + "/test-members/" + operatePrivate.id + "/finance-sensitive",
 	} {
 		if response := request(path); response.Code != http.StatusForbidden {
 			t.Errorf("GET %s returned %d %s, want 403", path, response.Code, response.Body)
@@ -115,12 +115,12 @@ func TestM0EnterpriseRoutesUseTenantScopeAndEitherAdministratorPermission(t *tes
 		t.Fatal(err)
 	}
 
-	path := "/api/v2/ranches/" + ranch + "/enterprises"
+	path := "/api/v1/ranches/" + ranch + "/enterprises"
 	created := h.call("POST", path, owner.token, gin.H{"name": "Merino Breeding", "category": "SHEEP", "unit_basis": "HEAD"}, 201)
 	id := p.S(created, "id")
 	h.array(path, financeAdmin.token, "Enterprise")
 	otherRanch := h.ranch(owner)
-	otherEnterprise := h.call("POST", "/api/v2/ranches/"+otherRanch+"/enterprises", owner.token, gin.H{"name": "Other Ranch", "category": "CATTLE", "unit_basis": "HEAD"}, 201)
+	otherEnterprise := h.call("POST", "/api/v1/ranches/"+otherRanch+"/enterprises", owner.token, gin.H{"name": "Other Ranch", "category": "CATTLE", "unit_basis": "HEAD"}, 201)
 	h.call("PATCH", path+"/"+p.S(otherEnterprise, "id"), owner.token, gin.H{"name": "Cross ranch"}, 404)
 	updated := h.call("PATCH", path+"/"+id, financeAdmin.token, gin.H{"name": "Merino Ewes", "is_active": false}, 200)
 	if updated["name"] != "Merino Ewes" || updated["is_active"] != false {
@@ -141,12 +141,12 @@ func TestM0HandlePermRejectsRoutesWithoutRanchScope(t *testing.T) {
 	router := gin.New()
 	router.Use(apierror.Middleware())
 	called := false
-	router.GET("/api/v2/enterprises", app.HandlePerm("", http.StatusOK, p.PermReq{Module: "asset", MinLevel: "read"}, func(*p.Request) (any, error) {
+	router.GET("/api/v1/enterprises", app.HandlePerm("", http.StatusOK, p.PermReq{Module: "asset", MinLevel: "read"}, func(*p.Request) (any, error) {
 		called = true
 		return gin.H{"allowed": true}, nil
 	}))
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v2/enterprises", nil))
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/enterprises", nil))
 	if response.Code != http.StatusBadRequest || called {
 		t.Fatalf("unscoped permission route returned %d and handlerCalled=%v, want 400 and no handler call", response.Code, called)
 	}

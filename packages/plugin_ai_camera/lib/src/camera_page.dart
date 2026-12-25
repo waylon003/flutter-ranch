@@ -838,7 +838,7 @@ class _CounterPageState extends ConsumerState<CounterPage> {
       try {
         final member = ref.read(activeRanchMembershipProvider)!;
         try {
-          final response = await client.requestV2(
+          final response = await client.request(
             'GET',
             '$root/tasks',
             scope: widget.scope,

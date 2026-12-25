@@ -16,7 +16,7 @@ import IconGlyph from './IconGlyph.vue'
 import { useAction, useRanch, type Enterprise } from './workspace'
 
 const { t } = useI18n()
-const { apiV2, effectivePerms, date } = useRanch()
+const { api, effectivePerms, date } = useRanch()
 const canEdit = computed(() => effectivePerms?.asset.level === 'admin' || effectivePerms?.finance.level === 'admin')
 
 const rows = ref<Enterprise[]>([])
@@ -103,7 +103,7 @@ function clearFilters() {
 
 function refresh() {
   void listAction.run(async () => {
-    rows.value = await apiV2('/enterprises')
+    rows.value = await api('/enterprises')
   })
 }
 
@@ -128,8 +128,8 @@ function save() {
   void saveAction.run(async () => {
     const body = { ...form, name: form.name.trim() }
     const saved = target.value
-      ? await apiV2<Enterprise>('/enterprises/' + target.value.id, 'PATCH', body)
-      : await apiV2<Enterprise>('/enterprises', 'POST', body)
+      ? await api<Enterprise>('/enterprises/' + target.value.id, 'PATCH', body)
+      : await api<Enterprise>('/enterprises', 'POST', body)
     rows.value = [saved, ...rows.value.filter(row => row.id !== saved.id)]
     dialog.value = false
   })

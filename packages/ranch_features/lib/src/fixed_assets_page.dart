@@ -57,7 +57,7 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
   }) async {
     final response = await ref
         .read(cloudHttpClientProvider)
-        .requestV2(
+        .request(
           method,
           '/ranches/${Uri.encodeComponent(scope.ranchId)}$path',
           scope: scope,
@@ -67,15 +67,10 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
     return (jsonDecode(response.body) as Map).cast<String, dynamic>();
   }
 
-  Future<List<Map<String, dynamic>>> _list(
-    String path, {
-    bool v2 = false,
-  }) async {
+  Future<List<Map<String, dynamic>>> _list(String path) async {
     final client = ref.read(cloudHttpClientProvider);
     final requestPath = '/ranches/${Uri.encodeComponent(scope.ranchId)}$path';
-    final response = v2
-        ? await client.requestV2('GET', requestPath, scope: scope)
-        : await client.request('GET', requestPath, scope: scope);
+    final response = await client.request('GET', requestPath, scope: scope);
     return (jsonDecode(response.body) as List)
         .whereType<Map>()
         .map((value) => value.cast<String, dynamic>())
@@ -90,12 +85,11 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
       _error = null;
     });
     try {
-      final assets = await _list('/fixed-assets', v2: true);
+      final assets = await _list('/fixed-assets');
       final flocks = await _list('/flocks');
       final zones = await _list('/zones');
       final enterprises = await _list(
         '/enterprises',
-        v2: true,
       ).catchError((_) => <Map<String, dynamic>>[]);
       final queue = await ref
           .read(ranchDatabaseProvider)
@@ -473,7 +467,7 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
 
   Future<void> _showMovements(Map<String, dynamic> flock) async {
     final id = flock['id'] as String;
-    var rows = await _list('/flocks/$id/movements', v2: true);
+    var rows = await _list('/flocks/$id/movements');
     if (!mounted) return;
     await showMoxtonSheet<void>(
       context,
@@ -510,7 +504,7 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                 onPressed: () async {
                   final created = await _newMovement(flock);
                   if (created && sheet.mounted) {
-                    rows = await _list('/flocks/$id/movements', v2: true);
+                    rows = await _list('/flocks/$id/movements');
                     update(() {});
                   }
                 },

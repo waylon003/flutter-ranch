@@ -114,7 +114,7 @@ void main() {
           events.add('complete');
           return response({'photo_id': photo, 'object_key': key});
         }
-        if (path == '/api/v2/ranches/r/tasks/sync-batch') {
+        if (path == '/api/v1/ranches/r/tasks/sync-batch') {
           events.add('batch');
           final items = body['items'] as List;
           batches.add(items);

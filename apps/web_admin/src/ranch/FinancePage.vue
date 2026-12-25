@@ -20,7 +20,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const {
-  apiV2,
+  api,
   canReadFinance,
   canOperateFinance,
   canAdminFinance,
@@ -62,10 +62,10 @@ async function refresh() {
   if (!canReadFinance) return
   await run(async () => {
     const [accList, planList, txList, entList] = await Promise.all([
-      apiV2<FinanceAccount[]>('/finance/accounts'),
-      apiV2<BudgetPlan[]>('/finance/plans'),
-      apiV2<FinanceTransaction[]>('/finance/transactions'),
-      apiV2<Enterprise[]>('/enterprises').catch(() => [] as Enterprise[]),
+      api<FinanceAccount[]>('/finance/accounts'),
+      api<BudgetPlan[]>('/finance/plans'),
+      api<FinanceTransaction[]>('/finance/transactions'),
+      api<Enterprise[]>('/enterprises').catch(() => [] as Enterprise[]),
     ])
     accounts.value = accList
     plans.value = planList

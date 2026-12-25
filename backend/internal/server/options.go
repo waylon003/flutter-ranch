@@ -71,20 +71,17 @@ func registerPhase1(router *gin.Engine, opts Options) {
 	ranchZones.Register(g)
 	herds := &livestock.Service{App: app}
 	herds.Register(g)
-	v2 := router.Group("/api/v2")
-	v2.Use(auth.Authenticate())
-	(&enterprise.Service{App: app}).Register(v2)
-	(&fixed_asset.Service{App: app}).Register(v2)
-	(&farm_task.Service{App: app}).Register(v2)
-	(&farm_calendar.Service{App: app}).Register(v2)
-	ranchZones.RegisterMapSummary(v2)
-	(&finance.Service{App: app}).Register(v2)
-	(&inventory.Service{App: app}).Register(v2)
-	herds.RegisterMovements(v2)
-	herds.RegisterV2Snapshot(v2)
+	(&enterprise.Service{App: app}).Register(g)
+	(&fixed_asset.Service{App: app}).Register(g)
+	(&farm_task.Service{App: app}).Register(g)
+	(&farm_calendar.Service{App: app}).Register(g)
+	ranchZones.RegisterMapSummary(g)
+	(&finance.Service{App: app}).Register(g)
+	(&inventory.Service{App: app}).Register(g)
+	herds.RegisterMovements(g)
 	externalData := external_data.New(app, opts.GoogleWeatherAPIKey, opts.GoogleWeatherBaseURL, opts.MLAStatisticsBaseURL)
 	externalData.Now = opts.Now
-	externalData.Register(v2)
+	externalData.Register(g)
 	claims := opts.ClaimVerifier
 	if claims == nil {
 		claims = &device_wool.Ed25519ClaimVerifier{PublicKeys: opts.DevicePublicKeys, State: state, Now: opts.Now}

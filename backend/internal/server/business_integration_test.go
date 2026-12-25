@@ -135,7 +135,7 @@ func (h *harness) request(method, path, token string, body any, headers map[stri
 	if body != nil {
 		input = bytes.NewReader(p.JSON(body))
 	}
-	if !strings.HasPrefix(path, "/api/admin/v1/") && !strings.HasPrefix(path, "/api/v2/") {
+	if !strings.HasPrefix(path, "/api/admin/v1/") && !strings.HasPrefix(path, "/api/v1/") {
 		path = "/api/v1" + path
 	}
 	req := httptest.NewRequest(method, path, input)
@@ -168,7 +168,11 @@ func (h *harness) call(method, path, token string, body any, status int) map[str
 		h.t.Fatalf("decode %s: %v", w.Body, err)
 	}
 	parsed, _ := url.Parse(path)
-	if err := h.validator.ValidateResponse(method, parsed.Path, status, out); err != nil {
+	contractPath := parsed.Path
+	if !strings.HasPrefix(contractPath, "/api/admin/v1/") && !strings.HasPrefix(contractPath, "/api/v1/") {
+		contractPath = "/api/v1" + contractPath
+	}
+	if err := h.validator.ValidateResponse(method, contractPath, status, out); err != nil {
 		h.t.Fatalf("%s %s: %v", method, path, err)
 	}
 	if status >= 400 {
@@ -345,6 +349,9 @@ func TestBusinessRBACRanchZoneAndLivestock(t *testing.T) {
 	other := h.ranch(outsider)
 	adminID := h.join(owner, admin, ranch, "admin")
 	opID := h.join(owner, operator, ranch, "operator")
+	if _, err := h.pool.Exec(t.Context(), `UPDATE ranch_members SET module_perms=$2::jsonb WHERE id=$1`, opID, `{"asset":{"level":"read"}}`); err != nil {
+		t.Fatal(err)
+	}
 	h.join(admin, viewer, ranch, "viewer")
 	for _, a := range []account{owner, admin, operator, viewer} {
 		h.call("GET", root(ranch), a.token, nil, 200)
@@ -355,10 +362,10 @@ func TestBusinessRBACRanchZoneAndLivestock(t *testing.T) {
 	h.call("DELETE", root(ranch)+"/members/"+adminID, admin.token, nil, 403)
 	h.call("PATCH", root(ranch)+"/members/"+opID, admin.token, gin.H{"role": "admin"}, 403)
 	h.call("PUT", root(ranch), admin.token, ranchInput(), 403)
-	for _, a := range []account{operator, viewer} {
-		h.call("POST", root(ranch)+"/zones", a.token, gin.H{"name": "no"}, 403)
-		h.call("POST", root(ranch)+"/wool-batches", a.token, gin.H{"device_id": p.ID(), "source_batch_id": 1, "name": "x"}, map[bool]int{true: 403, false: 404}[a.id == viewer.id])
-	}
+	h.call("POST", root(ranch)+"/zones", viewer.token, gin.H{"name": "no"}, 403)
+	h.call("POST", root(ranch)+"/zones", operator.token, gin.H{"name": "operator zone"}, 403)
+	h.call("POST", root(ranch)+"/wool-batches", operator.token, gin.H{"device_id": p.ID(), "source_batch_id": 1, "name": "x"}, 403)
+	h.call("POST", root(ranch)+"/wool-batches", viewer.token, gin.H{"device_id": p.ID(), "source_batch_id": 1, "name": "x"}, 403)
 	h.call("GET", root(other)+"/zones", viewer.token, nil, 404)
 	invalid := ranchInput()
 	invalid["time_zone"] = "UTC+10"

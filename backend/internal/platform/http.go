@@ -62,7 +62,7 @@ func (a *App) Handle(operation string, status int, roles []string, fn Endpoint) 
 	return a.handle(operation, status, roles, nil, nil, fn)
 }
 
-// HandlePerm applies V2 module permissions inside the same transaction and
+// HandlePerm applies effective module permissions inside the same transaction and
 // ranch-scope checks as legacy App.Handle routes.
 func (a *App) HandlePerm(operation string, status int, req PermReq, fn Endpoint) gin.HandlerFunc {
 	return a.handle(operation, status, nil, nil, &req, fn)

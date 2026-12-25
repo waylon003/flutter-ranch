@@ -23,7 +23,7 @@ class RanchCalendarRepository {
   ) async {
     final key = 'calendar.${_day(from)}.${_day(to)}';
     try {
-      final response = await client.requestV2(
+      final response = await client.request(
         'GET',
         '${_path(scope)}/calendar?from=${_day(from)}&to=${_day(to)}',
         scope: scope,
@@ -58,7 +58,7 @@ class RanchCalendarRepository {
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
         final notes =
             (jsonDecode(
-                      (await client.requestV2(
+                      (await client.request(
                         'GET',
                         '${_path(scope)}/notes',
                         scope: scope,
@@ -76,7 +76,7 @@ class RanchCalendarRepository {
               note['related_user_id'] == payload['related_user_id'],
         );
         if (!exists) {
-          await client.requestV2(
+          await client.request(
             'POST',
             '${_path(scope)}/notes',
             scope: scope,
@@ -102,14 +102,14 @@ class RanchCalendarRepository {
   }
 
   Future<void> update(RanchScope scope, String id, Map<String, dynamic> body) =>
-      client.requestV2(
+      client.request(
         'PATCH',
         '${_path(scope)}/notes/${Uri.encodeComponent(id)}',
         scope: scope,
         body: body,
       );
 
-  Future<void> delete(RanchScope scope, String id) => client.requestV2(
+  Future<void> delete(RanchScope scope, String id) => client.request(
     'DELETE',
     '${_path(scope)}/notes/${Uri.encodeComponent(id)}',
     scope: scope,

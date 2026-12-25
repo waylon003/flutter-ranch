@@ -14,7 +14,7 @@ extension RanchTaskSync on RanchFieldMutationSync {
   Future<void> refreshTasks(RanchScope scope, RanchMembership member) async {
     if (!member.canReadTasks || member.id != scope.ranchId) return;
     try {
-      final response = await client.requestV2(
+      final response = await client.request(
         'GET',
         _tasksPath(scope),
         scope: scope,
@@ -152,7 +152,7 @@ extension RanchTaskSync on RanchFieldMutationSync {
   ) async {
     final List results;
     try {
-      final response = await client.requestV2(
+      final response = await client.request(
         'POST',
         '${_tasksPath(scope)}/sync-batch',
         scope: scope,

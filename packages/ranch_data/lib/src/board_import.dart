@@ -234,7 +234,9 @@ class BoardImport {
     if (payloadSha256 != null &&
         (payloadSha256 is! String ||
             !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(payloadSha256))) {
-      throw const FormatException('payload_sha256 must be a 64-char hex SHA-256');
+      throw const FormatException(
+        'payload_sha256 must be a 64-char hex SHA-256',
+      );
     }
     return BoardImport(
       scope: scope,

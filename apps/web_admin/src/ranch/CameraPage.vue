@@ -14,7 +14,7 @@ interface CameraRef { device_id: string; device_name: string }
 interface Video { id: string; duration_ms: number; count_total: number; byte_size: number; source_video_id: number | string }
 interface Session { id: string; session_id: number | string; started_at_ms: number; ended_at_ms: number; total: number | null; videos: Video[] }
 const { t } = useI18n()
-const { api, apiV2, date, canImport, canOperateAssets, ranch } = useRanch()
+const { api, date, canImport, canOperateAssets, ranch } = useRanch()
 const { busy, error, run } = useAction()
 const {busy:initial,error:deviceError,run:readDevices}=useAction()
 const { rows, page, next, busy: loading, error: pageError, load, back, forward, refresh:refreshRows } = usePage<Session>(api)
@@ -36,7 +36,7 @@ async function confirmCount(){
  if(!countingSession.value||!countingFlock.value)return
  countingBusy.value=true;countingError.value=''
  try{
-  await apiV2('/flocks/'+countingFlock.value+'/movements','POST',{event_type:'COUNT_ADJUST',event_date:new Date().toISOString().slice(0,10),source_ref_type:'CAMERA_SESSION',source_ref_id:device.value,source_ref_key:countingSession.value.id,client_uuid:crypto.randomUUID(),notes:t('cameraCountConfirm')})
+  await api('/flocks/'+countingFlock.value+'/movements','POST',{event_type:'COUNT_ADJUST',event_date:new Date().toISOString().slice(0,10),source_ref_type:'CAMERA_SESSION',source_ref_id:device.value,source_ref_key:countingSession.value.id,client_uuid:crypto.randomUUID(),notes:t('cameraCountConfirm')})
   countingSession.value=undefined
   await refresh()
  }catch(e){countingError.value=e instanceof Error && 'status' in e && (e as {status:number}).status===409?'cameraDuplicate':(e instanceof Error&&'code' in e?String((e as {code:string}).code):'loadError')}

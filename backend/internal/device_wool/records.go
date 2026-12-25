@@ -110,9 +110,6 @@ func (s *Service) ingestOne(r *p.Request, item map[string]any) (time.Time, strin
 	if err := p.LockRanch(r.Context(), tx, r.RanchID); err != nil {
 		return zero, "", err
 	}
-	if _, err := p.Require(r.Context(), tx, r.Identity.UserID, r.RanchID, p.Import); err != nil {
-		return zero, "", err
-	}
 	if _, err := tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "record:"+recordID); err != nil {
 		return zero, "", err
 	}

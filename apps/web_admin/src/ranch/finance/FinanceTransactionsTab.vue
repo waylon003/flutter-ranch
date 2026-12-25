@@ -48,7 +48,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
-const { apiV2 } = useRanch()
+const { api } = useRanch()
 const toast = useMessage()
 const saveAction = useAction()
 const receiptAction = useAction()
@@ -148,7 +148,7 @@ function submitCreate() {
     }
     if (createForm.account_id) body.account_id = createForm.account_id
     if (createForm.enterprise_id) body.enterprise_id = createForm.enterprise_id
-    await apiV2('/finance/transactions', 'POST', body)
+    await api('/finance/transactions', 'POST', body)
     createOpen.value = false
     toast.success(t('saved'))
     emit('changed')
@@ -191,7 +191,7 @@ function receiptKeys(tx: FinanceTransaction): string[] {
 
 async function signReceipt(objectKey: string) {
   await receiptAction.run(async () => {
-    const res = await apiV2<ReceiptSignature>('/finance/receipts/sign-download', 'POST', {
+    const res = await api<ReceiptSignature>('/finance/receipts/sign-download', 'POST', {
       object_key: objectKey,
     })
     signedReceipts.value = { ...signedReceipts.value, [objectKey]: res }
@@ -209,7 +209,7 @@ function submitReview(nextStatus: 'CONFIRMED' | 'VOID') {
     const body: Record<string, unknown> = { status: nextStatus }
     if (reviewAccountId.value) body.account_id = reviewAccountId.value
     if (reviewEnterpriseId.value) body.enterprise_id = reviewEnterpriseId.value
-    await apiV2(`/finance/transactions/${activeTx.value!.id}/review`, 'POST', body)
+    await api(`/finance/transactions/${activeTx.value!.id}/review`, 'POST', body)
     reviewOpen.value = false
     toast.success(t('saved'))
     emit('changed')

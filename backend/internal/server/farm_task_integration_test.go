@@ -7,7 +7,7 @@ import (
 	p "moxton-ranch/backend/internal/platform"
 )
 
-func taskRoot(ranch string) string { return "/api/v2/ranches/" + ranch + "/tasks" }
+func taskRoot(ranch string) string { return "/api/v1/ranches/" + ranch + "/tasks" }
 
 func TestFarmTasksTenantScopeSyncAndCompletion(t *testing.T) {
 	h := newHarness(t)

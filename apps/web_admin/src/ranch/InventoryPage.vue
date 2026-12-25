@@ -113,7 +113,6 @@ const toast = useMessage()
 const {
   ranch,
   api,
-  apiV2,
   canReadAssets,
   canOperateAssets,
   canAdminAssets,
@@ -421,7 +420,7 @@ const applySubmitDisabled = computed(() => {
 
 async function loadData() {
   const [invList, flockList, zoneList] = await Promise.all([
-    apiV2<FarmInventory[]>('/inventories'),
+    api<FarmInventory[]>('/inventories'),
     api<Flock[]>('/flocks').catch(() => [] as Flock[]),
     api<Zone[]>('/zones').catch(() => [] as Zone[]),
   ])
@@ -483,9 +482,9 @@ async function saveInventory() {
   }
   await run(async () => {
     if (modal.value === 'edit' && selected.value) {
-      await apiV2(`/inventories/${selected.value.id}`, 'PATCH', payload)
+      await api(`/inventories/${selected.value.id}`, 'PATCH', payload)
     } else {
-      await apiV2('/inventories', 'POST', payload)
+      await api('/inventories', 'POST', payload)
     }
     activeCategory.value = form.value.category
     await loadData()
@@ -503,7 +502,7 @@ function openDelete(item: FarmInventory) {
 async function confirmDelete() {
   if (!selected.value) return
   await run(async () => {
-    await apiV2(`/inventories/${selected.value!.id}`, 'DELETE')
+    await api(`/inventories/${selected.value!.id}`, 'DELETE')
     await loadData()
     modal.value = ''
     selected.value = null
@@ -538,7 +537,7 @@ async function submitApply() {
     notes: applyForm.value.notes.trim() || null,
   }
   await run(async () => {
-    await apiV2(`/inventories/${selected.value!.id}/apply`, 'POST', payload)
+    await api(`/inventories/${selected.value!.id}/apply`, 'POST', payload)
     await loadData()
     modal.value = ''
     toast.success(t('invApplySaved'))
@@ -551,7 +550,7 @@ async function openHistory(item: FarmInventory) {
   historyAction.error.value = ''
   modal.value = 'history'
   await historyAction.run(async () => {
-    applications.value = await apiV2<InventoryApplication[]>(`/inventories/${item.id}/applications`)
+    applications.value = await api<InventoryApplication[]>(`/inventories/${item.id}/applications`)
   })
 }
 

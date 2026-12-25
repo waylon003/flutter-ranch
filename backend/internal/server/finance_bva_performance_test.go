@@ -43,7 +43,7 @@ SELECT $1,(DATE '2026-07-01'+(((n-1)%365)::int||' days')::interval)::date,id,$2,
 	if err := h.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM budget_lines WHERE ranch_id=$1),(SELECT count(*) FROM finance_transactions WHERE ranch_id=$1)`, ranch).Scan(&budgets, &transactions); err != nil || budgets != 5000 || transactions != 5000 {
 		t.Fatalf("fixture rows budget=%d tx=%d err=%v", budgets, transactions, err)
 	}
-	base := "/api/v2" + root(ranch) + "/finance/reports/operating-bva?plan_id=" + plan
+	base := "/api/v1" + root(ranch) + "/finance/reports/operating-bva?plan_id=" + plan
 	for _, sensitive := range []struct{ name, token string }{{"sensitive_true", owner.token}, {"sensitive_false", privateReader.token}} {
 		for _, cash := range []bool{false, true} {
 			path := base + "&cash_only=" + fmt.Sprint(cash)

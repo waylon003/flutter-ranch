@@ -112,7 +112,7 @@ export async function checkM6CalendarReports({ browser, output }) {
   const operatorMember = members.find(m => m.role === 'operator' && m.status === 'active' && m.user_id)
   assert.ok(operatorMember?.user_id, 'operator member must exist in fixture')
 
-  const enterprise = await apiJson(owner, `/api/v2/ranches/${ranchId}/enterprises`, 'POST', {
+  const enterprise = await apiJson(owner, `/api/v1/ranches/${ranchId}/enterprises`, 'POST', {
     name: 'M6 Merino Enterprise',
     category: 'SHEEP',
     unit_basis: 'DSE',
@@ -145,7 +145,7 @@ export async function checkM6CalendarReports({ browser, output }) {
   const createdMovements = []
   for (const mv of seedMovements) {
     createdMovements.push(
-      await apiJson(owner, `/api/v2/ranches/${ranchId}/flocks/${flock.id}/movements`, 'POST', {
+      await apiJson(owner, `/api/v1/ranches/${ranchId}/flocks/${flock.id}/movements`, 'POST', {
         ...mv,
         client_uuid: crypto.randomUUID(),
         source_ref_type: 'MANUAL',
@@ -153,7 +153,7 @@ export async function checkM6CalendarReports({ browser, output }) {
     )
   }
 
-  const operatorTask = await apiJson(owner, `/api/v2/ranches/${ranchId}/tasks`, 'POST', {
+  const operatorTask = await apiJson(owner, `/api/v1/ranches/${ranchId}/tasks`, 'POST', {
     client_uuid: crypto.randomUUID(),
     title: 'M6 Operator Fence Check',
     task_category: 'PADDOCK',
@@ -163,7 +163,7 @@ export async function checkM6CalendarReports({ browser, output }) {
     notes: 'Check south fence',
   })
 
-  const ownerTask = await apiJson(owner, `/api/v2/ranches/${ranchId}/tasks`, 'POST', {
+  const ownerTask = await apiJson(owner, `/api/v1/ranches/${ranchId}/tasks`, 'POST', {
     client_uuid: crypto.randomUUID(),
     title: 'M6 Owner Drafting Task',
     task_category: 'LIVESTOCK',
@@ -173,7 +173,7 @@ export async function checkM6CalendarReports({ browser, output }) {
     notes: 'Draft ewes before shearing',
   })
 
-  const noteA = await apiJson(owner, `/api/v2/ranches/${ranchId}/notes`, 'POST', {
+  const noteA = await apiJson(owner, `/api/v1/ranches/${ranchId}/notes`, 'POST', {
     note_date: d3,
     note_type: 'NOTE',
     title: 'M6 Shearing Prep',
@@ -181,7 +181,7 @@ export async function checkM6CalendarReports({ browser, output }) {
     related_user_id: me.id,
   })
 
-  const noteB = await apiJson(owner, `/api/v2/ranches/${ranchId}/notes`, 'POST', {
+  const noteB = await apiJson(owner, `/api/v1/ranches/${ranchId}/notes`, 'POST', {
     note_date: d3,
     note_type: 'LEAVE',
     title: 'M6 Owner Leave',

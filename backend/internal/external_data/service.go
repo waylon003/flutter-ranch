@@ -86,9 +86,9 @@ func New(app *p.App, weatherKey, weatherBase, mlaBase string) *Service {
 	return &Service{App: app, WeatherKey: weatherKey, WeatherBaseURL: strings.TrimRight(weatherBase, "/"), MLABaseURL: strings.TrimRight(mlaBase, "/"), Client: &http.Client{Timeout: 6 * time.Second}, Now: time.Now, weather: map[string]weatherEntry{}, lastWeatherRefresh: map[string]time.Time{}}
 }
 
-func (s *Service) Register(v2 *gin.RouterGroup) {
-	v2.GET("/ranches/:ranchId/weather", s.App.Handle("", 200, p.Read, s.weatherHandler))
-	v2.GET("/market/livestock-indicators", s.App.Handle("", 200, nil, s.marketHandler))
+func (s *Service) Register(g *gin.RouterGroup) {
+	g.GET("/ranches/:ranchId/weather", s.App.HandlePerm("", 200, p.PermReq{Module: "asset", MinLevel: "read"}, s.weatherHandler))
+	g.GET("/market/livestock-indicators", s.App.Handle("", 200, nil, s.marketHandler))
 }
 
 func (s *Service) weatherHandler(r *p.Request) (any, error) {
