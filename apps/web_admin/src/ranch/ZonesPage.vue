@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { cloneVNode, computed, h, nextTick, onMounted, onUnmounted, reactive, ref, type VNode } from 'vue'
 import {
   NButton,
   NCheckbox,
@@ -19,6 +19,7 @@ import { useDirty } from '../guard'
 import BoundaryMap from './BoundaryMap.vue'
 import { area, boundaryIssue } from './geometry'
 import IconGlyph from './IconGlyph.vue'
+import RanchWeatherBar from './RanchWeatherBar.vue'
 import MapOverviewDrawer from './map/MapOverviewDrawer.vue'
 import TransferDetailModal from './map/TransferDetailModal.vue'
 import ZoneDetailDrawer from './map/ZoneDetailDrawer.vue'
@@ -252,6 +253,10 @@ const colorModeOptions = computed(() => [
   { label: t('mapColor_land_use'), value: 'land_use' },
   { label: t('mapColor_stocking'), value: 'stocking' },
 ])
+
+function renderColorModeOption({ node, option }: { node: VNode; option: { value?: string | number } }) {
+  return cloneVNode(node, { 'data-testid': 'map-color-mode-select-option-' + String(option.value ?? '') })
+}
 
 const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
   const out: Record<string, ZoneOverlayData> = {}
@@ -936,6 +941,7 @@ onUnmounted(() => {
             size="small"
             class="topbar-color-select"
             :options="colorModeOptions"
+            :render-option="renderColorModeOption"
             :aria-label="t('mapColorMode')"
             data-testid="map-color-mode-select"
           />
@@ -978,6 +984,9 @@ onUnmounted(() => {
           </div>
 
           <div class="topbar-spacer" />
+
+          <!-- Compact Ranch Weather Pill (auto-hides when available=false) -->
+          <RanchWeatherBar variant="pill" />
 
           <!-- 4. Edit Map Mode Switch -->
           <NButton

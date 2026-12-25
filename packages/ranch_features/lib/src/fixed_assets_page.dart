@@ -6,6 +6,7 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 import 'ranch_database_provider.dart';
+import 'external_data_widgets.dart';
 import 'field_mutation_sync.dart';
 import 'field_photo.dart';
 import 'inventory_application_sheet.dart';
@@ -83,6 +84,7 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
 
   Future<void> _load() async {
     if (!_canRead) return;
+    ref.invalidate(mlaMarketIndicatorsProvider(scope));
     setState(() {
       _loading = true;
       _error = null;
@@ -889,6 +891,7 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                         const SizedBox(height: MoxtonSpacing.tight),
                       ],
                   ] else ...[
+                    MlaMarketSection(scope: scope),
                     MoxtonSectionTitle(
                       title: tr('livestock'),
                       subtitle: tr('movementRequiredHint'),

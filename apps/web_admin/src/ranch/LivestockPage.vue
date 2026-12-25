@@ -32,6 +32,7 @@ import {
 import { area } from './geometry'
 import IconGlyph from './IconGlyph.vue'
 import LivestockReconciliationTab from './LivestockReconciliationTab.vue'
+import MlaMarketTicker from './MlaMarketTicker.vue'
 import TablePager from './TablePager.vue'
 import WithholdingBadge from './WithholdingBadge.vue'
 import { datePickerFormat, endOfTodayTimestamp, formatDisplayDate, todayIso } from './date'
@@ -981,6 +982,11 @@ onMounted(refresh)
         </button>
       </div>
     </template>
+
+    <!-- Compact AU MLA Market Ticker (auto-hides when available=false) -->
+    <MlaMarketTicker
+      :class="{ 'livestock-mla-gap': !(tab === 'flocks' && viewMode === 'cards') && tab !== 'reconciliation' }"
+    />
 
     <!-- TAB 1: Flocks & Paddocks -->
     <template v-if="tab === 'flocks'">
@@ -2146,6 +2152,9 @@ onMounted(refresh)
   margin-top: 12px;
   display: flex;
   align-items: center;
+}
+.livestock-mla-gap {
+  margin-bottom: 12px;
 }
 
 @media (max-width: 640px) {
