@@ -87,8 +87,8 @@ func New(app *p.App, weatherKey, weatherBase, mlaBase string) *Service {
 }
 
 func (s *Service) Register(v2 *gin.RouterGroup) {
-	v2.GET("/ranches/:ranchId/weather", s.App.Handle("getRanchWeather", 200, p.Read, s.weatherHandler))
-	v2.GET("/market/livestock-indicators", s.marketHandler)
+	v2.GET("/ranches/:ranchId/weather", s.App.Handle("", 200, p.Read, s.weatherHandler))
+	v2.GET("/market/livestock-indicators", s.App.Handle("", 200, nil, s.marketHandler))
 }
 
 func (s *Service) weatherHandler(r *p.Request) (any, error) {
@@ -225,14 +225,13 @@ func numPtr(v any) *float64 {
 	return nil
 }
 
-func (s *Service) marketHandler(c *gin.Context) {
-	species := strings.ToUpper(c.Query("species"))
+func (s *Service) marketHandler(r *p.Request) (any, error) {
+	species := strings.ToUpper(r.C.Query("species"))
 	if species == "" {
 		species = "ALL"
 	}
 	if species != "ALL" && species != "SHEEP" && species != "CATTLE" {
-		c.JSON(400, gin.H{"code": "VALIDATION_ERROR"})
-		return
+		return nil, p.Validation()
 	}
 	now := s.Now()
 	s.mu.Lock()
@@ -240,30 +239,25 @@ func (s *Service) marketHandler(c *gin.Context) {
 	if entry != nil && now.Sub(entry.fetched) < marketTTL {
 		value := filterMarket(entry.value, species)
 		s.mu.Unlock()
-		c.JSON(200, value)
-		return
+		return value, nil
 	}
 	if !s.lastMarketRefresh.IsZero() && now.Sub(s.lastMarketRefresh) < time.Minute {
 		if entry != nil {
 			value := filterMarket(entry.value, species)
 			s.mu.Unlock()
-			c.JSON(200, value)
-			return
+			return value, nil
 		}
 		s.mu.Unlock()
-		c.JSON(200, MarketResponse{Available: false, Indicators: []Indicator{}, Source: "Meat & Livestock Australia (MLA)"})
-		return
+		return MarketResponse{Available: false, Indicators: []Indicator{}, Source: "Meat & Livestock Australia (MLA)"}, nil
 	}
 	s.lastMarketRefresh = now
 	s.mu.Unlock()
-	value, err := s.fetchMarket(c.Request.Context())
+	value, err := s.fetchMarket(r.Context())
 	if err != nil {
 		if entry != nil {
-			c.JSON(200, filterMarket(entry.value, species))
-			return
+			return filterMarket(entry.value, species), nil
 		}
-		c.JSON(200, MarketResponse{Available: false, Indicators: []Indicator{}, Source: "Meat & Livestock Australia (MLA)"})
-		return
+		return MarketResponse{Available: false, Indicators: []Indicator{}, Source: "Meat & Livestock Australia (MLA)"}, nil
 	}
 	fetched := s.Now()
 	value.Available = true
@@ -272,7 +266,7 @@ func (s *Service) marketHandler(c *gin.Context) {
 	s.mu.Lock()
 	s.market = &marketEntry{value: value, fetched: fetched}
 	s.mu.Unlock()
-	c.JSON(200, filterMarket(value, species))
+	return filterMarket(value, species), nil
 }
 func filterMarket(v MarketResponse, species string) MarketResponse {
 	if species == "ALL" {

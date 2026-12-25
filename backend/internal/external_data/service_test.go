@@ -96,9 +96,16 @@ func TestMarketCacheTTLAndSpeciesFilter(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
 		c.Request = httptest.NewRequest(http.MethodGet, "/api/v2/market/livestock-indicators?species="+species, nil)
-		s.marketHandler(c)
+		result, err := s.marketHandler(&p.Request{C: c})
+		if err != nil {
+			t.Fatal(err)
+		}
 		var value MarketResponse
-		if err := json.Unmarshal(recorder.Body.Bytes(), &value); err != nil {
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(encoded, &value); err != nil {
 			t.Fatal(err)
 		}
 		if recorder.Code != http.StatusOK {
