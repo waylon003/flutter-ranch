@@ -37,6 +37,9 @@ func TestWeatherFetchUsesMockAndDegradesOnFailure(t *testing.T) {
 		if !strings.Contains(r.URL.RawQuery, "unitsSystem=METRIC") {
 			t.Errorf("missing metric query: %s", r.URL.RawQuery)
 		}
+		if strings.Contains(r.URL.Path, "forecast") && (r.URL.Query().Get("days") != "7" || r.URL.Query().Get("pageSize") != "7") {
+			t.Errorf("forecast pagination not set to seven days")
+		}
 		if strings.Contains(r.URL.Path, "currentConditions") {
 			_, _ = w.Write([]byte(`{"temperature":{"degrees":18}}`))
 			return
@@ -76,11 +79,14 @@ func TestMarketCacheTTLAndSpeciesFilter(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":[{"indicator_id":7,"indicator_desc":"National Trade Lamb Indicator"},{"indicator_id":8,"indicator_desc":"National Heavy Lamb Indicator"},{"indicator_id":11,"indicator_desc":"National Mutton Indicator"},{"indicator_id":0,"indicator_desc":"Eastern Young Cattle Indicator"}]}`))
 			return
 		}
+		if r.URL.Query().Get("fromDate") != "2025-12-02" || r.URL.Query().Get("toDate") != "2026-01-01" {
+			t.Errorf("unexpected report date range %q to %q", r.URL.Query().Get("fromDate"), r.URL.Query().Get("toDate"))
+		}
 		value := 680.0
 		if r.URL.Query().Get("indicatorID") == "7" {
 			value = 820
 		}
-		_, _ = w.Write([]byte(`{"data":[{"calendar_date":"2026-01-01","indicator_value":` + fmt.Sprint(value-4) + `},{"calendar_date":"2026-01-02","indicator_value":` + fmt.Sprint(value) + `}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"calendar_date":"2026-01-22","indicator_value":` + fmt.Sprint(value-4) + `},{"calendar_date":"2026-01-25","indicator_value":null},{"calendar_date":"2026-01-20","indicator_value":` + fmt.Sprint(value-8) + `}]}`))
 	}))
 	defer upstream.Close()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -101,7 +107,7 @@ func TestMarketCacheTTLAndSpeciesFilter(t *testing.T) {
 		return value
 	}
 	first := call("SHEEP")
-	if !first.Available || len(first.Indicators) != 3 || first.Indicators[0].Code != "TRADE_LAMB" || first.Indicators[0].ChangeCentsPerKgCWT == nil || *first.Indicators[0].ChangeCentsPerKgCWT != 4 {
+	if !first.Available || len(first.Indicators) != 3 || first.Indicators[0].Code != "TRADE_LAMB" || first.Indicators[0].Date != "2026-01-22" || first.Indicators[0].PriceCentsPerKgCWT == nil || *first.Indicators[0].PriceCentsPerKgCWT != 816 || first.Indicators[0].ChangeCentsPerKgCWT == nil || *first.Indicators[0].ChangeCentsPerKgCWT != 4 {
 		t.Fatalf("species filter or daily change: %#v", first)
 	}
 	second := call("CATTLE")

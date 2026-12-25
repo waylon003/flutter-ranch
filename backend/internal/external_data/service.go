@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -152,6 +153,7 @@ func (s *Service) weatherURL(path string, lat, lon float64) string {
 	q.Set("unitsSystem", "METRIC")
 	if strings.Contains(path, "forecast") {
 		q.Set("days", "7")
+		q.Set("pageSize", "7")
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -309,20 +311,19 @@ func (s *Service) fetchMarket(ctx context.Context) (MarketResponse, error) {
 	items := make([]Indicator, 0, len(requested))
 	var firstErr error
 	toDate := s.Now().UTC()
-	fromDate := toDate.AddDate(0, 0, -60)
+	fromDate := toDate.AddDate(0, 0, -30)
 	for _, wanted := range requested {
 		id, ok := byName[wanted.match]
 		if !ok {
 			continue
 		}
-		target := fmt.Sprintf("%s/report/5?indicatorID=%d&fromDate=%s&toDate=%s", base, id, fromDate.Format("2006-01-02"), toDate.Format("2006-01-02"))
+		query := url.Values{}
+		query.Set("indicatorID", strconv.Itoa(id))
+		query.Set("fromDate", fromDate.Format("2006-01-02"))
+		query.Set("toDate", toDate.Format("2006-01-02"))
+		target := base + "/report/5?" + query.Encode()
 		var report struct {
-			Data []struct {
-				Date    string   `json:"calendar_date"`
-				Species string   `json:"species_id"`
-				Name    string   `json:"indicator_desc"`
-				Value   *float64 `json:"indicator_value"`
-			} `json:"data"`
+			Data []marketObservation `json:"data"`
 		}
 		if err := s.getJSON(ctx, target, &report); err != nil {
 			if firstErr == nil {
@@ -346,30 +347,33 @@ func (s *Service) fetchMarket(ctx context.Context) (MarketResponse, error) {
 	}
 	return MarketResponse{Indicators: items}, nil
 }
-func latestTwo(rows []struct {
+
+type marketObservation struct {
 	Date    string   `json:"calendar_date"`
 	Species string   `json:"species_id"`
 	Name    string   `json:"indicator_desc"`
 	Value   *float64 `json:"indicator_value"`
-}) (*struct {
-	Date    string   `json:"calendar_date"`
-	Species string   `json:"species_id"`
-	Name    string   `json:"indicator_desc"`
-	Value   *float64 `json:"indicator_value"`
-}, *struct {
-	Date    string   `json:"calendar_date"`
-	Species string   `json:"species_id"`
-	Name    string   `json:"indicator_desc"`
-	Value   *float64 `json:"indicator_value"`
-}) {
-	if len(rows) == 0 {
+}
+
+func latestTwo(rows []marketObservation) (*marketObservation, *marketObservation) {
+	valid := make([]marketObservation, 0, len(rows))
+	for _, row := range rows {
+		if row.Value == nil || math.IsNaN(*row.Value) || math.IsInf(*row.Value, 0) {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", row.Date); err != nil {
+			continue
+		}
+		valid = append(valid, row)
+	}
+	sort.Slice(valid, func(i, j int) bool { return valid[i].Date > valid[j].Date })
+	if len(valid) == 0 {
 		return nil, nil
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].Date > rows[j].Date })
-	if len(rows) == 1 {
-		return &rows[0], nil
+	if len(valid) == 1 {
+		return &valid[0], nil
 	}
-	return &rows[0], &rows[1]
+	return &valid[0], &valid[1]
 }
 func (s *Service) getJSON(ctx context.Context, target string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
