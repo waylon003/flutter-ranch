@@ -227,6 +227,7 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context);
     ref.watch(ranchHomeZoneRefreshProvider(scope));
+    ref.watch(ranchZoneMapSummaryProvider(scope));
     final cachedZones = ref.watch(ranchCachedZonesProvider(scope));
     final rawZones = cachedZones.valueOrNull ?? <LocalZone>[];
     final zones = orderLocalZones(
@@ -980,19 +981,30 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                                 ),
                               ),
                             )
-                          : HomeDeviceCards(
-                              key: _cardsKey,
-                              scope: scope,
-                              products: widget.products,
-                              zones: zones,
-                              selectedZone: selected?.zoneId,
-                              selectedZones: activeZoneIds,
-                              devices: devices,
-                              canManage: manager,
-                              zoneColors: zoneColors,
-                              selectedSns: activeSelected,
-                              onLongPressDevice: _enterDeviceEdit,
-                              onToggleSelect: _toggleDeviceSelection,
+                          : RefreshIndicator(
+                              onRefresh: () async {
+                                await ref.read(
+                                  ranchZoneListRefreshProvider(scope),
+                                )();
+                                ref.invalidate(ranchCachedZonesProvider(scope));
+                                ref.invalidate(
+                                  ranchZoneMapSummaryProvider(scope),
+                                );
+                              },
+                              child: HomeDeviceCards(
+                                key: _cardsKey,
+                                scope: scope,
+                                products: widget.products,
+                                zones: zones,
+                                selectedZone: selected?.zoneId,
+                                selectedZones: activeZoneIds,
+                                devices: devices,
+                                canManage: manager,
+                                zoneColors: zoneColors,
+                                selectedSns: activeSelected,
+                                onLongPressDevice: _enterDeviceEdit,
+                                onToggleSelect: _toggleDeviceSelection,
+                              ),
                             ),
                     ),
                   ),

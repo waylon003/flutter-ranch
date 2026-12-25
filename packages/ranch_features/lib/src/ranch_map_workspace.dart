@@ -246,6 +246,10 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
     setState(() => _refreshing = true);
     try {
       await ref.read(ranchZoneRepositoryProvider).refresh(widget.scope);
+      await ref
+          .read(ranchZoneRepositoryProvider)
+          .refreshMapSummary(widget.scope);
+      ref.invalidate(ranchZoneMapSummaryProvider(widget.scope));
       if (mounted) setState(() => _error = null);
     } catch (_) {
       if (mounted) setState(() => _error = 'mapRefreshFailed');

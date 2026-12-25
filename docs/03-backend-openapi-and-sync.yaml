@@ -3338,8 +3338,39 @@ paths:
       tags: [财务]
       operationId: createBudgetPlan
       summary: 创建预算方案
-      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, fiscal_year_start, fiscal_year_end]
+              properties:
+                name: {type: string, minLength: 1}
+                fiscal_year_start: {type: string, format: date}
+                fiscal_year_end: {type: string, format: date}
+                currency: {type: string, pattern: '^[Aa][Uu][Dd]$|^[Nn][Zz][Dd]$', default: AUD, description: 大小写不敏感，服务端统一存储为大写}
       responses: {'201': {description: 方案, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v1/ranches/{ranchId}/finance/plans/{planId}:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {name: planId, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}]
+    patch:
+      tags: [财务]
+      operationId: updateBudgetPlan
+      summary: 更新预算方案及财务币种
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                name: {type: string, minLength: 1}
+                fiscal_year_start: {type: string, format: date}
+                fiscal_year_end: {type: string, format: date}
+                currency: {type: string, pattern: '^[Aa][Uu][Dd]$|^[Nn][Zz][Dd]$', description: 大小写不敏感，服务端统一存储为大写}
+      responses: {'200': {description: 更新后的预算方案, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
   /api/v1/ranches/{ranchId}/finance/plans/{planId}/lines:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {name: planId, in: path, required: true, schema: {type: string, format: uuid}}]

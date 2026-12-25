@@ -48,6 +48,19 @@ func TestFinancePermissionIsolationValidationAndReviewState(t *testing.T) {
 	h.call("POST", base+"/templates/apply", viewer.token, gin.H{"template": "AU_MIXED_FARM"}, 403)
 	enterprise := h.call("POST", "/api/v1"+root(ranch)+"/enterprises", owner.token, gin.H{"name": "Merino", "category": "SHEEP", "unit_basis": "HEAD"}, 201)
 	plan := h.call("POST", base+"/plans", owner.token, gin.H{"name": "FY25", "fiscal_year_start": "2025-07-01", "fiscal_year_end": "2026-06-30"}, 201)
+	if plan["currency"] != "AUD" {
+		t.Fatalf("default budget currency = %v", plan["currency"])
+	}
+	nzd := h.call("POST", base+"/plans", owner.token, gin.H{"name": "NZ FY25", "fiscal_year_start": "2025-07-01", "fiscal_year_end": "2026-06-30", "currency": "nzd"}, 201)
+	if nzd["currency"] != "NZD" {
+		t.Fatalf("normalized budget currency = %v", nzd["currency"])
+	}
+	h.call("POST", base+"/plans", owner.token, gin.H{"name": "Bad currency", "fiscal_year_start": "2025-07-01", "fiscal_year_end": "2026-06-30", "currency": "USD"}, 400)
+	updatedPlan := h.call("PATCH", base+"/plans/"+p.S(plan, "id"), owner.token, gin.H{"currency": "nzd"}, 200)
+	if updatedPlan["currency"] != "NZD" {
+		t.Fatalf("updated budget currency = %v", updatedPlan["currency"])
+	}
+	h.call("PATCH", base+"/plans/"+p.S(plan, "id"), owner.token, gin.H{"currency": "CNY"}, 400)
 	linesPath := base + "/plans/" + p.S(plan, "id") + "/lines"
 	bad := gin.H{"lines": []any{gin.H{"enterprise_id": p.S(enterprise, "id"), "account_id": labourID, "month_date": "2025-07-01", "calc_mode": "DRIVER", "driver_type": "PER_HEAD_TREATMENT", "driver_params": gin.H{"headcount": -1, "unit_price": 5}}}}
 	h.call("PUT", linesPath, owner.token, bad, 400)

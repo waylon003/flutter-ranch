@@ -31,6 +31,7 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.DELETE(base+"/accounts/:accountId", a.HandlePerm("", 200, admin, s.deleteAccount))
 	g.GET(base+"/plans", a.HandlePerm("", 200, read, s.plans))
 	g.POST(base+"/plans", a.HandlePerm("createBudgetPlan", 201, write, s.createPlan))
+	g.PATCH(base+"/plans/:planId", a.HandlePerm("updateBudgetPlan", 200, write, s.updatePlan))
 	g.PUT(base+"/plans/:planId/lines", a.HandlePerm("saveBudgetLines", 200, write, s.saveLines))
 	g.GET(base+"/plans/:planId/lines", a.HandlePerm("", 200, read, s.budgetLines))
 	g.GET(base+"/transactions", a.HandlePerm("", 200, read, s.transactions))
@@ -116,7 +117,42 @@ func (s *Service) plans(r *p.Request) (any, error) {
 	return p.Many(r.Context(), r.DB, "SELECT to_jsonb(b) FROM budget_plans b WHERE ranch_id=$1 ORDER BY fiscal_year_start DESC", r.RanchID)
 }
 func (s *Service) createPlan(r *p.Request) (any, error) {
-	return p.One(r.Context(), r.DB, `INSERT INTO budget_plans(ranch_id,name,fiscal_year_start,fiscal_year_end,currency) VALUES($1,$2,$3::date,$4::date,coalesce(nullif($5,''),'AUD')) RETURNING to_jsonb(budget_plans)`, r.RanchID, p.S(r.Body, "name"), p.S(r.Body, "fiscal_year_start"), p.S(r.Body, "fiscal_year_end"), p.S(r.Body, "currency"))
+	currency, ok := budgetCurrency(r.Body)
+	if !ok {
+		return nil, p.Validation()
+	}
+	return p.One(r.Context(), r.DB, `INSERT INTO budget_plans(ranch_id,name,fiscal_year_start,fiscal_year_end,currency) VALUES($1,$2,$3::date,$4::date,$5) RETURNING to_jsonb(budget_plans)`, r.RanchID, p.S(r.Body, "name"), p.S(r.Body, "fiscal_year_start"), p.S(r.Body, "fiscal_year_end"), currency)
+}
+
+func (s *Service) updatePlan(r *p.Request) (any, error) {
+	if _, ok := r.Body["currency"]; ok {
+		currency, valid := budgetCurrency(r.Body)
+		if !valid {
+			return nil, p.Validation()
+		}
+		r.Body["currency"] = currency
+	}
+	return p.One(r.Context(), r.DB, `UPDATE budget_plans SET
+		name=coalesce(nullif($3,''),name),
+		fiscal_year_start=coalesce(nullif($4,'')::date,fiscal_year_start),
+		fiscal_year_end=coalesce(nullif($5,'')::date,fiscal_year_end),
+		currency=coalesce(nullif($6,''),currency),updated_at=clock_timestamp()
+		WHERE ranch_id=$1 AND id=$2 RETURNING to_jsonb(budget_plans)`,
+		r.RanchID, r.C.Param("planId"), p.S(r.Body, "name"),
+		p.S(r.Body, "fiscal_year_start"), p.S(r.Body, "fiscal_year_end"), p.S(r.Body, "currency"))
+}
+
+func budgetCurrency(body map[string]any) (string, bool) {
+	currency, exists := body["currency"]
+	if !exists || currency == nil || currency == "" {
+		return "AUD", true
+	}
+	value, ok := currency.(string)
+	if !ok {
+		return "", false
+	}
+	value = strings.ToUpper(strings.TrimSpace(value))
+	return value, value == "AUD" || value == "NZD"
 }
 
 func (s *Service) budgetLines(r *p.Request) (any, error) {

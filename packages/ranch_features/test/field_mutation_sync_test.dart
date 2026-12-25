@@ -9,6 +9,7 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_features/src/field_mutation_sync.dart';
 import 'package:ranch_features/src/finance_page.dart';
+import 'package:ranch_features/src/field_photo.dart';
 import 'package:ranch_features/src/ranch_database_provider.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
@@ -36,6 +37,69 @@ class _TestFinanceStrings extends LocalizationsDelegate<RanchStrings> {
 }
 
 void main() {
+  test(
+    'fixed asset photo upload returns a photos-compatible private media key',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('asset-photo-');
+      addTearDown(() => temp.delete(recursive: true));
+      final photo = File('${temp.path}/asset.png');
+      await photo.writeAsBytes([1, 2, 3, 4]);
+      final paths = <String>[];
+      final client = CloudHttpClient(
+        Uri.parse('https://api.example.test'),
+        credentials: const CloudCredential('access'),
+        transport: MockClient((request) async {
+          paths.add(request.url.path);
+          if (request.url.path.endsWith('/photo-uploads')) {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(body['content_type'], 'image/png');
+            return http.Response(
+              jsonEncode({
+                'upload_id': 'upload-a',
+                'upload_url': 'https://storage.example.test/staging',
+                'method': 'PUT',
+                'headers': {'Content-Type': 'image/png'},
+                'completion_token': 'token-a',
+              }),
+              201,
+            );
+          }
+          expect(
+            request.url.path,
+            '/api/v1/ranches/ranch-a/fixed-assets/asset-a/photo-uploads/upload-a/complete',
+          );
+          return http.Response(
+            jsonEncode({
+              'photo_id': 'upload-a',
+              'object_key': 'verified/fixed-assets/asset-a/upload-a',
+            }),
+            200,
+          );
+        }),
+      );
+      addTearDown(client.close);
+      final media = SignedMediaTransport(
+        transport: MockClient((request) async {
+          expect(request.url.host, 'storage.example.test');
+          expect(request.headers.containsKey('authorization'), false);
+          return http.Response('', 200);
+        }),
+      );
+      addTearDown(media.close);
+      final key = await uploadFixedAssetPhoto(
+        scope: const RanchScope(userId: 'user-a', ranchId: 'ranch-a'),
+        assetId: 'asset-a',
+        file: photo,
+        client: client,
+        media: media,
+      );
+      expect(key, 'verified/fixed-assets/asset-a/upload-a');
+      expect(paths, [
+        '/api/v1/ranches/ranch-a/fixed-assets/asset-a/photo-uploads',
+        '/api/v1/ranches/ranch-a/fixed-assets/asset-a/photo-uploads/upload-a/complete',
+      ]);
+    },
+  );
   const scope = RanchScope(userId: 'user-a', ranchId: 'ranch-a');
 
   test('offline flock movement replays through scoped v2 endpoint', () async {

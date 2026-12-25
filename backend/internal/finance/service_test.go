@@ -52,3 +52,16 @@ func TestFinanceDriverRejectsBadParameters(t *testing.T) {
 		}
 	}
 }
+
+func TestBudgetCurrency(t *testing.T) {
+	for _, tc := range []struct {
+		input any
+		want  string
+		ok    bool
+	}{{nil, "AUD", true}, {"", "AUD", true}, {"AUD", "AUD", true}, {"aud", "AUD", true}, {"NZD", "NZD", true}, {"nzd", "NZD", true}, {"USD", "USD", false}, {"CNY", "CNY", false}, {42, "", false}} {
+		got, ok := budgetCurrency(map[string]any{"currency": tc.input})
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("budgetCurrency(%v) = (%q,%v), want (%q,%v)", tc.input, got, ok, tc.want, tc.ok)
+		}
+	}
+}

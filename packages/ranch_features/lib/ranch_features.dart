@@ -15,6 +15,7 @@ export 'src/external_data_widgets.dart';
 export 'src/ranch_maps.dart';
 export 'src/zone_geometry.dart';
 export 'src/zone_repository.dart';
+export 'src/field_photo.dart';
 export 'src/map_interaction.dart';
 export 'src/home_device_cards.dart' show HomeProduct;
 export 'src/app_version.dart' show requiresRanchUpdate;

@@ -752,6 +752,7 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
       }
     }
     return ListView.separated(
+      physics: const AlwaysScrollableScrollPhysics(),
       key: PageStorageKey((widget.scope, sortedZonesKey)),
       padding: const EdgeInsets.fromLTRB(
         MoxtonSpacing.page,

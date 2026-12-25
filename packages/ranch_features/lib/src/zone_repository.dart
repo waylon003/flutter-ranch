@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
@@ -59,8 +60,289 @@ final ranchHomeZoneRefreshProvider = FutureProvider.autoDispose
       final online = ref.watch(
         ranchInternetProvider.select((state) => state.asData?.value == true),
       );
-      if (online) await ref.watch(ranchZoneRepositoryProvider).refresh(scope);
+      if (online) {
+        final repository = ref.watch(ranchZoneRepositoryProvider);
+        await repository.refresh(scope);
+        await repository.refreshMapSummary(scope);
+      }
     });
+
+class ZoneMapFlockSummary {
+  const ZoneMapFlockSummary({
+    required this.id,
+    required this.name,
+    this.quantity,
+    this.dsePerHead,
+    required this.inWithholding,
+    this.withholdingUntil,
+  });
+  final String id, name;
+  final int? quantity;
+  final double? dsePerHead;
+  final bool inWithholding;
+  final DateTime? withholdingUntil;
+  factory ZoneMapFlockSummary.fromJson(Map<String, dynamic> json) =>
+      ZoneMapFlockSummary(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        quantity: (json['quantity'] as num?)?.toInt(),
+        dsePerHead: (json['dse_per_head'] as num?)?.toDouble(),
+        inWithholding: json['in_withholding'] as bool,
+        withholdingUntil: json['withholding_until'] == null
+            ? null
+            : DateTime.parse(json['withholding_until'] as String),
+      );
+}
+
+class ZoneMapZoneSummary {
+  const ZoneMapZoneSummary({
+    required this.id,
+    required this.name,
+    this.areaHa,
+    required this.totalHead,
+    required this.totalDse,
+    this.dsePerHa,
+    required this.flocks,
+  });
+  final String id, name;
+  final double? areaHa, dsePerHa;
+  final int totalHead;
+  final double totalDse;
+  final List<ZoneMapFlockSummary> flocks;
+  factory ZoneMapZoneSummary.fromJson(Map<String, dynamic> json) =>
+      ZoneMapZoneSummary(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        areaHa: (json['area_ha'] as num?)?.toDouble(),
+        totalHead: (json['total_head'] as num).toInt(),
+        totalDse: (json['total_dse'] as num).toDouble(),
+        dsePerHa: (json['dse_per_ha'] as num?)?.toDouble(),
+        flocks: (json['flocks'] as List)
+            .map(
+              (v) => ZoneMapFlockSummary.fromJson(
+                (v as Map).cast<String, dynamic>(),
+              ),
+            )
+            .toList(growable: false),
+      );
+}
+
+class ZoneMapDeviceSummary {
+  const ZoneMapDeviceSummary({
+    required this.id,
+    required this.name,
+    required this.productType,
+    required this.status,
+    this.zoneId,
+    required this.online,
+  });
+  final String id, name, productType, status;
+  final String? zoneId;
+  final bool online;
+  factory ZoneMapDeviceSummary.fromJson(Map<String, dynamic> json) =>
+      ZoneMapDeviceSummary(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        productType: json['product_type'] as String,
+        status: json['status'] as String,
+        zoneId: json['zone_id'] as String?,
+        online: json['online'] as bool,
+      );
+}
+
+class ZoneMapTransferSummary {
+  const ZoneMapTransferSummary({
+    required this.id,
+    this.fromZoneId,
+    required this.toZoneId,
+    required this.flockId,
+    required this.flockName,
+    required this.headcountDelta,
+    required this.sourceRefType,
+    this.sourceRefId,
+    this.sourceRefKey,
+    required this.eventDate,
+    required this.createdAt,
+  });
+  final String id, toZoneId, flockId, flockName, sourceRefType;
+  final String? fromZoneId, sourceRefId, sourceRefKey;
+  final int headcountDelta;
+  final DateTime eventDate, createdAt;
+  factory ZoneMapTransferSummary.fromJson(Map<String, dynamic> json) =>
+      ZoneMapTransferSummary(
+        id: json['id'] as String,
+        fromZoneId: json['from_zone_id'] as String?,
+        toZoneId: json['to_zone_id'] as String,
+        flockId: json['flock_id'] as String,
+        flockName: json['flock_name'] as String,
+        headcountDelta: (json['headcount_delta'] as num).toInt(),
+        sourceRefType: json['source_ref_type'] as String,
+        sourceRefId: json['source_ref_id'] as String?,
+        sourceRefKey: json['source_ref_key'] as String?,
+        eventDate: DateTime.parse(json['event_date'] as String),
+        createdAt: DateTime.parse(json['created_at'] as String),
+      );
+}
+
+class ZoneMapSummary {
+  const ZoneMapSummary({
+    required this.zones,
+    required this.devices,
+    required this.recentTransfers,
+  });
+  final List<ZoneMapZoneSummary> zones;
+  final List<ZoneMapDeviceSummary> devices;
+  final List<ZoneMapTransferSummary> recentTransfers;
+  factory ZoneMapSummary.fromJson(Map<String, dynamic> json) => ZoneMapSummary(
+    zones: (json['zones'] as List)
+        .map(
+          (v) =>
+              ZoneMapZoneSummary.fromJson((v as Map).cast<String, dynamic>()),
+        )
+        .toList(growable: false),
+    devices: (json['devices'] as List)
+        .map(
+          (v) =>
+              ZoneMapDeviceSummary.fromJson((v as Map).cast<String, dynamic>()),
+        )
+        .toList(growable: false),
+    recentTransfers: (json['recent_transfers'] as List)
+        .map(
+          (v) => ZoneMapTransferSummary.fromJson(
+            (v as Map).cast<String, dynamic>(),
+          ),
+        )
+        .toList(growable: false),
+  );
+  Map<String, Object?> toJson() => {
+    'zones': zones
+        .map(
+          (z) => {
+            'id': z.id,
+            'name': z.name,
+            'area_ha': z.areaHa,
+            'total_head': z.totalHead,
+            'total_dse': z.totalDse,
+            'dse_per_ha': z.dsePerHa,
+            'flocks': z.flocks
+                .map(
+                  (f) => {
+                    'id': f.id,
+                    'name': f.name,
+                    'quantity': f.quantity,
+                    'dse_per_head': f.dsePerHead,
+                    'in_withholding': f.inWithholding,
+                    'withholding_until': f.withholdingUntil
+                        ?.toIso8601String()
+                        .substring(0, 10),
+                  },
+                )
+                .toList(),
+          },
+        )
+        .toList(),
+    'devices': devices
+        .map(
+          (d) => {
+            'id': d.id,
+            'name': d.name,
+            'product_type': d.productType,
+            'status': d.status,
+            'zone_id': d.zoneId,
+            'online': d.online,
+          },
+        )
+        .toList(),
+    'recent_transfers': recentTransfers
+        .map(
+          (t) => {
+            'id': t.id,
+            'from_zone_id': t.fromZoneId,
+            'to_zone_id': t.toZoneId,
+            'flock_id': t.flockId,
+            'flock_name': t.flockName,
+            'headcount_delta': t.headcountDelta,
+            'source_ref_type': t.sourceRefType,
+            'source_ref_id': t.sourceRefId,
+            'source_ref_key': t.sourceRefKey,
+            'event_date': t.eventDate.toIso8601String().substring(0, 10),
+            'created_at': t.createdAt.toIso8601String(),
+          },
+        )
+        .toList(),
+  };
+}
+
+final ranchZoneListRefreshProvider = Provider.autoDispose
+    .family<Future<void> Function(), RanchScope>((ref, scope) {
+      final repository = ref.watch(ranchZoneRepositoryProvider);
+      return () async {
+        await repository.refresh(scope);
+        await repository.refreshMapSummary(scope);
+      };
+    });
+
+final ranchZoneMapSummaryProvider = FutureProvider.autoDispose
+    .family<ZoneMapSummary, RanchScope>(
+      (ref, scope) => ref
+          .watch(ranchZoneMapRefreshProvider(scope))
+          .when(
+            data: (_) =>
+                ref.watch(ranchZoneRepositoryProvider).loadMapSummary(scope),
+            loading: () =>
+                ref.watch(ranchZoneRepositoryProvider).loadMapSummary(scope),
+            error: (_, _) =>
+                ref.watch(ranchZoneRepositoryProvider).loadMapSummary(scope),
+          ),
+    );
+
+final ranchZoneMapRefreshProvider = StreamProvider.autoDispose
+    .family<int, RanchScope>((ref, scope) {
+      final controller = StreamController<int>();
+      var active = true, tick = 0, running = false;
+      Future<void> refresh() async {
+        if (!active ||
+            running ||
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed) {
+          return;
+        }
+        running = true;
+        try {
+          final repository = ref.read(ranchZoneRepositoryProvider);
+          await repository.refresh(scope);
+          await repository.refreshMapSummary(scope);
+          if (active) controller.add(++tick);
+        } on Object {
+          // loadMapSummary returns the most recently cached response when offline.
+        } finally {
+          running = false;
+        }
+      }
+
+      final observer = _ZoneLifecycleObserver(refresh);
+      WidgetsBinding.instance.addObserver(observer);
+      final timer = Timer.periodic(
+        const Duration(seconds: 30),
+        (_) => refresh(),
+      );
+      ref.onDispose(() {
+        active = false;
+        timer.cancel();
+        WidgetsBinding.instance.removeObserver(observer);
+        unawaited(controller.close());
+      });
+      return controller.stream;
+    });
+
+class _ZoneLifecycleObserver extends WidgetsBindingObserver {
+  _ZoneLifecycleObserver(this.onResume);
+  final Future<void> Function() onResume;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(onResume());
+  }
+}
 
 final ranchMapsConfiguredProvider = FutureProvider<bool>((ref) async {
   if (kIsWeb ||
@@ -221,6 +503,45 @@ class RanchZoneRepository {
             .go();
       }
     });
+  }
+
+  static String _mapSummaryKey(RanchScope scope) =>
+      'zone-map-summary:${scope.ranchId}';
+
+  Future<ZoneMapSummary?> readCachedMapSummary(RanchScope scope) async {
+    final cached = await database.readCloudCache(scope, _mapSummaryKey(scope));
+    if (cached is! Map) return null;
+    try {
+      return ZoneMapSummary.fromJson(cached.cast<String, dynamic>());
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<ZoneMapSummary> loadMapSummary(RanchScope scope) async {
+    try {
+      return await refreshMapSummary(scope);
+    } on Object {
+      final cached = await readCachedMapSummary(scope);
+      if (cached != null) return cached;
+      rethrow;
+    }
+  }
+
+  Future<ZoneMapSummary> refreshMapSummary(RanchScope scope) async {
+    final response = await client.request(
+      'GET',
+      '/ranches/${scope.ranchId}/zones/map-summary',
+      scope: scope,
+    );
+    final json = (jsonDecode(response.body) as Map).cast<String, dynamic>();
+    final summary = ZoneMapSummary.fromJson(json);
+    await database.putCloudCache(
+      scope,
+      _mapSummaryKey(scope),
+      summary.toJson(),
+    );
+    return summary;
   }
 
   Future<void> _cache(RanchScope scope, Map<String, dynamic> zone) async {

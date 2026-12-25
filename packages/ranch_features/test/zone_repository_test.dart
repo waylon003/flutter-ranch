@@ -225,6 +225,53 @@ void main() {
     expect((await db.select(db.localZones).get()).single.version, 4);
   });
 
+  test('地图摘要读取后缓存，离线时返回最近缓存', () async {
+    final summaryJson = {
+      'zones': [
+        {
+          'id': 'zone-a',
+          'name': 'North',
+          'area_ha': 12,
+          'total_head': 10,
+          'total_dse': 80,
+          'dse_per_ha': 6.67,
+          'flocks': [
+            {
+              'id': 'flock-a',
+              'name': 'Merino',
+              'quantity': 10,
+              'dse_per_head': 8,
+              'in_withholding': false,
+              'withholding_until': null,
+            },
+          ],
+        },
+      ],
+      'devices': [
+        {
+          'id': 'device-a',
+          'name': 'Camera',
+          'product_type': 'camera',
+          'status': 'active',
+          'zone_id': 'zone-a',
+          'online': true,
+        },
+      ],
+      'recent_transfers': [],
+    };
+    final online = repository((request) async {
+      expect(request.url.path, '/api/v1/ranches/ranch-a/zones/map-summary');
+      return http.Response(jsonEncode(summaryJson), 200);
+    });
+    final received = await online.loadMapSummary(scope);
+    expect(received.zones.single.totalHead, 10);
+    expect(received.devices.single.zoneId, 'zone-a');
+    final offline = repository(
+      (_) async => throw http.ClientException('offline'),
+    );
+    expect((await offline.loadMapSummary(scope)).zones.single.name, 'North');
+  });
+
   test('草稿按账号、牧场、分区隔离，删除草稿不会影响其他范围', () async {
     final repo = repository((_) async => http.Response('', 500));
     await repo.writeDraft(scope, 'zone-a', draft);
