@@ -9,6 +9,7 @@ import FinanceBudgetTab from './finance/FinanceBudgetTab.vue'
 import FinanceBvaTab from './finance/FinanceBvaTab.vue'
 import FinanceTransactionsTab from './finance/FinanceTransactionsTab.vue'
 import IconGlyph from './IconGlyph.vue'
+import MlaMarketTicker from './MlaMarketTicker.vue'
 import type { BudgetPlan, FinanceAccount, FinanceTransaction } from './finance'
 import { useAction, useRanch, type Enterprise } from './workspace'
 
@@ -160,6 +161,9 @@ onMounted(refresh)
         </div>
       </div>
     </template>
+
+    <!-- Compact AU MLA Market Ticker (auto-hides when available=false) -->
+    <MlaMarketTicker />
 
     <FinanceBvaTab
       v-if="tab === 'bva'"

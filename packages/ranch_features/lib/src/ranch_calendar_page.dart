@@ -5,6 +5,7 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
 import 'calendar_repository.dart';
+import 'external_data_widgets.dart';
 
 enum RanchCalendarType { task, movement, note, leave, rainfall }
 
@@ -78,6 +79,7 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
 
   Future<void> _load() async {
     if (!mounted) return;
+    ref.invalidate(ranchWeatherProvider(widget.scope));
     setState(() {
       _loading = true;
       _error = false;
@@ -306,6 +308,7 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                RanchWeatherPillSection(scope: widget.scope),
                 MoxtonCalendarViewToggle(
                   mode: _viewMode,
                   timelineLabel: tr('calendarViewTimeline'),

@@ -24,6 +24,7 @@ import {
 } from '../components/ui'
 import { useSession } from '../session'
 import IconGlyph from './IconGlyph.vue'
+import RanchWeatherBar from './RanchWeatherBar.vue'
 import {
   addDaysIso,
   addMonthsIso,
@@ -641,6 +642,9 @@ onMounted(() => {
         {{ t('clearFilters') }}
       </NButton>
     </template>
+
+    <!-- Compact Ranch Weather Strip (auto-hides when available=false) -->
+    <RanchWeatherBar variant="bar" />
 
     <!-- Color-Coded Type Filter Bar -->
     <div class="cal-type-bar" role="group" :aria-label="t('allTypes')">

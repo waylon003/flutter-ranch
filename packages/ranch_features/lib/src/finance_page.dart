@@ -8,6 +8,7 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
+import 'external_data_widgets.dart';
 import 'field_mutation_sync.dart';
 import 'field_photo.dart';
 import 'ranch_database_provider.dart';
@@ -123,6 +124,7 @@ class _FinancePageState extends ConsumerState<FinancePage> {
 
   Future<void> _load() async {
     if (!_canRead) return;
+    ref.invalidate(mlaMarketIndicatorsProvider(scope));
     try {
       final plans = await _list('/finance/plans');
       final accounts = _canWrite
@@ -273,6 +275,7 @@ class _FinancePageState extends ConsumerState<FinancePage> {
                   if (_plans.isNotEmpty)
                     DropdownButtonFormField<String>(
                       initialValue: _planId,
+                      isExpanded: true,
                       decoration: InputDecoration(labelText: tr('financePlan')),
                       items: [
                         for (final plan in _plans)
@@ -302,6 +305,11 @@ class _FinancePageState extends ConsumerState<FinancePage> {
                         ? tr('financeSwipeMonthHint')
                         : null,
                     emptyText: tr('financeMonthEmpty'),
+                  ),
+                  MlaMarketSection(
+                    scope: scope,
+                    topSpacing: MoxtonSpacing.tight,
+                    bottomSpacing: 0,
                   ),
                   if (_plans.isEmpty)
                     Padding(
