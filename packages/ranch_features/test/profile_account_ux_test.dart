@@ -30,7 +30,8 @@ void main() {
   setUp(() => db = RanchDatabase.memory());
   tearDown(() async => db.close());
 
-  testWidgets('我的页在空昵称时兜底显示邮箱，去重账号入口且同步摘要不再暴露 ACK 术语', (tester) async {
+  testWidgets('我的页采用顶部身份卡 + 切换牧场入口与 2 个紧凑分组，同步状态单行化且可弹选语言', (tester) async {
+    Locale? switchedLocale;
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -43,6 +44,112 @@ void main() {
               'phone_e164': null,
             },
           ),
+          activeRanchIdProvider.overrideWith((_) => 'ranch-a'),
+          ranchMembershipsProvider.overrideWith(
+            (_) => const [
+              RanchMembership(
+                ranch: {'id': 'ranch-a', 'name': 'MoxtonStation'},
+                role: RanchRole.owner,
+              ),
+              RanchMembership(
+                ranch: {'id': 'ranch-b', 'name': 'Glenwood'},
+                role: RanchRole.admin,
+              ),
+            ],
+          ),
+        ],
+        child: MaterialApp(
+          theme: moxtonTheme(),
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: ranchSupportedLocales,
+          localizationsDelegates: ranchLocalizationsDelegates,
+          home: RanchProfilePage(
+            scope: scope,
+            developmentBootstrap: false,
+            onLocaleChanged: (locale) => switchedLocale = locale,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('owner@moxton.test'), findsOneWidget);
+    expect(find.text('MoxtonStation · 所有者'), findsOneWidget);
+    expect(find.text('查看与编辑账号安全'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('profile-switch-ranch-btn')),
+      findsOneWidget,
+    );
+    expect(find.text('切换牧场'), findsOneWidget);
+    expect(find.text('个人资料与账号'), findsNothing);
+
+    // 移除半屏 5 指标卡片与独立语言分段按钮，收拢为 2 个分组卡片。
+    expect(find.text('本机同步摘要'), findsNothing);
+    expect(find.text('设备待确认'), findsNothing);
+    expect(find.textContaining('ACK'), findsNothing);
+    expect(find.byType(SegmentedButton<String>), findsNothing);
+
+    expect(find.text('牧场与同步'), findsOneWidget);
+    expect(find.text('牧场与成员管理'), findsOneWidget);
+    expect(find.text('离线同步队列'), findsOneWidget);
+    expect(find.text('已同步'), findsOneWidget);
+
+    expect(find.text('偏好与关于'), findsOneWidget);
+    expect(find.text('语言'), findsOneWidget);
+    expect(find.text('简体中文'), findsOneWidget);
+    expect(find.text('法律与隐私'), findsOneWidget);
+    expect(find.text('问题反馈'), findsOneWidget);
+    expect(find.text('版本信息'), findsOneWidget);
+
+    // 底部安全留白 >= 84dp，避免被左下角同步胶囊遮挡。
+    final listView = tester.widget<ListView>(find.byType(ListView));
+    final padding = listView.padding! as EdgeInsets;
+    expect(padding.bottom, greaterThanOrEqualTo(84));
+
+    // 点击语言行弹出底部选择器并切换至 English。
+    await tester.tap(find.byKey(const ValueKey('profile-language-row')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('English'));
+    await tester.pumpAndSettle();
+    expect(switchedLocale, const Locale('en', 'AU'));
+
+    // 点击离线同步队列进入 RanchCloudQueuePage 可查看原 5 项明细。
+    await tester.tap(find.byKey(const ValueKey('profile-sync-queue-row')));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchCloudQueuePage), findsOneWidget);
+    expect(find.text('本机同步摘要'), findsOneWidget);
+    expect(find.text('设备待确认'), findsOneWidget);
+    expect(find.text('待上云'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('我的页在有待同步或待设备确认项时单行高亮显示待处理总数', (tester) async {
+    await db.persistBoardImport(
+      const BoardImport(
+        scope: scope,
+        deviceSn: 'WA-002',
+        batchName: 'B1',
+        recordId: '2c1f70a1-12ab-48c2-9d9c-0c4a82a10001',
+        sourceBatchId: 1,
+        animalId: '000088',
+        record: {
+          'stats': {
+            'bins': [1],
+          },
+          'distribution': {
+            'bin_width_um': 1,
+            'bins': [1],
+          },
+        },
+        availability: {'details_available': false, 'original_count': 0},
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ranchDatabaseProvider.overrideWithValue(db),
           activeRanchIdProvider.overrideWith((_) => 'ranch-a'),
           ranchMembershipsProvider.overrideWith(
             (_) => const [
@@ -68,11 +175,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('owner@moxton.test'), findsOneWidget);
-    expect(find.text('MoxtonStation · 所有者'), findsOneWidget);
-    expect(find.text('个人资料与账号'), findsNothing);
-    expect(find.text('设备待确认'), findsOneWidget);
-    expect(find.textContaining('ACK'), findsNothing);
+    expect(find.text('已同步'), findsNothing);
+    expect(find.text('2 项待处理'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1086,12 +1087,6 @@ class _HomeDeviceActionDock extends StatelessWidget {
   );
 }
 
-class _HomeLoadingCard extends StatelessWidget {
-  const _HomeLoadingCard();
-  @override
-  Widget build(BuildContext context) => const MoxtonSkeletonCard();
-}
-
 class RanchProfilePage extends ConsumerWidget {
   const RanchProfilePage({
     required this.scope,
@@ -1105,337 +1100,367 @@ class RanchProfilePage extends ConsumerWidget {
   final bool developmentBootstrap;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-    body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.symmetric(
-          horizontal: MoxtonSpacing.page,
-          vertical: MoxtonSpacing.regular,
-        ),
-        children: [
-          Text(
-            RanchStrings.of(context).text('uiProfilea4cea4'),
-            style: Theme.of(context).textTheme.headlineSmall,
+  Widget build(BuildContext context, WidgetRef ref) {
+    final strings = RanchStrings.of(context);
+    final user = ref.watch(ranchUserProvider);
+    final membership = ref.watch(activeRanchMembershipProvider);
+    final summary = ref.watch(ranchLocalSummaryProvider(scope));
+    final languageCode = Localizations.localeOf(context).languageCode;
+    final bottomInset = math.max(
+      96.0,
+      MediaQuery.paddingOf(context).bottom + 84.0,
+    );
+
+    final rawName = (user?['display_name'] as String?)?.trim() ?? '';
+    final email = (user?['email'] as String?)?.trim() ?? '';
+    final phone = (user?['phone_e164'] as String?)?.trim() ?? '';
+    final accountIdentifier = email.isNotEmpty ? email : phone;
+    final displayTitle = rawName.isNotEmpty
+        ? rawName
+        : accountIdentifier.isNotEmpty
+        ? accountIdentifier
+        : identityText(context, 'currentAccount');
+    final showAccountLine =
+        rawName.isNotEmpty &&
+        accountIdentifier.isNotEmpty &&
+        accountIdentifier != displayTitle;
+    final ranchRoleLine = developmentBootstrap
+        ? strings.text('uiLocalDevelopmentAccount4bcddd')
+        : membership != null
+        ? '${membership.name} · ${identityText(context, membership.role.name)}'
+        : strings.text('uiMoxtonRanchAccounte05140');
+
+    final syncTrailing = summary.when(
+      loading: () => const MoxtonSkeletonBox(
+        width: 56,
+        height: 24,
+        radius: MoxtonRadius.pill,
+      ),
+      error: (_, _) => MoxtonStatusBadge(
+        label: strings.text('error'),
+        color: MoxtonColors.error,
+      ),
+      data: (value) {
+        final pendingTotal = value.pendingCloudCount + value.pendingAckCount;
+        if (pendingTotal == 0) {
+          return MoxtonStatusBadge(
+            label: strings.text('syncQueueStatusSynced'),
+            color: MoxtonColors.success,
+            icon: Icons.check_circle_outline,
+          );
+        }
+        return MoxtonStatusBadge(
+          label: strings.text('profileSyncPendingCount', {
+            'count': pendingTotal,
+          }),
+          color: MoxtonColors.accentBright,
+        );
+      },
+    );
+
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(
+            MoxtonSpacing.page,
+            MoxtonSpacing.regular,
+            MoxtonSpacing.page,
+            bottomInset,
           ),
-          const SizedBox(height: MoxtonSpacing.regular),
-          Builder(
-            builder: (context) {
-              final user = ref.watch(ranchUserProvider);
-              final membership = ref.watch(activeRanchMembershipProvider);
-              final rawName = (user?['display_name'] as String?)?.trim() ?? '';
-              final email = (user?['email'] as String?)?.trim() ?? '';
-              final phone = (user?['phone_e164'] as String?)?.trim() ?? '';
-              final displayTitle = rawName.isNotEmpty
-                  ? rawName
-                  : email.isNotEmpty
-                  ? email
-                  : phone.isNotEmpty
-                  ? phone
-                  : identityText(context, 'currentAccount');
-              final subtitle = developmentBootstrap
-                  ? RanchStrings.of(
-                      context,
-                    ).text('uiLocalDevelopmentAccount4bcddd')
-                  : membership != null
-                  ? '${membership.name} · ${identityText(context, membership.role.name)}'
-                  : RanchStrings.of(context).text('uiMoxtonRanchAccounte05140');
-              return MoxtonCard(
-                onTap: developmentBootstrap
-                    ? null
-                    : () => Navigator.of(context, rootNavigator: true).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const RanchAccountPage(),
-                        ),
-                      ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                        color: MoxtonColors.surfaceSelected,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: MoxtonColors.accent.withValues(alpha: 0.45),
-                        ),
-                      ),
-                      child: const Center(
-                        child: Icon(
-                          Icons.person_outline,
-                          color: MoxtonColors.accentBright,
-                          size: MoxtonIconSize.prominent,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: MoxtonSpacing.regular),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              strings.text('uiProfilea4cea4'),
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: MoxtonSpacing.regular),
+            MoxtonCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  InkWell(
+                    key: const ValueKey('profile-identity-card'),
+                    onTap: developmentBootstrap
+                        ? null
+                        : () => Navigator.of(context, rootNavigator: true).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const RanchAccountPage(),
+                            ),
+                          ),
+                    child: Padding(
+                      padding: MoxtonSpacing.cardPadding,
+                      child: Row(
                         children: [
-                          Text(
-                            displayTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleLarge,
+                          Container(
+                            width: 52,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              color: MoxtonColors.surfaceSelected,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: MoxtonColors.accent.withValues(
+                                  alpha: 0.45,
+                                ),
+                              ),
+                            ),
+                            child: const Center(
+                              child: Icon(
+                                Icons.person_outline,
+                                color: MoxtonColors.accentBright,
+                                size: MoxtonIconSize.prominent,
+                              ),
+                            ),
                           ),
-                          const SizedBox(height: MoxtonSpacing.inline),
-                          Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodyMedium,
+                          const SizedBox(width: MoxtonSpacing.regular),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  displayTitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
+                                if (showAccountLine) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    accountIdentifier,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  ),
+                                ],
+                                const SizedBox(height: MoxtonSpacing.inline),
+                                Text(
+                                  ranchRoleLine,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodyMedium,
+                                ),
+                                if (!developmentBootstrap) ...[
+                                  const SizedBox(height: MoxtonSpacing.inline),
+                                  Text(
+                                    strings.text('profileAccountEntryHint'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: MoxtonColors.textMuted,
+                                        ),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: MoxtonSpacing.iconGap),
+                          if (developmentBootstrap)
+                            const MoxtonStatusBadge(
+                              label: 'DEV',
+                              color: MoxtonColors.warning,
+                            )
+                          else
+                            const Icon(
+                              Icons.chevron_right,
+                              color: MoxtonColors.textMuted,
+                            ),
                         ],
                       ),
                     ),
-                    if (developmentBootstrap)
-                      const MoxtonStatusBadge(
-                        label: 'DEV',
-                        color: MoxtonColors.warning,
-                      )
-                    else
-                      const Icon(
-                        Icons.chevron_right,
-                        color: MoxtonColors.textMuted,
+                  ),
+                  const Divider(),
+                  InkWell(
+                    key: const ValueKey('profile-switch-ranch-btn'),
+                    onTap: developmentBootstrap
+                        ? null
+                        : () => showRanchSwitcherSheet(context),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: kMinInteractiveDimension,
                       ),
-                  ],
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: MoxtonSpacing.regular),
-          _ProfileMenuGroup(
-            children: [
-              _ProfileMenuRow(
-                icon: Icons.location_on_outlined,
-                label: identityText(context, 'ranchManagement'),
-                onTap: () => Navigator.of(context, rootNavigator: true).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const RanchManagementPage(),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: MoxtonSpacing.card,
+                          vertical: MoxtonSpacing.tight,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.swap_horiz_rounded,
+                              size: MoxtonIconSize.regular,
+                              color: developmentBootstrap
+                                  ? MoxtonColors.textMuted
+                                  : MoxtonColors.accentBright,
+                            ),
+                            const SizedBox(width: MoxtonSpacing.tight),
+                            Expanded(
+                              child: Text(
+                                strings.text('switchRanch'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelLarge
+                                    ?.copyWith(
+                                      color: developmentBootstrap
+                                          ? MoxtonColors.textMuted
+                                          : MoxtonColors.textPrimary,
+                                    ),
+                              ),
+                            ),
+                            if (membership != null) ...[
+                              const SizedBox(width: MoxtonSpacing.iconGap),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 132,
+                                ),
+                                child: Text(
+                                  membership.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.end,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: MoxtonSpacing.inline),
+                            const Icon(
+                              Icons.expand_more,
+                              size: MoxtonIconSize.regular,
+                              color: MoxtonColors.textMuted,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: MoxtonSpacing.regular),
-          MoxtonCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            ),
+            const SizedBox(height: MoxtonSpacing.section),
+            _ProfileSectionHeader(strings.text('profileSectionRanchSync')),
+            _ProfileMenuGroup(
               children: [
-                MoxtonSectionTitle(
-                  title: RanchStrings.of(context).text('uiLanguage3572fe'),
-                  trailing: const Icon(
-                    Icons.translate,
-                    color: MoxtonColors.textSecondary,
-                    size: MoxtonIconSize.regular,
-                  ),
-                ),
-                const SizedBox(height: MoxtonSpacing.tight),
-                SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<String>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(value: 'zh', label: Text('简体中文')),
-                      ButtonSegment(value: 'en', label: Text('English')),
-                    ],
-                    selected: {Localizations.localeOf(context).languageCode},
-                    onSelectionChanged: (selection) => onLocaleChanged(
-                      selection.first == 'zh'
-                          ? const Locale('zh', 'CN')
-                          : const Locale('en', 'AU'),
+                _ProfileMenuRow(
+                  icon: Icons.location_on_outlined,
+                  label: strings.text('profileRanchAndMembers'),
+                  trailingText: membership?.name,
+                  onTap: () => Navigator.of(context, rootNavigator: true).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const RanchManagementPage(),
                     ),
                   ),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(height: MoxtonSpacing.regular),
-          ref
-              .watch(ranchLocalSummaryProvider(scope))
-              .when(
-                loading: () => const _HomeLoadingCard(),
-                error: (error, stack) => MoxtonCard(
-                  child: RanchStateView(
-                    state: RanchViewState.error,
-                    title: RanchStrings.of(
-                      context,
-                    ).text('uiCouldNotReadLocalStatuse9f2a4'),
-                  ),
-                ),
-                data: (value) => _LocalSyncCard(
-                  value: value,
+                const _ProfileMenuDivider(),
+                _ProfileMenuRow(
+                  key: const ValueKey('profile-sync-queue-row'),
+                  icon: Icons.sync_rounded,
+                  label: strings.text('syncQueueTitle'),
+                  trailing: syncTrailing,
                   onTap: () => Navigator.of(context, rootNavigator: true).push(
                     MaterialPageRoute<void>(
                       builder: (_) => RanchCloudQueuePage(scope: scope),
                     ),
                   ),
                 ),
-              ),
-          const SizedBox(height: MoxtonSpacing.regular),
-          _ProfileMenuGroup(
-            children: [
-              _ProfileMenuRow(
-                icon: Icons.privacy_tip_outlined,
-                label: identityText(context, 'legal'),
-                onTap: () => Navigator.of(context, rootNavigator: true).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const RanchLegalPage(),
+              ],
+            ),
+            const SizedBox(height: MoxtonSpacing.section),
+            _ProfileSectionHeader(strings.text('profileSectionPreferences')),
+            _ProfileMenuGroup(
+              children: [
+                _ProfileMenuRow(
+                  key: const ValueKey('profile-language-row'),
+                  icon: Icons.translate,
+                  label: strings.text('uiLanguage3572fe'),
+                  trailingText: languageCode == 'zh' ? '简体中文' : 'English',
+                  onTap: () async {
+                    final current = languageCode == 'zh' ? 'zh' : 'en';
+                    final picked = await showMoxtonPickerSheet<String>(
+                      context,
+                      title: strings.text('uiLanguage3572fe'),
+                      items: const ['zh', 'en'],
+                      selected: current,
+                      label: (code) => code == 'zh' ? '简体中文' : 'English',
+                    );
+                    if (picked != null && picked != current) {
+                      onLocaleChanged(
+                        picked == 'zh'
+                            ? const Locale('zh', 'CN')
+                            : const Locale('en', 'AU'),
+                      );
+                    }
+                  },
+                ),
+                const _ProfileMenuDivider(),
+                _ProfileMenuRow(
+                  icon: Icons.privacy_tip_outlined,
+                  label: strings.text('profileLegalPrivacy'),
+                  onTap: () => Navigator.of(context, rootNavigator: true).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const RanchLegalPage(),
+                    ),
                   ),
                 ),
-              ),
-              const Divider(
-                indent:
-                    MoxtonSpacing.card +
-                    MoxtonIconSize.regular +
-                    MoxtonSpacing.tight,
-                endIndent: MoxtonSpacing.card,
-              ),
-              _ProfileMenuRow(
-                icon: Icons.chat_bubble_outline,
-                label: identityText(context, 'feedback'),
-                onTap: () => Navigator.of(context, rootNavigator: true).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const RanchFeedbackPage(),
+                const _ProfileMenuDivider(),
+                _ProfileMenuRow(
+                  icon: Icons.chat_bubble_outline,
+                  label: strings.text('profileFeedback'),
+                  onTap: () => Navigator.of(context, rootNavigator: true).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const RanchFeedbackPage(),
+                    ),
                   ),
                 ),
-              ),
-              const Divider(
-                indent:
-                    MoxtonSpacing.card +
-                    MoxtonIconSize.regular +
-                    MoxtonSpacing.tight,
-                endIndent: MoxtonSpacing.card,
-              ),
-              _ProfileMenuRow(
-                icon: Icons.system_update_outlined,
-                label: identityText(context, 'version'),
-                onTap: () => Navigator.of(context, rootNavigator: true).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const RanchVersionPage(),
+                const _ProfileMenuDivider(),
+                _ProfileMenuRow(
+                  icon: Icons.system_update_outlined,
+                  label: strings.text('profileVersionInfo'),
+                  onTap: () => Navigator.of(context, rootNavigator: true).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const RanchVersionPage(),
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-        ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileSectionHeader extends StatelessWidget {
+  const _ProfileSectionHeader(this.title);
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(
+      left: MoxtonSpacing.inline,
+      bottom: MoxtonSpacing.iconGap,
+    ),
+    child: Text(
+      title,
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+        color: MoxtonColors.textMuted,
+        fontWeight: FontWeight.w600,
       ),
     ),
   );
 }
 
-class _LocalSyncCard extends StatelessWidget {
-  const _LocalSyncCard({required this.value, this.onTap});
-  final LocalSyncSummary value;
-  final VoidCallback? onTap;
+class _ProfileMenuDivider extends StatelessWidget {
+  const _ProfileMenuDivider();
 
   @override
-  Widget build(BuildContext context) {
-    final strings = RanchStrings.of(context);
-    return MoxtonCard(
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          MoxtonSectionTitle(
-            title: strings.text('uiOnDeviceSyncSummary9835a6'),
-            trailing: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.sync,
-                  color: MoxtonColors.textSecondary,
-                  size: MoxtonIconSize.regular,
-                ),
-                SizedBox(width: MoxtonSpacing.inline),
-                Icon(
-                  Icons.chevron_right,
-                  color: MoxtonColors.textMuted,
-                  size: MoxtonIconSize.regular,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: MoxtonSpacing.regular),
-          Row(
-            children: [
-              Expanded(
-                child: _syncMetric(
-                  context,
-                  strings.text('profileSyncLocalRecords'),
-                  value.recordCount,
-                ),
-              ),
-              const SizedBox(width: MoxtonSpacing.tight),
-              Expanded(
-                child: _syncMetric(
-                  context,
-                  strings.text('profileSyncEarTags'),
-                  value.uniqueAnimalCount,
-                ),
-              ),
-              const SizedBox(width: MoxtonSpacing.tight),
-              Expanded(
-                child: _syncMetric(
-                  context,
-                  strings.text("temporaryTests"),
-                  value.temporaryCount,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: MoxtonSpacing.tight),
-          Row(
-            children: [
-              Expanded(
-                child: _syncMetric(
-                  context,
-                  strings.text('profileSyncDeviceConfirm'),
-                  value.pendingAckCount,
-                  highlight: value.pendingAckCount > 0,
-                ),
-              ),
-              const SizedBox(width: MoxtonSpacing.tight),
-              Expanded(
-                child: _syncMetric(
-                  context,
-                  strings.text('profileSyncCloudPending'),
-                  value.pendingCloudCount,
-                  highlight: value.pendingCloudCount > 0,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _syncMetric(
-    BuildContext context,
-    String label,
-    int count, {
-    bool highlight = false,
-  }) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.bodySmall,
-      ),
-      const SizedBox(height: MoxtonSpacing.inline),
-      Text(
-        '$count',
-        style: MoxtonType.count.copyWith(
-          color: highlight
-              ? MoxtonColors.accentBright
-              : MoxtonColors.textPrimary,
-        ),
-      ),
-    ],
+  Widget build(BuildContext context) => const Divider(
+    indent: MoxtonSpacing.card + MoxtonIconSize.regular + MoxtonSpacing.tight,
+    endIndent: MoxtonSpacing.card,
   );
 }
 
@@ -1451,18 +1476,31 @@ class _ProfileMenuGroup extends StatelessWidget {
 }
 
 class _ProfileMenuRow extends StatelessWidget {
-  const _ProfileMenuRow({required this.icon, required this.label, this.onTap});
+  const _ProfileMenuRow({
+    required this.icon,
+    required this.label,
+    this.trailingText,
+    this.trailing,
+    this.onTap,
+    super.key,
+  });
+
   final IconData icon;
   final String label;
+  final String? trailingText;
+  final Widget? trailing;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) => InkWell(
     onTap: onTap,
     child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 64),
+      constraints: const BoxConstraints(minHeight: 56),
       child: Padding(
-        padding: MoxtonSpacing.cardPadding,
+        padding: const EdgeInsets.symmetric(
+          horizontal: MoxtonSpacing.card,
+          vertical: MoxtonSpacing.tight,
+        ),
         child: Row(
           children: [
             Icon(
@@ -1472,8 +1510,33 @@ class _ProfileMenuRow extends StatelessWidget {
             ),
             const SizedBox(width: MoxtonSpacing.tight),
             Expanded(
-              child: Text(label, style: Theme.of(context).textTheme.bodyLarge),
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyLarge,
+              ),
             ),
+            if (trailing != null) ...[
+              const SizedBox(width: MoxtonSpacing.iconGap),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 144),
+                child: trailing!,
+              ),
+            ] else if (trailingText != null && trailingText!.isNotEmpty) ...[
+              const SizedBox(width: MoxtonSpacing.iconGap),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 128),
+                child: Text(
+                  trailingText!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
+            ],
+            const SizedBox(width: MoxtonSpacing.inline),
             const Icon(
               Icons.chevron_right,
               color: MoxtonColors.textMuted,

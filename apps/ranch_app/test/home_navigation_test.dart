@@ -376,10 +376,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsOneWidget);
 
-    // 我的页进入本机同步摘要（云队列）和账号二级页均隐藏底栏。
+    // 我的页进入离线同步队列（云队列）和账号二级页均隐藏底栏。
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('On-device sync summary'));
+    await tester.tap(find.byKey(const ValueKey('profile-sync-queue-row')));
     await tester.pumpAndSettle();
     expect(find.byType(RanchCloudQueuePage), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);

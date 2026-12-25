@@ -259,6 +259,8 @@ class RanchCloudQueuePage extends ConsumerWidget {
       body: ListView(
         padding: MoxtonSpacing.pageInsets(context),
         children: [
+          _CloudQueueLocalSummaryCard(scope: scope),
+          const SizedBox(height: MoxtonSpacing.regular),
           _RanchSyncQueueBody(
             scope: scope,
             compact: false,
@@ -268,6 +270,115 @@ class RanchCloudQueuePage extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _CloudQueueLocalSummaryCard extends ConsumerWidget {
+  const _CloudQueueLocalSummaryCard({required this.scope});
+
+  final RanchScope scope;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final strings = RanchStrings.of(context);
+    return ref
+        .watch(ranchLocalSummaryProvider(scope))
+        .when(
+          loading: () => const MoxtonSkeletonCard(),
+          error: (_, _) => const SizedBox.shrink(),
+          data: (value) => MoxtonCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                MoxtonSectionTitle(
+                  title: strings.text('uiOnDeviceSyncSummary9835a6'),
+                  trailing: const Icon(
+                    Icons.sync,
+                    color: MoxtonColors.textSecondary,
+                    size: MoxtonIconSize.regular,
+                  ),
+                ),
+                const SizedBox(height: MoxtonSpacing.regular),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _metric(
+                        context,
+                        strings.text('profileSyncLocalRecords'),
+                        value.recordCount,
+                      ),
+                    ),
+                    const SizedBox(width: MoxtonSpacing.tight),
+                    Expanded(
+                      child: _metric(
+                        context,
+                        strings.text('profileSyncEarTags'),
+                        value.uniqueAnimalCount,
+                      ),
+                    ),
+                    const SizedBox(width: MoxtonSpacing.tight),
+                    Expanded(
+                      child: _metric(
+                        context,
+                        strings.text('temporaryTests'),
+                        value.temporaryCount,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: MoxtonSpacing.tight),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _metric(
+                        context,
+                        strings.text('profileSyncDeviceConfirm'),
+                        value.pendingAckCount,
+                        highlight: value.pendingAckCount > 0,
+                      ),
+                    ),
+                    const SizedBox(width: MoxtonSpacing.tight),
+                    Expanded(
+                      child: _metric(
+                        context,
+                        strings.text('profileSyncCloudPending'),
+                        value.pendingCloudCount,
+                        highlight: value.pendingCloudCount > 0,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+  }
+
+  Widget _metric(
+    BuildContext context,
+    String label,
+    int count, {
+    bool highlight = false,
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      const SizedBox(height: MoxtonSpacing.inline),
+      Text(
+        '$count',
+        style: MoxtonType.count.copyWith(
+          color: highlight
+              ? MoxtonColors.accentBright
+              : MoxtonColors.textPrimary,
+        ),
+      ),
+    ],
+  );
 }
 
 class _RanchSyncQueueBody extends ConsumerStatefulWidget {
