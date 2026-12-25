@@ -132,4 +132,64 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get deviceReconnect => '请扫描测毛仪重新连接';
+
+  @override
+  String get calendarTitle => '牧场日程';
+
+  @override
+  String get calendarTask => '任务';
+
+  @override
+  String get calendarMovement => '畜群异动';
+
+  @override
+  String get calendarNote => '备忘';
+
+  @override
+  String get calendarLeave => '休假';
+
+  @override
+  String get calendarRainfall => '降雨';
+
+  @override
+  String get calendarAdd => '添加记录';
+
+  @override
+  String get calendarEmpty => '暂无日程记录';
+
+  @override
+  String get calendarDate => '日期';
+
+  @override
+  String get calendarType => '类型';
+
+  @override
+  String get calendarTitleField => '标题';
+
+  @override
+  String get calendarContent => '详情';
+
+  @override
+  String get calendarRainMm => '降雨量（毫米）';
+
+  @override
+  String get calendarSave => '保存';
+
+  @override
+  String get calendarInvalidRain => '请输入大于等于零的降雨量';
+
+  @override
+  String get calendarSynced => '记录已保存';
+
+  @override
+  String get calendarOffline => '已离线保存，联网后同步';
+
+  @override
+  String get calendarLoading => '正在加载日程';
+
+  @override
+  String get calendarError => '日程加载失败';
+
+  @override
+  String get calendarAll => '全部';
 }
