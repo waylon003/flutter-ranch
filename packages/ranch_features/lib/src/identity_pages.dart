@@ -985,18 +985,97 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
                         if (_socialProviders.isNotEmpty &&
                             !_register &&
                             !_reset &&
-                            _ticket == null)
-                          for (final item in _providers.entries.where(
-                            (e) => _socialProviders.contains(e.key),
-                          )) ...[
-                            const SizedBox(height: MoxtonSpacing.tight),
-                            OutlinedButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _startProvider(item.key),
-                              child: Text(identityText(context, item.value)),
-                            ),
-                          ],
+                            _ticket == null) ...[
+                          Builder(
+                            builder: (context) {
+                              final enabledSocial = _providers.entries
+                                  .where(
+                                    (e) => _socialProviders.contains(e.key),
+                                  )
+                                  .toList(growable: false);
+                              if (enabledSocial.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const SizedBox(height: MoxtonSpacing.section),
+                                  Row(
+                                    key: const ValueKey('social-login-divider'),
+                                    children: [
+                                      const Expanded(child: Divider()),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: MoxtonSpacing.tight,
+                                        ),
+                                        child: Text(
+                                          identityText(
+                                            context,
+                                            'socialDivider',
+                                          ),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                color: MoxtonColors.textMuted,
+                                              ),
+                                        ),
+                                      ),
+                                      const Expanded(child: Divider()),
+                                    ],
+                                  ),
+                                  const SizedBox(height: MoxtonSpacing.inline),
+                                  for (final item in enabledSocial) ...[
+                                    const SizedBox(height: MoxtonSpacing.tight),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minHeight: kMinInteractiveDimension,
+                                      ),
+                                      child: OutlinedButton(
+                                        key: ValueKey(
+                                          'social-login-btn-${item.key}',
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          minimumSize: const Size(
+                                            double.infinity,
+                                            kMinInteractiveDimension,
+                                          ),
+                                          backgroundColor:
+                                              MoxtonColors.surfaceRaised,
+                                        ),
+                                        onPressed: _busy
+                                            ? null
+                                            : () => _startProvider(item.key),
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            MoxtonSocialLogo(
+                                              provider: item.key,
+                                              size: 19,
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Flexible(
+                                              child: Text(
+                                                identityText(
+                                                  context,
+                                                  item.value,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              );
+                            },
+                          ),
+                        ],
                         if (_reset)
                           TextButton(
                             onPressed: _busy
@@ -1562,20 +1641,18 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                     : null,
               ),
               const SizedBox(height: MoxtonSpacing.regular),
-              DropdownButtonFormField<String>(
+              MoxtonSelectField<String>(
                 key: ValueKey('state-$_state'),
-                initialValue: _state,
-                decoration: InputDecoration(
-                  labelText: identityText(context, 'state'),
-                ),
-                items: [
-                  for (final state in auStateCodes)
-                    DropdownMenuItem(value: state, child: Text(state)),
-                ],
+                label: identityText(context, 'state'),
+                value: _state,
+                items: auStateCodes,
+                itemLabel: (state) => state,
+                enabled: !_busy,
                 onChanged: _busy
                     ? null
                     : (value) => setState(() {
-                        _state = value!;
+                        if (value == null) return;
+                        _state = value;
                         _error = null;
                         _timeZone = auStateTimeZones[value]!;
                         _selectedLocality = null;
@@ -1623,22 +1700,19 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                   }),
                 ),
               const SizedBox(height: MoxtonSpacing.tight),
-              DropdownButtonFormField<String>(
+              MoxtonSelectField<String>(
                 key: ValueKey(_timeZone),
-                initialValue: _timeZone,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: identityText(context, 'timeZone'),
-                ),
-                items: [
-                  for (final zone in auTimeZones)
-                    DropdownMenuItem(value: zone, child: Text(zone)),
-                ],
+                label: identityText(context, 'timeZone'),
+                value: _timeZone,
+                items: auTimeZones,
+                itemLabel: (zone) => zone,
+                enabled: !_busy,
                 onChanged: _busy
                     ? null
                     : (value) => setState(() {
+                        if (value == null) return;
                         _error = null;
-                        _timeZone = value!;
+                        _timeZone = value;
                       }),
               ),
               const SizedBox(height: MoxtonSpacing.regular),
@@ -2786,23 +2860,18 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
                 ),
               ),
               const SizedBox(height: MoxtonSpacing.tight),
-              DropdownButtonFormField<RanchRole>(
-                initialValue: _role,
-                decoration: InputDecoration(
-                  labelText: identityText(context, 'role'),
-                ),
-                items: [
-                  for (final role in allowed)
-                    DropdownMenuItem(
-                      value: role,
-                      child: Text(identityText(context, role.name)),
-                    ),
-                ],
+              MoxtonSelectField<RanchRole>(
+                label: identityText(context, 'role'),
+                value: _role,
+                items: allowed,
+                itemLabel: (role) => identityText(context, role.name),
+                enabled: !_busy,
                 onChanged: _busy
                     ? null
                     : (value) => setState(() {
+                        if (value == null) return;
                         _error = null;
-                        _role = value!;
+                        _role = value;
                       }),
               ),
               const SizedBox(height: MoxtonSpacing.regular),

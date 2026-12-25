@@ -924,4 +924,95 @@ void main() {
       });
     }
   }
+
+  for (final locale in const [Locale('zh', 'CN'), Locale('en', 'AU')]) {
+    testWidgets(
+      '登录页展示第三方登录分隔线及带标准矢量 Logo 的 Google / Apple 按钮 (${locale.languageCode})',
+      (tester) async {
+        final cloud = CloudHttpClient(
+          Uri.parse('https://cloud.invalid'),
+          credentials: const CloudCredential('token'),
+          transport: MockClient((request) async {
+            if (request.url.path.endsWith('/auth/social')) {
+              return http.Response(
+                jsonEncode({
+                  'enabled': true,
+                  'providers': ['google', 'apple'],
+                }),
+                200,
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'version': 'v1',
+                'privacy_markdown': 'Privacy',
+                'terms_markdown': 'Terms',
+              }),
+              200,
+            );
+          }),
+        );
+        final container = ProviderContainer(
+          overrides: [
+            cloudHttpClientProvider.overrideWithValue(cloud),
+            ranchSecureTokenStoreProvider.overrideWithValue(
+              RanchSecureTokenStore(storage: _Storage()),
+            ),
+          ],
+        );
+        addTearDown(() {
+          container.dispose();
+          cloud.close();
+        });
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: moxtonTheme(),
+              locale: locale,
+              supportedLocales: ranchSupportedLocales,
+              localizationsDelegates: ranchLocalizationsDelegates,
+              home: const RanchSignInPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('social-login-divider')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(locale.languageCode == 'zh' ? '第三方登录' : 'Or continue with'),
+          findsOneWidget,
+        );
+        expect(find.byType(MoxtonGoogleLogo), findsOneWidget);
+        expect(find.byType(MoxtonAppleLogo), findsOneWidget);
+
+        final googleBtn = find.byKey(const ValueKey('social-login-btn-google'));
+        final appleBtn = find.byKey(const ValueKey('social-login-btn-apple'));
+        expect(googleBtn, findsOneWidget);
+        expect(appleBtn, findsOneWidget);
+        expect(tester.getSize(googleBtn).height, greaterThanOrEqualTo(48));
+        expect(tester.getSize(appleBtn).height, greaterThanOrEqualTo(48));
+        expect(
+          find.text(
+            locale.languageCode == 'zh'
+                ? '使用 Google 登录'
+                : 'Continue with Google',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+            locale.languageCode == 'zh' ? '使用 Apple 登录' : 'Continue with Apple',
+          ),
+          findsOneWidget,
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 }
