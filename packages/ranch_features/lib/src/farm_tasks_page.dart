@@ -22,8 +22,15 @@ final _changesProvider = StreamProvider.autoDispose
     );
 
 class FarmTasksPage extends ConsumerStatefulWidget {
-  const FarmTasksPage({required this.scope, super.key});
+  const FarmTasksPage({
+    required this.scope,
+    this.embedded = false,
+    this.refreshToken = 0,
+    super.key,
+  });
   final RanchScope scope;
+  final bool embedded;
+  final int refreshToken;
   @override
   ConsumerState<FarmTasksPage> createState() => _FarmTasksPageState();
 }
@@ -39,6 +46,15 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
   void initState() {
     super.initState();
     Future.microtask(_refresh);
+  }
+
+  @override
+  void didUpdateWidget(covariant FarmTasksPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != widget.scope ||
+        oldWidget.refreshToken != widget.refreshToken) {
+      Future.microtask(_refresh);
+    }
   }
 
   @override
@@ -152,7 +168,8 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     if (ref.watch(activeRanchScopeProvider) != scope ||
         member == null ||
         !member.canReadTasks) {
-      return Scaffold(body: Center(child: Text(tr('permissionDenied'))));
+      final denied = Center(child: Text(tr('permissionDenied')));
+      return widget.embedded ? denied : Scaffold(body: denied);
     }
     final tasks = ref.watch(_tasksProvider(scope));
     final mutations = ref.watch(_changesProvider(scope));
@@ -174,6 +191,62 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     final hidden = changes.keys
         .where((id) => !visible.any((task) => task['id'] == id))
         .length;
+    final content = MoxtonTopToastHost(
+      controller: _topToast,
+      child: RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: MoxtonSpacing.pageInsets(
+            context,
+            top: widget.embedded ? MoxtonSpacing.inline : MoxtonSpacing.tight,
+          ),
+          children: [
+            if (_loading) const LinearProgressIndicator(),
+            if (tasks.hasError || mutations.hasError)
+              Text(tr('failureGeneric'))
+            else if (_notice == 'permissionDenied')
+              Text(tr('permissionDenied'))
+            else if (tasks.hasValue && mutations.hasValue) ...[
+              if (_notice != null && visible.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+                  child: Text(
+                    tr(_notice!),
+                    style: const TextStyle(color: MoxtonColors.offline),
+                  ),
+                ),
+              if (member.canOperateTasks && visible.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+                  child: Text(
+                    tr('taskQuickCompleteHint'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              if (hidden > 0)
+                MoxtonCard(child: Text(tr('taskBlocked', {'count': hidden}))),
+              if (visible.isEmpty && !_loading && hidden == 0)
+                MoxtonCard(
+                  child: Text(
+                    tr(_notice == null ? 'taskEmpty' : 'taskNoCache'),
+                  ),
+                ),
+              for (final task in visible)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+                  child: _card(
+                    task,
+                    changes[task['id']],
+                    member.canOperateTasks,
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (widget.embedded) return content;
     return Scaffold(
       appBar: AppBar(
         title: Text(tr('farmTasks')),
@@ -185,58 +258,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
           ),
         ],
       ),
-      body: MoxtonTopToastHost(
-        controller: _topToast,
-        child: RefreshIndicator(
-          onRefresh: _refresh,
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: MoxtonSpacing.pageInsets(context),
-            children: [
-              if (_loading) const LinearProgressIndicator(),
-              if (tasks.hasError || mutations.hasError)
-                Text(tr('failureGeneric'))
-              else if (_notice == 'permissionDenied')
-                Text(tr('permissionDenied'))
-              else if (tasks.hasValue && mutations.hasValue) ...[
-                if (_notice != null && visible.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                    child: Text(
-                      tr(_notice!),
-                      style: const TextStyle(color: MoxtonColors.offline),
-                    ),
-                  ),
-                if (member.canOperateTasks && visible.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                    child: Text(
-                      tr('taskQuickCompleteHint'),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                if (hidden > 0)
-                  MoxtonCard(child: Text(tr('taskBlocked', {'count': hidden}))),
-                if (visible.isEmpty && !_loading && hidden == 0)
-                  MoxtonCard(
-                    child: Text(
-                      tr(_notice == null ? 'taskEmpty' : 'taskNoCache'),
-                    ),
-                  ),
-                for (final task in visible)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                    child: _card(
-                      task,
-                      changes[task['id']],
-                      member.canOperateTasks,
-                    ),
-                  ),
-              ],
-            ],
-          ),
-        ),
-      ),
+      body: content,
     );
   }
 

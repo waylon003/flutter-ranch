@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { NButton, NInput, NTabPane, NTabs, NTag } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { MStatusTag, inputTestAttrs } from '../../components/ui'
+import IconGlyph from '../IconGlyph.vue'
 import WithholdingBadge from '../WithholdingBadge.vue'
 import { byId, type Device, type Flock, type Zone } from '../workspace'
 import { effectiveDsePerHa, effectiveZoneAreaHa } from './coloring'
@@ -135,7 +136,7 @@ function focusTask(task: MapTaskItem) {
         :aria-label="t('collapse')"
         @click="emit('close')"
       >
-        ×
+        <template #icon><IconGlyph name="close" :size="15" /></template>
       </NButton>
     </header>
 
@@ -164,7 +165,7 @@ function focusTask(task: MapTaskItem) {
           @click="emit('select-transfer', tr)"
         >
           <span>{{ tr.flock_name }}</span>
-          <span class="muted">→ {{ byId(zones, tr.to_zone_id) }}</span>
+          <span class="muted transfer-mini-dest"><IconGlyph name="arrowRight" :size="12" /><span>{{ byId(zones, tr.to_zone_id) }}</span></span>
         </button>
       </div>
     </div>
@@ -364,6 +365,11 @@ function focusTask(task: MapTaskItem) {
 }
 .transfer-mini-chip:hover {
   background: var(--brand-accent-soft);
+}
+.transfer-mini-dest {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .overview-tabs {
   flex: none;

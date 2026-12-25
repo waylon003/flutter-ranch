@@ -1156,5 +1156,11 @@
   "weatherCondWindy": "Windy",
   "mlaMarketTitle": "AU MLA Indicators",
   "mlaUnitCwt": "c/kg cwt",
-  "mlaSourceLabel": "Source: {source}"
+  "mlaSourceLabel": "Source: {source}",
+  "assetsTabTitle": "Assets",
+  "operationsTabTitle": "Work",
+  "operationsSegmentTasks": "Tasks",
+  "operationsSegmentCalendar": "Calendar",
+  "woolHardwareReports": "Wool & hardware reports",
+  "woolHardwareReportsAction": "Wool reports"
 }

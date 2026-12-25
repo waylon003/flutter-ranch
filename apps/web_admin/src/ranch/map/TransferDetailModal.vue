@@ -81,7 +81,7 @@ function openCameraSession() {
           :aria-label="t('close')"
           @click="emit('close')"
         >
-          ×
+          <template #icon><IconGlyph name="close" :size="15" /></template>
         </NButton>
       </header>
 

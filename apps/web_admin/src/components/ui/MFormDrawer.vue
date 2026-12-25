@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { NButton, NDrawer, type FormInst } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { useDirty } from '../../guard'
+import IconGlyph from '../../ranch/IconGlyph.vue'
 
 const props = withDefaults(defineProps<{
   show: boolean
@@ -108,7 +109,7 @@ async function handleSubmit() {
             :disabled="busy"
             @click="handleClose"
           >
-            ×
+            <IconGlyph name="close" :size="17" />
           </button>
         </header>
 

@@ -11,6 +11,7 @@ import Choice from '../Choice.vue'
 import DropFile from '../DropFile.vue'
 import {useAction} from './workspace'
 import {uploadMedia} from './media'
+import IconGlyph from './IconGlyph.vue'
 export interface Profile{id:string;display_name:string;email?:string;phone_e164?:string;active_ranch_id:string|null}
 const props=defineProps<{user:Profile}>()
 const emit=defineEmits<{logout:[];updated:[user:Profile]}>()
@@ -43,7 +44,7 @@ function submit(){
 <template>
  <NDropdown :options="options" trigger="click" @select="open">
  <button class="account cluster link" :aria-label="t('profile')" :title="hint">
- <b>{{ (user.display_name||hint).slice(0,1).toUpperCase() }}</b><span>{{user.display_name||hint}}<small v-if="user.display_name">{{hint}}</small></span>⌄</button>
+ <b>{{ (user.display_name||hint).slice(0,1).toUpperCase() }}</b><span>{{user.display_name||hint}}<small v-if="user.display_name">{{hint}}</small></span><IconGlyph name="chevronDown" :size="15" class="account-chevron" /></button>
  </NDropdown>
  <LinkedAccounts v-if="mode==='socialSettings'&&user.email" :email="user.email" :providers="social" @close="mode=''"/>
  <PanelDialog v-else-if="mode" :title="t(mode)" action="save" :error="error" :busy="busy" :disabled="mode==='profile'?!name.trim()||name===user.display_name:!description.trim()||invalid"
@@ -64,4 +65,4 @@ function submit(){
  </template></NForm>
  </PanelDialog>
 </template>
-<style scoped>.account b{display:grid;place-items:center;border-radius:50%;width:34px;height:34px;background:var(--action-primary);color:white}.account span{text-align:left;max-width:170px;text-overflow:ellipsis;overflow:hidden}.account small{display:block;font-weight:400}@media(max-width:760px){.account span{display:none}}</style>
+<style scoped>.account b{display:grid;place-items:center;border-radius:50%;width:34px;height:34px;background:var(--action-primary);color:white}.account span{text-align:left;max-width:170px;text-overflow:ellipsis;overflow:hidden}.account small{display:block;font-weight:400}.account-chevron{color:var(--text-secondary)}@media(max-width:760px){.account span{display:none}}</style>

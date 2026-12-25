@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { NButton, NModal } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import IconGlyph from '../../ranch/IconGlyph.vue'
 
 const props = withDefaults(defineProps<{
   show: boolean
@@ -82,7 +83,7 @@ function handleConfirm() {
             :disabled="busy"
             @click="handleClose"
           >
-            ×
+            <IconGlyph name="close" :size="16" />
           </button>
         </header>
 

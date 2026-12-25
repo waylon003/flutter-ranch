@@ -15,6 +15,7 @@ import PhotoViewer from './PhotoViewer.vue'
 import PanelDialog from './PanelDialog.vue'
 import TablePager from './TablePager.vue'
 import WoolHistogram from './WoolHistogram.vue'
+import IconGlyph from './IconGlyph.vue'
 import { byId, pages, query, useAction, useRead, usePage, useRanch, type Page,type Zone, type Device, type Flock } from './workspace'
 import { sourceKey, tagged, relatedTemporary, counts, csvReport, type Measurement, type Batch, type Photo, type ReportInfo } from './wool'
 import { saveFile, verifiedBlob, type SignedDownload } from './media'
@@ -267,7 +268,7 @@ function refresh(first=false){
         <Choice v-model="batch" @change="tab==='recordsList' && fetchRecords()" :items="batches.map(b=>({id:b.id,name:b.name+' · #'+b.source_batch_id}))" empty="allBatches" :aria-label="t('batch')"/>
         <TimeRange v-model="range" @update:model-value="fetchRecords()" :zone="ranch.time_zone"/>
         <button type="button" class="text-btn" @click="records()">{{t('reset')}}</button>
-        <button type="button" class="text-btn" :aria-expanded="more" @click="more=!more">{{t('moreFilters')}} ⌄</button>
+        <button type="button" class="text-btn inline-link" :aria-expanded="more" @click="more=!more"><span>{{ t('moreFilters') }}</span><IconGlyph :name="more ? 'chevronUp' : 'chevronDown'" :size="14" /></button>
         <div v-if="more" class="toolbar mb-0 w-full">
           <Choice v-model="device" @change="fetchRecords()" :items="deviceOptions" empty="allDevices" :aria-label="t('nav_devices')"/>
           <Choice v-model="zone" @change="fetchRecords()" :items="zones" empty="allZones" :aria-label="t('zones')"/>
@@ -358,8 +359,8 @@ function refresh(first=false){
         {{t('sampleRound',{n:(round.record.retest_number??0)+1})}} · {{round.record.animal_id}} · #{{round.record_id.slice(0,8)}} · {{round.record.time}} · {{round.record.stats.mean}} μm
       </button>
     </section>
-    <router-link v-if="tagged(detail)" :to="{path:'/ranch/livestock',query:{tab:'sheep',animal_id:detail.record.animal_id}}">{{t('sheep')}} · {{detail.record.animal_id}} ↗</router-link>
-    <button v-if="tagged(detail)" class="text-btn ml-4" type="button" :disabled="busy" @click="historyFor(detail.record.animal_id)">{{t('tagHistory')}} →</button>
+    <router-link v-if="tagged(detail)" class="inline-link" :to="{path:'/ranch/livestock',query:{tab:'sheep',animal_id:detail.record.animal_id}}"><span>{{ t('sheep') }} · {{ detail.record.animal_id }}</span><IconGlyph name="arrowUpRight" :size="13" /></router-link>
+    <button v-if="tagged(detail)" class="text-btn inline-link ml-4" type="button" :disabled="busy" @click="historyFor(detail.record.animal_id)"><span>{{ t('tagHistory') }}</span><IconGlyph name="arrowRight" :size="14" /></button>
     <Statistics :detail="detail"/>
     <WoolHistogram :detail="detail" />
     <h2>{{ t('photo') }}</h2>

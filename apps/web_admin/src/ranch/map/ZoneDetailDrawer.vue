@@ -651,8 +651,9 @@ defineExpose({ reloadMovements: loadMovements })
             </div>
             <div v-else class="tab-empty">
               <p>{{ t('noFlocksInPaddock') }}</p>
-              <RouterLink :to="{ path: '/ranch/livestock', query: { zone_id: zone.id } }" class="accent">
-                {{ t('nav_livestock') }} ↗
+              <RouterLink :to="{ path: '/ranch/livestock', query: { zone_id: zone.id } }" class="accent inline-link">
+                <span>{{ t('nav_livestock') }}</span>
+                <IconGlyph name="arrowUpRight" :size="13" />
               </RouterLink>
             </div>
           </div>
@@ -683,7 +684,10 @@ defineExpose({ reloadMovements: loadMovements })
                     </div>
                   </div>
                   <div class="item-card__actions">
-                    <RouterLink to="/ranch/tasks" class="accent">{{ t('taskDetail') }} ↗</RouterLink>
+                    <RouterLink to="/ranch/tasks" class="accent inline-link">
+                      <span>{{ t('taskDetail') }}</span>
+                      <IconGlyph name="arrowUpRight" :size="13" />
+                    </RouterLink>
                   </div>
                 </article>
               </div>
@@ -729,8 +733,9 @@ defineExpose({ reloadMovements: loadMovements })
                 <div class="timeline-row__meta">
                   <span class="tabular">{{ entry.dateText }}</span>
                   <span v-if="entry.subtitle">· {{ entry.subtitle }}</span>
-                  <RouterLink v-if="entry.cameraLink" :to="entry.cameraLink" class="accent timeline-row__link">
-                    {{ t('mapTransferViewCamera') }} ↗
+                  <RouterLink v-if="entry.cameraLink" :to="entry.cameraLink" class="accent timeline-row__link inline-link">
+                    <span>{{ t('mapTransferViewCamera') }}</span>
+                    <IconGlyph name="arrowUpRight" :size="13" />
                   </RouterLink>
                 </div>
               </article>
@@ -741,14 +746,17 @@ defineExpose({ reloadMovements: loadMovements })
       </NTabs>
 
       <footer class="detail-links">
-        <RouterLink :to="{ path: '/ranch/livestock', query: { zone_id: zone.id } }" class="accent">
-          {{ t('nav_livestock') }} · {{ zoneFlocks.length }} ↗
+        <RouterLink :to="{ path: '/ranch/livestock', query: { zone_id: zone.id } }" class="accent inline-link">
+          <span>{{ t('nav_livestock') }} · {{ zoneFlocks.length }}</span>
+          <IconGlyph name="arrowUpRight" :size="13" />
         </RouterLink>
-        <RouterLink :to="{ path: '/ranch/devices', query: { zone_id: zone.id } }" class="accent">
-          {{ t('nav_devices') }} · {{ zoneDevices.length }} ↗
+        <RouterLink :to="{ path: '/ranch/devices', query: { zone_id: zone.id } }" class="accent inline-link">
+          <span>{{ t('nav_devices') }} · {{ zoneDevices.length }}</span>
+          <IconGlyph name="arrowUpRight" :size="13" />
         </RouterLink>
-        <RouterLink v-if="canReadTasks" to="/ranch/tasks" class="accent">
-          {{ t('nav_tasks') }} · {{ linkedTasks.length }} ↗
+        <RouterLink v-if="canReadTasks" to="/ranch/tasks" class="accent inline-link">
+          <span>{{ t('nav_tasks') }} · {{ linkedTasks.length }}</span>
+          <IconGlyph name="arrowUpRight" :size="13" />
         </RouterLink>
         <span class="muted push tabular">{{ date(Date.now()) }}</span>
       </footer>

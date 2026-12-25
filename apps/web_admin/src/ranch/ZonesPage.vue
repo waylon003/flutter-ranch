@@ -1119,7 +1119,7 @@ onUnmounted(() => {
               />
               <b>{{ pendingFromZone?.name ?? '—' }}</b>
             </span>
-            <span class="transfer-arrow">→</span>
+            <span class="transfer-arrow"><IconGlyph name="arrowRight" :size="15" /></span>
             <NSelect
               v-model:value="pendingTransfer.toZoneId"
               size="small"
@@ -1258,7 +1258,8 @@ onUnmounted(() => {
             data-testid="zone-edit-coordinate-btn"
             @click="toggleCoordinate"
           >
-            ＋ {{ t('coordinate') }}
+            <template #icon><IconGlyph name="plus" :size="14" /></template>
+            {{ t('coordinate') }}
           </NButton>
           <NButton size="small" class="push" :disabled="busy" data-testid="zone-edit-cancel-btn" @click="cancelEdit">
             {{ t('cancel') }}
@@ -1513,6 +1514,8 @@ onUnmounted(() => {
   color: var(--ink);
 }
 .transfer-arrow {
+  display: inline-flex;
+  align-items: center;
   color: var(--brand-accent);
   font-weight: 700;
 }

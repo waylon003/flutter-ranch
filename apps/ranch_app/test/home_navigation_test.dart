@@ -145,8 +145,8 @@ void main() {
     expect(find.byType(RanchMapCard), findsNothing);
     expect(find.textContaining('Show map'), findsOneWidget);
 
-    // 切到报告 Tab 再返回首页，地图保持折叠且选中分区不变。
-    await tester.tap(find.text('Reports'));
+    // 切到我的 Tab 再返回首页，地图保持折叠且选中分区不变。
+    await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Ranch'));
     await tester.pumpAndSettle();
@@ -271,13 +271,15 @@ void main() {
           activeRanchIdProvider.overrideWith((_) => scopeA.ranchId),
           ranchMembershipsProvider.overrideWith(
             (_) => [
-              const RanchMembership(
-                ranch: {'id': 'ranch-a', 'name': 'Moxton Station'},
+              RanchMembership(
+                ranch: const {'id': 'ranch-a', 'name': 'Moxton Station'},
                 role: RanchRole.owner,
+                effectivePerms: defaultRanchPermissions(RanchRole.owner),
               ),
-              const RanchMembership(
-                ranch: {'id': 'ranch-b', 'name': 'River Station'},
+              RanchMembership(
+                ranch: const {'id': 'ranch-b', 'name': 'River Station'},
                 role: RanchRole.viewer,
+                effectivePerms: defaultRanchPermissions(RanchRole.viewer),
               ),
             ],
           ),
@@ -330,9 +332,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsOneWidget);
 
-    // 报告页进入单次检测详情同样隐藏底栏。
-    await tester.tap(find.text('Reports'));
+    // 从「资产 → 畜群」顶栏快捷入口进入测毛与硬件报告，再进入单次检测详情，均隐藏底栏。
+    await tester.tap(find.text('Assets'));
     await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<String>),
+        matching: find.text('Livestock'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final reportsEntry = find.byKey(
+      const ValueKey('livestock-reports-entry-btn'),
+    );
+    expect(reportsEntry, findsOneWidget);
+    expect(tester.getSize(reportsEntry).height, greaterThanOrEqualTo(48));
+    await tester.tap(reportsEntry);
+    await tester.pumpAndSettle();
+    expect(find.byType(WoolReportsPage), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
     await tester.scrollUntilVisible(
       find.text('AU-0001'),
       300,
@@ -353,6 +371,10 @@ void main() {
     expect(find.byType(NavigationBar), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    expect(find.byType(WoolReportsPage), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsOneWidget);
 
     // 我的页进入本机同步摘要（云队列）和账号二级页均隐藏底栏。
     await tester.tap(find.text('Profile'));
@@ -653,4 +675,273 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  testWidgets('4 角色动态 3–5 Tab 架构：牧场主 5 Tab、现场员工 4 Tab、专职财务 3–4 Tab、极简只读 3 Tab', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Future<List<String>> mountForRole({
+      required RanchRole role,
+      required Map<String, dynamic> effectivePerms,
+      Locale locale = const Locale('zh', 'CN'),
+    }) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appLocaleProvider.overrideWith((_) => locale),
+            ranchSecureTokenStoreProvider.overrideWithValue(store),
+            cloudHttpClientProvider.overrideWith(
+              (ref) => ref.watch(appCloudHttpClientProvider),
+            ),
+            appRanchDatabaseProvider.overrideWithValue(db),
+            ranchDatabaseProvider.overrideWithValue(db),
+            woolDatabaseProvider.overrideWithValue(db),
+            ranchInternetProvider.overrideWith((_) => Stream.value(false)),
+            ranchMapsConfiguredProvider.overrideWith((_) async => false),
+            ranchAuthSessionProvider.overrideWith(
+              (_) => RanchAuthSession(
+                userId: scopeA.userId,
+                accessToken: 'token',
+                expiresAt: DateTime.utc(2100),
+              ),
+            ),
+            activeRanchIdProvider.overrideWith((_) => scopeA.ranchId),
+            ranchMembershipsProvider.overrideWith(
+              (_) => [
+                RanchMembership(
+                  ranch: const {'id': 'ranch-a', 'name': 'Moxton Station'},
+                  role: role,
+                  effectivePerms: effectivePerms,
+                ),
+              ],
+            ),
+          ],
+          child: const MainApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+      expect(bar.destinations.length, lessThanOrEqualTo(5));
+      expect(bar.destinations.length, greaterThanOrEqualTo(3));
+      return bar.destinations
+          .cast<NavigationDestination>()
+          .map((d) => d.label)
+          .toList(growable: false);
+    }
+
+    // 1. 牧场主（Owner）：5 Tab（牧场 / 资产 / 作业 / 财务 / 我的），原「报告」已移出底栏。
+    final ownerTabs = await mountForRole(
+      role: RanchRole.owner,
+      effectivePerms: defaultRanchPermissions(RanchRole.owner),
+    );
+    expect(ownerTabs, const ['牧场', '资产', '作业', '财务', '我的']);
+    expect(ownerTabs, hasLength(5));
+    expect(ownerTabs, isNot(contains('报告')));
+
+    // 牧场主进入「作业」可切换「任务中心 / 牧场日程」。
+    await tester.tap(find.text('作业'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('operations-segment-control')),
+      findsOneWidget,
+    );
+    expect(find.text('任务中心'), findsOneWidget);
+    expect(find.text('牧场日程'), findsOneWidget);
+    expect(find.byType(FarmTasksPage), findsOneWidget);
+    await tester.tap(find.text('牧场日程'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchCalendarPage), findsOneWidget);
+
+    // 牧场主在「资产 → 畜群」顶栏一步直达「测毛与硬件报告」。
+    await tester.tap(find.text('资产'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<String>),
+        matching: find.text('畜群'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final reportsBtn = find.byKey(
+      const ValueKey('livestock-reports-entry-btn'),
+    );
+    expect(reportsBtn, findsOneWidget);
+    expect(find.text('测毛与硬件报告'), findsOneWidget);
+    expect(tester.getSize(reportsBtn).height, greaterThanOrEqualTo(48));
+    await tester.tap(reportsBtn);
+    await tester.pumpAndSettle();
+    expect(find.byType(WoolReportsPage), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(BackButton), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    // 2. 现场员工（Operator）：无 finance:read，自动隐藏财务，收口为 4 Tab。
+    final operatorTabs = await mountForRole(
+      role: RanchRole.operator,
+      effectivePerms: defaultRanchPermissions(RanchRole.operator),
+    );
+    expect(operatorTabs, const ['牧场', '资产', '作业', '我的']);
+    expect(operatorTabs, hasLength(4));
+    expect(operatorTabs, isNot(contains('财务')));
+
+    // 3. 专职财务（仅 finance 权限，无 asset:read 与 task:read）：3–4 Tab（此处 4 Tab），进入「作业」直接呈现只读牧场日程。
+    final financeTabs = await mountForRole(
+      role: RanchRole.viewer,
+      effectivePerms: const {
+        'iot': {'level': 'none'},
+        'asset': {'level': 'none'},
+        'task': {'level': 'none', 'scope': 'assigned_only'},
+        'finance': {'level': 'admin', 'sensitive': true},
+      },
+    );
+    expect(financeTabs, const ['牧场', '作业', '财务', '我的']);
+    expect(financeTabs.length, inInclusiveRange(3, 4));
+    await tester.tap(find.text('作业'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchCalendarPage), findsOneWidget);
+    expect(find.byType(FarmTasksPage), findsNothing);
+    expect(
+      find.byKey(const ValueKey('operations-segment-control')),
+      findsNothing,
+    );
+    expect(find.byType(FloatingActionButton), findsNothing);
+
+    // 4. 无扩展权限观察者：极简 3 Tab。
+    final minimalTabs = await mountForRole(
+      role: RanchRole.viewer,
+      effectivePerms: const {
+        'iot': {'level': 'read'},
+        'asset': {'level': 'none'},
+        'task': {'level': 'none', 'scope': 'assigned_only'},
+        'finance': {'level': 'none', 'sensitive': false},
+      },
+    );
+    expect(minimalTabs, const ['牧场', '作业', '我的']);
+    expect(minimalTabs, hasLength(3));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  for (final locale in const [Locale('zh', 'CN'), Locale('en', 'AU')]) {
+    testWidgets(
+      '390dp 窄屏与 1.3x 字号下 5 Tab 满配底栏、作业分段与畜群报告入口零溢出 (${locale.languageCode})',
+      (tester) async {
+        final errors = <FlutterErrorDetails>[];
+        final prevOnError = FlutterError.onError!;
+        FlutterError.onError = (details) {
+          errors.add(details);
+          prevOnError(details);
+        };
+        addTearDown(() => FlutterError.onError = prevOnError);
+
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await seedZone(scopeA, 'z1', 'North paddock', withBoundary: true);
+
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(390, 844),
+              textScaler: TextScaler.linear(1.3),
+            ),
+            child: ProviderScope(
+              overrides: [
+                appLocaleProvider.overrideWith((_) => locale),
+                ranchSecureTokenStoreProvider.overrideWithValue(store),
+                cloudHttpClientProvider.overrideWith(
+                  (ref) => ref.watch(appCloudHttpClientProvider),
+                ),
+                appRanchDatabaseProvider.overrideWithValue(db),
+                ranchDatabaseProvider.overrideWithValue(db),
+                woolDatabaseProvider.overrideWithValue(db),
+                ranchInternetProvider.overrideWith((_) => Stream.value(false)),
+                ranchMapsConfiguredProvider.overrideWith((_) async => false),
+                ranchAuthSessionProvider.overrideWith(
+                  (_) => RanchAuthSession(
+                    userId: scopeA.userId,
+                    accessToken: 'token',
+                    expiresAt: DateTime.utc(2100),
+                  ),
+                ),
+                activeRanchIdProvider.overrideWith((_) => scopeA.ranchId),
+                ranchMembershipsProvider.overrideWith(
+                  (_) => [
+                    RanchMembership(
+                      ranch: const {'id': 'ranch-a', 'name': 'Moxton Station'},
+                      role: RanchRole.owner,
+                      effectivePerms: defaultRanchPermissions(RanchRole.owner),
+                    ),
+                  ],
+                ),
+              ],
+              child: const MainApp(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+        expect(bar.destinations, hasLength(5));
+        expect(errors, isEmpty);
+        expect(tester.takeException(), isNull);
+
+        final strings = await RanchStrings.loadLocale(locale.languageCode);
+
+        // 切至「资产 → 畜群」检查顶栏「测毛与硬件报告」快捷按钮不溢出且满足 48dp 触控区。
+        await tester.tap(find.text(strings.text('assetsTabTitle')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(SegmentedButton<String>),
+            matching: find.text(strings.text('livestock')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final reportsBtn = find.byKey(
+          const ValueKey('livestock-reports-entry-btn'),
+        );
+        expect(reportsBtn, findsOneWidget);
+        expect(tester.getSize(reportsBtn).height, greaterThanOrEqualTo(48));
+        expect(errors, isEmpty);
+
+        // 切至「作业」检查顶部「任务中心 / 牧场日程」分段零溢出且触控高度 >= 48dp。
+        await tester.tap(find.text(strings.text('operationsTabTitle')));
+        await tester.pumpAndSettle();
+        final seg = find.byKey(const ValueKey('operations-segment-control'));
+        expect(seg, findsOneWidget);
+        expect(tester.getSize(seg).height, greaterThanOrEqualTo(48));
+        expect(errors, isEmpty);
+
+        await tester.tap(find.text(strings.text('operationsSegmentCalendar')));
+        await tester.pumpAndSettle();
+        expect(find.byType(RanchCalendarPage), findsOneWidget);
+        expect(errors, isEmpty);
+
+        // 切至「财务」与「我的」确认零溢出。
+        await tester.tap(find.text(strings.text('financeTitle')));
+        await tester.pumpAndSettle();
+        expect(errors, isEmpty);
+
+        final profileLabel = locale.languageCode == 'zh' ? '我的' : 'Profile';
+        await tester.tap(find.text(profileLabel));
+        await tester.pumpAndSettle();
+        expect(errors, isEmpty);
+        expect(tester.takeException(), isNull);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+  }
 }

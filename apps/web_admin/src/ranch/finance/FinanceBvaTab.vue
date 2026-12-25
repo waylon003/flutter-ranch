@@ -5,6 +5,7 @@ import type { EChartsCoreOption } from 'echarts/core'
 import { useI18n } from 'vue-i18n'
 import Choice from '../../Choice.vue'
 import { MDataTable, renderNumCell } from '../../components/ui'
+import IconGlyph from '../IconGlyph.vue'
 import WorkspaceChart from '../WorkspaceChart.vue'
 import {
   ALL_SECTIONS,
@@ -364,7 +365,8 @@ defineExpose({ reload: loadReport })
     </div>
 
     <p v-if="!canSeeSensitive" class="bva-privacy-banner" data-testid="finance-non-sensitive-notice">
-      🔒 {{ t('financeNonSensitiveNotice') }}
+      <IconGlyph name="lock" :size="15" />
+      <span>{{ t('financeNonSensitiveNotice') }}</span>
     </p>
 
     <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
@@ -514,6 +516,9 @@ defineExpose({ reload: loadReport })
 }
 .bva-privacy-banner {
   margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
   padding: 10px 14px;
   border-radius: 9px;
   background: var(--nav);

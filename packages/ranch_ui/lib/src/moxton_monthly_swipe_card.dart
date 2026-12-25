@@ -99,11 +99,17 @@ class _MoxtonMonthlySwipeCardState extends State<MoxtonMonthlySwipeCard>
     with SingleTickerProviderStateMixin {
   double _dragOffset = 0;
   int _lastDirection = 1;
-  late final AnimationController _metricsController = AnimationController(
-    vsync: this,
-    value: 1.0,
-    duration: const Duration(milliseconds: 220),
-  );
+  late final AnimationController _metricsController;
+
+  @override
+  void initState() {
+    super.initState();
+    _metricsController = AnimationController(
+      vsync: this,
+      value: 1.0,
+      duration: const Duration(milliseconds: 220),
+    );
+  }
 
   @override
   void dispose() {

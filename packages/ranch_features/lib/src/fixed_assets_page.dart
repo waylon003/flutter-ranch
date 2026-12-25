@@ -12,8 +12,9 @@ import 'field_photo.dart';
 import 'inventory_application_sheet.dart';
 
 class FixedAssetsPage extends ConsumerStatefulWidget {
-  const FixedAssetsPage({required this.scope, super.key});
+  const FixedAssetsPage({required this.scope, this.onOpenReports, super.key});
   final RanchScope scope;
+  final VoidCallback? onOpenReports;
 
   @override
   ConsumerState<FixedAssetsPage> createState() => _FixedAssetsPageState();
@@ -673,8 +674,37 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
         .length;
     return Scaffold(
       appBar: AppBar(
-        title: Text(tr('fixedAssets')),
+        title: Text(tr('assetsTabTitle')),
         actions: [
+          if (_tab == 'flocks' && widget.onOpenReports != null)
+            Tooltip(
+              message: tr('woolHardwareReports'),
+              child: TextButton.icon(
+                key: const ValueKey('livestock-reports-entry-btn'),
+                onPressed: widget.onOpenReports,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(
+                    kMinInteractiveDimension,
+                    kMinInteractiveDimension,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: MoxtonSpacing.tight,
+                  ),
+                ),
+                icon: const Icon(
+                  Icons.bar_chart_rounded,
+                  size: MoxtonIconSize.regular,
+                ),
+                label: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 168),
+                  child: Text(
+                    tr('woolHardwareReportsAction'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ),
           IconButton(
             tooltip: tr('retry'),
             onPressed: _loading ? null : _load,
@@ -690,15 +720,24 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                 padding: MoxtonSpacing.pageInsets(context),
                 children: [
                   SegmentedButton<String>(
+                    showSelectedIcon: false,
                     segments: [
                       ButtonSegment(
                         value: 'assets',
-                        label: Text(tr('fixedAssets')),
+                        label: Text(
+                          tr('fixedAssets'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         icon: const Icon(Icons.home_work_outlined),
                       ),
                       ButtonSegment(
                         value: 'flocks',
-                        label: Text(tr('livestock')),
+                        label: Text(
+                          tr('livestock'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         icon: const Icon(Icons.pets_outlined),
                       ),
                     ],

@@ -84,12 +84,12 @@ onUnmounted(() => {
   <template v-else-if="dash">
     <div class="split overview-meta"><span v-if="ranch.locality">{{ ranch.locality }}, {{ ranch.state_code }} · {{ ranch.time_zone }}</span>
       <span v-else><router-link v-if="role==='owner'" to="/ranch/settings">{{t('setLocation')}}</router-link><template v-else>{{t('locationPending')}}</template> · {{t('provisionalZone')}} {{ranch.time_zone}}</span><span>{{ t('role_'+role) }}</span></div>
-    <div v-if="!dash.zone_count&&!total&&!dash.inactive_device_count" class="card cluster mb-4"><b>{{t('quickStart')}}</b><router-link v-for="(key,i) in ['zones','devices','livestock']" :key="key" :to="'/ranch/'+key">{{i+1}} · {{t(['addZone','addDevice','addFlock'][i])}} →</router-link></div>
+    <div v-if="!dash.zone_count&&!total&&!dash.inactive_device_count" class="card cluster mb-4"><b>{{t('quickStart')}}</b><router-link v-for="(key,i) in ['zones','devices','livestock']" :key="key" class="inline-link" :to="'/ranch/'+key"><span>{{i+1}} · {{t(['addZone','addDevice','addFlock'][i])}}</span><IconGlyph name="arrowRight" :size="14" /></router-link></div>
     <div class="metrics">
       <router-link v-for="[key,route,value] in metrics" :key="key" class="card metric" :to="{path:'/ranch/'+route,query:key==='sheep'?{tab:'sheep'}:{}}">
         <div class="split"><span>{{ t(key) }}</span><IconGlyph :name="key" /></div>
         <strong>{{ value.toLocaleString(locale) }}</strong>
-        <small v-if="key==='zones'"><template v-if="hectares!=null">{{ hectares.toLocaleString(locale,{maximumFractionDigits:2}) }} ha · </template>{{t('manageZones')}} →</small><span v-if="key==='flocks'&&dash.attention_flock_count" class="badge attention">{{t('health_attention')}} · {{dash.attention_flock_count}}</span>
+        <small v-if="key==='zones'" class="inline-link"><span><template v-if="hectares!=null">{{ hectares.toLocaleString(locale,{maximumFractionDigits:2}) }} ha · </template>{{t('manageZones')}}</span><IconGlyph name="arrowRight" :size="13" /></small><span v-if="key==='flocks'&&dash.attention_flock_count" class="badge attention">{{t('health_attention')}} · {{dash.attention_flock_count}}</span>
       </router-link>
     </div>
     <div class="overview-grid">
@@ -105,13 +105,13 @@ onUnmounted(() => {
         <p v-else class="empty">{{ t('noWool') }}</p>
       </section>
       <section class="card">
-        <div class="split"><h2>{{ t('deviceMix') }}</h2><router-link to="/ranch/devices">{{ t('seeAll') }} →</router-link></div>
+        <div class="split"><h2>{{ t('deviceMix') }}</h2><router-link class="inline-link" to="/ranch/devices"><span>{{ t('seeAll') }}</span><IconGlyph name="arrowRight" :size="14" /></router-link></div>
         <div v-for="type in types" :key="type" class="row-line split"><span>{{ t(type) }}</span><b>{{ dash.active_devices[type]??0 }}</b><div class="meter"><i :style="{width:100*(dash.active_devices[type]??0)/Math.max(1,total)+'%'}"/></div></div>
-        <div class="split"><span v-if="dash.inactive_device_count" class="badge attention">{{t('inactive')}} · {{dash.inactive_device_count}}</span><router-link v-if="role==='owner'||role==='admin'" to="/ranch/devices?add=1">＋ {{t('addDevice')}}</router-link></div>
+        <div class="split"><span v-if="dash.inactive_device_count" class="badge attention">{{t('inactive')}} · {{dash.inactive_device_count}}</span><router-link v-if="role==='owner'||role==='admin'" class="inline-link" to="/ranch/devices?add=1"><IconGlyph name="plus" :size="14" /><span>{{t('addDevice')}}</span></router-link></div>
       </section>
     </div>
     <section class="card">
-      <div class="split mb-4"><h2>{{ t('camera') }}</h2><router-link to="/ranch/camera">{{ t('seeAll') }} →</router-link></div>
+      <div class="split mb-4"><h2>{{ t('camera') }}</h2><router-link class="inline-link" to="/ranch/camera"><span>{{ t('seeAll') }}</span><IconGlyph name="arrowRight" :size="14" /></router-link></div>
       <div v-if="dash.recent_camera_sessions.length" class="table-wrap">
         <table>
           <thead><tr><th>{{ t('ai_camera') }}</th><th>{{ t('start') }}</th><th class="num">{{ t('total') }}</th></tr></thead>

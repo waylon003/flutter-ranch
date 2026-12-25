@@ -986,7 +986,7 @@ onUnmounted(() => {
             @mousedown.stop
             @click.stop="emit('select-transfer', rt.edge)"
           >
-            <span class="transfer-pill__arrow">→</span>
+            <span class="transfer-pill__arrow"><IconGlyph name="arrowRight" :size="12" /></span>
             <span class="transfer-pill__head">{{ rt.headText }}</span>
             <span v-if="rt.edge.isCamera" class="transfer-pill__camera" :data-testid="'map-transfer-camera-badge-' + rt.edge.id">
               {{ t('mapCameraVerified') }}
@@ -1069,7 +1069,7 @@ onUnmounted(() => {
           :aria-label="t('zoomIn')"
           @click="navigate(center, zoom + 1)"
         >
-          ＋
+          <template #icon><IconGlyph name="plus" :size="16" /></template>
         </NButton>
         <NButton
           quaternary
@@ -1079,7 +1079,7 @@ onUnmounted(() => {
           :aria-label="t('zoomOut')"
           @click="navigate(center, zoom - 1)"
         >
-          −
+          <template #icon><IconGlyph name="minus" :size="16" /></template>
         </NButton>
       </div>
     </div>
@@ -1100,7 +1100,9 @@ onUnmounted(() => {
         />
         <NButton attr-type="submit" type="primary" size="small">{{ t(vertex === -2 ? 'addPoint' : 'fineTune') }}</NButton>
         <NButton v-if="vertex >= 0" type="error" ghost size="small" @click="remove(vertex)">{{ t('deletePoint') }}</NButton>
-        <NButton quaternary circle size="small" :aria-label="t('close')" @click="vertex = -1">×</NButton>
+        <NButton quaternary circle size="small" :aria-label="t('close')" @click="vertex = -1">
+          <template #icon><IconGlyph name="close" :size="14" /></template>
+        </NButton>
       </form>
       <slot :toggle-coordinate="toggleCoordinate" :adding="vertex === -2" />
     </div>
@@ -1460,6 +1462,8 @@ onUnmounted(() => {
   color: #f0fdfa;
 }
 .transfer-pill__arrow {
+  display: inline-flex;
+  align-items: center;
   font-weight: 800;
   color: #f59e0b;
 }

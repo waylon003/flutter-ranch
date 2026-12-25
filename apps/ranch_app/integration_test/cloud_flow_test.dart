@@ -107,10 +107,17 @@ void main() {
         )).where((p) => p.variant == 'original').single.uploadState,
         'uploaded',
       );
+      await tester.tap(find.byIcon(Icons.inventory_2_outlined));
+      await tester.pumpAndSettle();
       await tester.tap(
-        find.byType(NavigationBar).evaluate().isEmpty
-            ? find.text('Reports')
-            : find.byIcon(Icons.bar_chart_outlined),
+        find.descendant(
+          of: find.byType(SegmentedButton<String>),
+          matching: find.text(strings.text('livestock')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('livestock-reports-entry-btn')),
       );
       await tester.pumpAndSettle();
       await binding.convertFlutterSurfaceToImage();

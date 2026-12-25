@@ -210,8 +210,10 @@ function eventSubtitle(ev: CalendarEvent): string {
   }
   if (ev.type === 'MOVEMENT') {
     const notes = strField(ev.item, 'notes')
+    const fromZone = strField(ev.item, 'from_zone_id')
     const toZone = strField(ev.item, 'to_zone_id')
-    if (toZone) return `→ ${byId(zones.value, toZone)}`
+    if (fromZone && toZone) return `${byId(zones.value, fromZone)} → ${byId(zones.value, toZone)}`
+    if (toZone) return `${t('unassigned')} → ${byId(zones.value, toZone)}`
     return notes
   }
   if (ev.type === 'RAINFALL') {
@@ -593,7 +595,7 @@ onMounted(() => {
             :aria-label="t('calendarPrev')"
             @click="prevPeriod"
           >
-            ‹
+            <template #icon><IconGlyph name="chevronLeft" :size="15" /></template>
           </NButton>
           <NButton
             size="small"
@@ -608,7 +610,7 @@ onMounted(() => {
             :aria-label="t('calendarNext')"
             @click="nextPeriod"
           >
-            ›
+            <template #icon><IconGlyph name="chevronRight" :size="15" /></template>
           </NButton>
         </div>
 
@@ -699,7 +701,7 @@ onMounted(() => {
                 :data-testid="'calendar-day-add-' + cell.iso"
                 @click.stop="openCreateNote(cell.iso)"
               >
-                +
+                <IconGlyph name="plus" :size="13" />
               </button>
             </div>
           </header>
@@ -772,7 +774,7 @@ onMounted(() => {
             :data-testid="'calendar-day-add-' + cell.iso"
             @click="openCreateNote(cell.iso)"
           >
-            +
+            <IconGlyph name="plus" :size="13" />
           </button>
         </header>
 

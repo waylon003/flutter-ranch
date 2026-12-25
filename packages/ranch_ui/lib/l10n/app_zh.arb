@@ -1156,5 +1156,11 @@
   "weatherCondWindy": "大风",
   "mlaMarketTitle": "澳洲 MLA 指标行情",
   "mlaUnitCwt": "c/kg cwt",
-  "mlaSourceLabel": "来源：{source}"
+  "mlaSourceLabel": "来源：{source}",
+  "assetsTabTitle": "资产",
+  "operationsTabTitle": "作业",
+  "operationsSegmentTasks": "任务中心",
+  "operationsSegmentCalendar": "牧场日程",
+  "woolHardwareReports": "测毛与硬件报告",
+  "woolHardwareReportsAction": "测毛与硬件报告"
 }

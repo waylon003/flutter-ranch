@@ -49,8 +49,15 @@ List<Map<String, dynamic>> filterCalendarEvents(
           .toList();
 
 class RanchCalendarPage extends ConsumerStatefulWidget {
-  const RanchCalendarPage({required this.scope, super.key});
+  const RanchCalendarPage({
+    required this.scope,
+    this.embedded = false,
+    this.addToken = 0,
+    super.key,
+  });
   final RanchScope scope;
+  final bool embedded;
+  final int addToken;
   @override
   ConsumerState<RanchCalendarPage> createState() => _RanchCalendarPageState();
 }
@@ -69,6 +76,20 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
   void initState() {
     super.initState();
     Future.microtask(_load);
+  }
+
+  @override
+  void didUpdateWidget(covariant RanchCalendarPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != widget.scope) {
+      Future.microtask(_load);
+    }
+    if (oldWidget.addToken != widget.addToken) {
+      final member = ref.read(activeRanchMembershipProvider);
+      if (member != null && canCreateRanchCalendarEntry(member)) {
+        Future.microtask(() => _add(member));
+      }
+    }
   }
 
   String _isoDate(DateTime date) =>
@@ -284,17 +305,20 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
     );
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(tr('calendarTitle')),
-        actions: [
-          if (canAdd)
-            IconButton(
-              tooltip: tr('calendarAdd'),
-              onPressed: () => _add(member!),
-              icon: const Icon(Icons.add),
+      backgroundColor: widget.embedded ? Colors.transparent : null,
+      appBar: widget.embedded
+          ? null
+          : AppBar(
+              title: Text(tr('calendarTitle')),
+              actions: [
+                if (canAdd)
+                  IconButton(
+                    tooltip: tr('calendarAdd'),
+                    onPressed: () => _add(member!),
+                    icon: const Icon(Icons.add),
+                  ),
+              ],
             ),
-        ],
-      ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

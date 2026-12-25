@@ -1,9 +1,19 @@
 <script setup lang="ts">
-defineProps<{ name: string }>()
+withDefaults(
+  defineProps<{
+    name: string
+    size?: number | string
+    strokeWidth?: number | string
+  }>(),
+  {
+    size: 19,
+    strokeWidth: 1.75,
+  },
+)
 const strokes: Record<string, string> = {
   flocks:'M3 9l4-3 4 3-4 3z M13 9l4-3 4 3-4 3z M8 16l4-3 4 3-4 3z',
- sheep:'M6 10Q2 10 3 6Q5 4 7 6C8 1 16 1 17 6Q20 4 21 6Q22 10 18 10L16 18Q12 23 8 18Z M9 11v1 M15 11v1 M11 16h2',
- ranches:'M3 21V5h10v16 M13 10h8v11H2 M6 9h4 M6 13h4 M16 14h2 M7 21v-4h2v4',
+  sheep:'M6 10Q2 10 3 6Q5 4 7 6C8 1 16 1 17 6Q20 4 21 6Q22 10 18 10L16 18Q12 23 8 18Z M9 11v1 M15 11v1 M11 16h2',
+  ranches:'M3 21V5h10v16 M13 10h8v11H2 M6 9h4 M6 13h4 M16 14h2 M7 21v-4h2v4',
   overview: 'M3 3h7v10H3z M14 3h7v6h-7z M3 17h7v4H3z M14 13h7v8h-7z',
   zones: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2z M9 3v16 M15 5v16',
   devices: 'M6 4h12v16H6z M9 8h6 M11 16h2 M3 8v8 M21 8v8',
@@ -28,6 +38,18 @@ const strokes: Record<string, string> = {
   collapse: 'M14 6l-6 6 6 6',
   expand: 'M10 6l6 6-6 6',
   plus: 'M12 4v16 M4 12h16',
+  minus: 'M5 12h14',
+  close: 'M6 6l12 12 M18 6L6 18',
+  check: 'M5 13l4 4L19 7',
+  chevronDown: 'M6 9l6 6 6-6',
+  chevronUp: 'M18 15l-6-6-6 6',
+  chevronLeft: 'M15 6l-6 6 6 6',
+  chevronRight: 'M9 6l6 6-6 6',
+  arrowUpRight: 'M7 17L17 7 M8 7h9v9',
+  menu: 'M4 6h16 M4 12h16 M4 18h16',
+  lock: 'M7 11V8a5 5 0 0 1 10 0v3 M5 11h14v9H5z',
+  moreHorizontal: 'M5 12h.01 M12 12h.01 M19 12h.01',
+  upload: 'M12 16V4 M7 9l5-5 5 5 M4 20h16',
   tasks: 'M9 6h11 M9 12h11 M9 18h11 M4 6l1 1 2-2 M4 12l1 1 2-2 M4 18h2',
   assets: 'M3 10l9-6 9 6v10H3V10z M9 20v-6h6v6',
   enterprises: 'M4 19h16 M6 19V9h4v10 M14 19V5h4v14',
@@ -51,7 +73,26 @@ const strokes: Record<string, string> = {
 </script>
 
 <template>
-  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+  <svg
+    class="icon-glyph"
+    viewBox="0 0 24 24"
+    :width="size"
+    :height="size"
+    fill="none"
+    stroke="currentColor"
+    :stroke-width="strokeWidth"
+    stroke-linejoin="round"
+    stroke-linecap="round"
+    aria-hidden="true"
+  >
     <path :d="strokes[name]" />
   </svg>
 </template>
+
+<style scoped>
+.icon-glyph {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+</style>

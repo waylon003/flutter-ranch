@@ -9,6 +9,7 @@ import AdminSignIn from './admin/AdminSignIn.vue'
 import { useSocial,authorize,socialError,type Ticket,type Provider } from './social'
 import MarkdownText from './MarkdownText.vue'
 import PanelDialog from './ranch/PanelDialog.vue'
+import IconGlyph from './ranch/IconGlyph.vue'
 const toast=useMessage(),reset=ref(false)
 interface Legal { version: string; terms_markdown: string; privacy_markdown: string }
 const admin = useRoute().path === '/admin/login'
@@ -219,8 +220,8 @@ async function submit() {
         </template>
         </template>
         <div v-if="register||(enabledProviders.length&&!reset&&!linking)" class="mt-2">
-          <button type="button" class="text-btn" :aria-expanded="showInvite" :disabled="loading"
-            @click="showInvite=!showInvite;if(!showInvite)inviteCode='';error=''">{{showInvite?'−':'＋'}} {{t(showInvite?'hideInviteCode':'haveInvite')}}</button>
+          <button type="button" class="text-btn inline-link" :aria-expanded="showInvite" :disabled="loading"
+            @click="showInvite=!showInvite;if(!showInvite)inviteCode='';error=''"><IconGlyph :name="showInvite ? 'minus' : 'plus'" :size="14" /><span>{{t(showInvite?'hideInviteCode':'haveInvite')}}</span></button>
           <template v-if="showInvite">
             <n-input v-model:value="inviteCode" size="large" :placeholder="t('inviteCode')" :input-props="{id:'invitation-code',autocomplete:'off','aria-label':t('inviteCode')}" @input="error=''"/>
             <small>{{t('joinOnSignup')}}</small>
@@ -244,7 +245,7 @@ async function submit() {
         <div v-if="enabledProviders.length&&!ticket&&!reset&&!register" class="social-options">
           <n-button v-for="provider in enabledProviders" :key="provider" :disabled="loading" size="large" block @click="social(provider)">{{ t(provider==='apple'?'socialApple':'socialGoogle') }}</n-button>
         </div>
-        <router-link class="switch" :to="loginPath(admin ? 'ranch' : 'admin')">{{ t(admin ? 'ranchLink' : 'adminLink') }} ↗</router-link>
+        <router-link class="switch inline-link" :to="loginPath(admin ? 'ranch' : 'admin')"><span>{{ t(admin ? 'ranchLink' : 'adminLink') }}</span><IconGlyph name="arrowUpRight" :size="12" /></router-link>
       </form>
     </section>
     <PanelDialog v-if="reading" :title="t(article)+' · '+document?.version" @cancel="reading=false">

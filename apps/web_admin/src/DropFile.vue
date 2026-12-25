@@ -2,6 +2,7 @@
 import {shallowRef} from 'vue'
 import {NUpload,NUploadDragger,type UploadFileInfo} from 'naive-ui'
 import {useI18n} from 'vue-i18n'
+import IconGlyph from './ranch/IconGlyph.vue'
 const props=defineProps<{accept:string;disabled?:boolean;multiple?:boolean}>()
 const emit=defineEmits<{files:[list:File[]]}>()
 const {t}=useI18n()
@@ -12,6 +13,6 @@ function change(list:UploadFileInfo[]){
 </script>
 <template>
  <NUpload :accept="accept" :disabled="disabled" :multiple="multiple" :default-upload="false" :file-list="files" :max="multiple?5:undefined" :show-file-list="true" @update:file-list="change">
- <NUploadDragger><strong>↑ &nbsp; {{ t('drop') }}</strong><div class="muted">{{accept}}</div></NUploadDragger>
+ <NUploadDragger><strong class="inline-link"><IconGlyph name="upload" :size="16" /><span>{{ t('drop') }}</span></strong><div class="muted">{{accept}}</div></NUploadDragger>
  </NUpload><small v-for="file in files" :key="file.id">{{file.name}} · {{((file.file?.size||0)/1024).toFixed(1)}} KB </small>
 </template>

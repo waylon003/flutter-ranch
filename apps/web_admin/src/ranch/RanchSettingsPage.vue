@@ -63,7 +63,7 @@ function remove(){
       <div class="ranch-grid">
         <button v-for="m in members" :key="m.ranch.id" class="zone-choice" :aria-pressed="m.ranch.id===current.ranch.id"
           :disabled="busy||m.ranch.id===current.ranch.id" @click="emit('change',m.ranch.id)">
-          <span class="split"><b>{{m.ranch.id===current.ranch.id?'✓ ':''}}{{m.ranch.name}}</b><span class="badge">{{t('role_'+m.role)}}</span></span>
+          <span class="split"><b class="ranch-item-title"><IconGlyph v-if="m.ranch.id===current.ranch.id" name="check" :size="14" class="ranch-item-check" /><span>{{ m.ranch.name }}</span></b><span class="badge">{{t('role_'+m.role)}}</span></span>
           <small>{{m.ranch.locality ? [m.ranch.locality,m.ranch.state_code].join(', ') : t('locationPending')}} · {{m.ranch.time_zone}}</small>
         </button>
       </div>
@@ -93,5 +93,7 @@ function remove(){
 .ranch-grid{grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:12px}
 .zone-choice{border:1px solid var(--line);border-radius:10px}
 .zone-choice[aria-pressed=true]{border-color:var(--brand-accent)}
+.ranch-item-title{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.ranch-item-check{color:var(--brand-accent)}
 .danger{border-color:color-mix(in srgb,var(--danger) 46%,white)}
 </style>

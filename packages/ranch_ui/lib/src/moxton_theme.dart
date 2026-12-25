@@ -450,7 +450,9 @@ ThemeData moxtonTheme({Brightness brightness = Brightness.dark}) {
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return TextStyle(
-          fontSize: 13,
+          fontSize: 12,
+          height: 1.15,
+          overflow: TextOverflow.ellipsis,
           fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
           color: selected
               ? MoxtonColors.accentBright

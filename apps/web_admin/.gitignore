@@ -5,3 +5,4 @@ dist/
 .playwright-cli/
 output/playwright/
 output/credential-fixture/
+e2e/artifacts/

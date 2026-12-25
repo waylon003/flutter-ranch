@@ -155,6 +155,22 @@ final routerProvider = Provider<GoRouter>((ref) {
           return ref.read(woolPluginProvider).buildDevicePage(session);
         },
       ),
+      GoRoute(
+        path: '/reports',
+        builder: (context, state) => Consumer(
+          builder: (context, ref, child) => ref
+              .read(woolPluginProvider)
+              .buildReportsPage(ref.watch(appRanchScopeProvider)),
+        ),
+      ),
+      GoRoute(
+        path: '/tasks',
+        redirect: (context, state) => '/work?segment=tasks',
+      ),
+      GoRoute(
+        path: '/calendar',
+        redirect: (context, state) => '/work?segment=calendar',
+      ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, shell) => _TabShell(shell: shell),
         branches: [
@@ -206,11 +222,37 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/reports',
+                path: '/assets',
                 builder: (context, state) => Consumer(
-                  builder: (context, ref, child) => ref
-                      .read(woolPluginProvider)
-                      .buildReportsPage(ref.watch(appRanchScopeProvider)),
+                  builder: (context, ref, child) {
+                    final scope = ref.watch(appRanchScopeProvider);
+                    return FixedAssetsPage(
+                      key: ValueKey(scope),
+                      scope: scope,
+                      onOpenReports: () => context.push('/reports'),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/work',
+                builder: (context, state) => Consumer(
+                  builder: (context, ref, child) {
+                    final scope = ref.watch(appRanchScopeProvider);
+                    final segment =
+                        state.uri.queryParameters['segment'] == 'calendar'
+                        ? RanchOperationsSegment.calendar
+                        : RanchOperationsSegment.tasks;
+                    return RanchOperationsPage(
+                      key: ValueKey(scope),
+                      scope: scope,
+                      initialSegment: segment,
+                    );
+                  },
                 ),
               ),
             ],
@@ -219,30 +261,10 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/finance',
-                builder: (context, state) => FinancePage(
-                  key: ValueKey(ref.watch(appRanchScopeProvider)),
-                  scope: ref.watch(appRanchScopeProvider),
-                ),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/assets',
-                builder: (context, state) =>
-                    FixedAssetsPage(scope: ref.watch(appRanchScopeProvider)),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/tasks',
                 builder: (context, state) => Consumer(
                   builder: (context, ref, child) {
                     final scope = ref.watch(appRanchScopeProvider);
-                    return FarmTasksPage(key: ValueKey(scope), scope: scope);
+                    return FinancePage(key: ValueKey(scope), scope: scope);
                   },
                 ),
               ),
@@ -259,17 +281,6 @@ final routerProvider = Provider<GoRouter>((ref) {
                     onLocaleChanged: (locale) =>
                         ref.read(appLocaleProvider.notifier).state = locale,
                   ),
-                ),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/calendar',
-                builder: (context, state) => RanchCalendarPage(
-                  key: ValueKey(ref.watch(appRanchScopeProvider)),
-                  scope: ref.watch(appRanchScopeProvider),
                 ),
               ),
             ],
@@ -543,9 +554,13 @@ void main() {
           activeRanchIdProvider.overrideWith((ref) => 'development-ranch'),
           ranchMembershipsProvider.overrideWith(
             (ref) => [
-              const RanchMembership(
-                ranch: {'id': 'development-ranch', 'name': 'Development ranch'},
+              RanchMembership(
+                ranch: const {
+                  'id': 'development-ranch',
+                  'name': 'Development ranch',
+                },
                 role: RanchRole.owner,
+                effectivePerms: defaultRanchPermissions(RanchRole.owner),
               ),
             ],
           ),
@@ -603,6 +618,7 @@ class _TabShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
+    final strings = RanchStrings.of(context);
     final membership = ref.watch(activeRanchMembershipProvider);
     final assetLevel = (membership?.effectivePerms['asset'] as Map?)?['level'];
     final showAssets = const {'read', 'operate', 'admin'}.contains(assetLevel);
@@ -613,17 +629,22 @@ class _TabShell extends ConsumerWidget {
       'operate',
       'admin',
     }.contains(financeLevel);
-    final showTasks = membership?.canReadTasks == true;
+    // 严格收口为 3–5 Tab：牧场(0) / [资产(1)] / 作业(2) / [财务(3)] / 我的(4)
     final visibleBranches = <int>[
       0,
-      1,
-      if (showFinance) 2,
-      if (showAssets) 3,
-      if (showTasks) 4,
-      6,
-      5,
+      if (showAssets) 1,
+      2,
+      if (showFinance) 3,
+      4,
     ];
     final selectedTab = visibleBranches.indexOf(shell.currentIndex);
+    if (selectedTab < 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) {
+          shell.goBranch(0);
+        }
+      });
+    }
     final editingDevices =
         shell.currentIndex == 0 && ref.watch(ranchHomeEditingDevicesProvider);
     final activeScope = ref.watch(activeRanchScopeProvider);
@@ -667,34 +688,23 @@ class _TabShell extends ConsumerWidget {
                   selectedIcon: const Icon(Icons.home),
                   label: l10n.pasture,
                 ),
+                if (showAssets)
+                  NavigationDestination(
+                    icon: const Icon(Icons.inventory_2_outlined),
+                    selectedIcon: const Icon(Icons.inventory_2),
+                    label: strings.text('assetsTabTitle'),
+                  ),
                 NavigationDestination(
-                  icon: const Icon(Icons.bar_chart_outlined),
-                  selectedIcon: const Icon(Icons.bar_chart),
-                  label: l10n.reports,
+                  icon: const Icon(Icons.assignment_outlined),
+                  selectedIcon: const Icon(Icons.assignment),
+                  label: strings.text('operationsTabTitle'),
                 ),
                 if (showFinance)
                   NavigationDestination(
                     icon: const Icon(Icons.account_balance_outlined),
                     selectedIcon: const Icon(Icons.account_balance),
-                    label: RanchStrings.of(context).text('financeTitle'),
+                    label: strings.text('financeTitle'),
                   ),
-                if (showAssets)
-                  NavigationDestination(
-                    icon: const Icon(Icons.home_work_outlined),
-                    selectedIcon: const Icon(Icons.home_work),
-                    label: RanchStrings.of(context).text('fixedAssets'),
-                  ),
-                if (showTasks)
-                  NavigationDestination(
-                    icon: const Icon(Icons.assignment_outlined),
-                    selectedIcon: const Icon(Icons.assignment),
-                    label: RanchStrings.of(context).text('farmTasks'),
-                  ),
-                NavigationDestination(
-                  icon: const Icon(Icons.calendar_month_outlined),
-                  selectedIcon: const Icon(Icons.calendar_month),
-                  label: l10n.calendarTitle,
-                ),
                 NavigationDestination(
                   icon: const Icon(Icons.person_outline),
                   selectedIcon: const Icon(Icons.person),

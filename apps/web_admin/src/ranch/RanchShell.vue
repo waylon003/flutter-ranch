@@ -114,12 +114,19 @@ onMounted(() => refresh())
 <template>
   <div class="workbench">
     <header class="worktop">
-      <button v-if="current" class="icon-btn menu-toggle" :aria-label="t('navMenu')" @click="nav=true">☰</button>
+      <button v-if="current" class="icon-btn menu-toggle" :aria-label="t('navMenu')" @click="nav=true">
+        <IconGlyph name="menu" :size="20" />
+      </button>
       <router-link class="wordmark" to="/ranch/overview">
         <img class="brand-logo" src="/moxton-logo.png" width="741" height="178" alt="Moxton Robotics">
       </router-link>
       <NPopover v-if="current" v-model:show="picker" trigger="click" placement="bottom-start" :show-arrow="false">
-       <template #trigger><button class="ranch-picker split" :aria-label="t('switchRanch')" :disabled="busy"><span>{{current.ranch.name}}</span>⌄</button></template>
+       <template #trigger>
+        <button class="ranch-picker split" :aria-label="t('switchRanch')" :aria-expanded="picker" :disabled="busy">
+          <span>{{ current.ranch.name }}</span>
+          <IconGlyph name="chevronDown" :size="15" class="ranch-picker__chevron" :class="{ 'is-open': picker }" />
+        </button>
+       </template>
        <div class="choices">
         <NInput
           v-model:value="term"
@@ -130,10 +137,10 @@ onMounted(() => refresh())
           :input-props="inputTestAttrs('ranch-picker-search-input', { type: 'search', 'aria-label': t('ranchName') })"
         />
         <div class="choice-list"><button v-for="m in matches" :key="m.ranch.id" class="zone-choice" :aria-pressed="activeId===m.ranch.id" @click="change(m.ranch.id)">
-        <b>{{activeId===m.ranch.id?'✓ ':''}}{{m.ranch.name}}</b><small>{{m.ranch.state_code || t('locationPending')}} · {{t('role_'+m.role)}}</small></button></div>
-        <button class="zone-choice" @click="manage">{{t('manageRanches')}} →</button>
-        <button class="zone-choice" @click="openCodeClaim">{{t('joinByCode')}} →</button>
-        <button class="zone-choice" @click="change()">＋ {{t('newRanch')}}</button>
+        <b class="ranch-choice-title"><IconGlyph v-if="activeId===m.ranch.id" name="check" :size="14" class="ranch-choice-check" /><span>{{ m.ranch.name }}</span></b><small>{{m.ranch.state_code || t('locationPending')}} · {{t('role_'+m.role)}}</small></button></div>
+        <button class="zone-choice ranch-choice-action" @click="manage"><span>{{ t('manageRanches') }}</span><IconGlyph name="arrowRight" :size="15" /></button>
+        <button class="zone-choice ranch-choice-action" @click="openCodeClaim"><span>{{ t('joinByCode') }}</span><IconGlyph name="arrowRight" :size="15" /></button>
+        <button class="zone-choice ranch-choice-action ranch-choice-action--lead" @click="change()"><IconGlyph name="plus" :size="15" /><span>{{ t('newRanch') }}</span></button>
        </div>
       </NPopover>
       <div class="cluster top-actions">
@@ -210,3 +217,35 @@ onMounted(() => refresh())
       @cancel="modal = ''" @saved="id => { modal = ''; run(()=>reload(id)) }" />
   </div>
 </template>
+
+<style scoped>
+.ranch-picker__chevron {
+  color: var(--text-secondary);
+  transition: transform 0.16s ease;
+}
+.ranch-picker__chevron.is-open {
+  transform: rotate(180deg);
+}
+.ranch-choice-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ranch-choice-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ranch-choice-check {
+  color: var(--brand-accent);
+}
+.ranch-choice-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ranch-choice-action--lead {
+  justify-content: flex-start;
+}
+</style>

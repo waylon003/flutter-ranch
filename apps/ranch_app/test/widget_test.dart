@@ -71,13 +71,14 @@ void main() {
 
     expect(find.byType(MaterialApp), findsOneWidget);
     expect(find.text('Ranch'), findsOneWidget);
-    expect(find.text('Reports'), findsOneWidget);
+    expect(find.text('Work'), findsOneWidget);
     expect(find.text('Profile'), findsOneWidget);
+    expect(find.text('Reports'), findsNothing);
     expect(find.text('ranch'), findsOneWidget);
 
-    await tester.tap(find.text('Reports'));
+    await tester.tap(find.text('Work'));
     await tester.pumpAndSettle();
-    expect(find.text('Ranch reports'), findsOneWidget);
+    expect(find.text('Ranch calendar'), findsOneWidget);
     tester
         .widget<NavigationBar>(find.byType(NavigationBar))
         .onDestinationSelected!(0);
@@ -86,7 +87,7 @@ void main() {
         .widget<NavigationBar>(find.byType(NavigationBar))
         .onDestinationSelected!(1);
     await tester.pumpAndSettle();
-    expect(find.text('Ranch reports'), findsOneWidget);
+    expect(find.text('Ranch calendar'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 1));
     await tester.pump();

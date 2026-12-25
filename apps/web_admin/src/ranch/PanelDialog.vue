@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { NButton, NDrawer, NModal } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { useDirty } from '../guard'
+import IconGlyph from './IconGlyph.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -60,7 +61,7 @@ function triggerSubmit() {
             :disabled="busy"
             @click="cancel"
           >
-            ×
+            <IconGlyph name="close" :size="17" />
           </button>
         </div>
         <div class="dialog-content">

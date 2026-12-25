@@ -9,6 +9,7 @@ import { useRanch, useAction, usePage, type Device, type Flock } from './workspa
 import { saveVideo, type SignedDownload } from './media'
 import PanelDialog from './PanelDialog.vue'
 import TablePager from './TablePager.vue'
+import IconGlyph from './IconGlyph.vue'
 
 interface CameraRef { device_id: string; device_name: string }
 interface Video { id: string; duration_ms: number; count_total: number; byte_size: number; source_video_id: number | string }
@@ -141,7 +142,7 @@ onMounted(refresh)
       </table>
     </div>
     <p v-if="!rows.length" class="empty">{{ t(busy || loading || initial ? 'loading' : devices.length ? 'noCamera' : 'noCameras') }}</p>
-    <router-link v-if="!devices.length&&!initial&&!deviceError" to="/ranch/devices">{{t('nav_devices')}} →</router-link>
+    <router-link v-if="!devices.length&&!initial&&!deviceError" to="/ranch/devices" class="inline-link"><span>{{ t('nav_devices') }}</span><IconGlyph name="arrowRight" :size="14" /></router-link>
     <TablePager :page="page" :next="next" :busy="busy || loading" @forward="forward" @back="back" />
   </section>
   <PanelDialog v-if="selected && current" :title="t('session')+' #'+selected.session_id" :busy="busy"

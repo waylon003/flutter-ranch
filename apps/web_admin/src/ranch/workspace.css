@@ -231,3 +231,4 @@ input[type=checkbox]{accent-color:var(--action-primary)}
 
 .workbench:has(.geo-view.fullscreen){grid-template-columns:0 minmax(0,1fr)}
 .workbench:has(.geo-view.fullscreen)>.work-nav:not(.mobile-nav){display:none}
+.inline-link{display:inline-flex;align-items:center;gap:4px;vertical-align:middle}

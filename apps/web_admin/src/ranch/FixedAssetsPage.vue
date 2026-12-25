@@ -660,7 +660,7 @@ onMounted(refresh)
           </div>
           <div v-else class="detail-restricted">
             <span>{{ t('purchaseCost') }}</span>
-            <b class="detail-restricted__lock">🔒 {{ t('costRestricted') }}</b>
+            <b class="detail-restricted__lock"><IconGlyph name="lock" :size="14" /><span>{{ t('costRestricted') }}</span></b>
           </div>
         </div>
       </section>
@@ -1057,6 +1057,9 @@ onMounted(refresh)
   color: var(--ink);
 }
 .detail-restricted__lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 13px !important;
   font-weight: 500;
   color: var(--text-secondary) !important;

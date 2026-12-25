@@ -116,27 +116,43 @@ class MoxtonSectionTitle extends StatelessWidget {
   final Widget? trailing;
 
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.center,
-    children: [
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
-            if (subtitle != null) ...[
-              const SizedBox(height: MoxtonSpacing.inline),
-              Text(subtitle!, style: Theme.of(context).textTheme.bodyMedium),
-            ],
-          ],
-        ),
-      ),
-      if (trailing != null) ...[
-        const SizedBox(width: MoxtonSpacing.tight),
-        trailing!,
+  Widget build(BuildContext context) {
+    final header = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleMedium),
+        if (subtitle != null) ...[
+          const SizedBox(height: MoxtonSpacing.inline),
+          Text(subtitle!, style: Theme.of(context).textTheme.bodyMedium),
+        ],
       ],
-    ],
-  );
+    );
+    if (trailing == null) return header;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 280 ||
+            (constraints.maxWidth < 420 &&
+                MediaQuery.textScalerOf(context).scale(16) > 19)) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              header,
+              const SizedBox(height: MoxtonSpacing.tight),
+              trailing!,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: header),
+            const SizedBox(width: MoxtonSpacing.tight),
+            trailing!,
+          ],
+        );
+      },
+    );
+  }
 }
 
 class MoxtonStatusBadge extends StatelessWidget {
