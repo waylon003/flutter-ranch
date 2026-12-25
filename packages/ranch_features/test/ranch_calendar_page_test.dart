@@ -1,6 +1,14 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:ranch_core/ranch_core.dart';
-import 'package:ranch_features/src/ranch_calendar_page.dart';
+import 'package:ranch_data/ranch_data.dart';
+import 'package:ranch_features/ranch_features.dart';
+import 'package:ranch_ui/ranch_ui.dart';
 
 void main() {
   test('formats ranch calendar dates by locale while API dates stay ISO', () {
@@ -74,4 +82,112 @@ void main() {
       isTrue,
     );
   });
+
+  for (final locale in const [Locale('zh', 'CN'), Locale('en', 'AU')]) {
+    testWidgets(
+      'Shots 0090: 聚合日程按日卡片块分组头对齐双语日期格式，支持横滑/按钮切月视图并吸附回跳 (${locale.languageCode})',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        const scope = RanchScope(userId: 'user-cal', ranchId: 'ranch-cal');
+        final db = RanchDatabase.memory();
+        addTearDown(db.close);
+        final today = DateTime.now();
+        final isoDay =
+            '${today.year.toString().padLeft(4, '0')}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+
+        final client = CloudHttpClient(
+          Uri.parse('https://api.example.test'),
+          credentials: const CloudCredential('token'),
+          transport: MockClient((request) async {
+            return http.Response(
+              jsonEncode([
+                {
+                  'type': 'TASK',
+                  'date': isoDay,
+                  'item': {'title': 'Mend north fence'},
+                },
+                {
+                  'type': 'RAINFALL',
+                  'date': isoDay,
+                  'item': {'rainfall_mm': 14.5},
+                },
+                {
+                  'type': 'LEAVE',
+                  'date': isoDay,
+                  'item': {'title': 'Jack annual leave'},
+                },
+              ]),
+              200,
+            );
+          }),
+        );
+        addTearDown(client.close);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              ranchDatabaseProvider.overrideWithValue(db),
+              cloudHttpClientProvider.overrideWithValue(client),
+              activeRanchMembershipProvider.overrideWithValue(
+                const RanchMembership(
+                  ranch: {'id': 'ranch-cal', 'name': 'Cal Ranch'},
+                  role: RanchRole.owner,
+                  effectivePerms: {
+                    'task': {'level': 'operate', 'scope': 'all'},
+                  },
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: moxtonTheme(),
+              locale: locale,
+              supportedLocales: ranchSupportedLocales,
+              localizationsDelegates: ranchLocalizationsDelegates,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  disableAnimations: locale.languageCode == 'en',
+                  textScaler: const TextScaler.linear(1.3),
+                ),
+                child: child!,
+              ),
+              home: const RanchCalendarPage(scope: scope),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final strings = RanchStrings.of(
+          tester.element(find.byType(RanchCalendarPage)),
+        );
+        final expectedDateHeader = ranchCalendarDate(
+          DateTime(today.year, today.month, today.day),
+          locale.languageCode,
+        );
+        expect(find.text(expectedDateHeader), findsOneWidget);
+        expect(find.byType(MoxtonCalendarDayBlock), findsOneWidget);
+        expect(find.text('Mend north fence'), findsOneWidget);
+        expect(find.text('14.5 mm'), findsOneWidget);
+        expect(find.text('Jack annual leave'), findsOneWidget);
+
+        // 切换到月视图（按钮 >= 48dp）并点击当天日期回跳时间轴。
+        expect(
+          tester.getSize(find.byType(MoxtonCalendarViewToggle)).height,
+          greaterThanOrEqualTo(48),
+        );
+        await tester.tap(find.text(strings.text('calendarViewMonth')));
+        await tester.pumpAndSettle();
+        expect(find.byType(MoxtonMonthGridCard), findsOneWidget);
+
+        await tester.tap(find.text('${today.day}').first);
+        await tester.pumpAndSettle();
+        expect(find.byType(MoxtonCalendarDayBlock), findsOneWidget);
+        expect(find.text(expectedDateHeader), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

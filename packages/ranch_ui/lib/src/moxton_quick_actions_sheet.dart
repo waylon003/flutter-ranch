@@ -42,6 +42,7 @@ class MoxtonQuickActionsSheet<T> extends StatefulWidget {
     required this.onDismiss,
     this.metricUnit,
     this.primaryLoading = false,
+    this.primaryDestructive = false,
     this.initiallyExpanded = true,
     this.onExpandedChanged,
     super.key,
@@ -57,6 +58,7 @@ class MoxtonQuickActionsSheet<T> extends StatefulWidget {
   final String primaryLabel;
   final VoidCallback? onPrimaryPressed;
   final bool primaryLoading;
+  final bool primaryDestructive;
   final VoidCallback onDismiss;
   final bool initiallyExpanded;
   final ValueChanged<bool>? onExpandedChanged;
@@ -370,6 +372,12 @@ class MoxtonQuickActionsSheetState<T> extends State<MoxtonQuickActionsSheet<T>>
                                   0,
                                 ),
                                 child: FilledButton(
+                                  style: widget.primaryDestructive
+                                      ? FilledButton.styleFrom(
+                                          backgroundColor: MoxtonColors.error,
+                                          foregroundColor: MoxtonColors.canvas,
+                                        )
+                                      : null,
                                   onPressed: widget.primaryLoading
                                       ? null
                                       : widget.onPrimaryPressed,

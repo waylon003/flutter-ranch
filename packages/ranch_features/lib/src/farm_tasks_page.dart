@@ -33,11 +33,18 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
   bool _loading = false;
   String? _notice;
   final _starting = <String>{};
+  final _topToast = MoxtonTopToastController();
 
   @override
   void initState() {
     super.initState();
     Future.microtask(_refresh);
+  }
+
+  @override
+  void dispose() {
+    _topToast.dispose();
+    super.dispose();
   }
 
   Future<void> _refresh() async {
@@ -69,7 +76,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     }
   }
 
-  Future<void> _advance(Map<String, dynamic> task, bool start) async {
+  Future<void> _quickSwipeCommit(Map<String, dynamic> task, bool start) async {
     final id = task['id'] as String;
     final member = ref.read(activeRanchMembershipProvider);
     if (member == null ||
@@ -78,30 +85,49 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         ref.read(activeRanchScopeProvider) != scope) {
       return;
     }
-    if (start) {
-      if (!_starting.add(id)) return;
-      setState(() {});
-      try {
-        await ref
-            .read(ranchDatabaseProvider)
-            .queueTaskChange(
-              scope,
-              taskId: id,
-              clientUuid: newFieldUuid(),
-              status: 'IN_PROGRESS',
-            );
-      } on Object {
-        if (mounted) {
-          showMoxtonToast(
-            context,
-            RanchStrings.of(context).text('failureGeneric'),
-            type: MoxtonToastType.error,
+    if (!_starting.add(id)) return;
+    setState(() {});
+    try {
+      await ref
+          .read(ranchDatabaseProvider)
+          .queueTaskChange(
+            scope,
+            taskId: id,
+            clientUuid: newFieldUuid(),
+            status: start ? 'IN_PROGRESS' : 'DONE',
           );
-        }
-        return;
-      } finally {
-        if (mounted) setState(() => _starting.remove(id));
+      if (mounted) {
+        final tr = RanchStrings.of(context).text;
+        _topToast.show(
+          tr(start ? 'taskSwipedStarted' : 'taskSwipedCompleted'),
+          type: start ? MoxtonToastType.info : MoxtonToastType.success,
+        );
       }
+    } on Object {
+      if (mounted) {
+        _topToast.show(
+          RanchStrings.of(context).text('failureGeneric'),
+          type: MoxtonToastType.error,
+        );
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _starting.remove(id));
+    }
+    if (mounted) unawaited(_refresh());
+  }
+
+  Future<void> _advance(Map<String, dynamic> task, bool start) async {
+    final member = ref.read(activeRanchMembershipProvider);
+    if (member == null ||
+        !member.canOperateTasks ||
+        !member.canSeeTask(scope, task) ||
+        ref.read(activeRanchScopeProvider) != scope) {
+      return;
+    }
+    if (start) {
+      await _quickSwipeCommit(task, true);
+      return;
     } else {
       final saved = await showMoxtonSheet<bool>(
         context,
@@ -109,6 +135,12 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         title: RanchStrings.of(context).text('taskFinish'),
       );
       if (saved != true) return;
+      if (mounted) {
+        _topToast.show(
+          RanchStrings.of(context).text('taskSwipedCompleted'),
+          type: MoxtonToastType.success,
+        );
+      }
     }
     if (mounted) unawaited(_refresh());
   }
@@ -153,45 +185,56 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: MoxtonSpacing.pageInsets(context),
-          children: [
-            if (_loading) const LinearProgressIndicator(),
-            if (tasks.hasError || mutations.hasError)
-              Text(tr('failureGeneric'))
-            else if (_notice == 'permissionDenied')
-              Text(tr('permissionDenied'))
-            else if (tasks.hasValue && mutations.hasValue) ...[
-              if (_notice != null && visible.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                  child: Text(
-                    tr(_notice!),
-                    style: const TextStyle(color: MoxtonColors.offline),
+      body: MoxtonTopToastHost(
+        controller: _topToast,
+        child: RefreshIndicator(
+          onRefresh: _refresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: MoxtonSpacing.pageInsets(context),
+            children: [
+              if (_loading) const LinearProgressIndicator(),
+              if (tasks.hasError || mutations.hasError)
+                Text(tr('failureGeneric'))
+              else if (_notice == 'permissionDenied')
+                Text(tr('permissionDenied'))
+              else if (tasks.hasValue && mutations.hasValue) ...[
+                if (_notice != null && visible.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+                    child: Text(
+                      tr(_notice!),
+                      style: const TextStyle(color: MoxtonColors.offline),
+                    ),
                   ),
-                ),
-              if (hidden > 0)
-                MoxtonCard(child: Text(tr('taskBlocked', {'count': hidden}))),
-              if (visible.isEmpty && !_loading && hidden == 0)
-                MoxtonCard(
-                  child: Text(
-                    tr(_notice == null ? 'taskEmpty' : 'taskNoCache'),
+                if (member.canOperateTasks && visible.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+                    child: Text(
+                      tr('taskQuickCompleteHint'),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ),
-                ),
-              for (final task in visible)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                  child: _card(
-                    task,
-                    changes[task['id']],
-                    member.canOperateTasks,
+                if (hidden > 0)
+                  MoxtonCard(child: Text(tr('taskBlocked', {'count': hidden}))),
+                if (visible.isEmpty && !_loading && hidden == 0)
+                  MoxtonCard(
+                    child: Text(
+                      tr(_notice == null ? 'taskEmpty' : 'taskNoCache'),
+                    ),
                   ),
-                ),
+                for (final task in visible)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+                    child: _card(
+                      task,
+                      changes[task['id']],
+                      member.canOperateTasks,
+                    ),
+                  ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -208,7 +251,13 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         ? jsonDecode(row!.payloadJson)['status'] as String
         : task['status'] as String;
     final start = status == 'TODO';
+    final done = status == 'DONE';
     final failed = row?.status == 'failed';
+    final canAct =
+        operate &&
+        !failed &&
+        const {'TODO', 'IN_PROGRESS'}.contains(status) &&
+        !_starting.contains(task['id']);
     final plan = [
       if (task['planned_date'] != null) task['planned_date'],
       if (task['planned_qty'] != null)
@@ -217,49 +266,76 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
           'unit': task['qty_unit'] ?? '',
         }),
     ].join(' · ');
-    return MoxtonCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          MoxtonAdaptiveHeader(
-            title: Text(
-              task['title'] as String,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            status: MoxtonStatusBadge(
-              label: tr('taskStatus_$status'),
-              color: start ? MoxtonColors.textSecondary : MoxtonColors.info,
-            ),
-          ),
-          if (plan.isNotEmpty) ...[
-            const SizedBox(height: MoxtonSpacing.iconGap),
-            Text(plan),
-          ],
-          if ((task['notes'] as String? ?? '').isNotEmpty) ...[
-            const SizedBox(height: MoxtonSpacing.iconGap),
-            Text(task['notes'] as String),
-          ],
-          if (pending || failed) ...[
-            const SizedBox(height: MoxtonSpacing.tight),
-            Text(
-              tr(failed ? 'taskConflict' : 'taskPending'),
-              style: TextStyle(
-                color: failed ? MoxtonColors.warning : MoxtonColors.offline,
+    final badgeColor = done
+        ? MoxtonColors.success
+        : start
+        ? MoxtonColors.textSecondary
+        : MoxtonColors.info;
+    return MoxtonSwipeCheckCard(
+      key: ValueKey('task-swipe-${task['id']}'),
+      enabled: canAct,
+      idleLabel: tr(start ? 'taskSwipeToStart' : 'taskSwipeToComplete'),
+      releaseLabel: tr(
+        start ? 'taskSwipeReleaseStart' : 'taskSwipeReleaseComplete',
+      ),
+      actionColor: start ? MoxtonColors.info : MoxtonColors.success,
+      actionIcon: start ? Icons.play_arrow_rounded : Icons.check_rounded,
+      completedVisual: done,
+      onCommit: () => unawaited(_quickSwipeCommit(task, start)),
+      child: MoxtonCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            MoxtonAdaptiveHeader(
+              title: Text(
+                task['title'] as String,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  decoration: done
+                      ? TextDecoration.lineThrough
+                      : TextDecoration.none,
+                  decorationColor: MoxtonColors.textMuted,
+                ),
+              ),
+              status: MoxtonStatusBadge(
+                label: tr('taskStatus_$status'),
+                color: badgeColor,
               ),
             ),
+            if (plan.isNotEmpty) ...[
+              const SizedBox(height: MoxtonSpacing.iconGap),
+              Text(
+                plan,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontFeatures: MoxtonType.figures,
+                ),
+              ),
+            ],
+            if ((task['notes'] as String? ?? '').isNotEmpty) ...[
+              const SizedBox(height: MoxtonSpacing.iconGap),
+              Text(task['notes'] as String),
+            ],
+            if (pending || failed) ...[
+              const SizedBox(height: MoxtonSpacing.tight),
+              Text(
+                tr(failed ? 'taskConflict' : 'taskPending'),
+                style: TextStyle(
+                  color: failed ? MoxtonColors.warning : MoxtonColors.offline,
+                ),
+              ),
+            ],
+            if (operate &&
+                !failed &&
+                const {'TODO', 'IN_PROGRESS'}.contains(status)) ...[
+              const SizedBox(height: MoxtonSpacing.regular),
+              OutlinedButton(
+                onPressed: _starting.contains(task['id'])
+                    ? null
+                    : () => _advance(task, start),
+                child: Text(tr(start ? 'taskStart' : 'taskFinish')),
+              ),
+            ],
           ],
-          if (operate &&
-              !failed &&
-              const {'TODO', 'IN_PROGRESS'}.contains(status)) ...[
-            const SizedBox(height: MoxtonSpacing.regular),
-            OutlinedButton(
-              onPressed: _starting.contains(task['id'])
-                  ? null
-                  : () => _advance(task, start),
-              child: Text(tr(start ? 'taskStart' : 'taskFinish')),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }

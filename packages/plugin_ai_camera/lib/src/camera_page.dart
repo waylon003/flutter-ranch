@@ -99,6 +99,9 @@ class _CameraCountApplicationOverlayState
   String? _flock, _zone, _task;
   String _trade = 'SALE';
   bool _submitting = false;
+  MoxtonMorphStage _tradeStage = MoxtonMorphStage.entry;
+  String? _tradeError;
+  bool _withholdingAck = false;
   final _unitPrice = TextEditingController();
   final _amount = TextEditingController();
 
@@ -107,6 +110,30 @@ class _CameraCountApplicationOverlayState
     _unitPrice.dispose();
     _amount.dispose();
     super.dispose();
+  }
+
+  double? _parseOptionalNonNegative(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final parsed = double.tryParse(trimmed);
+    if (parsed == null || parsed < 0 || !parsed.isFinite) return double.nan;
+    return parsed;
+  }
+
+  void _enterTradeConfirm(Map<String, dynamic>? flock) {
+    final strings = RanchStrings.of(context);
+    final unit = _parseOptionalNonNegative(_unitPrice.text);
+    final total = _parseOptionalNonNegative(_amount.text);
+    if ((unit != null && unit.isNaN) || (total != null && total.isNaN)) {
+      setState(() => _tradeError = strings.text('cameraTradeInvalidPrice'));
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _tradeError = null;
+      _withholdingAck = false;
+      _tradeStage = MoxtonMorphStage.confirm;
+    });
   }
 
   Future<void> _pickMapItem({
@@ -143,8 +170,6 @@ class _CameraCountApplicationOverlayState
 
   Future<void> _submit(Map<String, dynamic>? flock) async {
     if (_submitting) return;
-    final strings = RanchStrings.of(context);
-    String tr(String key) => strings.text(key);
     if (_action == 'TASK') {
       if (_task == null) return;
       setState(() => _submitting = true);
@@ -159,18 +184,21 @@ class _CameraCountApplicationOverlayState
       return;
     }
     if (_flock == null || (_action == 'TRANSFER' && _zone == null)) return;
-    if (_action == 'TRADE' &&
-        _trade == 'SALE' &&
-        flock?['in_withholding'] == true) {
-      final until = formatWithholdingDate(context, flock?['withholding_until']);
-      final confirmed = await showMoxtonConfirmDialog(
-        context,
-        title: tr('withholdingBadge').replaceFirst('{date}', until),
-        message: tr('withholdingSaleWarning').replaceFirst('{date}', until),
-        confirmLabel: tr('withholdingConfirm'),
-        destructive: true,
-      );
-      if (!confirmed || !mounted) return;
+    if (_action == 'TRADE') {
+      final unit = _parseOptionalNonNegative(_unitPrice.text);
+      final total = _parseOptionalNonNegative(_amount.text);
+      if ((unit != null && unit.isNaN) || (total != null && total.isNaN)) {
+        setState(() {
+          _tradeStage = MoxtonMorphStage.entry;
+          _tradeError = RanchStrings.of(
+            context,
+          ).text('cameraTradeInvalidPrice');
+        });
+        return;
+      }
+      final inWithholdingSale =
+          _trade == 'SALE' && flock?['in_withholding'] == true;
+      if (inWithholdingSale && !_withholdingAck) return;
     }
     setState(() => _submitting = true);
     try {
@@ -194,7 +222,8 @@ class _CameraCountApplicationOverlayState
   @override
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context);
-    String tr(String key) => strings.text(key);
+    String tr(String key, [Map<String, Object> args = const {}]) =>
+        strings.text(key, args);
     final draft = widget.draft;
     final actionCodes = cameraCountActions(
       canOperateAssets: draft.canOperateAssets,
@@ -210,9 +239,36 @@ class _CameraCountApplicationOverlayState
         .toList();
     final selectedZone = zoneItems.where((v) => v['id'] == _zone).firstOrNull;
     final selectedTask = draft.tasks.where((v) => v['id'] == _task).firstOrNull;
-    final canSubmit = _action == 'TASK'
+    final inWithholdingSale =
+        _action == 'TRADE' &&
+        _trade == 'SALE' &&
+        flock?['in_withholding'] == true;
+    final withholdingUntil = formatWithholdingDate(
+      context,
+      flock?['withholding_until'],
+    );
+    final canBaseSubmit = _action == 'TASK'
         ? _task != null
         : _flock != null && (_action != 'TRANSFER' || _zone != null);
+
+    final bool isTradeConfirm =
+        _action == 'TRADE' && _tradeStage == MoxtonMorphStage.confirm;
+    final String primaryLabel = _action == 'TRADE'
+        ? (isTradeConfirm
+              ? (inWithholdingSale
+                    ? tr('withholdingConfirm')
+                    : tr('cameraTradeConfirmSubmit'))
+              : tr('cameraTradeReview'))
+        : tr('cameraApplyCount');
+    final VoidCallback? primaryAction = !canBaseSubmit
+        ? null
+        : _action == 'TRADE'
+        ? (isTradeConfirm
+              ? (!inWithholdingSale || _withholdingAck
+                    ? () => _submit(flock)
+                    : null)
+              : () => _enterTradeConfirm(flock))
+        : () => _submit(flock);
 
     final quickItems = <MoxtonQuickActionItem<String>>[
       for (final code in actionCodes)
@@ -250,12 +306,246 @@ class _CameraCountApplicationOverlayState
       metricUnit: tr('cameraSheep'),
       actions: quickItems,
       selectedAction: _action,
-      onSelectAction: (next) => setState(() => _action = next),
-      primaryLabel: tr('cameraApplyCount'),
+      onSelectAction: (next) => setState(() {
+        _action = next;
+        _tradeStage = MoxtonMorphStage.entry;
+        _tradeError = null;
+        _withholdingAck = false;
+      }),
+      primaryLabel: primaryLabel,
       primaryLoading: _submitting,
-      onPrimaryPressed: canSubmit ? () => _submit(flock) : null,
+      primaryDestructive: isTradeConfirm && inWithholdingSale,
+      onPrimaryPressed: primaryAction,
       onDismiss: widget.onDismiss,
       detailBuilder: (context, action) {
+        if (action == 'TRADE') {
+          final parsedUnit = _parseOptionalNonNegative(_unitPrice.text);
+          final parsedTotal = _parseOptionalNonNegative(_amount.text);
+          final validUnit = parsedUnit != null && !parsedUnit.isNaN
+              ? parsedUnit
+              : null;
+          final validTotal = parsedTotal != null && !parsedTotal.isNaN
+              ? parsedTotal
+              : null;
+          final computedTotal =
+              validTotal ??
+              (validUnit != null ? validUnit * draft.total : null);
+          final anchorLabel = validTotal != null
+              ? tr('cameraCountTotalAmount')
+              : validUnit != null
+              ? tr('cameraTradeEstimatedTotal')
+              : tr(
+                  _trade == 'SALE' ? 'cameraCountSale' : 'cameraCountPurchase',
+                );
+          final anchorValue = computedTotal != null
+              ? '\$${computedTotal.toStringAsFixed(2)}'
+              : '${draft.total}';
+          final anchorUnit = computedTotal != null ? null : tr('cameraSheep');
+          final flockLabel = flock != null
+              ? '${flock['name'] ?? flock['id']}'
+              : tr('cameraCountPickFlock');
+          final anchorSubtitle = computedTotal != null
+              ? '$flockLabel · ${draft.total} ${tr('cameraSheep')}'
+              : '$flockLabel · ${tr('cameraTradePriceOptional')}';
+
+          return MoxtonValueConfirmMorph(
+            stage: _tradeStage,
+            showFooter: false,
+            anchorLabel: anchorLabel,
+            anchorValue: anchorValue,
+            anchorUnit: anchorUnit,
+            anchorSubtitle: anchorSubtitle,
+            anchorHighlightColor: inWithholdingSale ? MoxtonColors.error : null,
+            anchorBadge: inWithholdingSale
+                ? MoxtonStatusBadge(
+                    label: tr('withholdingBadge', {'date': withholdingUntil}),
+                    color: MoxtonColors.error,
+                    icon: Icons.warning_amber_rounded,
+                  )
+                : null,
+            validationError: _tradeError,
+            destructiveConfirm: inWithholdingSale,
+            continueLabel: tr('cameraTradeReview'),
+            confirmLabel: inWithholdingSale
+                ? tr('withholdingConfirm')
+                : tr('cameraTradeConfirmSubmit'),
+            onContinue: canBaseSubmit ? () => _enterTradeConfirm(flock) : null,
+            onBack: () => setState(() {
+              _tradeStage = MoxtonMorphStage.entry;
+              _withholdingAck = false;
+            }),
+            onConfirm: () => _submit(flock),
+            entryChild: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                MoxtonSheetPickerField(
+                  label: tr('cameraCountFlock'),
+                  valueText: flock != null
+                      ? '${flock['name'] ?? flock['id']}'
+                      : draft.flocks.isEmpty
+                      ? tr('cameraCountNoFlocks')
+                      : tr('cameraCountPickFlock'),
+                  hasValue: flock != null,
+                  icon: Icons.pets_outlined,
+                  enabled: draft.flocks.isNotEmpty && !_submitting,
+                  onTap: draft.flocks.isEmpty
+                      ? null
+                      : () => _pickMapItem(
+                          title: tr('cameraCountFlock'),
+                          items: draft.flocks,
+                          current: _flock,
+                          onPicked: (id) => setState(() {
+                            _flock = id;
+                            _zone = null;
+                            _withholdingAck = false;
+                          }),
+                        ),
+                ),
+                const SizedBox(height: MoxtonSpacing.tight),
+                SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: 'SALE',
+                      label: Text(
+                        tr('cameraCountSale'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    ButtonSegment(
+                      value: 'PURCHASE',
+                      label: Text(
+                        tr('cameraCountPurchase'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                  selected: {_trade},
+                  onSelectionChanged: (v) => setState(() {
+                    _trade = v.first;
+                    _withholdingAck = false;
+                  }),
+                ),
+                const SizedBox(height: MoxtonSpacing.tight),
+                TextField(
+                  controller: _unitPrice,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    fontFeatures: MoxtonType.figures,
+                  ),
+                  onChanged: (_) => setState(() => _tradeError = null),
+                  decoration: InputDecoration(
+                    labelText: tr('cameraCountUnitPrice'),
+                  ),
+                ),
+                const SizedBox(height: MoxtonSpacing.tight),
+                TextField(
+                  controller: _amount,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    fontFeatures: MoxtonType.figures,
+                  ),
+                  onChanged: (_) => setState(() => _tradeError = null),
+                  decoration: InputDecoration(
+                    labelText: tr('cameraCountTotalAmount'),
+                  ),
+                ),
+              ],
+            ),
+            confirmBanner: inWithholdingSale
+                ? MoxtonInlineAlert(
+                    type: MoxtonAlertType.error,
+                    message: tr('withholdingBadge', {'date': withholdingUntil}),
+                    description: tr('withholdingSaleWarning', {
+                      'date': withholdingUntil,
+                    }),
+                  )
+                : null,
+            confirmRows: [
+              MoxtonConfirmSummaryRow(
+                label: tr('cameraCountFlock'),
+                value: flockLabel,
+                icon: Icons.pets_outlined,
+              ),
+              MoxtonConfirmSummaryRow(
+                label: tr('cameraCountTrade'),
+                value: tr(
+                  _trade == 'SALE' ? 'cameraCountSale' : 'cameraCountPurchase',
+                ),
+                valueColor: inWithholdingSale ? MoxtonColors.error : null,
+              ),
+              MoxtonConfirmSummaryRow(
+                label: tr('quantity'),
+                value: '${draft.total} ${tr('cameraSheep')}',
+              ),
+              if (validUnit != null)
+                MoxtonConfirmSummaryRow(
+                  label: tr('cameraCountUnitPrice'),
+                  value: '\$${validUnit.toStringAsFixed(2)}',
+                ),
+              MoxtonConfirmSummaryRow(
+                label: tr('cameraCountTotalAmount'),
+                value: computedTotal != null
+                    ? '\$${computedTotal.toStringAsFixed(2)}'
+                    : tr('cameraTradePriceOptional'),
+              ),
+            ],
+            confirmExtra: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (inWithholdingSale) ...[
+                  MoxtonCard(
+                    backgroundColor: Color.alphaBlend(
+                      MoxtonColors.error.withValues(alpha: 0.10),
+                      MoxtonColors.surface,
+                    ),
+                    borderColor: MoxtonColors.error.withValues(alpha: 0.65),
+                    borderRadius: MoxtonRadius.control,
+                    padding: EdgeInsets.zero,
+                    child: CheckboxListTile(
+                      value: _withholdingAck,
+                      activeColor: MoxtonColors.error,
+                      checkColor: MoxtonColors.canvas,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      onChanged: _submitting
+                          ? null
+                          : (value) =>
+                                setState(() => _withholdingAck = value == true),
+                      title: Text(
+                        tr('cameraTradeWithholdingAck'),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: MoxtonColors.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: MoxtonSpacing.tight),
+                ],
+                OutlinedButton.icon(
+                  onPressed: _submitting
+                      ? null
+                      : () => setState(() {
+                          _tradeStage = MoxtonMorphStage.entry;
+                          _withholdingAck = false;
+                        }),
+                  icon: const Icon(
+                    Icons.arrow_back_rounded,
+                    size: MoxtonIconSize.small,
+                  ),
+                  label: Text(tr('morphBackToEdit')),
+                ),
+              ],
+            ),
+          );
+        }
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -341,65 +631,6 @@ class _CameraCountApplicationOverlayState
                     color: MoxtonColors.textPrimary,
                     fontFeatures: MoxtonType.figures,
                   ),
-                ),
-              ),
-            ],
-            if (action == 'TRADE' &&
-                _trade == 'SALE' &&
-                flock?['in_withholding'] == true) ...[
-              const SizedBox(height: MoxtonSpacing.tight),
-              MoxtonStatusBadge(
-                label: tr('withholdingBadge').replaceFirst(
-                  '{date}',
-                  formatWithholdingDate(context, flock?['withholding_until']),
-                ),
-                color: MoxtonColors.error,
-                icon: Icons.warning_amber_rounded,
-              ),
-            ],
-            if (action == 'TRADE') ...[
-              const SizedBox(height: MoxtonSpacing.tight),
-              SegmentedButton<String>(
-                showSelectedIcon: false,
-                segments: [
-                  ButtonSegment(
-                    value: 'SALE',
-                    label: Text(
-                      tr('cameraCountSale'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  ButtonSegment(
-                    value: 'PURCHASE',
-                    label: Text(
-                      tr('cameraCountPurchase'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-                selected: {_trade},
-                onSelectionChanged: (v) => setState(() => _trade = v.first),
-              ),
-              const SizedBox(height: MoxtonSpacing.tight),
-              TextField(
-                controller: _unitPrice,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: tr('cameraCountUnitPrice'),
-                ),
-              ),
-              const SizedBox(height: MoxtonSpacing.tight),
-              TextField(
-                controller: _amount,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: tr('cameraCountTotalAmount'),
                 ),
               ),
             ],

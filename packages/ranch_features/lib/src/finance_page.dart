@@ -55,13 +55,15 @@ class FinancePage extends ConsumerStatefulWidget {
 class _FinancePageState extends ConsumerState<FinancePage> {
   RanchScope get scope => widget.scope;
   RanchStrings get strings => RanchStrings.of(context);
-  String tr(String key) => strings.text(key);
+  String tr(String key, [Map<String, Object> args = const {}]) =>
+      strings.text(key, args);
 
   List<Map<String, dynamic>> _plans = [];
   List<Map<String, dynamic>> _accounts = [];
   List<Map<String, dynamic>> _enterprises = [];
   Map<String, dynamic> _report = {};
   String? _planId;
+  int _selectedMonthIndex = 0;
   bool _cashOnly = false, _loading = true;
   String? _error;
 
@@ -95,6 +97,30 @@ class _FinancePageState extends ConsumerState<FinancePage> {
         .toList();
   }
 
+  List<Map<String, dynamic>> _sortedMonths(Map<String, dynamic> report) {
+    final months = (report['months'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => item.cast<String, dynamic>())
+        .toList();
+    months.sort(
+      (a, b) => (a['month_date'] as String? ?? '').compareTo(
+        b['month_date'] as String? ?? '',
+      ),
+    );
+    return months;
+  }
+
+  int _resolveDefaultMonthIndex(List<Map<String, dynamic>> months) {
+    if (months.isEmpty) return 0;
+    final now = DateTime.now();
+    final prefix = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    final match = months.indexWhere(
+      (item) => (item['month_date'] as String? ?? '').startsWith(prefix),
+    );
+    if (match >= 0) return match;
+    return months.length - 1;
+  }
+
   Future<void> _load() async {
     if (!_canRead) return;
     try {
@@ -120,6 +146,8 @@ class _FinancePageState extends ConsumerState<FinancePage> {
         report = (jsonDecode(result.body) as Map).cast<String, dynamic>();
       }
       if (!mounted) return;
+      final redacted = redactFinanceReport(report, sensitive: _sensitive);
+      final months = _sortedMonths(redacted);
       setState(() {
         _plans = plans;
         _accounts = accounts
@@ -127,7 +155,8 @@ class _FinancePageState extends ConsumerState<FinancePage> {
             .toList();
         _enterprises = enterprises;
         _planId = plan?['id'] as String?;
-        _report = redactFinanceReport(report, sensitive: _sensitive);
+        _report = redacted;
+        _selectedMonthIndex = _resolveDefaultMonthIndex(months);
         _loading = false;
         _error = null;
       });
@@ -143,148 +172,26 @@ class _FinancePageState extends ConsumerState<FinancePage> {
 
   Future<void> _addTransaction() async {
     if (!_canWrite || _accounts.isEmpty) return;
-    final amount = TextEditingController();
-    final note = TextEditingController();
-    var direction = 'OUT';
-    var account = _accounts.first['id'] as String;
-    String? enterprise = _enterprises.firstOrNull?['id'] as String?;
-    var date = DateTime.now();
-    String? photo;
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialog) => AlertDialog(
-          title: Text(tr('financeAddTransaction')),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SegmentedButton<String>(
-                  segments: [
-                    ButtonSegment(
-                      value: 'IN',
-                      label: Text(tr('financeIncome')),
-                    ),
-                    ButtonSegment(
-                      value: 'OUT',
-                      label: Text(tr('financeExpense')),
-                    ),
-                  ],
-                  selected: {direction},
-                  onSelectionChanged: (value) =>
-                      setDialog(() => direction = value.first),
-                ),
-                const SizedBox(height: MoxtonSpacing.tight),
-                TextField(
-                  controller: amount,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: InputDecoration(labelText: tr('financeAmount')),
-                ),
-                const SizedBox(height: MoxtonSpacing.tight),
-                DropdownButtonFormField<String>(
-                  initialValue: account,
-                  decoration: InputDecoration(labelText: tr('financeAccount')),
-                  items: [
-                    for (final a in _accounts)
-                      DropdownMenuItem(
-                        value: a['id'] as String,
-                        child: Text(
-                          a['name'] as String? ??
-                              a['account_code'] as String? ??
-                              '',
-                        ),
-                      ),
-                  ],
-                  onChanged: (value) => setDialog(() {
-                    if (value != null) account = value;
-                  }),
-                ),
-                if (_enterprises.isNotEmpty)
-                  DropdownButtonFormField<String?>(
-                    initialValue: enterprise,
-                    decoration: InputDecoration(
-                      labelText: tr('financeEnterprise'),
-                    ),
-                    items: [
-                      DropdownMenuItem(
-                        value: null,
-                        child: Text(tr('financeNoEnterprise')),
-                      ),
-                      for (final e in _enterprises)
-                        DropdownMenuItem(
-                          value: e['id'] as String,
-                          child: Text(e['name'] as String? ?? ''),
-                        ),
-                    ],
-                    onChanged: (value) => setDialog(() => enterprise = value),
-                  ),
-                TextField(
-                  controller: note,
-                  decoration: InputDecoration(labelText: tr('financeNote')),
-                ),
-                TextButton.icon(
-                  onPressed: () async {
-                    final chosen = await showDatePicker(
-                      context: context,
-                      initialDate: date,
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime(2100),
-                    );
-                    if (chosen != null) setDialog(() => date = chosen);
-                  },
-                  icon: const Icon(Icons.calendar_today_outlined),
-                  label: Text(
-                    '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: () async {
-                    final path = await captureFieldPhoto(scope);
-                    if (path != null) setDialog(() => photo = path);
-                  },
-                  icon: const Icon(Icons.camera_alt_outlined),
-                  label: Text(
-                    photo == null
-                        ? tr('financeTakeReceipt')
-                        : tr('financeReceiptAttached'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tr('cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(tr('save')),
-            ),
-          ],
-        ),
+    final submission = await showMoxtonSheet<Map<String, dynamic>>(
+      context,
+      (sheetContext) => _QuickFinanceEntrySheet(
+        scope: scope,
+        accounts: _accounts,
+        enterprises: _enterprises,
       ),
+      title: tr('financeAddTransaction'),
     );
-    if (result != true || !mounted) return;
-    final value = double.tryParse(amount.text.trim());
-    if (value == null || value <= 0) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(tr('financeInvalidAmount'))));
-      return;
-    }
+    if (submission == null || !mounted) return;
     final clientUuid = newFieldUuid();
+    final photo = submission['photo'] as String?;
     final payload = <String, dynamic>{
       'client_uuid': clientUuid,
-      'tx_date':
-          '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
-      'direction': direction,
-      'amount': value,
-      'account_id': account,
-      'enterprise_id': enterprise,
-      'description': note.text.trim(),
+      'tx_date': submission['tx_date'],
+      'direction': submission['direction'],
+      'amount': submission['amount'],
+      'account_id': submission['account_id'],
+      'enterprise_id': submission['enterprise_id'],
+      'description': submission['description'],
       'is_cash': true,
       'receipt_photos': <String>[],
     };
@@ -297,32 +204,38 @@ class _FinancePageState extends ConsumerState<FinancePage> {
           targetId: clientUuid,
           clientUuid: clientUuid,
           payload: payload,
-          photoPaths: photo == null ? const [] : [photo!],
+          photoPaths: photo == null ? const [] : [photo],
         );
     await ref.read(ranchFieldMutationSyncProvider).sync(scope);
-    if (mounted) await _load();
+    if (!mounted) return;
+    showMoxtonToast(
+      context,
+      tr('financeQuickSaved'),
+      type: MoxtonToastType.success,
+    );
+    await _load();
+  }
+
+  String _formatMonthLabel(String raw, String languageCode) {
+    final match = RegExp(r'^(\d{4})-(\d{2})').firstMatch(raw);
+    if (match == null) return raw.isEmpty ? tr('financeThisMonth') : raw;
+    final year = match.group(1)!;
+    final month = match.group(2)!;
+    return languageCode == 'zh' ? '$year-$month' : '$month/$year';
   }
 
   @override
   Widget build(BuildContext context) {
     if (!_canRead) return const SizedBox.shrink();
-    final months = (_report['months'] as List? ?? const [])
-        .whereType<Map>()
-        .toList();
-    final currentMonth = DateTime.now();
-    final month = months
-        .where(
-          (item) => (item['month_date'] as String? ?? '').startsWith(
-            '${currentMonth.year}-${currentMonth.month.toString().padLeft(2, '0')}',
-          ),
-        )
-        .firstOrNull;
-    final budget =
-        (month?['budget'] as Map?)?.cast<String, dynamic>() ??
-        const <String, dynamic>{};
-    final actual =
-        (month?['actual'] as Map?)?.cast<String, dynamic>() ??
-        const <String, dynamic>{};
+    final language = Localizations.localeOf(context).languageCode;
+    final months = _sortedMonths(_report);
+    final monthPages = <MoxtonMonthlyBudgetPage>[
+      for (final month in months) _buildMonthPage(month, language),
+    ];
+    final safeMonthIndex = monthPages.isEmpty
+        ? 0
+        : _selectedMonthIndex.clamp(0, monthPages.length - 1);
+
     return Scaffold(
       appBar: AppBar(
         title: Text(tr('financeTitle')),
@@ -365,7 +278,10 @@ class _FinancePageState extends ConsumerState<FinancePage> {
                         for (final plan in _plans)
                           DropdownMenuItem(
                             value: plan['id'] as String,
-                            child: Text(plan['name'] as String? ?? ''),
+                            child: Text(
+                              plan['name'] as String? ?? '',
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                       ],
                       onChanged: (value) {
@@ -374,55 +290,18 @@ class _FinancePageState extends ConsumerState<FinancePage> {
                       },
                     ),
                   const SizedBox(height: MoxtonSpacing.tight),
-                  MoxtonCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        MoxtonSectionTitle(title: tr('financeThisMonth')),
-                        const SizedBox(height: MoxtonSpacing.tight),
-                        _sectionLine(
-                          tr('financeIncome'),
-                          budget['INCOME'],
-                          actual['INCOME'],
-                        ),
-                        _sectionLine(
-                          tr('financeDirectCost'),
-                          budget['DIRECT_COST'],
-                          actual['DIRECT_COST'],
-                        ),
-                        if (_sensitive)
-                          _sectionLine(
-                            tr('financeLabour'),
-                            budget['LABOUR'],
-                            actual['LABOUR'],
-                          ),
-                        _sectionLine(
-                          tr('financeOverhead'),
-                          budget['OVERHEAD'],
-                          actual['OVERHEAD'],
-                        ),
-                        if (_sensitive && month?['operating_net'] != null)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              top: MoxtonSpacing.tight,
-                            ),
-                            child: Text(
-                              '${tr('financeOperatingNet')}  ${_money(month?['operating_net'])}',
-                              style: MoxtonType.count,
-                            ),
-                          ),
-                        if (_report['excludes_stock_valuation'] == true)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              top: MoxtonSpacing.tight,
-                            ),
-                            child: Text(
-                              tr('financeExcludesStock'),
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ),
-                      ],
-                    ),
+                  MoxtonMonthlySwipeCard(
+                    title: tr('financeThisMonth'),
+                    pages: monthPages,
+                    selectedIndex: safeMonthIndex,
+                    onSelectedIndexChanged: (next) =>
+                        setState(() => _selectedMonthIndex = next),
+                    prevTooltip: tr('financePrevMonth'),
+                    nextTooltip: tr('financeNextMonth'),
+                    swipeHint: monthPages.length > 1
+                        ? tr('financeSwipeMonthHint')
+                        : null,
+                    emptyText: tr('financeMonthEmpty'),
                   ),
                   if (_plans.isEmpty)
                     Padding(
@@ -452,6 +331,7 @@ class _FinancePageState extends ConsumerState<FinancePage> {
                                 },
                                 (_report['budget'] as Map?)?[section],
                                 (_report['actual'] as Map?)?[section],
+                                isIncome: section == 'INCOME',
                               ),
                             if (_sensitive && _report['operating_net'] != null)
                               Padding(
@@ -473,9 +353,99 @@ class _FinancePageState extends ConsumerState<FinancePage> {
     );
   }
 
-  Widget _sectionLine(String title, dynamic budget, dynamic actual) {
+  MoxtonMonthlyBudgetPage _buildMonthPage(
+    Map<String, dynamic> month,
+    String languageCode,
+  ) {
+    final budget =
+        (month['budget'] as Map?)?.cast<String, dynamic>() ??
+        const <String, dynamic>{};
+    final actual =
+        (month['actual'] as Map?)?.cast<String, dynamic>() ??
+        const <String, dynamic>{};
+    final sections = <String>[
+      'INCOME',
+      'DIRECT_COST',
+      if (_sensitive) 'LABOUR',
+      'OVERHEAD',
+    ];
+    final metrics = <MoxtonMonthlyBudgetMetric>[
+      for (final section in sections)
+        () {
+          final planned = _number(budget[section]);
+          final spent = _number(actual[section]);
+          final isIncome = section == 'INCOME';
+          String? statusLabel;
+          if (!isIncome && planned > 0) {
+            final diff = spent - planned;
+            statusLabel = diff > 0
+                ? tr('financeOverBudget', {'amount': _money(diff)})
+                : tr('financeUnderBudget', {'amount': _money(-diff)});
+          }
+          return MoxtonMonthlyBudgetMetric(
+            label: switch (section) {
+              'INCOME' => tr('financeIncome'),
+              'DIRECT_COST' => tr('financeDirectCost'),
+              'LABOUR' => tr('financeLabour'),
+              _ => tr('financeOverhead'),
+            },
+            actual: spent,
+            budget: planned,
+            actualText: _money(spent),
+            budgetText: _money(planned),
+            isIncome: isIncome,
+            statusLabel: statusLabel,
+          );
+        }(),
+    ];
+
+    final hasOperatingNet = _sensitive && month['operating_net'] != null;
+    final visibleActualTotal = metrics.fold<double>(
+      0,
+      (sum, item) => sum + item.actual,
+    );
+    final visibleBudgetTotal = metrics.fold<double>(
+      0,
+      (sum, item) => sum + item.budget,
+    );
+
+    final summaryLabel = hasOperatingNet
+        ? tr('financeOperatingNet')
+        : tr('financeBudgetTotal', {'amount': _money(visibleBudgetTotal)});
+    final summaryValue = hasOperatingNet
+        ? _money(month['operating_net'])
+        : _money(visibleActualTotal);
+    final summarySecondary = hasOperatingNet
+        ? tr('financeBudgetTotal', {'amount': _money(visibleBudgetTotal)})
+        : null;
+
+    final rawDate = month['month_date'] as String? ?? '';
+    return MoxtonMonthlyBudgetPage(
+      monthKey: rawDate,
+      monthLabel: _formatMonthLabel(rawDate, languageCode),
+      summaryLabel: summaryLabel,
+      summaryValue: summaryValue,
+      summarySecondary: summarySecondary,
+      metrics: metrics,
+      footer: _report['excludes_stock_valuation'] == true
+          ? Text(
+              tr('financeExcludesStock'),
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          : null,
+    );
+  }
+
+  Widget _sectionLine(
+    String title,
+    dynamic budget,
+    dynamic actual, {
+    bool isIncome = false,
+  }) {
     final planned = _number(budget), spent = _number(actual);
     final progress = planned <= 0 ? 0.0 : (spent / planned).clamp(0.0, 1.0);
+    final over = !isIncome && planned > 0 && spent > planned;
+    final favorable = isIncome && planned > 0 && spent >= planned;
     return Padding(
       padding: const EdgeInsets.only(top: MoxtonSpacing.tight),
       child: Column(
@@ -486,12 +456,26 @@ class _FinancePageState extends ConsumerState<FinancePage> {
               Expanded(child: Text(title)),
               Text(
                 '${_money(spent)} / ${_money(planned)}',
-                style: MoxtonType.tooltip,
+                style: MoxtonType.tooltip.copyWith(
+                  color: over ? MoxtonColors.error : MoxtonColors.textPrimary,
+                ),
               ),
             ],
           ),
           const SizedBox(height: MoxtonSpacing.inline),
-          LinearProgressIndicator(value: progress),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(MoxtonRadius.pill),
+            child: LinearProgressIndicator(
+              minHeight: 6,
+              value: progress,
+              color: over
+                  ? MoxtonColors.error
+                  : favorable
+                  ? MoxtonColors.success
+                  : MoxtonColors.accentBright,
+              backgroundColor: MoxtonColors.surfaceRaised,
+            ),
+          ),
         ],
       ),
     );
@@ -500,6 +484,277 @@ class _FinancePageState extends ConsumerState<FinancePage> {
   double _number(Object? value) =>
       value is num ? value.toDouble() : double.tryParse('$value') ?? 0;
   String _money(Object? value) => _number(value).toStringAsFixed(2);
+}
+
+/// M3-C 现场财务快速记账单手表单（Shots 1760 骨架 + Moxton 深炭黑/语义微调皮肤）。
+class _QuickFinanceEntrySheet extends StatefulWidget {
+  const _QuickFinanceEntrySheet({
+    required this.scope,
+    required this.accounts,
+    required this.enterprises,
+  });
+
+  final RanchScope scope;
+  final List<Map<String, dynamic>> accounts;
+  final List<Map<String, dynamic>> enterprises;
+
+  @override
+  State<_QuickFinanceEntrySheet> createState() =>
+      _QuickFinanceEntrySheetState();
+}
+
+class _QuickFinanceEntrySheetState extends State<_QuickFinanceEntrySheet> {
+  final _amount = TextEditingController();
+  final _note = TextEditingController();
+  String _direction = 'OUT';
+  String? _accountId;
+  String? _lastExpenseAccountId;
+  String? _lastIncomeAccountId;
+  String? _enterpriseId;
+  DateTime _date = DateTime.now();
+  String? _photo;
+  String? _amountError;
+
+  @override
+  void initState() {
+    super.initState();
+    _enterpriseId = widget.enterprises.firstOrNull?['id'] as String?;
+    _syncAccountForDirection(_direction);
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  ({List<Map<String, dynamic>> items, bool fallbackAll}) _accountsFor(
+    String direction,
+  ) {
+    final matched = widget.accounts.where((a) {
+      final section = (a['section'] as String? ?? '').toUpperCase();
+      return direction == 'IN' ? section == 'INCOME' : section != 'INCOME';
+    }).toList();
+    if (matched.isNotEmpty) return (items: matched, fallbackAll: false);
+    return (items: widget.accounts, fallbackAll: true);
+  }
+
+  void _syncAccountForDirection(String direction) {
+    final resolved = _accountsFor(direction).items;
+    if (resolved.isEmpty) {
+      _accountId = null;
+      return;
+    }
+    final preferred = direction == 'IN'
+        ? _lastIncomeAccountId
+        : _lastExpenseAccountId;
+    if (preferred != null && resolved.any((a) => a['id'] == preferred)) {
+      _accountId = preferred;
+      return;
+    }
+    _accountId = resolved.first['id'] as String;
+  }
+
+  void _setDirection(bool isIncome) {
+    final next = isIncome ? 'IN' : 'OUT';
+    if (next == _direction) return;
+    if (_direction == 'IN') {
+      _lastIncomeAccountId = _accountId;
+    } else {
+      _lastExpenseAccountId = _accountId;
+    }
+    setState(() {
+      _direction = next;
+      _syncAccountForDirection(next);
+    });
+  }
+
+  IconData _iconForAccount(Map<String, dynamic> account) {
+    final section = (account['section'] as String? ?? '').toUpperCase();
+    return switch (section) {
+      'INCOME' => Icons.payments_outlined,
+      'DIRECT_COST' => Icons.agriculture_outlined,
+      'LABOUR' => Icons.groups_outlined,
+      'OVERHEAD' => Icons.receipt_long_outlined,
+      _ => Icons.account_balance_wallet_outlined,
+    };
+  }
+
+  String _isoDate(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+  String _displayDate(DateTime date, String languageCode) =>
+      languageCode == 'zh'
+      ? _isoDate(date)
+      : '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+
+  void _submit() {
+    final value = double.tryParse(_amount.text.trim());
+    if (value == null || value <= 0 || !value.isFinite) {
+      setState(
+        () => _amountError = RanchStrings.of(
+          context,
+        ).text('financeInvalidAmount'),
+      );
+      return;
+    }
+    if (_accountId == null) return;
+    Navigator.pop<Map<String, dynamic>>(context, {
+      'tx_date': _isoDate(_date),
+      'direction': _direction,
+      'amount': value,
+      'account_id': _accountId,
+      'enterprise_id': _enterpriseId,
+      'description': _note.text.trim(),
+      'photo': _photo,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = RanchStrings.of(context);
+    String tr(String key) => strings.text(key);
+    final isIncome = _direction == 'IN';
+    final accent = isIncome ? MoxtonColors.success : MoxtonColors.accentBright;
+    final resolved = _accountsFor(_direction);
+    final options = [
+      for (final a in resolved.items)
+        MoxtonCategoryOption(
+          id: a['id'] as String,
+          label: a['name'] as String? ?? a['account_code'] as String? ?? '',
+          icon: _iconForAccount(a),
+        ),
+    ];
+    final language = Localizations.localeOf(context).languageCode;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MoxtonDirectionPillToggle(
+          isIncome: isIncome,
+          expenseLabel: tr('financeExpense'),
+          incomeLabel: tr('financeIncome'),
+          onChanged: _setDirection,
+        ),
+        const SizedBox(height: MoxtonSpacing.tight),
+        MoxtonSemanticAmountField(
+          controller: _amount,
+          isIncome: isIncome,
+          labelText: tr('financeAmount'),
+          directionHint: tr(
+            isIncome
+                ? 'financeDirectionIncomeHint'
+                : 'financeDirectionExpenseHint',
+          ),
+          errorText: _amountError,
+          onChanged: (_) {
+            if (_amountError != null) setState(() => _amountError = null);
+          },
+        ),
+        const SizedBox(height: MoxtonSpacing.tight),
+        MoxtonCategoryStripPicker(
+          label: tr('financeAccount'),
+          helperText: resolved.fallbackAll
+              ? tr('financeNoAccountForType')
+              : null,
+          prevTooltip: tr('financePrevCategory'),
+          nextTooltip: tr('financeNextCategory'),
+          accentColor: accent,
+          options: options,
+          selectedId: _accountId,
+          onSelected: (id) => setState(() {
+            _accountId = id;
+            if (isIncome) {
+              _lastIncomeAccountId = id;
+            } else {
+              _lastExpenseAccountId = id;
+            }
+          }),
+        ),
+        if (widget.enterprises.isNotEmpty) ...[
+          const SizedBox(height: MoxtonSpacing.tight),
+          DropdownButtonFormField<String?>(
+            initialValue: _enterpriseId,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: tr('financeEnterprise')),
+            items: [
+              DropdownMenuItem(
+                value: null,
+                child: Text(
+                  tr('financeNoEnterprise'),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              for (final e in widget.enterprises)
+                DropdownMenuItem(
+                  value: e['id'] as String,
+                  child: Text(
+                    e['name'] as String? ?? '',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (value) => setState(() => _enterpriseId = value),
+          ),
+        ],
+        const SizedBox(height: MoxtonSpacing.tight),
+        TextField(
+          controller: _note,
+          decoration: InputDecoration(labelText: tr('financeNote')),
+        ),
+        const SizedBox(height: MoxtonSpacing.tight),
+        Wrap(
+          spacing: MoxtonSpacing.iconGap,
+          runSpacing: MoxtonSpacing.iconGap,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () async {
+                final chosen = await showDatePicker(
+                  context: context,
+                  initialDate: _date,
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime(2100),
+                );
+                if (chosen != null) setState(() => _date = chosen);
+              },
+              icon: const Icon(Icons.calendar_today_outlined),
+              label: Text(_displayDate(_date, language)),
+            ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final path = await captureFieldPhoto(widget.scope);
+                if (path != null && mounted) setState(() => _photo = path);
+              },
+              icon: const Icon(Icons.camera_alt_outlined),
+              label: Text(
+                _photo == null
+                    ? tr('financeTakeReceipt')
+                    : tr('financeReceiptAttached'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: MoxtonSpacing.regular),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('cancel')),
+              ),
+            ),
+            const SizedBox(width: MoxtonSpacing.tight),
+            Expanded(
+              flex: 2,
+              child: FilledButton(onPressed: _submit, child: Text(tr('save'))),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 /// 离线同步入口也可由无界面测试和恢复任务直接调用。

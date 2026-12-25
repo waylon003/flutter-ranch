@@ -1238,5 +1238,260 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'Shots 1402: CounterPage 卖羊填价支持录入↔确认共享锚点平滑切换、校验保活、返回不丢数值与停药期红标 W 合规确认 (${locale.languageCode})',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final db = RanchDatabase.memory();
+        addTearDown(db.close);
+        await db.cacheDevices(scope, const [
+          {
+            'ranch_id': 'ranch-a',
+            'id': 'cam-1',
+            'device_sn': 'SC-018',
+            'name': 'North Counter',
+            'product_type': 'ai_camera',
+            'status': 'active',
+          },
+        ]);
+        final cloud = CloudHttpClient(
+          Uri.parse('https://cloud.invalid'),
+          credentials: const CloudCredential('test'),
+          transport: MockClient((req) async {
+            if (req.url.path.endsWith('/devices')) {
+              return http.Response(
+                jsonEncode([
+                  {
+                    'ranch_id': 'ranch-a',
+                    'id': 'cam-1',
+                    'device_sn': 'SC-018',
+                    'name': 'North Counter',
+                    'product_type': 'ai_camera',
+                    'status': 'active',
+                  },
+                ]),
+                200,
+              );
+            }
+            if (req.url.path.endsWith('/flocks')) {
+              return http.Response(
+                jsonEncode([
+                  {
+                    'id': 'flock-whp',
+                    'name': 'Treated Wethers',
+                    'quantity': 60,
+                    'zone_id': 'z1',
+                    'in_withholding': true,
+                    'withholding_until': '2027-01-15',
+                  },
+                ]),
+                200,
+              );
+            }
+            if (req.url.path.endsWith('/zones')) {
+              return http.Response(
+                jsonEncode([
+                  {'id': 'z1', 'name': 'North paddock'},
+                ]),
+                200,
+              );
+            }
+            if (req.url.path.endsWith('/tasks')) {
+              return http.Response('[]', 200);
+            }
+            return http.Response(
+              jsonEncode({
+                'items': [
+                  {
+                    'id': 'cs-12',
+                    'session_id': 12,
+                    'started_at_ms': DateTime.utc(
+                      2026,
+                      12,
+                      24,
+                      9,
+                      0,
+                    ).millisecondsSinceEpoch,
+                    'ended_at_ms': DateTime.utc(
+                      2026,
+                      12,
+                      24,
+                      9,
+                      15,
+                    ).millisecondsSinceEpoch,
+                    'total': 10,
+                    'videos': const [],
+                  },
+                ],
+              }),
+              200,
+            );
+          }),
+        );
+        addTearDown(cloud.close);
+        final localDevice = LocalDevice(
+          accountId: scope.userId,
+          ranchId: scope.ranchId,
+          deviceSn: 'SC-018',
+          productType: 'ai_camera',
+          name: 'North Counter',
+          status: 'active',
+          updatedAt: DateTime.utc(2026, 12, 24),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              ranchAuthSessionProvider.overrideWith(
+                (_) => RanchAuthSession(
+                  userId: scope.userId,
+                  accessToken: 'token',
+                  expiresAt: DateTime.utc(2100),
+                ),
+              ),
+              activeRanchIdProvider.overrideWith((_) => scope.ranchId),
+              ranchMembershipsProvider.overrideWith(
+                (_) => const [
+                  RanchMembership(
+                    ranch: {'id': 'ranch-a', 'name': 'Demo Ranch'},
+                    role: RanchRole.owner,
+                    effectivePerms: {
+                      'asset': {'level': 'admin'},
+                      'task': {'level': 'admin', 'scope': 'all'},
+                    },
+                  ),
+                ],
+              ),
+              cloudHttpClientProvider.overrideWithValue(cloud),
+              ranchIdentityControllerProvider.overrideWith(
+                (ref) => RanchIdentityController(ref),
+              ),
+            ],
+            child: MaterialApp(
+              theme: moxtonTheme(),
+              locale: locale,
+              supportedLocales: ranchSupportedLocales,
+              localizationsDelegates: ranchLocalizationsDelegates,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  disableAnimations: locale.languageCode == 'en',
+                  textScaler: const TextScaler.linear(1.3),
+                ),
+                child: child!,
+              ),
+              home: CounterPage(
+                scope: scope,
+                database: db,
+                device: localDevice,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final strings = RanchStrings.of(
+          tester.element(find.byType(CounterPage)),
+        );
+        final listScroll = find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        );
+        await tester.scrollUntilVisible(
+          find.text(strings.text('cameraApplyCount')),
+          200,
+          scrollable: listScroll,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(strings.text('cameraApplyCount')));
+        await tester.pumpAndSettle();
+
+        // 切换到「买卖装卸」并选择处于停药期的羊群。
+        await tester.tap(find.text(strings.text('cameraCountTrade')));
+        await tester.pumpAndSettle();
+        expect(find.byType(MoxtonValueConfirmMorph), findsOneWidget);
+
+        final pickFlock = find.text(strings.text('cameraCountPickFlock'));
+        await tester.ensureVisible(pickFlock);
+        await tester.pumpAndSettle();
+        await tester.tap(pickFlock);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Treated Wethers'));
+        await tester.pumpAndSettle();
+
+        // 验证停药期红标 W 日期格式（zh: 2027-01-15, en_AU: 15/01/2027）。
+        final expectedDate = locale.languageCode == 'zh'
+            ? '2027-01-15'
+            : '15/01/2027';
+        expect(
+          find.text(strings.text('withholdingBadge', {'date': expectedDate})),
+          findsOneWidget,
+        );
+
+        // 输入非法负单价触发校验提示，不切到确认态。
+        final unitField = find.widgetWithText(
+          TextField,
+          strings.text('cameraCountUnitPrice'),
+        );
+        await tester.ensureVisible(unitField);
+        await tester.enterText(unitField, '-50');
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(FilledButton, strings.text('cameraTradeReview')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text(strings.text('cameraTradeInvalidPrice')),
+          findsOneWidget,
+        );
+
+        // 输入有效单价 125.5 后切入二次确认态。
+        await tester.enterText(unitField, '125.5');
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(FilledButton, strings.text('cameraTradeReview')),
+        );
+        await tester.pumpAndSettle();
+
+        // 二次确认态呈现停药期合规勾选与红标确认按钮，且未勾选前不可提交。
+        expect(find.text('\$1255.00'), findsWidgets);
+        final confirmBtn = find.widgetWithText(
+          FilledButton,
+          strings.text('withholdingConfirm'),
+        );
+        expect(tester.widget<FilledButton>(confirmBtn).onPressed, isNull);
+
+        // 返回修改态，确认已填单价 125.5 完整保留。
+        final backBtn = find.text(strings.text('morphBackToEdit'));
+        await tester.ensureVisible(backBtn);
+        await tester.tap(backBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('125.5'), findsOneWidget);
+
+        // 再次进入确认态并勾选停药期合规声明后提交。
+        await tester.tap(
+          find.widgetWithText(FilledButton, strings.text('cameraTradeReview')),
+        );
+        await tester.pumpAndSettle();
+        final ackTile = find.text(strings.text('cameraTradeWithholdingAck'));
+        await tester.ensureVisible(ackTile);
+        await tester.tap(ackTile);
+        await tester.pumpAndSettle();
+
+        expect(tester.getSize(confirmBtn).height, greaterThanOrEqualTo(48));
+        await tester.tap(confirmBtn);
+        await tester.pumpAndSettle();
+
+        final queued = await db.pendingFieldMutations(scope);
+        expect(queued, hasLength(1));
+        final body = jsonDecode(queued.single.payloadJson);
+        expect(body['event_type'], 'SALE');
+        expect(body['unit_price'], 125.5);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 }

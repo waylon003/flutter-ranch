@@ -277,4 +277,49 @@ void main() {
     expect(find.text('h'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Shots 0381: 短拖取消不提交，快滑右扫快速打卡与完工并弹顶部 Toast，常规按钮保留', (
+    tester,
+  ) async {
+    await mount(tester, offline: true);
+    final cardTitle = find.text(mine['title'] as String);
+
+    // 短右拖松手取消，不产生离线队列记录。
+    final shortDrag = await tester.startGesture(tester.getCenter(cardTitle));
+    await shortDrag.moveBy(const Offset(36, 0));
+    await tester.pump();
+    await shortDrag.up();
+    await tester.pumpAndSettle();
+    expect(await db.pendingFieldMutations(scope), isEmpty);
+
+    // 右滑过阈值快速开始任务，弹出顶部 Toast，且常规按钮仍保留（切换为 Complete task）。
+    await tester.drag(cardTitle, const Offset(190, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Task started · queued for sync'), findsOneWidget);
+    final completeBtn = find.widgetWithText(OutlinedButton, 'Complete task');
+    expect(completeBtn, findsOneWidget);
+    expect(tester.getSize(completeBtn).height, greaterThanOrEqualTo(48));
+
+    // 再次右滑快速完工，弹出顶部完工 Toast 并入队 DONE。
+    await tester.drag(cardTitle, const Offset(190, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Task completed · queued for sync'), findsOneWidget);
+
+    final queued = await db.pendingFieldMutations(scope);
+    expect(queued, hasLength(2));
+    final statuses = queued
+        .map((r) => jsonDecode(r.payloadJson)['status'])
+        .toSet();
+    expect(statuses, {'IN_PROGRESS', 'DONE'});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Shots 0381: 只读权限下禁用右滑打卡完工', (tester) async {
+    await mount(tester, level: 'read', offline: true);
+    final cardTitle = find.text(mine['title'] as String);
+    await tester.drag(cardTitle, const Offset(200, 0));
+    await tester.pumpAndSettle();
+    expect(await db.pendingFieldMutations(scope), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 }

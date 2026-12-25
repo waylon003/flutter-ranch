@@ -125,11 +125,102 @@ class _InventoryFormState extends State<_InventoryForm> {
   String? _targetId;
   String _targetType = 'FLOCK';
   DateTime _date = DateTime.now();
+  MoxtonMorphStage _stage = MoxtonMorphStage.entry;
+  String? _validationError;
+  bool _submitting = false;
   final _quantity = TextEditingController();
+
   @override
   void dispose() {
     _quantity.dispose();
     super.dispose();
+  }
+
+  String _isoDate(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+  void _continueToConfirm(
+    RanchStrings strings,
+    Map<String, dynamic>? selected,
+  ) {
+    if (selected == null) {
+      setState(() => _validationError = strings.text('inventorySelectItem'));
+      return;
+    }
+    if (_targetId == null) {
+      setState(() => _validationError = strings.text('inventorySelectTarget'));
+      return;
+    }
+    final parsed = num.tryParse(_quantity.text.trim());
+    if (parsed == null || parsed <= 0 || !parsed.isFinite) {
+      setState(
+        () => _validationError = strings.text('inventoryInvalidQuantity'),
+      );
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _validationError = null;
+      _stage = MoxtonMorphStage.confirm;
+    });
+  }
+
+  Future<void> _submitApplication() async {
+    if (_submitting || _inventoryId == null || _targetId == null) return;
+    final parsed = num.tryParse(_quantity.text.trim());
+    if (parsed == null || parsed <= 0 || !parsed.isFinite) {
+      setState(() {
+        _stage = MoxtonMorphStage.entry;
+        _validationError = RanchStrings.of(
+          context,
+        ).text('inventoryInvalidQuantity');
+      });
+      return;
+    }
+    setState(() => _submitting = true);
+    try {
+      final uuid = newFieldUuid();
+      final day = _isoDate(_date);
+      final payload = <String, dynamic>{
+        'operation': 'inventory_apply',
+        'client_uuid': uuid,
+        'target_type': _targetType,
+        'target_id': _targetId,
+        'applied_date': day,
+        'quantity_used': parsed,
+      };
+      await widget.ref
+          .read(ranchDatabaseProvider)
+          .queueFieldMutation(
+            widget.scope,
+            mutationId: newFieldUuid(),
+            kind: 'livestock_movement',
+            targetId: _inventoryId!,
+            clientUuid: uuid,
+            payload: payload,
+          );
+      await widget.ref.read(ranchFieldMutationSyncProvider).sync(widget.scope);
+      final queued =
+          (await widget.ref
+                  .read(ranchDatabaseProvider)
+                  .fieldMutationHistory(widget.scope))
+              .where((item) => item.clientUuid == uuid)
+              .firstOrNull;
+      if (mounted) {
+        final strings = RanchStrings.of(context);
+        final conflict = queued?.errorCode == 'INSUFFICIENT_STOCK';
+        showMoxtonToast(
+          context,
+          strings.text(
+            conflict ? 'inventoryInsufficientStock' : 'inventorySavedOffline',
+          ),
+          type: conflict ? MoxtonToastType.error : MoxtonToastType.success,
+        );
+        Navigator.pop(context);
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   @override
@@ -144,178 +235,311 @@ class _InventoryFormState extends State<_InventoryForm> {
     final selected = items.where((v) => v['id'] == _inventoryId).firstOrNull;
     final targets = _targetType == 'FLOCK' ? widget.flocks : widget.zones;
     if (!targets.any((v) => v['id'] == _targetId)) _targetId = null;
+    final selectedTarget = targets
+        .where((v) => v['id'] == _targetId)
+        .firstOrNull;
     final locale = Localizations.localeOf(context);
     String dateText(DateTime date) => locale.languageCode == 'zh'
-        ? '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}'
+        ? _isoDate(date)
         : '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SegmentedButton<String>(
-          segments: [
-            ButtonSegment(
-              value: 'LIVESTOCK_TREATMENT',
-              label: Text(tr('inventoryMedicine')),
-            ),
-            ButtonSegment(value: 'FEED', label: Text(tr('inventoryFeed'))),
-          ],
-          selected: {_category!},
-          onSelectionChanged: (value) => setState(() {
-            _category = value.first;
-            _inventoryId = null;
-          }),
-        ),
-        const SizedBox(height: MoxtonSpacing.tight),
-        DropdownButtonFormField<String>(
-          initialValue: _inventoryId,
-          isExpanded: true,
-          decoration: InputDecoration(labelText: tr('inventoryTitle')),
-          items: [
-            for (final item in items)
-              DropdownMenuItem(
-                value: item['id'] as String,
-                child: Text(
-                  item['name'] as String? ?? '',
+
+    final unit = (selected?['unit'] as String?) ?? '';
+    final remaining = (selected?['remaining_qty'] as num?)?.toDouble() ?? 0.0;
+    final qtyParsed = double.tryParse(_quantity.text.trim());
+    final qtyDisplay = qtyParsed != null && qtyParsed > 0
+        ? _quantity.text.trim()
+        : '0';
+    final exceedsStock =
+        selected != null && qtyParsed != null && qtyParsed > remaining;
+    final whpDays = (selected?['meat_whp_days'] as num?)?.toInt() ?? 0;
+    final esiDays = (selected?['esi_days'] as num?)?.toInt() ?? 0;
+    final hasWithholding =
+        _category == 'LIVESTOCK_TREATMENT' && (whpDays > 0 || esiDays > 0);
+    final maxWhp = whpDays >= esiDays ? whpDays : esiDays;
+    final clearDate = _date.add(Duration(days: maxWhp));
+    final clearDateFormatted = formatWithholdingDate(
+      context,
+      _isoDate(clearDate),
+    );
+    final canSeeSensitive =
+        ((widget.ref
+                    .read(activeRanchMembershipProvider)
+                    ?.effectivePerms['finance']
+                as Map?)?['sensitive']
+            as bool?) ==
+        true;
+    final costPerUnit = (selected?['cost_per_unit'] as num?)?.toDouble();
+
+    final subtitleParts = <String>[
+      if (selected != null) '${selected['name'] ?? ''}',
+      if (selectedTarget != null) '${selectedTarget['name'] ?? ''}',
+    ];
+
+    return MoxtonValueConfirmMorph(
+      stage: _stage,
+      anchorLabel: tr('inventoryQuantity'),
+      anchorValue: qtyDisplay,
+      anchorUnit: unit.isNotEmpty ? unit : null,
+      anchorSubtitle: subtitleParts.isNotEmpty
+          ? subtitleParts.join(' · ')
+          : tr('inventoryTitle'),
+      anchorHighlightColor: hasWithholding ? MoxtonColors.error : null,
+      anchorBadge: hasWithholding
+          ? MoxtonStatusBadge(
+              label: tr('withholdingBadge', {'date': clearDateFormatted}),
+              color: MoxtonColors.error,
+              icon: Icons.warning_amber_rounded,
+            )
+          : null,
+      validationError: _validationError,
+      destructiveConfirm: hasWithholding,
+      loading: _submitting,
+      continueLabel: tr('inventoryReviewApply'),
+      confirmLabel: tr('inventoryConfirmApply'),
+      onContinue: () => _continueToConfirm(strings, selected),
+      onBack: () => setState(() => _stage = MoxtonMorphStage.entry),
+      onConfirm: _submitApplication,
+      entryChild: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(
+                value: 'LIVESTOCK_TREATMENT',
+                label: Text(
+                  tr('inventoryMedicine'),
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-          ],
-          onChanged: (value) => setState(() => _inventoryId = value),
-        ),
-        if (selected != null) ...[
+              ButtonSegment(
+                value: 'FEED',
+                label: Text(
+                  tr('inventoryFeed'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+            selected: {_category!},
+            onSelectionChanged: (value) => setState(() {
+              _category = value.first;
+              _inventoryId = null;
+              _validationError = null;
+            }),
+          ),
           const SizedBox(height: MoxtonSpacing.tight),
-          MoxtonCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${tr('inventoryRemaining')}: ${selected['remaining_qty'] ?? 0} ${selected['unit'] ?? ''}',
-                ),
-                Text(
-                  tr('inventoryWithholding', {
-                    'days': (selected['meat_whp_days'] as num?)?.toInt() ?? 0,
-                    'esi': (selected['esi_days'] as num?)?.toInt() ?? 0,
-                  }),
-                ),
-                if (((widget.ref
-                                    .read(activeRanchMembershipProvider)
-                                    ?.effectivePerms['finance']
-                                as Map?)?['sensitive']
-                            as bool?) ==
-                        true &&
-                    selected['cost_per_unit'] != null)
-                  Text(
-                    '${tr('inventoryCost')}: ${selected['cost_per_unit']} ${selected['unit'] ?? ''}',
+          DropdownButtonFormField<String>(
+            initialValue: _inventoryId,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: tr('inventoryTitle')),
+            items: [
+              for (final item in items)
+                DropdownMenuItem(
+                  value: item['id'] as String,
+                  child: Text(
+                    item['name'] as String? ?? '',
+                    overflow: TextOverflow.ellipsis,
                   ),
-              ],
+                ),
+            ],
+            onChanged: (value) => setState(() {
+              _inventoryId = value;
+              _validationError = null;
+            }),
+          ),
+          if (selected != null) ...[
+            const SizedBox(height: MoxtonSpacing.tight),
+            MoxtonCard(
+              borderRadius: MoxtonRadius.control,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${tr('inventoryRemaining')}: ${selected['remaining_qty'] ?? 0} $unit',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: MoxtonColors.textPrimary,
+                      fontFeatures: MoxtonType.figures,
+                    ),
+                  ),
+                  const SizedBox(height: MoxtonSpacing.inline),
+                  Text(
+                    tr('inventoryWithholding', {
+                      'days': whpDays,
+                      'esi': esiDays,
+                    }),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: hasWithholding
+                          ? MoxtonColors.error
+                          : MoxtonColors.textSecondary,
+                      fontFeatures: MoxtonType.figures,
+                    ),
+                  ),
+                  if (canSeeSensitive && costPerUnit != null) ...[
+                    const SizedBox(height: MoxtonSpacing.inline),
+                    Text(
+                      '${tr('inventoryCost')}: ${selected['cost_per_unit']} $unit',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontFeatures: MoxtonType.figures,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: MoxtonSpacing.tight),
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(
+                value: 'FLOCK',
+                label: Text(
+                  tr('livestock'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              ButtonSegment(
+                value: 'ZONE',
+                label: Text(
+                  tr('inventoryTarget'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+            selected: {_targetType},
+            onSelectionChanged: (value) => setState(() {
+              _targetType = value.first;
+              _targetId = null;
+              _validationError = null;
+            }),
+          ),
+          const SizedBox(height: MoxtonSpacing.tight),
+          DropdownButtonFormField<String>(
+            initialValue: _targetId,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: tr('inventoryTarget')),
+            items: [
+              for (final item in targets)
+                DropdownMenuItem(
+                  value: item['id'] as String,
+                  child: Text(
+                    item['name'] as String? ?? '',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (value) => setState(() {
+              _targetId = value;
+              _validationError = null;
+            }),
+          ),
+          const SizedBox(height: MoxtonSpacing.tight),
+          TextField(
+            controller: _quantity,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: Theme.of(
+              context,
+            ).textTheme.bodyLarge?.copyWith(fontFeatures: MoxtonType.figures),
+            onChanged: (_) => setState(() => _validationError = null),
+            decoration: InputDecoration(
+              labelText: tr('inventoryQuantity'),
+              suffixText: unit.isNotEmpty ? unit : null,
             ),
           ),
+          if (exceedsStock) ...[
+            const SizedBox(height: MoxtonSpacing.iconGap),
+            MoxtonInlineAlert(
+              type: MoxtonAlertType.warning,
+              message: tr('inventoryExceedsStockWarning', {
+                'remaining': remaining.toStringAsFixed(1),
+                'unit': unit,
+              }),
+            ),
+          ],
+          const SizedBox(height: MoxtonSpacing.tight),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final value = await showDatePicker(
+                context: context,
+                initialDate: _date,
+                firstDate: DateTime(2000),
+                lastDate: DateTime(2100),
+              );
+              if (value != null) setState(() => _date = value);
+            },
+            icon: const Icon(Icons.calendar_today_outlined),
+            label: Text('${tr('inventoryDate')}: ${dateText(_date)}'),
+          ),
         ],
-        const SizedBox(height: MoxtonSpacing.tight),
-        SegmentedButton<String>(
-          segments: [
-            ButtonSegment(value: 'FLOCK', label: Text(tr('livestock'))),
-            ButtonSegment(value: 'ZONE', label: Text(tr('inventoryTarget'))),
-          ],
-          selected: {_targetType},
-          onSelectionChanged: (value) => setState(() {
-            _targetType = value.first;
-            _targetId = null;
-          }),
+      ),
+      confirmBanner: hasWithholding
+          ? MoxtonInlineAlert(
+              type: MoxtonAlertType.error,
+              message: tr('inventoryWithholdingEnd', {
+                'date': clearDateFormatted,
+              }),
+              description: tr('inventoryWithholdingConfirmHint', {
+                'days': whpDays,
+                'esi': esiDays,
+              }),
+            )
+          : exceedsStock
+          ? MoxtonInlineAlert(
+              type: MoxtonAlertType.warning,
+              message: tr('inventoryExceedsStockWarning', {
+                'remaining': remaining.toStringAsFixed(1),
+                'unit': unit,
+              }),
+            )
+          : null,
+      confirmRows: [
+        MoxtonConfirmSummaryRow(
+          label: tr('inventoryTitle'),
+          value: '${selected?['name'] ?? ''}',
+          icon: _category == 'LIVESTOCK_TREATMENT'
+              ? Icons.medication_outlined
+              : Icons.grass_outlined,
         ),
-        const SizedBox(height: MoxtonSpacing.tight),
-        DropdownButtonFormField<String>(
-          initialValue: _targetId,
-          isExpanded: true,
-          decoration: InputDecoration(labelText: tr('inventoryTarget')),
-          items: [
-            for (final item in targets)
-              DropdownMenuItem(
-                value: item['id'] as String,
-                child: Text(
-                  item['name'] as String? ?? '',
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-          ],
-          onChanged: (value) => setState(() => _targetId = value),
+        MoxtonConfirmSummaryRow(
+          label: tr('inventoryTarget'),
+          value: '${selectedTarget?['name'] ?? ''}',
+          icon: _targetType == 'FLOCK'
+              ? Icons.pets_outlined
+              : Icons.place_outlined,
         ),
-        const SizedBox(height: MoxtonSpacing.tight),
-        TextField(
-          controller: _quantity,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(labelText: tr('inventoryQuantity')),
+        MoxtonConfirmSummaryRow(
+          label: tr('inventoryQuantity'),
+          value: '$qtyDisplay ${unit.trim()}'.trim(),
         ),
-        const SizedBox(height: MoxtonSpacing.tight),
-        OutlinedButton.icon(
-          onPressed: () async {
-            final value = await showDatePicker(
-              context: context,
-              initialDate: _date,
-              firstDate: DateTime(2000),
-              lastDate: DateTime(2100),
-            );
-            if (value != null) setState(() => _date = value);
-          },
-          icon: const Icon(Icons.calendar_today_outlined),
-          label: Text('${tr('inventoryDate')}: ${dateText(_date)}'),
+        MoxtonConfirmSummaryRow(
+          label: tr('inventoryRemainingAfter'),
+          value: '${(remaining - (qtyParsed ?? 0)).toStringAsFixed(2)} $unit'
+              .trim(),
+          valueColor: exceedsStock ? MoxtonColors.error : null,
         ),
-        const SizedBox(height: MoxtonSpacing.regular),
-        FilledButton(
-          onPressed:
-              selected == null ||
-                  _targetId == null ||
-                  (num.tryParse(_quantity.text) ?? 0) <= 0
-              ? null
-              : () async {
-                  final uuid = newFieldUuid();
-                  final day =
-                      '${_date.year.toString().padLeft(4, '0')}-${_date.month.toString().padLeft(2, '0')}-${_date.day.toString().padLeft(2, '0')}';
-                  final payload = <String, dynamic>{
-                    'operation': 'inventory_apply',
-                    'client_uuid': uuid,
-                    'target_type': _targetType,
-                    'target_id': _targetId,
-                    'applied_date': day,
-                    'quantity_used': num.parse(_quantity.text),
-                  };
-                  await widget.ref
-                      .read(ranchDatabaseProvider)
-                      .queueFieldMutation(
-                        widget.scope,
-                        mutationId: newFieldUuid(),
-                        kind: 'livestock_movement',
-                        targetId: _inventoryId!,
-                        clientUuid: uuid,
-                        payload: payload,
-                      );
-                  await widget.ref
-                      .read(ranchFieldMutationSyncProvider)
-                      .sync(widget.scope);
-                  final queued =
-                      (await widget.ref
-                              .read(ranchDatabaseProvider)
-                              .fieldMutationHistory(widget.scope))
-                          .where((item) => item.clientUuid == uuid)
-                          .firstOrNull;
-                  if (context.mounted) {
-                    final conflict = queued?.errorCode == 'INSUFFICIENT_STOCK';
-                    showMoxtonToast(
-                      context,
-                      tr(
-                        conflict
-                            ? 'inventoryInsufficientStock'
-                            : 'inventorySavedOffline',
-                      ),
-                      type: conflict
-                          ? MoxtonToastType.error
-                          : MoxtonToastType.success,
-                    );
-                    Navigator.pop(context);
-                  }
-                },
-          child: Text(tr('inventoryApply')),
+        MoxtonConfirmSummaryRow(
+          label: tr('inventoryDate'),
+          value: dateText(_date),
         ),
+        if (hasWithholding)
+          MoxtonConfirmSummaryRow(
+            label: tr('withholdingBadge', {'date': clearDateFormatted}),
+            value: tr('inventoryWithholding', {
+              'days': whpDays,
+              'esi': esiDays,
+            }),
+            valueColor: MoxtonColors.error,
+            icon: Icons.warning_amber_rounded,
+          ),
+        if (canSeeSensitive && costPerUnit != null && qtyParsed != null)
+          MoxtonConfirmSummaryRow(
+            label: tr('inventoryCost'),
+            value: '\$${(costPerUnit * qtyParsed).toStringAsFixed(2)}',
+          ),
       ],
     );
   }

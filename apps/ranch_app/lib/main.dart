@@ -626,8 +626,25 @@ class _TabShell extends ConsumerWidget {
     final selectedTab = visibleBranches.indexOf(shell.currentIndex);
     final editingDevices =
         shell.currentIndex == 0 && ref.watch(ranchHomeEditingDevicesProvider);
+    final activeScope = ref.watch(activeRanchScopeProvider);
     return Scaffold(
-      body: shell,
+      body: Stack(
+        children: [
+          shell,
+          if (!editingDevices && activeScope != null)
+            PositionedDirectional(
+              start: MoxtonSpacing.page,
+              bottom: MoxtonSpacing.tight,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 268),
+                child: RanchSyncQueuePill(
+                  scope: activeScope,
+                  padding: EdgeInsets.zero,
+                ),
+              ),
+            ),
+        ],
+      ),
       bottomNavigationBar: editingDevices
           ? null
           : NavigationBar(
