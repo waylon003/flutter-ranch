@@ -57,13 +57,24 @@ class RanchCalendarPage extends ConsumerStatefulWidget {
 class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
   List<Map<String, dynamic>> _events = [];
   RanchCalendarType? _filter;
+  MoxtonCalendarViewMode _viewMode = MoxtonCalendarViewMode.timeline;
+  DateTime _focusedMonth = DateTime(DateTime.now().year, DateTime.now().month);
+  DateTime? _selectedDate;
+  final Map<String, GlobalKey> _dayBlockKeys = {};
   bool _loading = true;
   bool _error = false;
+
   @override
   void initState() {
     super.initState();
     Future.microtask(_load);
   }
+
+  String _isoDate(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+  GlobalKey _keyForDay(String iso) =>
+      _dayBlockKeys.putIfAbsent(iso, () => GlobalKey(debugLabel: 'day-$iso'));
 
   Future<void> _load() async {
     if (!mounted) return;
@@ -122,6 +133,40 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
     if (saved == true) unawaited(_load());
   }
 
+  void _selectDayFromMonth(DateTime date) {
+    final iso = _isoDate(date);
+    setState(() {
+      _selectedDate = date;
+      _focusedMonth = DateTime(date.year, date.month);
+      _viewMode = MoxtonCalendarViewMode.timeline;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _dayBlockKeys[iso]?.currentContext;
+      if (ctx == null) return;
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.08,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  String _formatMonthHeading(
+    DateTime month,
+    String language,
+    String Function(String, [Map<String, Object>]) tr,
+  ) {
+    final monthName = tr('reportFilterMonth${month.month}');
+    if (language == 'zh') {
+      return '${month.year} 年 $monthName';
+    }
+    return '$monthName ${month.year}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final tr = RanchStrings.of(context).text;
@@ -130,10 +175,112 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
     final filtered = filterCalendarEvents(_events, _filter)
       ..sort((a, b) => (b['date'] as String).compareTo(a['date'] as String));
     final grouped = <String, List<Map<String, dynamic>>>{};
+    final dayMarkers = <String, List<Color>>{};
     for (final event in filtered) {
-      (grouped[event['date'] as String] ??= []).add(event);
+      final dateKey = event['date'] as String;
+      (grouped[dateKey] ??= []).add(event);
+      final type = _parseType(event['type'] as String?);
+      final color = _color(type);
+      final colors = dayMarkers.putIfAbsent(dateKey, () => <Color>[]);
+      if (!colors.contains(color)) colors.add(color);
     }
+    final selectedIso = _selectedDate == null ? null : _isoDate(_selectedDate!);
     final canAdd = canCreateRanchCalendarEntry(member);
+    final weekdayLabels = [
+      tr('calendarWeekdayMon'),
+      tr('calendarWeekdayTue'),
+      tr('calendarWeekdayWed'),
+      tr('calendarWeekdayThu'),
+      tr('calendarWeekdayFri'),
+      tr('calendarWeekdaySat'),
+      tr('calendarWeekdaySun'),
+    ];
+
+    final timelineView = RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: MoxtonSpacing.pageInsets(context, top: MoxtonSpacing.inline),
+        children: [
+          if (_loading) const Center(child: CircularProgressIndicator()),
+          if (_error) Center(child: Text(tr('calendarError'))),
+          if (!_loading &&
+              !_error &&
+              selectedIso != null &&
+              !grouped.containsKey(selectedIso)) ...[
+            MoxtonCard(
+              borderColor: MoxtonColors.accentBright,
+              backgroundColor: MoxtonColors.surfaceSelected,
+              child: Text(
+                tr('calendarNoEventsOnDay', {
+                  'date': ranchCalendarDate(_selectedDate!, language),
+                }),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: MoxtonColors.textPrimary,
+                  fontFeatures: MoxtonType.figures,
+                ),
+              ),
+            ),
+            const SizedBox(height: MoxtonSpacing.tight),
+          ],
+          if (!_loading && !_error && grouped.isEmpty)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.only(top: MoxtonSpacing.section),
+                child: Text(tr('calendarEmpty')),
+              ),
+            ),
+          for (final entry in grouped.entries) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+              child: MoxtonCalendarDayBlock(
+                key: _keyForDay(entry.key),
+                dateLabel: ranchCalendarDate(
+                  DateTime.parse(entry.key),
+                  language,
+                ),
+                countLabel: tr('calendarDayEventCount', {
+                  'count': entry.value.length,
+                }),
+                highlighted: selectedIso == entry.key,
+                accentDots: dayMarkers[entry.key] ?? const [],
+                children: [
+                  for (final event in entry.value) _eventTile(event, tr),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final monthView = SingleChildScrollView(
+      padding: MoxtonSpacing.pageInsets(context, top: MoxtonSpacing.inline),
+      child: MoxtonMonthGridCard(
+        month: _focusedMonth,
+        monthLabel: _formatMonthHeading(_focusedMonth, language, tr),
+        weekdayLabels: weekdayLabels,
+        dayMarkers: dayMarkers,
+        selectedDate: _selectedDate,
+        today: DateTime.now(),
+        prevTooltip: tr('calendarPrevMonth'),
+        nextTooltip: tr('calendarNextMonth'),
+        onPrevMonth: () => setState(
+          () => _focusedMonth = DateTime(
+            _focusedMonth.year,
+            _focusedMonth.month - 1,
+          ),
+        ),
+        onNextMonth: () => setState(
+          () => _focusedMonth = DateTime(
+            _focusedMonth.year,
+            _focusedMonth.month + 1,
+          ),
+        ),
+        onSelectDate: _selectDayFromMonth,
+      ),
+    );
+
     return Scaffold(
       appBar: AppBar(
         title: Text(tr('calendarTitle')),
@@ -146,47 +293,59 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
             ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: MoxtonSpacing.pageInsets(context),
-          children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _chip(tr('calendarAll'), null),
-                  for (final type in RanchCalendarType.values)
-                    _chip(
-                      tr(
-                        'calendar${type.name[0].toUpperCase()}${type.name.substring(1)}',
-                      ),
-                      type,
-                    ),
-                ],
-              ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              MoxtonSpacing.page,
+              MoxtonSpacing.iconGap,
+              MoxtonSpacing.page,
+              0,
             ),
-            const SizedBox(height: MoxtonSpacing.regular),
-            if (_loading) const Center(child: CircularProgressIndicator()),
-            if (_error) Center(child: Text(tr('calendarError'))),
-            if (!_loading && !_error && grouped.isEmpty)
-              Center(child: Text(tr('calendarEmpty'))),
-            for (final entry in grouped.entries) ...[
-              Padding(
-                padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                child: Text(
-                  ranchCalendarDate(DateTime.parse(entry.key), language),
-                  style: Theme.of(context).textTheme.titleMedium,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                MoxtonCalendarViewToggle(
+                  mode: _viewMode,
+                  timelineLabel: tr('calendarViewTimeline'),
+                  monthLabel: tr('calendarViewMonth'),
+                  onChanged: (next) => setState(() => _viewMode = next),
                 ),
-              ),
-              for (final event in entry.value)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                  child: _eventCard(event, tr),
+                const SizedBox(height: MoxtonSpacing.iconGap),
+                Text(
+                  tr('calendarSwipeHint'),
+                  style: Theme.of(context).textTheme.labelSmall,
                 ),
-            ],
-          ],
-        ),
+                const SizedBox(height: MoxtonSpacing.iconGap),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _chip(tr('calendarAll'), null),
+                      for (final type in RanchCalendarType.values)
+                        _chip(
+                          tr(
+                            'calendar${type.name[0].toUpperCase()}${type.name.substring(1)}',
+                          ),
+                          type,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: MoxtonSpacing.iconGap),
+          Expanded(
+            child: MoxtonCalendarSlideView(
+              mode: _viewMode,
+              onModeChanged: (next) => setState(() => _viewMode = next),
+              timelineChild: timelineView,
+              monthChild: monthView,
+            ),
+          ),
+        ],
       ),
       floatingActionButton: canAdd
           ? FloatingActionButton(
@@ -196,6 +355,12 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
           : null,
     );
   }
+
+  RanchCalendarType _parseType(String? raw) =>
+      RanchCalendarType.values.firstWhere(
+        (t) => t.name.toUpperCase() == raw,
+        orElse: () => RanchCalendarType.note,
+      );
 
   Widget _chip(String label, RanchCalendarType? type) => Padding(
     padding: const EdgeInsetsDirectional.only(end: MoxtonSpacing.iconGap),
@@ -207,13 +372,11 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
     ),
   );
 
-  Widget _eventCard(
+  Widget _eventTile(
     Map<String, dynamic> event,
-    String Function(String, [Map<String, String>]) tr,
+    String Function(String, [Map<String, Object>]) tr,
   ) {
-    final type = RanchCalendarType.values.firstWhere(
-      (t) => t.name.toUpperCase() == event['type'],
-    );
+    final type = _parseType(event['type'] as String?);
     final item = event['item'] as Map<String, dynamic>? ?? const {};
     final title =
         (item['title'] ??
@@ -223,21 +386,58 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
                   'calendar${type.name[0].toUpperCase()}${type.name.substring(1)}',
                 ))
             .toString();
-    return MoxtonCard(
+    final details = (item['content'] ?? item['notes'])?.toString() ?? '';
+    return Container(
+      padding: const EdgeInsets.all(MoxtonSpacing.tight),
+      decoration: BoxDecoration(
+        color: MoxtonColors.surfaceRaised,
+        borderRadius: BorderRadius.circular(MoxtonRadius.control),
+        border: Border.all(color: MoxtonColors.border),
+      ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(_icon(type), color: _color(type)),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(
+              _icon(type),
+              size: MoxtonIconSize.regular,
+              color: _color(type),
+            ),
+          ),
           const SizedBox(width: MoxtonSpacing.tight),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
-                if ((item['content'] ?? item['notes'])?.toString().isNotEmpty ==
-                    true)
-                  Text((item['content'] ?? item['notes']).toString()),
-                if (type == RanchCalendarType.rainfall)
-                  Text('${item['rainfall_mm'] ?? 0} mm'),
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: MoxtonColors.textPrimary,
+                  ),
+                ),
+                if (details.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    details,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+                if (type == RanchCalendarType.rainfall) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    '${item['rainfall_mm'] ?? 0} mm',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: MoxtonColors.info,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: MoxtonType.figures,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -248,7 +448,7 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
 
   Color _color(RanchCalendarType type) => switch (type) {
     RanchCalendarType.task => MoxtonColors.accentBright,
-    RanchCalendarType.movement => const Color(0xFFB58BFF),
+    RanchCalendarType.movement => MoxtonColors.zonePalette[4],
     RanchCalendarType.rainfall => MoxtonColors.info,
     RanchCalendarType.leave || RanchCalendarType.note => MoxtonColors.textMuted,
   };

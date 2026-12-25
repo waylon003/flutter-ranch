@@ -345,6 +345,8 @@ void main() {
           )
           .first,
     );
+    await tester.ensureVisible(find.text('AU-0001'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('AU-0001'));
     await tester.pumpAndSettle();
     expect(find.byType(WoolRecordPage), findsOneWidget);
@@ -586,6 +588,67 @@ void main() {
     await tester.tap(find.text('查看全部分区'));
     await tester.pumpAndSettle();
     expect(find.text('Analyzer 01'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('Shots 1605: 全局离线同步队列胶囊在主壳常驻可见且点击可展开明细抽屉', (tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await db.queueFieldMutation(
+      scopeA,
+      mutationId: 'shell-m1',
+      kind: 'finance_transaction',
+      targetId: 'tx-1',
+      clientUuid: 'shell-uuid-1',
+      payload: const {'direction': 'OUT', 'amount': 32.0},
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ranchSecureTokenStoreProvider.overrideWithValue(store),
+          cloudHttpClientProvider.overrideWith(
+            (ref) => ref.watch(appCloudHttpClientProvider),
+          ),
+          appRanchDatabaseProvider.overrideWithValue(db),
+          ranchDatabaseProvider.overrideWithValue(db),
+          woolDatabaseProvider.overrideWithValue(db),
+          ranchInternetProvider.overrideWith((_) => Stream.value(false)),
+          ranchMapsConfiguredProvider.overrideWith((_) async => false),
+          ranchAuthSessionProvider.overrideWith(
+            (_) => RanchAuthSession(
+              userId: scopeA.userId,
+              accessToken: 'token',
+              expiresAt: DateTime.utc(2100),
+            ),
+          ),
+          activeRanchIdProvider.overrideWith((_) => scopeA.ranchId),
+          ranchMembershipsProvider.overrideWith(
+            (_) => [
+              const RanchMembership(
+                ranch: {'id': 'ranch-a', 'name': 'Moxton Station'},
+                role: RanchRole.owner,
+              ),
+            ],
+          ),
+        ],
+        child: const MainApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final pill = find.byType(MoxtonSyncQueuePill);
+    expect(pill, findsOneWidget);
+    expect(tester.getSize(pill).height, greaterThanOrEqualTo(48));
+    await tester.tap(pill);
+    await tester.pumpAndSettle();
+    expect(find.byType(MoxtonSyncStepList), findsOneWidget);
+    expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

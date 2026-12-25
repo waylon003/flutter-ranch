@@ -236,4 +236,90 @@ void main() {
     expect(find.text('Completed'), findsOneWidget);
     expect(find.text('Pending sync'), findsOneWidget);
   });
+
+  testWidgets('Shots 1288: 任务完工弹窗内拉起单位二级选择器时底层缩退，保留输入值与校验报错可见', (tester) async {
+    await mount(tester, offline: true);
+    await tester.tap(find.text('Start task'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Complete task'));
+    await tester.pumpAndSettle();
+
+    // 输入非法实际量触发校验报错，确保错误提示清晰可见。
+    await tester.enterText(find.byType(TextFormField).first, 'bad-qty');
+    await tester.tap(find.text('Add supply or service'));
+    await tester.pumpAndSettle();
+    final submit = find.widgetWithText(FilledButton, 'Complete task');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Check quantities, unit costs and item names.'),
+      findsWidgets,
+    );
+
+    // 修正实际量并拉起二级单位选择器，验证两层 MoxtonSheetStackSurface 同时存在且底层缩退。
+    await tester.ensureVisible(find.byType(TextFormField).first);
+    await tester.enterText(find.byType(TextFormField).first, '3.5');
+    final pickUnitBtn = find.byTooltip('Choose unit');
+    expect(tester.getSize(pickUnitBtn).shortestSide, greaterThanOrEqualTo(48));
+    await tester.ensureVisible(pickUnitBtn);
+    await tester.tap(pickUnitBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MoxtonSheetStackSurface), findsNWidgets(2));
+    expect(find.text('Hours (h)'), findsOneWidget);
+    await tester.tap(find.text('Hours (h)'));
+    await tester.pumpAndSettle();
+
+    // 选完单位后二级弹窗收起，底层弹窗输入值全部保留且单位填入 'h'。
+    expect(find.byType(MoxtonSheetStackSurface), findsOneWidget);
+    expect(find.text('3.5'), findsOneWidget);
+    expect(find.text('h'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Shots 0381: 短拖取消不提交，快滑右扫快速打卡与完工并弹顶部 Toast，常规按钮保留', (
+    tester,
+  ) async {
+    await mount(tester, offline: true);
+    final cardTitle = find.text(mine['title'] as String);
+
+    // 短右拖松手取消，不产生离线队列记录。
+    final shortDrag = await tester.startGesture(tester.getCenter(cardTitle));
+    await shortDrag.moveBy(const Offset(36, 0));
+    await tester.pump();
+    await shortDrag.up();
+    await tester.pumpAndSettle();
+    expect(await db.pendingFieldMutations(scope), isEmpty);
+
+    // 右滑过阈值快速开始任务，弹出顶部 Toast，且常规按钮仍保留（切换为 Complete task）。
+    await tester.drag(cardTitle, const Offset(190, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Task started · queued for sync'), findsOneWidget);
+    final completeBtn = find.widgetWithText(OutlinedButton, 'Complete task');
+    expect(completeBtn, findsOneWidget);
+    expect(tester.getSize(completeBtn).height, greaterThanOrEqualTo(48));
+
+    // 再次右滑快速完工，弹出顶部完工 Toast 并入队 DONE。
+    await tester.drag(cardTitle, const Offset(190, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Task completed · queued for sync'), findsOneWidget);
+
+    final queued = await db.pendingFieldMutations(scope);
+    expect(queued, hasLength(2));
+    final statuses = queued
+        .map((r) => jsonDecode(r.payloadJson)['status'])
+        .toSet();
+    expect(statuses, {'IN_PROGRESS', 'DONE'});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Shots 0381: 只读权限下禁用右滑打卡完工', (tester) async {
+    await mount(tester, level: 'read', offline: true);
+    final cardTitle = find.text(mine['title'] as String);
+    await tester.drag(cardTitle, const Offset(200, 0));
+    await tester.pumpAndSettle();
+    expect(await db.pendingFieldMutations(scope), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 }

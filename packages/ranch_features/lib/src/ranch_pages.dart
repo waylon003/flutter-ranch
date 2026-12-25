@@ -44,13 +44,43 @@ class RanchHomePage extends ConsumerStatefulWidget {
 class _RanchHomePageState extends ConsumerState<RanchHomePage>
     with WidgetsBindingObserver {
   final _cardsKey = GlobalKey<HomeDeviceCardsState>();
-  String? _zoneId;
+  Set<String> _selectedZoneIds = {};
   bool _mapCollapsed = false;
+  double _panelExpansion = 0.5;
+  double _panelDragStart = 0.5;
+  bool _draggingPanel = false;
   int _fitAllTrigger = 0;
   Set<String> _selectedDeviceSns = {};
   int _mapPreferenceGeneration = 0;
   Future<void> _mapPreferenceWrite = Future<void>.value();
   RanchScope get scope => widget.scope;
+
+  void _toggleZoneFilter(String zoneId) {
+    setState(() {
+      final next = {..._selectedZoneIds};
+      if (!next.remove(zoneId)) {
+        next.add(zoneId);
+      }
+      _selectedZoneIds = next;
+      if (_selectedZoneIds.isEmpty) {
+        _fitAllTrigger++;
+      }
+    });
+  }
+
+  void _clearZoneFilters() {
+    setState(() {
+      _selectedZoneIds = {};
+      _fitAllTrigger++;
+    });
+  }
+
+  void _cyclePanelExpansion() {
+    setState(() {
+      _draggingPanel = false;
+      _panelExpansion = _panelExpansion >= 0.75 ? 0.0 : 1.0;
+    });
+  }
 
   void _setSelectedDevices(Set<String> next) {
     setState(() => _selectedDeviceSns = next);
@@ -157,16 +187,18 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
           ),
         );
     if (!mounted || scope != target || returned == null) return;
-    setState(() => _zoneId = returned.isEmpty ? null : returned);
+    setState(() => _selectedZoneIds = returned.isEmpty ? {} : {returned});
   }
 
   @override
   void didUpdateWidget(covariant RanchHomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scope != scope) {
-      _zoneId = null;
+      _selectedZoneIds = {};
       _fitAllTrigger = 0;
       _mapCollapsed = false;
+      _panelExpansion = 0.5;
+      _draggingPanel = false;
       if (_selectedDeviceSns.isNotEmpty) {
         _selectedDeviceSns = {};
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -221,7 +253,13 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
       );
     }
     final devices = cachedDevices.valueOrNull ?? <LocalDevice>[];
-    final selected = zones.where((z) => z.zoneId == _zoneId).firstOrNull;
+    final validZoneIds = {for (final z in zones) z.zoneId};
+    final activeZoneIds = _selectedZoneIds.intersection(validZoneIds);
+    final selectedZones = [
+      for (final z in zones)
+        if (activeZoneIds.contains(z.zoneId)) z,
+    ];
+    final selected = selectedZones.length == 1 ? selectedZones.single : null;
     final zoneIds = zones.map((z) => z.zoneId).toList(growable: false);
     final zoneColors = {
       for (final z in zones)
@@ -235,8 +273,9 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
       }
     }
     final visible = devices
-        .where((d) => selected == null || d.zoneId == selected.zoneId)
+        .where((d) => activeZoneIds.isEmpty || activeZoneIds.contains(d.zoneId))
         .toList();
+    final filterSignature = (activeZoneIds.toList()..sort()).join(',');
     final manager =
         ref.watch(activeRanchRoleProvider)?.canManageDevices == true;
     final membership = ref.watch(activeRanchMembershipProvider);
@@ -637,26 +676,92 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                                         ),
                                       ),
                                     )
-                                  : RanchMapCard(
-                                      scope: scope,
-                                      zones: zones,
-                                      height: (constraints.maxHeight * .35)
-                                          .clamp(150, 240),
-                                      selectedZoneId: selected?.zoneId,
-                                      deviceCounts: deviceCounts,
-                                      zoneColors: zoneColors,
-                                      fitAllTrigger: _fitAllTrigger,
-                                      onSelected: (id) => setState(
-                                        () => _zoneId = id.isEmpty ? null : id,
+                                  : TweenAnimationBuilder<double>(
+                                      tween: Tween<double>(
+                                        end: MoxtonMapCameraMath.homeMapHeight(
+                                          availableHeight:
+                                              constraints.maxHeight,
+                                          panelExpansion: _panelExpansion,
+                                        ),
                                       ),
-                                      onFitAll: () => setState(() {
-                                        _zoneId = null;
-                                        _fitAllTrigger++;
-                                      }),
-                                      onCollapse: _toggleMap,
+                                      duration: _draggingPanel || reduceMotion
+                                          ? Duration.zero
+                                          : const Duration(milliseconds: 220),
+                                      curve: Curves.easeOutCubic,
+                                      builder: (context, mapHeight, _) =>
+                                          RanchMapCard(
+                                            scope: scope,
+                                            zones: zones,
+                                            height: mapHeight,
+                                            selectedZoneId: selected?.zoneId,
+                                            selectedZoneIds: activeZoneIds,
+                                            panelExpansion: _panelExpansion,
+                                            statusToast: _panelExpansion <= 0.15
+                                                ? strings.text(
+                                                    'mapOverviewStatus',
+                                                    {
+                                                      'zones': zones.length,
+                                                      'devices': devices.length,
+                                                    },
+                                                  )
+                                                : null,
+                                            deviceCounts: deviceCounts,
+                                            zoneColors: zoneColors,
+                                            fitAllTrigger: _fitAllTrigger,
+                                            onSelected: (id) => setState(() {
+                                              if (id.isEmpty) {
+                                                _selectedZoneIds = {};
+                                                _fitAllTrigger++;
+                                              } else {
+                                                _selectedZoneIds = {id};
+                                              }
+                                            }),
+                                            onFitAll: _clearZoneFilters,
+                                            onCollapse: _toggleMap,
+                                          ),
                                     ),
                             ),
                           ),
+                          if (!_mapCollapsed)
+                            Padding(
+                              padding: MoxtonSpacing.pageSides,
+                              child: MoxtonLinkedPanelHandle(
+                                panelExpansion: _panelExpansion,
+                                tooltip: strings.text(
+                                  _panelExpansion >= 0.75
+                                      ? 'mapPanelCompact'
+                                      : 'mapPanelExpand',
+                                ),
+                                onTap: _cyclePanelExpansion,
+                                onVerticalDragStart: (_) {
+                                  _panelDragStart = _panelExpansion;
+                                  setState(() => _draggingPanel = true);
+                                },
+                                onVerticalDragUpdate: (details) {
+                                  final travel = (constraints.maxHeight * 0.28)
+                                      .clamp(120.0, 240.0);
+                                  setState(() {
+                                    _panelExpansion =
+                                        (_panelExpansion -
+                                                details.delta.dy / travel)
+                                            .clamp(0.0, 1.0);
+                                  });
+                                },
+                                onVerticalDragEnd: (details) {
+                                  final settled =
+                                      MoxtonMapCameraMath.settleDetent(
+                                        currentProgress: _panelExpansion,
+                                        startProgress: _panelDragStart,
+                                        velocityY:
+                                            details.primaryVelocity ?? 0.0,
+                                      );
+                                  setState(() {
+                                    _draggingPanel = false;
+                                    _panelExpansion = settled;
+                                  });
+                                },
+                              ),
+                            ),
                           if (membership?.role == RanchRole.owner &&
                               membership?.ranch['state_code'] == null) ...[
                             const SizedBox(height: MoxtonSpacing.tight),
@@ -710,56 +815,32 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                               ),
                             ),
                           ],
-                          const SizedBox(height: MoxtonSpacing.tight),
+                          if (_mapCollapsed)
+                            const SizedBox(height: MoxtonSpacing.tight),
                           Padding(
                             padding: MoxtonSpacing.pageSides,
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: SingleChildScrollView(
-                                    scrollDirection: Axis.horizontal,
-                                    child: Row(
-                                      spacing: MoxtonSpacing.iconGap,
-                                      children: [
-                                        MoxtonZoneTab(
-                                          label: strings.text(
-                                            'uiAllZonesc6f34d',
-                                          ),
-                                          selected: selected == null,
-                                          onTap: () => setState(() {
-                                            _zoneId = null;
-                                            _fitAllTrigger++;
-                                          }),
-                                        ),
-                                        for (final zone in zones)
-                                          MoxtonZoneTab(
-                                            label: zone.name,
-                                            selected:
-                                                zone.zoneId == selected?.zoneId,
-                                            indicatorColor:
-                                                zoneColors[zone.zoneId],
-                                            onTap: () => setState(
-                                              () => _zoneId = zone.zoneId,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
+                            child: MoxtonExpandableFilterBar(
+                              allLabel: strings.text('uiAllZonesc6f34d'),
+                              selectedIds: activeZoneIds,
+                              onToggle: _toggleZoneFilter,
+                              onClearAll: _clearZoneFilters,
+                              items: [
+                                for (final zone in zones)
+                                  MoxtonFilterChipItem(
+                                    id: zone.zoneId,
+                                    label: zone.name,
+                                    indicatorColor: zoneColors[zone.zoneId],
+                                    count: deviceCounts[zone.zoneId],
                                   ),
-                                ),
-                                const SizedBox(width: MoxtonSpacing.inline),
-                                const SizedBox(
-                                  height: 22,
-                                  child: VerticalDivider(width: 1),
-                                ),
-                                IconButton(
-                                  tooltip: strings.text('zoneManage'),
-                                  onPressed: () =>
-                                      _openZoneManagement(selected?.zoneId),
-                                  icon: const Icon(
-                                    Icons.format_list_bulleted_rounded,
-                                  ),
-                                ),
                               ],
+                              trailing: IconButton(
+                                tooltip: strings.text('zoneManage'),
+                                onPressed: () =>
+                                    _openZoneManagement(selected?.zoneId),
+                                icon: const Icon(
+                                  Icons.format_list_bulleted_rounded,
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -790,8 +871,11 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                         ],
                         Expanded(
                           child: Text(
-                            selected?.name ??
-                                strings.text('homeAllDevicesTitle'),
+                            selectedZones.isEmpty
+                                ? strings.text('homeAllDevicesTitle')
+                                : selectedZones.length == 1
+                                ? selectedZones.single.name
+                                : selectedZones.map((z) => z.name).join(' · '),
                             style: Theme.of(context).textTheme.bodySmall,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -811,102 +895,105 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                     ),
                   ),
                   Expanded(
-                    child: visible.isEmpty
-                        ? Center(
-                            child: SingleChildScrollView(
-                              padding: MoxtonSpacing.pageSides,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.sensors_outlined,
-                                    size: MoxtonIconSize.empty,
-                                    color: MoxtonColors.textMuted,
-                                  ),
-                                  const SizedBox(height: MoxtonSpacing.tight),
-                                  Text(
-                                    strings.text(
-                                      selected != null && devices.isNotEmpty
-                                          ? 'homeNoDevices'
-                                          : 'homeRanchNoDevices',
+                    child: MoxtonFilterGridTransition(
+                      filterKey: filterSignature,
+                      child: visible.isEmpty
+                          ? Center(
+                              child: SingleChildScrollView(
+                                padding: MoxtonSpacing.pageSides,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.sensors_outlined,
+                                      size: MoxtonIconSize.empty,
+                                      color: MoxtonColors.textMuted,
                                     ),
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleMedium,
-                                    textAlign: TextAlign.center,
-                                  ),
-                                  const SizedBox(height: MoxtonSpacing.tight),
-                                  if (selected != null && devices.isNotEmpty)
-                                    if ((_resolveAdd(selected.zoneId) ?? onScan)
-                                        case final addAction?)
-                                      Wrap(
-                                        alignment: WrapAlignment.center,
-                                        spacing: MoxtonSpacing.tight,
-                                        runSpacing: MoxtonSpacing.tight,
-                                        children: [
-                                          FilledButton.icon(
-                                            onPressed: addAction,
-                                            icon: const Icon(Icons.add),
-                                            label: Text(
-                                              strings.text(
-                                                !_hasAddAction
-                                                    ? 'homeAddAnalyzer'
-                                                    : 'addDevice',
+                                    const SizedBox(height: MoxtonSpacing.tight),
+                                    Text(
+                                      strings.text(
+                                        activeZoneIds.isNotEmpty &&
+                                                devices.isNotEmpty
+                                            ? 'homeNoDevices'
+                                            : 'homeRanchNoDevices',
+                                      ),
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleMedium,
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: MoxtonSpacing.tight),
+                                    if (activeZoneIds.isNotEmpty &&
+                                        devices.isNotEmpty)
+                                      if ((_resolveAdd(selected?.zoneId) ??
+                                              onScan)
+                                          case final addAction?)
+                                        Wrap(
+                                          alignment: WrapAlignment.center,
+                                          spacing: MoxtonSpacing.tight,
+                                          runSpacing: MoxtonSpacing.tight,
+                                          children: [
+                                            FilledButton.icon(
+                                              onPressed: addAction,
+                                              icon: const Icon(Icons.add),
+                                              label: Text(
+                                                strings.text(
+                                                  !_hasAddAction
+                                                      ? 'homeAddAnalyzer'
+                                                      : 'addDevice',
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                          OutlinedButton(
-                                            onPressed: () => setState(() {
-                                              _zoneId = null;
-                                              _fitAllTrigger++;
-                                            }),
-                                            child: Text(
-                                              strings.text('homeViewAllZones'),
+                                            OutlinedButton(
+                                              onPressed: _clearZoneFilters,
+                                              child: Text(
+                                                strings.text(
+                                                  'homeViewAllZones',
+                                                ),
+                                              ),
                                             ),
+                                          ],
+                                        )
+                                      else
+                                        FilledButton(
+                                          onPressed: _clearZoneFilters,
+                                          child: Text(
+                                            strings.text('homeViewAllZones'),
                                           ),
-                                        ],
-                                      )
-                                    else
-                                      FilledButton(
-                                        onPressed: () => setState(() {
-                                          _zoneId = null;
-                                          _fitAllTrigger++;
-                                        }),
-                                        child: Text(
-                                          strings.text('homeViewAllZones'),
-                                        ),
-                                      )
-                                  else if (onScan != null)
-                                    FilledButton.icon(
-                                      onPressed:
-                                          _resolveAdd(selected?.zoneId) ??
-                                          onScan,
-                                      icon: const Icon(Icons.add),
-                                      label: Text(
-                                        strings.text(
-                                          !_hasAddAction
-                                              ? 'homeAddAnalyzer'
-                                              : 'addDevice',
+                                        )
+                                    else if (onScan != null)
+                                      FilledButton.icon(
+                                        onPressed:
+                                            _resolveAdd(selected?.zoneId) ??
+                                            onScan,
+                                        icon: const Icon(Icons.add),
+                                        label: Text(
+                                          strings.text(
+                                            !_hasAddAction
+                                                ? 'homeAddAnalyzer'
+                                                : 'addDevice',
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                ],
+                                  ],
+                                ),
                               ),
+                            )
+                          : HomeDeviceCards(
+                              key: _cardsKey,
+                              scope: scope,
+                              products: widget.products,
+                              zones: zones,
+                              selectedZone: selected?.zoneId,
+                              selectedZones: activeZoneIds,
+                              devices: devices,
+                              canManage: manager,
+                              zoneColors: zoneColors,
+                              selectedSns: activeSelected,
+                              onLongPressDevice: _enterDeviceEdit,
+                              onToggleSelect: _toggleDeviceSelection,
                             ),
-                          )
-                        : HomeDeviceCards(
-                            key: _cardsKey,
-                            scope: scope,
-                            products: widget.products,
-                            zones: zones,
-                            selectedZone: selected?.zoneId,
-                            devices: devices,
-                            canManage: manager,
-                            zoneColors: zoneColors,
-                            selectedSns: activeSelected,
-                            onLongPressDevice: _enterDeviceEdit,
-                            onToggleSelect: _toggleDeviceSelection,
-                          ),
+                    ),
                   ),
                 ],
               );

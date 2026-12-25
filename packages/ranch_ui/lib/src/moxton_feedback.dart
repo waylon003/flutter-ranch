@@ -70,153 +70,154 @@ class MoxtonInlineAlert extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final code = diagnosticCode?.trim() ?? '';
     final copy = code.isNotEmpty && type == MoxtonAlertType.error;
-    return AnimatedSize(
+    final content = AnimatedSwitcher(
       duration: duration,
-      alignment: Alignment.topCenter,
-      curve: Curves.easeOutCubic,
-      child: AnimatedSwitcher(
-        duration: duration,
-        switchInCurve: Curves.easeOutCubic,
-        layoutBuilder: (current, previous) => Stack(
-          clipBehavior: Clip.none,
-          alignment: Alignment.topCenter,
-          children: [
-            for (final old in previous)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(child: ExcludeSemantics(child: old)),
-              ),
-            ?current,
-          ],
-        ),
-        child: message == null
-            ? const SizedBox(width: double.infinity)
-            : Semantics(
-                key: ValueKey((message, type, code)),
-                liveRegion: true,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: MoxtonSpacing.tight,
-                    vertical: MoxtonSpacing.iconGap,
-                  ),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: .10),
-                    border: Border.all(color: color.withValues(alpha: .32)),
-                    borderRadius: BorderRadius.circular(MoxtonRadius.control),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(type.icon, size: 18, color: color),
-                      const SizedBox(width: MoxtonSpacing.iconGap),
-                      Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              message!,
-                              style: text.bodyMedium?.copyWith(
-                                color: MoxtonColors.textPrimary,
-                              ),
+      switchInCurve: Curves.easeOutCubic,
+      layoutBuilder: (current, previous) => Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.topCenter,
+        children: [
+          for (final old in previous)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(child: ExcludeSemantics(child: old)),
+            ),
+          ?current,
+        ],
+      ),
+      child: message == null
+          ? const SizedBox(width: double.infinity)
+          : Semantics(
+              key: ValueKey((message, type, code)),
+              liveRegion: true,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: MoxtonSpacing.tight,
+                  vertical: MoxtonSpacing.iconGap,
+                ),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: .10),
+                  border: Border.all(color: color.withValues(alpha: .32)),
+                  borderRadius: BorderRadius.circular(MoxtonRadius.control),
+                ),
+                child: Row(
+                  children: [
+                    Icon(type.icon, size: 18, color: color),
+                    const SizedBox(width: MoxtonSpacing.iconGap),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            message!,
+                            style: text.bodyMedium?.copyWith(
+                              color: MoxtonColors.textPrimary,
                             ),
-                            if (description != null)
-                              Text(description!, style: text.bodySmall),
-                            if (copy)
-                              Tooltip(
-                                message: RanchStrings.of(
-                                  context,
-                                ).text('copyDiagnostic'),
-                                child: TextButton(
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: MoxtonColors.textSecondary,
-                                    padding: EdgeInsets.zero,
-                                  ),
-                                  onPressed: () async {
-                                    final strings = RanchStrings.of(context);
-                                    try {
-                                      await Clipboard.setData(
-                                        ClipboardData(text: code),
+                          ),
+                          if (description != null)
+                            Text(description!, style: text.bodySmall),
+                          if (copy)
+                            Tooltip(
+                              message: RanchStrings.of(
+                                context,
+                              ).text('copyDiagnostic'),
+                              child: TextButton(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: MoxtonColors.textSecondary,
+                                  padding: EdgeInsets.zero,
+                                ),
+                                onPressed: () async {
+                                  final strings = RanchStrings.of(context);
+                                  try {
+                                    await Clipboard.setData(
+                                      ClipboardData(text: code),
+                                    );
+                                    if (context.mounted) {
+                                      showMoxtonToast(
+                                        context,
+                                        strings.text('diagnosticCopied'),
+                                        type: MoxtonToastType.success,
                                       );
-                                      if (context.mounted) {
-                                        showMoxtonToast(
-                                          context,
-                                          strings.text('diagnosticCopied'),
-                                          type: MoxtonToastType.success,
-                                        );
-                                      }
-                                    } on Exception {
-                                      if (context.mounted) {
-                                        showMoxtonToast(
-                                          context,
-                                          strings.text('error'),
-                                          type: MoxtonToastType.error,
-                                        );
-                                      }
                                     }
-                                  },
-                                  child: DecoratedBox(
-                                    decoration: const ShapeDecoration(
-                                      shape: StadiumBorder(),
-                                      color: MoxtonColors.surfaceRaised,
+                                  } on Exception {
+                                    if (context.mounted) {
+                                      showMoxtonToast(
+                                        context,
+                                        strings.text('error'),
+                                        type: MoxtonToastType.error,
+                                      );
+                                    }
+                                  }
+                                },
+                                child: DecoratedBox(
+                                  decoration: const ShapeDecoration(
+                                    shape: StadiumBorder(),
+                                    color: MoxtonColors.surfaceRaised,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
                                     ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 4,
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              RanchStrings.of(
-                                                context,
-                                              ).text('diagnosticCode', {
-                                                'code': code.substring(
-                                                  0,
-                                                  code.length.clamp(0, 8),
-                                                ),
-                                              }),
-                                              style: text.labelSmall,
-                                            ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            RanchStrings.of(
+                                              context,
+                                            ).text('diagnosticCode', {
+                                              'code': code.substring(
+                                                0,
+                                                code.length.clamp(0, 8),
+                                              ),
+                                            }),
+                                            style: text.labelSmall,
                                           ),
-                                          const SizedBox(width: 4),
-                                          const Icon(
-                                            Icons.copy_outlined,
-                                            size: 14,
-                                          ),
-                                        ],
-                                      ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        const Icon(
+                                          Icons.copy_outlined,
+                                          size: 14,
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
                               ),
-                          ],
-                        ),
+                            ),
+                        ],
                       ),
-                      if (onRetry != null)
-                        TextButton(
-                          onPressed: onRetry,
-                          child: Text(
-                            actionLabel ??
-                                RanchStrings.of(context).text('retry'),
-                          ),
-                        )
-                      else if (onDismiss != null)
-                        IconButton(
-                          tooltip: MaterialLocalizations.of(
-                            context,
-                          ).closeButtonTooltip,
-                          onPressed: onDismiss,
-                          icon: const Icon(Icons.close, size: 18),
+                    ),
+                    if (onRetry != null)
+                      TextButton(
+                        onPressed: onRetry,
+                        child: Text(
+                          actionLabel ?? RanchStrings.of(context).text('retry'),
                         ),
-                    ],
-                  ),
+                      )
+                    else if (onDismiss != null)
+                      IconButton(
+                        tooltip: MaterialLocalizations.of(
+                          context,
+                        ).closeButtonTooltip,
+                        onPressed: onDismiss,
+                        icon: const Icon(Icons.close, size: 18),
+                      ),
+                  ],
                 ),
               ),
-      ),
+            ),
+    );
+    if (duration == Duration.zero) return content;
+    return AnimatedSize(
+      duration: duration,
+      alignment: Alignment.topCenter,
+      curve: Curves.easeOutCubic,
+      child: content,
     );
   }
 }

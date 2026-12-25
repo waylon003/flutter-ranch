@@ -41,6 +41,7 @@ class HomeDeviceCards extends ConsumerStatefulWidget {
     required this.zones,
     required this.selectedZone,
     required this.canManage,
+    this.selectedZones,
     this.zoneColors = const {},
     this.selectedSns = const {},
     this.onLongPressDevice,
@@ -52,6 +53,7 @@ class HomeDeviceCards extends ConsumerStatefulWidget {
   final Map<String, HomeProduct> products;
   final List<LocalZone> zones;
   final String? selectedZone;
+  final Set<String>? selectedZones;
   final bool canManage;
   final Map<String, Color> zoneColors;
   final Set<String> selectedSns;
@@ -725,12 +727,18 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
   @override
   Widget build(BuildContext context) {
     final zones = {for (final zone in widget.zones) zone.zoneId: zone.name};
+    final activeZones =
+        widget.selectedZones ??
+        (widget.selectedZone == null
+            ? const <String>{}
+            : {widget.selectedZone!});
+    final sortedZonesKey = (activeZones.toList()..sort()).join(',');
     final twoColumns =
         MediaQuery.sizeOf(context).width >= 350 &&
         MediaQuery.textScalerOf(context).scale(14) < 20;
     final rows = <List<LocalDevice>>[];
     for (final device in _sorted) {
-      if (widget.selectedZone != null && device.zoneId != widget.selectedZone) {
+      if (activeZones.isNotEmpty && !activeZones.contains(device.zoneId)) {
         continue;
       }
       if (twoColumns &&
@@ -744,7 +752,7 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
       }
     }
     return ListView.separated(
-      key: PageStorageKey((widget.scope, widget.selectedZone)),
+      key: PageStorageKey((widget.scope, sortedZonesKey)),
       padding: const EdgeInsets.fromLTRB(
         MoxtonSpacing.page,
         0,

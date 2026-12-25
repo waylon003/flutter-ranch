@@ -369,32 +369,112 @@ class _RanchAddDeviceHubPageState extends ConsumerState<RanchAddDeviceHubPage> {
       );
       return;
     }
-    setState(() => _inspectingNearby = true);
-    try {
-      final info = await scanner.inspectDevice(device);
-      if (!mounted) return;
-      setState(() => _inspectingNearby = false);
-      if (info != null && (info.sn?.trim().isNotEmpty ?? false)) {
-        await _openBindForm(
-          initialSn: info.sn!.trim(),
-          initialProductType: info.productType ?? device.productType,
+    final strings = RanchStrings.of(context);
+    final connDevice = MoxtonConnectionDevice(
+      id: device.id,
+      name: device.name,
+      subtitle: device.sn ?? device.id,
+      icon: device.productType == DeviceProductType.woolAnalyzer
+          ? Icons.sensors_outlined
+          : Icons.filter_center_focus_outlined,
+      rssi: device.rssi,
+      transportLabel: strings.text('connectionTransportBle'),
+    );
+
+    MoxtonConnectionSheetState connectingState() => MoxtonConnectionSheetState(
+      phase: MoxtonConnectionPhase.connecting,
+      title: strings.text('connectionSheetTitleBleWifi'),
+      statusText: strings.text('addHubBleReadingSn'),
+      devices: [connDevice],
+      selectedDeviceId: connDevice.id,
+      canDismiss: false,
+    );
+
+    final sheetState = ValueNotifier<MoxtonConnectionSheetState>(
+      connectingState(),
+    );
+    var sheetActive = true;
+    ({String? sn, DeviceProductType? productType})? resolved;
+    var manualFallback = false;
+
+    Future<void> runInspect() async {
+      if (!mounted || !sheetActive) return;
+      setState(() => _inspectingNearby = true);
+      sheetState.value = connectingState();
+      try {
+        final info = await scanner.inspectDevice(device);
+        if (!mounted || !sheetActive) return;
+        setState(() => _inspectingNearby = false);
+        if (info != null && (info.sn?.trim().isNotEmpty ?? false)) {
+          resolved = (
+            sn: info.sn!.trim(),
+            productType: info.productType ?? device.productType,
+          );
+          sheetState.value = sheetState.value.copyWith(
+            phase: MoxtonConnectionPhase.connected,
+            progress: 1.0,
+            statusText: strings.text('connectionPhaseConnected'),
+            canDismiss: true,
+          );
+          final reduced = MediaQuery.disableAnimationsOf(context);
+          if (!reduced) {
+            await Future<void>.delayed(const Duration(milliseconds: 240));
+          }
+          if (mounted && sheetActive) {
+            Navigator.of(context, rootNavigator: true).pop();
+          }
+        } else {
+          sheetState.value = sheetState.value.copyWith(
+            phase: MoxtonConnectionPhase.failed,
+            clearProgress: true,
+            errorMessage: strings.text('addHubBleReadFailed'),
+            primaryActionLabel: strings.text('connectionActionRetry'),
+            secondaryActionLabel: strings.text('connectionActionManualSetup'),
+            canDismiss: true,
+          );
+        }
+      } catch (_) {
+        if (!mounted || !sheetActive) return;
+        setState(() => _inspectingNearby = false);
+        sheetState.value = sheetState.value.copyWith(
+          phase: MoxtonConnectionPhase.failed,
+          clearProgress: true,
+          errorMessage: strings.text('addHubBleReadFailed'),
+          primaryActionLabel: strings.text('connectionActionRetry'),
+          secondaryActionLabel: strings.text('connectionActionManualSetup'),
+          canDismiss: true,
         );
-      } else {
-        showMoxtonToast(
-          context,
-          RanchStrings.of(context).text('addHubBleReadFailed'),
-          type: MoxtonToastType.error,
-        );
-        await _openBindForm(initialProductType: device.productType);
       }
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _inspectingNearby = false);
-      showMoxtonToast(
+    }
+
+    unawaited(runInspect());
+    try {
+      await showMoxtonConnectionSheet<void>(
         context,
-        RanchStrings.of(context).text('addHubBleReadFailed'),
-        type: MoxtonToastType.error,
+        stateListenable: sheetState,
+        radarIcon: connDevice.icon,
+        onPrimaryAction: () => unawaited(runInspect()),
+        onSecondaryAction: () {
+          manualFallback = true;
+          Navigator.of(context, rootNavigator: true).pop();
+        },
       );
+    } finally {
+      sheetActive = false;
+      sheetState.dispose();
+      if (mounted && _inspectingNearby) {
+        setState(() => _inspectingNearby = false);
+      }
+    }
+
+    if (!mounted) return;
+    if (resolved != null) {
+      await _openBindForm(
+        initialSn: resolved!.sn,
+        initialProductType: resolved!.productType,
+      );
+    } else if (manualFallback) {
+      await _openBindForm(initialProductType: device.productType);
     }
   }
 
@@ -564,21 +644,113 @@ class _RanchAddDeviceHubPageState extends ConsumerState<RanchAddDeviceHubPage> {
                         ],
                       ),
                       const SizedBox(height: MoxtonSpacing.tight),
-                      MoxtonTopProgressBar(
-                        visible: _inspectingNearby,
-                        child: Stack(
-                          alignment: Alignment.bottomCenter,
-                          children: [
-                            Center(
-                              child: MoxtonPhoneRadar(scanning: isScanning),
-                            ),
-                            if (_inspectingNearby)
-                              Text(
-                                strings.text('addHubBleReadingSn'),
-                                style: text.bodySmall,
+                      Builder(
+                        builder: (context) {
+                          final reduced = MediaQuery.disableAnimationsOf(
+                            context,
+                          );
+                          final duration = moxtonDuration(context);
+                          final hasDevices = nearby.devices.isNotEmpty;
+                          final stage = hasDevices
+                              ? Column(
+                                  key: ValueKey(
+                                    'nearby-found-${nearby.devices.length}',
+                                  ),
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (isScanning) ...[
+                                      const MoxtonPulseProgressRail(
+                                        active: true,
+                                      ),
+                                      const SizedBox(
+                                        height: MoxtonSpacing.tight,
+                                      ),
+                                    ],
+                                    for (final found in nearby.devices)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: MoxtonSpacing.iconGap,
+                                        ),
+                                        child: _NearbyDeviceRow(
+                                          device: found,
+                                          subtitle: strings.text(
+                                            'addHubBleConnectRead',
+                                          ),
+                                          enabled:
+                                              allowed && !_inspectingNearby,
+                                          onTap: () =>
+                                              _onTapNearbyDevice(found),
+                                        ),
+                                      ),
+                                  ],
+                                )
+                              : Column(
+                                  key: const ValueKey('nearby-radar'),
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Center(
+                                      child: MoxtonPhoneRadar(
+                                        scanning: isScanning,
+                                      ),
+                                    ),
+                                    const SizedBox(height: MoxtonSpacing.tight),
+                                    Text(
+                                      strings.text('addHubDistanceTip'),
+                                      textAlign: TextAlign.center,
+                                      style: text.bodyMedium?.copyWith(
+                                        color: MoxtonColors.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(
+                                      height: MoxtonSpacing.inline,
+                                    ),
+                                    Text(
+                                      strings.text('addHubNotFoundHint'),
+                                      textAlign: TextAlign.center,
+                                      style: text.bodySmall?.copyWith(
+                                        color: MoxtonColors.accentBright,
+                                      ),
+                                    ),
+                                  ],
+                                );
+                          if (reduced) return stage;
+                          return AnimatedSize(
+                            duration: duration,
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.topCenter,
+                            child: AnimatedSwitcher(
+                              duration: duration,
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              transitionBuilder: (child, animation) {
+                                final scale = Tween<double>(
+                                  begin: 0.94,
+                                  end: 1.0,
+                                ).animate(animation);
+                                return FadeTransition(
+                                  opacity: animation,
+                                  child: ScaleTransition(
+                                    scale: scale,
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              layoutBuilder: (current, previous) => Stack(
+                                alignment: Alignment.topCenter,
+                                children: [
+                                  for (final old in previous)
+                                    IgnorePointer(
+                                      child: ExcludeSemantics(child: old),
+                                    ),
+                                  ?current,
+                                ],
                               ),
-                          ],
-                        ),
+                              child: stage,
+                            ),
+                          );
+                        },
                       ),
                       if (nearby.issue == NearbyScanIssue.adapterOff) ...[
                         const SizedBox(height: MoxtonSpacing.tight),
@@ -627,38 +799,6 @@ class _RanchAddDeviceHubPageState extends ConsumerState<RanchAddDeviceHubPage> {
                           strings.text('addHubBleUnsupported'),
                           textAlign: TextAlign.center,
                           style: text.bodySmall,
-                        ),
-                      ],
-                      if (nearby.devices.isNotEmpty) ...[
-                        const SizedBox(height: MoxtonSpacing.tight),
-                        for (final found in nearby.devices)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              bottom: MoxtonSpacing.iconGap,
-                            ),
-                            child: _NearbyDeviceRow(
-                              device: found,
-                              subtitle: strings.text('addHubBleConnectRead'),
-                              enabled: allowed && !_inspectingNearby,
-                              onTap: () => _onTapNearbyDevice(found),
-                            ),
-                          ),
-                      ] else ...[
-                        const SizedBox(height: MoxtonSpacing.tight),
-                        Text(
-                          strings.text('addHubDistanceTip'),
-                          textAlign: TextAlign.center,
-                          style: text.bodyMedium?.copyWith(
-                            color: MoxtonColors.textPrimary,
-                          ),
-                        ),
-                        const SizedBox(height: MoxtonSpacing.inline),
-                        Text(
-                          strings.text('addHubNotFoundHint'),
-                          textAlign: TextAlign.center,
-                          style: text.bodySmall?.copyWith(
-                            color: MoxtonColors.accentBright,
-                          ),
                         ),
                       ],
                       Center(
@@ -1034,55 +1174,64 @@ class _NearbyDeviceRow extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(MoxtonRadius.control),
         onTap: enabled ? onTap : null,
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: MoxtonSpacing.tight,
-            vertical: MoxtonSpacing.iconGap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: kMinInteractiveDimension,
           ),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(MoxtonRadius.control),
-            border: Border.all(color: MoxtonColors.border),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: MoxtonColors.accent.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(MoxtonRadius.control),
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: MoxtonSpacing.tight,
+              vertical: MoxtonSpacing.iconGap,
+            ),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(MoxtonRadius.control),
+              border: Border.all(color: MoxtonColors.border),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: MoxtonColors.accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(MoxtonRadius.control),
+                  ),
+                  child: Icon(
+                    device.productType == DeviceProductType.woolAnalyzer
+                        ? Icons.sensors_outlined
+                        : Icons.filter_center_focus_outlined,
+                    size: MoxtonIconSize.regular,
+                    color: MoxtonColors.accentBright,
+                  ),
                 ),
-                child: const Icon(
-                  Icons.filter_center_focus_outlined,
-                  size: MoxtonIconSize.regular,
-                  color: MoxtonColors.accentBright,
+                const SizedBox(width: MoxtonSpacing.tight),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        device.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.titleSmall,
+                      ),
+                      Text(
+                        '$subtitle · ${device.rssi} dBm',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.labelSmall?.copyWith(
+                          fontFeatures: MoxtonType.figures,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: MoxtonSpacing.tight),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      device.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.titleSmall,
-                    ),
-                    Text(
-                      '$subtitle · ${device.rssi} dBm',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.labelSmall,
-                    ),
-                  ],
+                const Icon(
+                  Icons.chevron_right,
+                  color: MoxtonColors.textSecondary,
                 ),
-              ),
-              const Icon(
-                Icons.chevron_right,
-                color: MoxtonColors.textSecondary,
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

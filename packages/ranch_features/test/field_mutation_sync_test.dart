@@ -472,4 +472,231 @@ void main() {
     expect(find.text('Add transaction'), findsNothing);
     expect(find.byType(FloatingActionButton), findsNothing);
   });
+
+  testWidgets('finance:read 缺失时整个财务页保持隐藏脱敏', (tester) async {
+    final client = CloudHttpClient(
+      Uri.parse('https://api.example.test'),
+      credentials: const CloudCredential('access'),
+      transport: MockClient((_) async => fail('Should not fetch without read')),
+    );
+    addTearDown(client.close);
+    const membership = RanchMembership(
+      ranch: {'id': 'ranch-a', 'name': 'Ranch'},
+      role: RanchRole.viewer,
+      effectivePerms: {
+        'finance': {'level': 'none', 'sensitive': false},
+      },
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ranchDatabaseProvider.overrideWith(
+            (ref) => throw StateError('not used'),
+          ),
+          cloudHttpClientProvider.overrideWithValue(client),
+          activeRanchMembershipProvider.overrideWith((ref) => membership),
+        ],
+        child: MaterialApp(
+          theme: moxtonTheme(),
+          supportedLocales: ranchSupportedLocales,
+          localizationsDelegates: ranchLocalizationsDelegates,
+          home: const FinancePage(scope: scope),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MoxtonMonthlySwipeCard), findsNothing);
+    expect(find.byType(FloatingActionButton), findsNothing);
+  });
+
+  for (final locale in const [Locale('zh', 'CN'), Locale('en', 'AU')]) {
+    testWidgets(
+      'Shots 1066 & 1760: 月度预算卡横滑切月 + 现场快速记账支出/收入胶囊联动科目且保留金额 (${locale.languageCode})',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final db = RanchDatabase.memory();
+        addTearDown(db.close);
+        final client = CloudHttpClient(
+          Uri.parse('https://api.example.test'),
+          credentials: const CloudCredential('access'),
+          transport: MockClient((request) async {
+            if (request.url.path.endsWith('/finance/plans')) {
+              return http.Response(
+                jsonEncode([
+                  {'id': 'plan-a', 'name': 'FY26-27'},
+                ]),
+                200,
+              );
+            }
+            if (request.url.path.endsWith('/finance/accounts')) {
+              return http.Response(
+                jsonEncode([
+                  {'id': 'acc-fuel', 'name': 'Fuel', 'section': 'DIRECT_COST'},
+                  {
+                    'id': 'acc-feed',
+                    'name': 'Fodder',
+                    'section': 'DIRECT_COST',
+                  },
+                  {'id': 'acc-labour', 'name': 'Wages', 'section': 'LABOUR'},
+                  {'id': 'acc-wool', 'name': 'Wool Sales', 'section': 'INCOME'},
+                ]),
+                200,
+              );
+            }
+            if (request.url.path.endsWith('/enterprises')) {
+              return http.Response(
+                jsonEncode([
+                  {'id': 'ent-sheep', 'name': 'Merino'},
+                ]),
+                200,
+              );
+            }
+            if (request.url.path.endsWith('/operating-bva')) {
+              return http.Response(
+                jsonEncode({
+                  'excludes_stock_valuation': true,
+                  'operating_net': 9999,
+                  'budget': {
+                    'INCOME': 3000,
+                    'DIRECT_COST': 1000,
+                    'LABOUR': 500,
+                  },
+                  'actual': {'INCOME': 2500, 'DIRECT_COST': 800, 'LABOUR': 400},
+                  'months': [
+                    {
+                      'month_date': '2026-11-01',
+                      'operating_net': 400,
+                      'budget': {
+                        'INCOME': 1000,
+                        'DIRECT_COST': 500,
+                        'LABOUR': 250,
+                      },
+                      'actual': {
+                        'INCOME': 900,
+                        'DIRECT_COST': 450,
+                        'LABOUR': 200,
+                      },
+                    },
+                    {
+                      'month_date': '2026-12-01',
+                      'operating_net': 600,
+                      'budget': {
+                        'INCOME': 2000,
+                        'DIRECT_COST': 500,
+                        'LABOUR': 250,
+                      },
+                      'actual': {
+                        'INCOME': 1600,
+                        'DIRECT_COST': 650,
+                        'LABOUR': 200,
+                      },
+                    },
+                  ],
+                }),
+                200,
+              );
+            }
+            if (request.url.path.endsWith('/finance/transactions')) {
+              return http.Response('{}', 201);
+            }
+            return http.Response('[]', 200);
+          }),
+        );
+        addTearDown(client.close);
+
+        const membership = RanchMembership(
+          ranch: {'id': 'ranch-a', 'name': 'Ranch'},
+          role: RanchRole.operator,
+          effectivePerms: {
+            'finance': {'level': 'operate', 'sensitive': false},
+          },
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              ranchDatabaseProvider.overrideWithValue(db),
+              cloudHttpClientProvider.overrideWithValue(client),
+              activeRanchMembershipProvider.overrideWith((ref) => membership),
+            ],
+            child: MaterialApp(
+              theme: moxtonTheme(),
+              locale: locale,
+              supportedLocales: ranchSupportedLocales,
+              localizationsDelegates: ranchLocalizationsDelegates,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  disableAnimations: locale.languageCode == 'en',
+                  textScaler: const TextScaler.linear(1.3),
+                ),
+                child: child!,
+              ),
+              home: const FinancePage(scope: scope),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final strings = RanchStrings.of(
+          tester.element(find.byType(FinancePage)),
+        );
+        // sensitive=false 时绝不展示人工科目或经营净收支。
+        expect(find.text(strings.text('financeLabour')), findsNothing);
+        expect(find.text(strings.text('financeOperatingNet')), findsNothing);
+
+        // 初始停留在 2026-12，点击上一月或右滑切到 2026-11。
+        final decLabel = locale.languageCode == 'zh' ? '2026-12' : '12/2026';
+        final novLabel = locale.languageCode == 'zh' ? '2026-11' : '11/2026';
+        expect(find.text(decLabel), findsOneWidget);
+
+        await tester.drag(
+          find.byType(MoxtonMonthlySwipeCard),
+          const Offset(130, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(novLabel), findsOneWidget);
+
+        // 点击「记一笔」打开单手记账抽屉（Shots 1760）。
+        await tester.tap(find.byType(FloatingActionButton));
+        await tester.pumpAndSettle();
+        expect(find.byType(MoxtonDirectionPillToggle), findsOneWidget);
+        expect(find.byType(MoxtonCategoryStripPicker), findsOneWidget);
+        // LABOUR 科目保持脱敏不可见。
+        expect(find.text('Wages'), findsNothing);
+        expect(find.text('Fuel'), findsOneWidget);
+
+        // 输入金额后切换「收入」胶囊，保留已填金额并联动切换到收入科目。
+        await tester.enterText(find.byType(TextField).first, '88.50');
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(MoxtonDirectionPillToggle),
+            matching: find.text(strings.text('financeIncome')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('88.50'), findsOneWidget);
+        expect(find.text('Wool Sales'), findsOneWidget);
+        expect(find.text('Fuel'), findsNothing);
+
+        // 提交入队并同步完成。
+        final saveBtn = find.widgetWithText(FilledButton, strings.text('save'));
+        expect(tester.getSize(saveBtn).height, greaterThanOrEqualTo(48));
+        await tester.ensureVisible(saveBtn);
+        await tester.tap(saveBtn);
+        await tester.pumpAndSettle();
+
+        final history = await db.fieldMutationHistory(scope);
+        expect(history, hasLength(1));
+        final payload = jsonDecode(history.single.payloadJson);
+        expect(payload['direction'], 'IN');
+        expect(payload['amount'], 88.5);
+        expect(payload['account_id'], 'acc-wool');
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

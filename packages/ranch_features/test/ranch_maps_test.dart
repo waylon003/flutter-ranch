@@ -589,4 +589,122 @@ void main() {
       });
     });
   }
+
+  testWidgets('Shots 1465/1911: 首页地图联动手柄平滑缩放，多分区胶囊展开收缩并清空恢复', (tester) async {
+    await mount(
+      tester,
+      RanchHomePage(scope: scope, onScan: () {}),
+      online: false,
+      scale: 1.3,
+      size: const Size(390, 844),
+      repositoryFactory: CachedZonesRepository.new,
+      seed: (db) async {
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-a',
+            'North paddock',
+            jsonEncode(boundary),
+          ],
+        );
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-b',
+            'South paddock',
+            jsonEncode(boundary),
+          ],
+        );
+        await db.cacheDevices(scope, [
+          {
+            'id': 'd1',
+            'device_sn': 'WA-001',
+            'name': 'Analyzer North',
+            'product_type': 'wool_analyzer',
+            'zone_id': 'zone-a',
+            'status': 'active',
+          },
+          {
+            'id': 'd2',
+            'device_sn': 'WA-002',
+            'name': 'Analyzer South',
+            'product_type': 'wool_analyzer',
+            'zone_id': 'zone-b',
+            'status': 'active',
+          },
+        ]);
+      },
+    );
+
+    // 1. 地图 ↔ 设备面板联动手柄满足 >= 48dp 并同步调整地图高度。
+    final handle = find.byType(MoxtonLinkedPanelHandle);
+    expect(handle, findsOneWidget);
+    expect(tester.getSize(handle).height, greaterThanOrEqualTo(48));
+    final restingHeight = tester.getSize(find.byType(RanchMapCard)).height;
+    await tester.tap(handle);
+    await tester.pumpAndSettle();
+    final compactHeight = tester.getSize(find.byType(RanchMapCard)).height;
+    expect(compactHeight, lessThan(restingHeight));
+    await tester.tap(handle);
+    await tester.pumpAndSettle();
+    final expandedHeight = tester.getSize(find.byType(RanchMapCard)).height;
+    expect(expandedHeight, greaterThan(restingHeight));
+
+    // 2. 多分区胶囊筛选平滑展开并显示清空胶囊，联动过滤设备卡。
+    final northTab = find.widgetWithText(MoxtonZoneTab, 'North paddock');
+    final southTab = find.widgetWithText(MoxtonZoneTab, 'South paddock');
+    final initialNorthWidth = tester.getSize(northTab).width;
+    await tester.tap(northTab);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(northTab).width, greaterThan(initialNorthWidth));
+    expect(find.text('Analyzer North'), findsOneWidget);
+    expect(find.text('Analyzer South'), findsNothing);
+
+    await tester.ensureVisible(southTab);
+    await tester.tap(southTab);
+    await tester.pumpAndSettle();
+    expect(find.text('Clear · 2'), findsOneWidget);
+    expect(find.text('Analyzer North'), findsOneWidget);
+    expect(find.text('Analyzer South'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Clear · 2'));
+    await tester.tap(find.text('Clear · 2'));
+    await tester.pumpAndSettle();
+    expect(find.text('Clear · 2'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Shots 1465: 全屏地图围场详情抽屉收起后展示顶部概览胶囊并缩放回全览', (tester) async {
+    await mount(
+      tester,
+      const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
+      online: true,
+      scale: 1.3,
+      repositoryFactory: CachedZonesRepository.new,
+      seed: (db) async {
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-a',
+            'North paddock',
+            jsonEncode(boundary),
+          ],
+        );
+      },
+    );
+    expect(find.byType(MoxtonLinkedMapSheet), findsOneWidget);
+    expect(find.textContaining('devices ·'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close zone details'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('devices ·'), findsNothing);
+    expect(find.byType(MoxtonMapStatusToast), findsOneWidget);
+    expect(find.text('1 zones · 0 devices'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
