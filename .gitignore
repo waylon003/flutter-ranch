@@ -23,3 +23,7 @@ __pycache__/
 *.claim.key
 /.local/
 **/flutter_*.log
+backend/.env
+backend/.env.local
+.env
+.env.local

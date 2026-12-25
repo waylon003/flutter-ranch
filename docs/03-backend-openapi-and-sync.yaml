@@ -154,6 +154,44 @@ x-contract-validation:
     - 所有租户路径带 ranchId 且服务端验成员关系，图片签名绑定 record_id 和租户
     - 重复 UUID 不新增 sheep；无效耳标不 ACK；所有引用须同牧场
 paths:
+  /api/v2/ranches/{ranchId}/weather:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+    get:
+      tags: [牧场与分区]
+      operationId: getRanchWeather
+      summary: 查询牧场当前天气与未来七日预报
+      description: 任意活跃牧场成员可读。缺少坐标或 Google Weather API Key 时返回 available=false；上游失败时使用缓存或降级响应。
+      parameters:
+        - in: query
+          name: refresh
+          schema: {type: boolean, default: false}
+          description: 请求刷新缓存，按牧场限频
+      responses:
+        '200':
+          description: 天气数据或可用性降级结果
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RanchWeather'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v2/market/livestock-indicators:
+    servers: [{url: https://api.moxton.invalid}]
+    get:
+      tags: [牧场与分区]
+      operationId: getLivestockIndicators
+      summary: 查询 MLA 牛羊日度指标行情
+      parameters:
+        - in: query
+          name: species
+          schema: {type: string, enum: [SHEEP, CATTLE, ALL], default: ALL}
+      responses:
+        '200':
+          description: MLA 行情或可用性降级结果
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LivestockIndicators'}
+        default: {$ref: '#/components/responses/Error'}
   /healthz:
     servers:
       - url: https://{host}
@@ -5151,3 +5189,57 @@ components:
         page: {type: integer, minimum: 0}
         page_size: {type: integer, minimum: 0}
         total: {type: integer, minimum: 0}
+    RanchWeather:
+      type: object
+      additionalProperties: false
+      required: [available]
+      properties:
+        available: {type: boolean}
+        reason: {type: string, enum: [NO_LOCATION, NOT_CONFIGURED, UPSTREAM_UNAVAILABLE, RATE_LIMITED]}
+        fetched_at: {type: string, format: date-time}
+        current:
+          type: object
+          additionalProperties: false
+          required: [temperature_c, feels_like_c, humidity_percent, wind_speed_kph, condition_code, description]
+          properties:
+            temperature_c: {type: [number, 'null']}
+            feels_like_c: {type: [number, 'null']}
+            humidity_percent: {type: [number, 'null']}
+            wind_speed_kph: {type: [number, 'null']}
+            condition_code: {type: string}
+            description: {type: string}
+        forecast:
+          type: array
+          maxItems: 7
+          items:
+            type: object
+            additionalProperties: false
+            required: [date, high_c, low_c, precipitation_probability, rain_mm, rain_warning]
+            properties:
+              date: {type: string}
+              high_c: {type: [number, 'null']}
+              low_c: {type: [number, 'null']}
+              precipitation_probability: {type: [number, 'null']}
+              rain_mm: {type: [number, 'null']}
+              rain_warning: {type: boolean}
+    LivestockIndicators:
+      type: object
+      additionalProperties: false
+      required: [available, indicators, source, fetched_at]
+      properties:
+        available: {type: boolean}
+        source: {const: 'Meat & Livestock Australia (MLA)'}
+        fetched_at: {type: [string, 'null'], format: date-time}
+        indicators:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [code, name, species, price_c_kg_cwt, change_c_kg_cwt]
+            properties:
+              code: {type: string}
+              name: {type: string}
+              species: {type: string, enum: [SHEEP, CATTLE]}
+              price_c_kg_cwt: {type: [number, 'null']}
+              change_c_kg_cwt: {type: [number, 'null']}
+              date: {type: string}

@@ -37,6 +37,9 @@ func OptionsFromEnvironment(db *pgxpool.Pool) (Options, error) {
 	}
 	opts.GoogleMapsAPIKey = strings.TrimSpace(os.Getenv("GOOGLE_MAPS_API_KEY"))
 	opts.GooglePlacesBaseURL = strings.TrimSpace(os.Getenv("GOOGLE_PLACES_BASE_URL"))
+	opts.GoogleWeatherAPIKey = strings.TrimSpace(os.Getenv("GOOGLE_WEATHER_API_KEY"))
+	opts.GoogleWeatherBaseURL = strings.TrimSpace(os.Getenv("GOOGLE_WEATHER_BASE_URL"))
+	opts.MLAStatisticsBaseURL = strings.TrimSpace(os.Getenv("MLA_STATISTICS_BASE_URL"))
 	secure, err := envBool("S3_USE_TLS", true)
 	if err != nil {
 		return opts, err

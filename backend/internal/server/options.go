@@ -13,6 +13,7 @@ import (
 	"moxton-ranch/backend/internal/device_camera"
 	"moxton-ranch/backend/internal/device_wool"
 	"moxton-ranch/backend/internal/enterprise"
+	"moxton-ranch/backend/internal/external_data"
 	"moxton-ranch/backend/internal/farm_calendar"
 	"moxton-ranch/backend/internal/farm_task"
 	"moxton-ranch/backend/internal/finance"
@@ -37,6 +38,9 @@ type Options struct {
 	ClaimVerifier         device_wool.DeviceClaimVerifier
 	GoogleMapsAPIKey      string
 	GooglePlacesBaseURL   string
+	GoogleWeatherAPIKey   string
+	GoogleWeatherBaseURL  string
+	MLAStatisticsBaseURL  string
 	Now                   func() time.Time
 }
 
@@ -78,6 +82,9 @@ func registerPhase1(router *gin.Engine, opts Options) {
 	(&inventory.Service{App: app}).Register(v2)
 	herds.RegisterMovements(v2)
 	herds.RegisterV2Snapshot(v2)
+	externalData := external_data.New(app, opts.GoogleWeatherAPIKey, opts.GoogleWeatherBaseURL, opts.MLAStatisticsBaseURL)
+	externalData.Now = opts.Now
+	externalData.Register(v2)
 	claims := opts.ClaimVerifier
 	if claims == nil {
 		claims = &device_wool.Ed25519ClaimVerifier{PublicKeys: opts.DevicePublicKeys, State: state, Now: opts.Now}
