@@ -54,7 +54,7 @@ async function readTiles(
   const pending: Point[] = []
   for (let y = Math.floor(top); y <= bottom; y++)
     for (let x = Math.floor(left); x <= right; x++) pending.push([x, y])
-  if (pending.length > 64) throw new Error('Tile extent')
+  if (pending.length > 144) throw new Error('Tile extent')
   async function worker() {
     while (pending.length) {
       signal.throwIfAborted()
@@ -75,15 +75,22 @@ function surface(size: number) {
   return canvas.getContext('2d')!
 }
 
-async function mosaic(p: Projection, signal: AbortSignal, span: number, scale: number, size: number) {
-  const ctx = surface(size)
+async function mosaic(
+  ctx: CanvasRenderingContext2D,
+  p: Projection,
+  signal: AbortSignal,
+  span: number,
+  scale: number,
+  sampleSpan = span,
+) {
+  const size = ctx.canvas.width
   const extent = p.radius * span
-  const grid = tileGrid(p, scale, 18)
+  const grid = tileGrid(p, scale, imagery.maxLevel)
   const [left, top] = grid.at(-extent, -extent)
   const [right, bottom] = grid.at(extent, extent)
   const px = (x: number) => Math.round(((x - left) * size) / (right - left))
   const py = (y: number) => Math.round(((y - top) * size) / (bottom - top))
-  await readTiles(grid, imagery, p.radius * span, signal, async (res, x, y) => {
+  await readTiles(grid, imagery, p.radius * sampleSpan, signal, async (res, x, y) => {
     const bitmap = await createImageBitmap(await res.blob())
     try {
       if (bitmap.width !== 256 || bitmap.height !== 256) throw new Error('Imagery tile')
@@ -92,7 +99,6 @@ async function mosaic(p: Projection, signal: AbortSignal, span: number, scale: n
       bitmap.close()
     }
   })
-  return ctx
 }
 
 function feather(ctx: CanvasRenderingContext2D, background: HTMLCanvasElement, ratio: number) {
@@ -109,18 +115,26 @@ function feather(ctx: CanvasRenderingContext2D, background: HTMLCanvasElement, r
   ctx.globalCompositeOperation = 'source-over'
 }
 
-async function satellite(p: Projection, signal: AbortSignal) {
+async function satellite(p: Projection, signal: AbortSignal, size: number) {
   // 远景、牧场周边与分区核心分三级取样，在重叠带羽化，避免分辨率突变。
-  const distant = (await mosaic(p, signal, horizon, 6, 1024)).canvas
-  const ctx = await mosaic(p, signal, coverage, 0.8, 2048)
-  feather(ctx, distant, horizon / coverage)
-  const focus = 1.47
-  const center = await mosaic(p, signal, focus, 0.45, 1536)
-  feather(center, ctx.canvas, coverage / focus)
-  const width = (ctx.canvas.width * focus) / coverage
-  const offset = (ctx.canvas.width - width) / 2
-  ctx.drawImage(center.canvas, offset, offset, width, width)
-  return { image: ctx.canvas, distant }
+  const far = surface(1024)
+  await mosaic(far, p, signal, horizon, 6)
+  const ctx = surface(size)
+  await mosaic(ctx, p, signal, coverage, 0.6)
+  feather(ctx, far.canvas, horizon / coverage)
+  // 在主画布中心直接拼入高清瓦片，避免中间画布重采样。最外瓦片仅在渐变带内可见。
+  const focus = 1.3
+  const half = size / 2
+  const fade = ctx.createRadialGradient(half, half, half / coverage, half, half, (half * focus) / coverage)
+  fade.addColorStop(0, 'white')
+  fade.addColorStop(1, 'transparent')
+  ctx.globalCompositeOperation = 'destination-out'
+  ctx.fillStyle = fade
+  ctx.fillRect(0, 0, size, size)
+  ctx.globalCompositeOperation = 'destination-over'
+  await mosaic(ctx, p, signal, coverage, 0.25, focus)
+  ctx.globalCompositeOperation = 'source-over'
+  return { image: ctx.canvas, distant: far.canvas }
 }
 
 async function heights(p: Projection, signal: AbortSignal, span: number, scale: number): Promise<Sample> {
@@ -165,10 +179,16 @@ async function dem(p: Projection, signal: AbortSignal): Promise<Sample> {
 }
 
 // 整套瓦片就绪再替换场景，避免部分缺图或网格更新期间局部悬空。
-export async function loadSurvey(p: Projection, controller: AbortController): Promise<Survey | null> {
-  const timeout = window.setTimeout(() => controller.abort(), 18000)
+export async function loadSurvey(
+  p: Projection,
+  controller: AbortController,
+  size: number,
+): Promise<Survey | null> {
+  const timeout = window.setTimeout(() => controller.abort(), 30000)
   try {
-    const [images, elevation] = await Promise.all([satellite(p, controller.signal), dem(p, controller.signal)])
+    // 分批共用六个下载槽，避免高分辨率影像与高程同时抢占带宽。
+    const elevation = await dem(p, controller.signal)
+    const images = await satellite(p, controller.signal, size)
     return { ...images, elevation }
   } catch {
     controller.abort()
@@ -201,7 +221,7 @@ function grass(normal: boolean) {
 }
 
 // 中心等距网格，外围逐级放大网格直到雾带之外。所有覆盖物共用地面三角形。
-export function makeTerrain(p: Projection, survey: Survey | null) {
+export function makeTerrain(p: Projection, survey: Survey | null, anisotropy: number) {
   const r = p.radius
   const step = r / 56
   const axis = Array.from({ length: 145 }, (_, i) => (i - 72) * step)
@@ -252,14 +272,15 @@ export function makeTerrain(p: Projection, survey: Survey | null) {
   geo.computeVertexNormals()
   const map = survey ? new CanvasTexture(survey.image) : grass(false)
   map.colorSpace = SRGBColorSpace
-  map.anisotropy = 4
-  const normalMap = grass(true)
+  map.anisotropy = anisotropy
+  const normalMap = survey ? null : grass(true)
   const materials = [
     new MeshStandardMaterial({ map, normalMap, normalScale: new Vector2(0.18, 0.18), roughness: 1 }),
   ]
   if (survey) {
     const farMap = new CanvasTexture(survey.distant)
     farMap.colorSpace = SRGBColorSpace
+    farMap.anisotropy = anisotropy
     farMap.repeat.setScalar(coverage / horizon)
     farMap.offset.setScalar((1 - coverage / horizon) / 2)
     materials.push(new MeshStandardMaterial({ map: farMap, roughness: 1 }))
@@ -307,14 +328,17 @@ export function makeTerrain(p: Projection, survey: Survey | null) {
     geometry.setAttribute('position', new Float32BufferAttribute(local, 3))
     geometry.setAttribute('uv', new Float32BufferAttribute(coords, 2))
     geometry.setIndex(faces)
-    const mask = surface(256)
+    const size = 1024
+    const mask = surface(size)
     mask.fillStyle = 'black'
-    mask.fillRect(0, 0, 256, 256)
+    mask.fillRect(0, 0, size, size)
     mask.fillStyle = 'white'
     for (const [x, z] of ring)
-      mask.lineTo(1 + (254 * (x - left)) / range.width, 1 + (254 * (z - top)) / range.depth)
+      mask.lineTo(1 + ((size - 2) * (x - left)) / range.width, 1 + ((size - 2) * (z - top)) / range.depth)
     mask.fill()
-    return { geometry, alphaMap: new CanvasTexture(mask.canvas) }
+    const alphaMap = new CanvasTexture(mask.canvas)
+    alphaMap.anisotropy = anisotropy
+    return { geometry, alphaMap }
   }
   return {
     mesh,
@@ -323,7 +347,7 @@ export function makeTerrain(p: Projection, survey: Survey | null) {
     drape,
     dispose() {
       for (const material of materials) material.map?.dispose()
-      normalMap.dispose()
+      normalMap?.dispose()
     },
   }
 }

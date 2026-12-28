@@ -49,6 +49,7 @@ let survey: Survey | null = null
 const exposure = { day: 1.05, dusk: 1.12, night: 0.95 }
 const flying = ref(false)
 const hover = ref<string | null>(null)
+const hoveredRoute = ref<string | null>(null)
 const card = computed(() => (hover.value ? props.zoneOverlays[hover.value] : null))
 const cardPosition = ref({ left: '0px', top: '0px' })
 const projection = computed(() => createProjection(props.zones, props.home))
@@ -73,6 +74,7 @@ let focusZone: Zone | undefined
 let flight: { start: number; from: Vector3; to: Vector3; origin: Vector3; target: Vector3 } | undefined
 
 function fly(zone?: Zone, instant = false) {
+  clearHover()
   focusZone = zone
   if (!controls || !width) return
   const p = projection.value
@@ -127,13 +129,28 @@ function stylePlots() {
   world?.style(props.zoneColors, props.filteredZoneIds, props.showDevices, props.selectedZoneId, hover.value)
 }
 function updateRoutes() {
+  const hovered = props.transfers?.find((edge) => edge.id === hoveredRoute.value)
+  if (!hovered || !props.filteredZoneIds.has(hovered.fromZoneId) || !props.filteredZoneIds.has(hovered.toZoneId)) {
+    hoveredRoute.value = null
+  }
   world?.showTransfers(props.transfers ?? [], props.filteredZoneIds)
+  focusRoutes()
 }
+function focusRoutes() {
+  world?.focusRoutes(props.selectedZoneId, hoveredRoute.value)
+}
+watch([() => props.selectedZoneId, hoveredRoute], focusRoutes)
 watch([() => props.transfers, () => props.filteredZoneIds], updateRoutes)
 function build() {
   if (!renderer) return
   const first = !world
-  const next = buildScene(projection.value, props.zones, props.zoneOverlays, survey)
+  const next = buildScene(
+    projection.value,
+    props.zones,
+    props.zoneOverlays,
+    survey,
+    Math.min(16, renderer.capabilities.getMaxAnisotropy()),
+  )
   world?.dispose()
   world = next
   labelsDirty = true
@@ -144,13 +161,14 @@ function build() {
   if (first) resize()
 }
 async function loadTerrain() {
+  if (!renderer) return
   request?.abort()
   const current = new AbortController()
   request = current
   terrainMode.value = 'loading'
   survey = null
   build()
-  const result = await loadSurvey(projection.value, current)
+  const result = await loadSurvey(projection.value, current, Math.min(4096, renderer.capabilities.maxTextureSize))
   if (current !== request || !renderer) return
   if (result) {
     survey = result
@@ -265,7 +283,7 @@ function draw(time: number) {
     camera.lookAt(controls.target)
     labelsDirty = true
   }
-  world.animate(time)
+  world.animate(time, width, height, renderer.getPixelRatio())
   renderer.render(world.scene, camera)
   if (moved || labelsDirty) {
     projectLabels()
@@ -292,16 +310,21 @@ function pick(e: PointerEvent) {
   }
 }
 let down: { id: number; x: number; y: number } | undefined
+function clearHover() {
+  hover.value = null
+  hoveredRoute.value = null
+}
 function begin(e: PointerEvent) {
   down = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : undefined
-  hover.value = null
+  clearHover()
 }
 function move(e: PointerEvent) {
   if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) down = undefined
   if (e.pointerType !== 'mouse' || e.buttons || flight) return
   const target = pick(e)
-  hover.value = target?.zone.id ?? null
-  if (target)
+  hoveredRoute.value = world?.routeAt(camera, pointer.x, pointer.y) ?? null
+  hover.value = hoveredRoute.value ? null : (target?.zone.id ?? null)
+  if (hover.value)
     cardPosition.value = {
       left: Math.max(4, Math.min(width - 212, e.offsetX + 15)) + 'px',
       top: Math.max(4, Math.min(height - 126, e.offsetY + 15)) + 'px',
@@ -319,7 +342,7 @@ function interrupt() {
   flight = undefined
   flying.value = false
   focusZone = undefined
-  hover.value = null
+  clearHover()
 }
 function dispose() {
   request?.abort()
@@ -348,7 +371,7 @@ onMounted(async () => {
     if (!context || context.isContextLost()) return fallback()
     renderer = new WebGLRenderer({ canvas: el, context, antialias: true })
     renderer.toneMapping = ACESFilmicToneMapping
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.4))
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = PCFShadowMap
     controls = new OrbitControls(camera, el)
@@ -384,6 +407,7 @@ onUnmounted(dispose)
         data-testid="map3d-canvas"
         :data-ready="ready"
         :data-terrain="terrainMode"
+        :data-hovered-route="hoveredRoute"
         :data-flying="flying"
         :aria-label="t('map3dView')"
         :class="{ pickable: hover }"
@@ -391,7 +415,7 @@ onUnmounted(dispose)
         @pointermove="move"
         @pointerup="end"
         @pointercancel="down = undefined"
-        @pointerleave="hover = null"
+        @pointerleave="clearHover"
         @webglcontextlost.prevent="fallback"
       />
       <template v-for="zone in zones" :key="zone.id">

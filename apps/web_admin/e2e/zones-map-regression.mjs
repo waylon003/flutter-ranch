@@ -7,6 +7,7 @@ import { fillInputByTestId } from './controls.mjs'
 
 const output = resolve('output/playwright')
 const satellite = process.argv.includes('--satellite')
+const deviceScaleFactor = process.argv.includes('--hidpi') ? 2 : 1
 const tileUrl = /(?:arcgisonline\.com|arcgis\.com)\/.*\/tile\//
 
 function makeFixture() {
@@ -272,10 +273,12 @@ async function checkSandbox(page) {
   const terrainReady = () => page.waitForFunction(() => {
     const mode = document.querySelector('[data-testid="map3d-canvas"]')?.dataset.terrain
     return mode === 'satellite' || mode === 'offline'
-  }, undefined, { timeout: 25000 })
+  }, undefined, { timeout: 35000 })
   await terrainReady()
   assert.equal(await canvas.getAttribute('data-terrain'), satellite ? 'satellite' : 'offline')
   assert.equal(await canvas.getAttribute('data-ready'), 'true')
+  const resolution = await canvas.evaluate(el => [el.width / el.clientWidth, el.height / el.clientHeight])
+  assert.deepEqual(resolution, [deviceScaleFactor, deviceScaleFactor])
   await id('weather-forecast-trigger').waitFor()
   assert.ok(await page.evaluate(() => performance.getEntriesByType('resource')
     .some(entry => /\/three[._-]/i.test(entry.name))), 'Three.js should load on demand')
@@ -302,6 +305,12 @@ async function checkSandbox(page) {
   }))
   await measureFps('desktop')
   if (satellite) {
+    // 实景样点上，手动转场牧道穿过北侧两块草地之间的空隙。
+    await canvas.hover({position:{x:528,y:313}})
+    assert.equal(await canvas.getAttribute('data-hovered-route'), 'tr-rest-1')
+    await page.screenshot({path:resolve(output,'map3d-trail-hover.png')})
+    await canvas.hover({position:{x:100,y:490}})
+    assert.equal(await canvas.getAttribute('data-hovered-route'),null)
     await canvas.dragTo(canvas, {sourcePosition:{x:100,y:490},targetPosition:{x:100,y:400}})
     await id('map3d-lighting-dusk').click()
     await measureFps('orbit')
@@ -336,6 +345,8 @@ async function checkSandbox(page) {
   assert.ok(Math.abs(focused.x + focused.width / 2 - resized.x - resized.width / 2) < 3)
   await close(drawer)
   await id('map3d-reset-btn').click()
+  await finishFlight()
+  if (satellite) await page.screenshot({path:resolve(output,'map3d-trail-selected.png')})
   await id('map3d-flocks-zone-north').click()
   await modal.waitFor()
   await id('zone-flocks-modal-open-drawer-btn').click()
@@ -418,7 +429,7 @@ async function run() {
     const postedTransfers = []
     const pageErrors = []
 
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', deviceScaleFactor })
     page.setDefaultTimeout(10000)
     if (!satellite) await page.route(tileUrl, route => route.fulfill({status:200,body:''}))
     page.on('requestfailed', req => {if (tileUrl.test(req.url()) && req.failure()?.errorText !== 'net::ERR_ABORTED') console.warn(req.failure()?.errorText,req.url())})

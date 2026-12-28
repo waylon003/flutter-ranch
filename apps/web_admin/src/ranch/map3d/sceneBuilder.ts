@@ -3,8 +3,8 @@ import {
   BackSide,
   BoxGeometry,
   BufferGeometry,
+  type Camera,
   Color,
-  ConeGeometry,
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
@@ -21,11 +21,10 @@ import {
   MeshStandardMaterial,
   NormalBlending,
   Object3D,
-  QuadraticBezierCurve3,
   Scene,
   ShaderMaterial,
   SphereGeometry,
-  TubeGeometry,
+  Vector2,
   Vector3,
 } from 'three'
 import type { MapTransferEdge, ZoneOverlayData } from '../map/types'
@@ -38,7 +37,7 @@ export type LightingMode = 'day' | 'dusk' | 'night'
 type Projection = ReturnType<typeof createProjection>
 
 const skies = {
-  day: { sky: '#75a9d9', fog: '#d4dece', sun: '#fff0da', power: 2.25, elevation: 1.2, fill: 1.68 },
+  day: { sky: '#589fe2', fog: '#daeaff', sun: '#fff6e5', power: 2.5, elevation: 1.2, fill: 1.54 },
   dusk: { sky: '#76628c', fog: '#f5ac76', sun: '#ff9d49', power: 3.2, elevation: 0.36, fill: 1.03 },
   night: { sky: '#030920', fog: '#233d62', sun: '#8bb6ff', power: 0.89, elevation: 1.24, fill: 0.64 },
 }
@@ -82,7 +81,129 @@ function randomSource() {
   return () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
 }
 
-// 沿网格的两条坐标轴和三角形对角线切分围栏，每段严格贴合一个三角面。
+// 同时在网格边和三角形对角线上补点，使每段线都贴着同一三角面。
+function gridCuts(x: number, z: number, u: number, v: number, step: number) {
+  const cuts = [0]
+  for (const [start, end] of [
+    [x, u],
+    [z, v],
+    [x + z, u + v],
+  ]) {
+    for (let k = Math.floor(Math.min(start, end) / step) + 1; k * step < Math.max(start, end); k++) {
+      cuts.push((k * step - start) / (end - start))
+    }
+  }
+  return cuts.sort((a, b) => a - b)
+}
+
+function trail(
+  edge: MapTransferEdge,
+  start: Vector3,
+  end: Vector3,
+  terrain: Terrain,
+  radius: number,
+  viewport: Vector2,
+) {
+  const dx = end.x - start.x,
+    dz = end.z - start.z
+  const span = Math.hypot(dx, dz)
+  // 上游已对反向路线的序号做镜像，基础弯度也随方向翻转，避免往返路线重叠。
+  const lane = edge.curveIndex - (edge.curveTotal - 1) / 2
+  const gap = Math.min(span * 0.065, radius * 0.045, (radius * 0.3) / edge.curveTotal)
+  const bend = (edge.fromZoneId < edge.toZoneId ? 1 : -1) * Math.min(span * 0.085, radius * 0.07) + lane * gap
+  const points: Vector3[] = []
+  const lift = radius * 0.004
+  function add(x: number, z: number) {
+    const pt = new Vector3(x, terrain.sampleTerrainHeight(x, z) + lift, z)
+    if (!points.length || pt.distanceToSquared(points[points.length - 1]) > radius * radius * 1e-14)
+      points.push(pt)
+  }
+  let x = start.x,
+    z = start.z
+  for (let i = 1; i <= 32; i++) {
+    const t = i / 32,
+      offset = (Math.sin(t * Math.PI) * bend) / span
+    const u = start.x + dx * t - dz * offset,
+      v = start.z + dz * t + dx * offset
+    for (const cut of gridCuts(x, z, u, v, terrain.step)) add(x + (u - x) * cut, z + (v - z) * cut)
+    x = u
+    z = v
+  }
+  add(end.x, end.z)
+  // 沿三维折线累计实际里程，粒子跨坡、跨网格时也保持匀速。
+  const positions: number[] = [],
+    directions: number[] = [],
+    uv: number[] = [],
+    indices: number[] = []
+  const tangent = new Vector3()
+  let distance = 0
+  points.forEach((point, i) => {
+    if (i) distance += point.distanceTo(points[i - 1])
+    tangent.subVectors(points[i + 1] ?? point, points[i - 1] ?? point).normalize()
+    for (const sign of [-1, 1]) {
+      positions.push(point.x, point.y, point.z)
+      directions.push(tangent.x, tangent.y, tangent.z)
+      uv.push(distance, sign)
+    }
+    const k = i * 2
+    if (i) indices.push(k - 2, k - 1, k, k, k - 1, k + 1)
+  })
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('along', new Float32BufferAttribute(directions, 3))
+  geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2))
+  geometry.setIndex(indices)
+  // 在屏幕空间展开光带，缩放时保持线宽。虚线、柔光和流光共用一次绘制。
+  const material = new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    forceSinglePass: true,
+    uniforms: {
+      viewport: { value: viewport },
+      tint: { value: new Color(edge.isCamera ? '#36efcf' : '#ffc05a') },
+      intensity: { value: 0.72 },
+      travel: { value: 0 },
+      pixelRatio: { value: 1 },
+      spacing: { value: distance / (span > radius * 0.5 ? 3 : 2) },
+    },
+    vertexShader: `
+      attribute vec3 along;
+      uniform vec2 viewport;
+      varying vec2 track;
+      void main(){
+        vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        vec4 d=projectionMatrix*modelViewMatrix*vec4(along,0.);
+        vec2 direction=(d.xy*p.w-p.xy*d.w)*viewport;
+        vec2 normal=vec2(-direction.y,direction.x)/max(length(direction),.00001);
+        p.xy+=normal*uv.y*10.*p.w/viewport;
+        track=vec2(uv.x,uv.y*5.);
+        gl_Position=p;
+      }`,
+    fragmentShader: `
+      uniform vec3 tint;
+      uniform float intensity, travel, spacing, pixelRatio;
+      varying vec2 track;
+      void main(){
+        float side=abs(track.y);
+        float phase=fract((track.x-travel)/spacing+.5)-.5;
+        float px=max(length(vec2(dFdx(track.x),dFdy(track.x))),.00001);
+        float alongPx=phase*spacing/(px*pixelRatio);
+        float pulse=length(vec2(alongPx*.78,side));
+        float point=1.-smoothstep(1.05,2.15,pulse);
+        float dash=1.-smoothstep(.64,.78,fract(track.x*6./spacing));
+        float line=(1.-smoothstep(.3,1.15,side))*(.38+.55*dash);
+        float glow=exp(-side*side*.26)*.2+exp(-pulse*pulse*.09)*.38;
+        float alpha=min(1.,line+glow+point);
+        gl_FragColor=vec4(mix(tint,vec3(1.),point*.5),alpha*intensity);
+        #include <colorspace_fragment>
+      }`,
+  })
+  const mesh = new Mesh(geometry, material)
+  mesh.renderOrder = 3
+  return { edge, points, mesh }
+}
+
 function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean) {
   const { step, sampleTerrainHeight: h } = terrain
   const points: Vector3[] = []
@@ -95,17 +216,7 @@ function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean)
       dz = v - z
     const distance = Math.hypot(dx, dz)
     if (!distance) continue
-    const cuts = [0]
-    for (const [start, end] of [
-      [x, u],
-      [z, v],
-      [x + z, u + v],
-    ]) {
-      for (let k = Math.floor(Math.min(start, end) / step) + 1; k * step < Math.max(start, end); k++) {
-        cuts.push((k * step - start) / (end - start))
-      }
-    }
-    for (const t of cuts.sort((a, b) => a - b)) {
+    for (const t of gridCuts(x, z, u, v, step)) {
       const px = x + dx * t,
         pz = z + dz * t
       points.push(new Vector3(px, h(px, pz) + scale * 0.0014, pz))
@@ -432,9 +543,10 @@ export function buildScene(
   zones: Zone[],
   overlays: Record<string, ZoneOverlayData>,
   survey: Survey | null,
+  anisotropy: number,
 ) {
   const { radius } = projection
-  const terrain = makeTerrain(projection, survey)
+  const terrain = makeTerrain(projection, survey, anisotropy)
   const scene = new Scene()
   const dome = skyDome()
   const sun = new DirectionalLight()
@@ -463,48 +575,57 @@ export function buildScene(
   const routes = new Group()
   scene.add(routes)
   const anchors = new Map(plots.map((plot) => [plot.zone.id, plot.anchor]))
-  const particles: { path: QuadraticBezierCurve3; dot: Mesh }[] = []
+  const paths: ReturnType<typeof trail>[] = []
+  const viewport = new Vector2(1, 1)
   function showTransfers(edges: MapTransferEdge[], active: Set<string>) {
     disposeTree(routes)
-    particles.length = 0
+    paths.length = 0
     for (const edge of edges) {
       const start = anchors.get(edge.fromZoneId),
         end = anchors.get(edge.toZoneId)
-      if (!start || !end || !active.has(edge.fromZoneId) || !active.has(edge.toZoneId) || start.equals(end))
+      if (
+        !start ||
+        !end ||
+        !active.has(edge.fromZoneId) ||
+        !active.has(edge.toZoneId) ||
+        start.distanceTo(end) < radius * 1e-6
+      )
         continue
-      const apex = start.clone().lerp(end, 0.5)
-      apex.y += radius * (0.31 + 0.095 * edge.curveIndex)
-      const path = new QuadraticBezierCurve3(start, apex, end)
-      // 二次曲线控制点对高度的贡献为 2t(1-t)，越过沿途山脊。
-      for (let i = 1; i < 32; i++) {
-        const t = i / 32,
-          point = path.getPoint(t)
-        const delta = terrain.sampleTerrainHeight(point.x, point.z) - point.y
-        if (delta > 0) apex.y += delta / (2 * t * (1 - t)) + radius * 0.02
+      const route = trail(edge, start, end, terrain, radius, viewport)
+      paths.push(route)
+      routes.add(route.mesh)
+    }
+  }
+  const a = new Vector3(),
+    b = new Vector3()
+  function routeAt(camera: Camera, x: number, y: number) {
+    let nearest = 7 * 7
+    let id: string | null = null
+    for (const { edge, points } of paths) {
+      a.copy(points[0]).project(camera)
+      for (let i = 1; i < points.length; i++) {
+        b.copy(points[i]).project(camera)
+        if (Math.abs(a.z) < 1 && Math.abs(b.z) < 1) {
+          const dx = ((b.x - a.x) * viewport.x) / 2,
+            dy = ((b.y - a.y) * viewport.y) / 2
+          const u = ((x - a.x) * viewport.x) / 2,
+            v = ((y - a.y) * viewport.y) / 2
+          const t = Math.min(1, Math.max(0, (u * dx + v * dy) / (dx * dx + dy * dy || 1)))
+          const dist = (u - t * dx) ** 2 + (v - t * dy) ** 2
+          if (dist < nearest) {
+            nearest = dist
+            id = edge.id
+          }
+        }
+        a.copy(b)
       }
-      const color = edge.isCamera ? '#74fee1' : '#ffcb73'
-      const material = new MeshBasicMaterial({ color, toneMapped: false })
-      const arc = new Mesh(new TubeGeometry(path, 48, radius * 0.002, 5, false), material)
-      const halo = new Mesh(
-        new TubeGeometry(path, 48, radius * 0.008, 5, false),
-        new MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: 0.15,
-          blending: AdditiveBlending,
-          depthWrite: false,
-          toneMapped: false,
-        }),
-      )
-      const arrow = new Mesh(new ConeGeometry(radius * 0.013, radius * 0.038, 8), material)
-      arrow.position.copy(path.getPoint(0.54))
-      arrow.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), path.getTangent(0.54))
-      const dot = new Mesh(
-        new IcosahedronGeometry(radius * 0.008, 1),
-        new MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
-      )
-      particles.push({ path, dot })
-      routes.add(arc, arrow, halo, dot)
+    }
+    return id
+  }
+  function focusRoutes(selected: string | null, hovered: string | null) {
+    for (const { edge, mesh } of paths) {
+      const match = hovered ? edge.id === hovered : edge.fromZoneId === selected || edge.toZoneId === selected
+      mesh.material.uniforms.intensity.value = match ? 1 : selected || hovered ? 0.13 : 0.74
     }
   }
   const targets = plots.flatMap(({ ground, sheep }) => (sheep ? [ground, sheep] : [ground]))
@@ -523,12 +644,12 @@ export function buildScene(
     uniforms.zenith.value.set(preset.sky)
     uniforms.horizon.value.set(preset.fog)
     uniforms.stars.value = night ? 1 : 0
-    scene.fog = new FogExp2(preset.fog, (night ? 0.15 : 0.115) / radius)
+    scene.fog = new FogExp2(preset.fog, (night ? 0.13 : mode === 'day' ? 0.078 : 0.1) / radius)
     sun.color.set(preset.sun)
     sun.position.set(-2 * radius, radius * 2 * preset.elevation, radius)
     sun.intensity = preset.power
     sun.shadow.needsUpdate = true
-    sky.color.set(night ? '#6684cd' : mode === 'day' ? '#deedff' : '#ffd4bc')
+    sky.color.set(night ? '#6684cd' : mode === 'day' ? '#d2eaff' : '#ffd4bc')
     sky.groundColor.set(night ? '#364566' : '#bd9d71')
     sky.intensity = preset.fill
     for (const { lamps, shed, sheep } of plots) {
@@ -568,9 +689,13 @@ export function buildScene(
       beacons.visible = devices && !dim
     }
   }
-  function animate(time: number) {
+  function animate(time: number, width: number, height: number, pixelRatio: number) {
+    viewport.set(width, height)
     for (const { wall } of plots) if (wall) wall.material.opacity = 0.82 + 0.17 * Math.sin(time * 0.0027)
-    for (const { path, dot } of particles) path.getPoint((time * 0.00029) % 1, dot.position)
+    for (const { mesh } of paths) {
+      mesh.material.uniforms.travel.value = time * 0.0001 * radius
+      mesh.material.uniforms.pixelRatio.value = pixelRatio
+    }
   }
   function dispose() {
     disposeTree(scene)
@@ -585,6 +710,8 @@ export function buildScene(
     light,
     style,
     showTransfers,
+    focusRoutes,
+    routeAt,
     animate,
     dispose,
     sampleTerrainHeight: terrain.sampleTerrainHeight,
