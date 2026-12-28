@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PerspectiveCamera, Raycaster, Vector2, Vector3, PCFShadowMap, type WebGLRenderer } from 'three'
+import {
+  ACESFilmicToneMapping,
+  PerspectiveCamera,
+  Raycaster,
+  Vector2,
+  Vector3,
+  PCFShadowMap,
+  type WebGLRenderer,
+} from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import IconGlyph from '../IconGlyph.vue'
 import type { Point, Zone } from '../workspace'
 import type { MapTransferEdge, ZoneOverlayData } from '../map/types'
 import { cameraDistance, createProjection, fieldOfView } from './projection'
 import { buildScene, type LightingMode } from './sceneBuilder'
+import { loadSurvey, type Survey } from './terrain'
+import { pointInPolygon } from '../zoneColors'
 
 const props = defineProps<{
   zones: Zone[]
@@ -33,6 +43,10 @@ const modes = ['day', 'dusk', 'night'] as const
 const canvas = ref<HTMLCanvasElement>()
 const failed = ref(false)
 const ready = ref(false)
+const terrainMode = ref<'loading' | 'satellite' | 'offline'>('loading')
+let request: AbortController | undefined
+let survey: Survey | null = null
+const exposure = { day: 1.05, dusk: 1.12, night: 0.95 }
 const flying = ref(false)
 const hover = ref<string | null>(null)
 const card = computed(() => (hover.value ? props.zoneOverlays[hover.value] : null))
@@ -63,7 +77,7 @@ function fly(zone?: Zone, instant = false) {
   if (!controls || !width) return
   const p = projection.value
   const box = zone ? p.getZoneBounds(zone) : p.extent
-  const target = new Vector3(box.x, 0, box.z)
+  const target = new Vector3(box.x, world?.sampleTerrainHeight(box.x, box.z) ?? 0, box.z)
   const distance = Math.max(controls.minDistance, cameraDistance(box, camera.aspect))
   const to = target.clone().add(new Vector3(0, 1, 1).multiplyScalar(Math.SQRT1_2 * distance))
   flight = undefined
@@ -104,7 +118,7 @@ function resize() {
   controls.maxDistance = Math.max(radius * 5, cameraDistance(extent, camera.aspect) * 1.15)
   controls.maxTargetRadius = radius * 1.05
   camera.near = radius * 0.001
-  camera.far = controls.maxDistance + radius * 4
+  camera.far = controls.maxDistance + radius * 28
   camera.updateProjectionMatrix()
   fly(focusZone, !flight)
 }
@@ -119,12 +133,43 @@ watch([() => props.transfers, () => props.filteredZoneIds], updateRoutes)
 function build() {
   if (!renderer) return
   const first = !world
+  const next = buildScene(projection.value, props.zones, props.zoneOverlays, survey)
   world?.dispose()
-  world = buildScene(projection.value, props.zones, props.zoneOverlays)
+  world = next
+  labelsDirty = true
+  renderer.toneMappingExposure = exposure[props.lightingMode]
   world.light(props.lightingMode)
   stylePlots()
   updateRoutes()
   if (first) resize()
+}
+async function loadTerrain() {
+  request?.abort()
+  const current = new AbortController()
+  request = current
+  terrainMode.value = 'loading'
+  survey = null
+  build()
+  const result = await loadSurvey(projection.value, current)
+  if (current !== request || !renderer) return
+  if (result) {
+    survey = result
+    try {
+      build()
+      if (controls) {
+        const { x, z } = controls.target
+        const delta = world!.sampleTerrainHeight(x, z) - controls.target.y
+        controls.target.y += delta
+        camera.position.y += delta
+        if (flight) fly(focusZone)
+      }
+      terrainMode.value = 'satellite'
+      return
+    } catch {
+      survey = null
+    }
+  }
+  terrainMode.value = 'offline'
 }
 // 仅当实体发生变化时重建，轮询、筛选和着色不会反复分配几何体。
 const entities = computed(() =>
@@ -142,12 +187,16 @@ const entities = computed(() =>
   ),
 )
 watch([projection, entities], ([next], [previous]) => {
-  build()
-  if (next !== previous) resize()
+  if (!renderer) return
+  if (next !== previous) {
+    void loadTerrain()
+    resize()
+  } else build()
 })
 watch(
   () => props.lightingMode,
   (mode) => {
+    if (renderer) renderer.toneMappingExposure = exposure[mode]
     world?.light(mode)
     stylePlots()
   },
@@ -179,7 +228,7 @@ function projectLabels() {
     if (!el) continue
     projected.copy(anchor).add(group.position).project(camera)
     const x = ((projected.x + 1) * width) / 2,
-      y = ((1 - projected.y) * height) / 2 - 21
+      y = ((1 - projected.y) * height) / 2 - (zone.land_use === 'YARD' ? 40 : 23)
     const w = el.offsetWidth / 2
     const hidden =
       Math.abs(projected.z) > 1 ||
@@ -210,9 +259,15 @@ function draw(time: number) {
     }
   }
   const moved = controls.update()
-  const lifting = world.animate(time, props.selectedZoneId)
+  const floor = world.sampleTerrainHeight(camera.position.x, camera.position.z) + projection.value.radius * 0.015
+  if (camera.position.y < floor) {
+    camera.position.y = floor
+    camera.lookAt(controls.target)
+    labelsDirty = true
+  }
+  world.animate(time)
   renderer.render(world.scene, camera)
-  if (moved || lifting || labelsDirty) {
+  if (moved || labelsDirty) {
     projectLabels()
     labelsDirty = false
   }
@@ -227,7 +282,13 @@ function pick(e: PointerEvent) {
   ray.setFromCamera(pointer, camera)
   for (const hit of ray.intersectObjects(world.targets, true)) {
     const target = world.hits.get(hit.object)
-    if (target && (!target.flock || props.filteredZoneIds.has(target.zone.id))) return target
+    if (!target) continue
+    if (
+      target.flock
+        ? props.filteredZoneIds.has(target.zone.id)
+        : pointInPolygon([hit.point.x, hit.point.z], projection.value.rings.get(target.zone.id)!)
+    )
+      return target
   }
 }
 let down: { id: number; x: number; y: number } | undefined
@@ -261,6 +322,9 @@ function interrupt() {
   hover.value = null
 }
 function dispose() {
+  request?.abort()
+  request = undefined
+  survey = null
   cancelAnimationFrame(frame)
   observer?.disconnect()
   controls?.removeEventListener('start', interrupt)
@@ -283,7 +347,8 @@ onMounted(async () => {
     const context = el.getContext('webgl2', { antialias: true, alpha: false })
     if (!context || context.isContextLost()) return fallback()
     renderer = new WebGLRenderer({ canvas: el, context, antialias: true })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.65))
+    renderer.toneMapping = ACESFilmicToneMapping
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.4))
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = PCFShadowMap
     controls = new OrbitControls(camera, el)
@@ -293,7 +358,7 @@ onMounted(async () => {
     controls.minPolarAngle = 0.08
     controls.addEventListener('start', interrupt)
     focusZone = props.zones.find((zone) => zone.id === props.selectedZoneId)
-    build()
+    void loadTerrain()
     observer = new ResizeObserver(resize)
     observer.observe(el)
     draw(performance.now())
@@ -318,6 +383,7 @@ onUnmounted(dispose)
         ref="canvas"
         data-testid="map3d-canvas"
         :data-ready="ready"
+        :data-terrain="terrainMode"
         :data-flying="flying"
         :aria-label="t('map3dView')"
         :class="{ pickable: hover }"
@@ -367,6 +433,7 @@ onUnmounted(dispose)
           ><b>{{ t('map3dWarning') }}</b> {{ t('mapFlockColWhp') }}</span
         >
       </aside>
+      <small class="credits" data-testid="map3d-source">{{ t('map3dSource_' + terrainMode) }}</small>
       <div class="tools float-panel">
         <div role="group" data-testid="map3d-lighting-toggle" :aria-label="t('map3dLighting')">
           <button
@@ -478,12 +545,40 @@ button:hover {
   left: 0;
   visibility: hidden;
   height: 40px;
-  font-size: 13px;
+  font-size: 12px;
   color: white;
-  background: #142a31e8;
-  border-radius: 11px;
-  box-shadow: 0 3px 10px #112a3536;
+  isolation: isolate;
   white-space: nowrap;
+}
+.tag::before {
+  content: '';
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 14px;
+  z-index: -1;
+  background: #162623b8;
+  backdrop-filter: blur(8px);
+  border: 1px solid #ffffff50;
+  box-shadow: 0 2px 6px #1117;
+}
+.tag button {
+  padding: 0 7px;
+  gap: 4px;
+  border-radius: 14px;
+}
+.tag button:hover {
+  background: none;
+}
+.credits {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  background: #141c1ca8;
+  color: white;
+  font-size: 10px;
+  line-height: 15px;
+  padding: 0 7px;
+  pointer-events: none;
 }
 .tag span {
   max-width: 125px;
@@ -498,13 +593,13 @@ button:hover {
   border-radius: 3px;
 }
 .heads {
-  border-left: 1px solid #ffffff36;
+  padding-left: 0;
   font-variant-numeric: tabular-nums;
   color: #e3ffe5;
 }
-.chosen,
-.tag:hover {
-  outline: 2px solid white;
+.chosen::before,
+.tag:hover::before {
+  outline: 1px solid white;
 }
 b {
   background: #be123c;

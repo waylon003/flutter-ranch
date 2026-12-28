@@ -6,6 +6,8 @@ import { chromium } from 'playwright'
 import { fillInputByTestId } from './controls.mjs'
 
 const output = resolve('output/playwright')
+const satellite = process.argv.includes('--satellite')
+const tileUrl = /(?:arcgisonline\.com|arcgis\.com)\/.*\/tile\//
 
 function makeFixture() {
   const ranchId = 'ranch-demo-1'
@@ -77,6 +79,13 @@ function makeFixture() {
     },
   ]
 
+  // 在线视觉验收使用堪培拉以北的农牧区，保持原始分区相对位置。
+  if (satellite) for (const zone of zones) {
+    for (const point of zone.boundary_geojson.coordinates[0]) {
+      point[0] -= .21
+      point[1] += .36
+    }
+  }
   const enterprises = [
     {
       id: 'ent-sheep',
@@ -257,20 +266,49 @@ async function checkSandbox(page) {
   }
   assert.equal(await id('map-view-2d').getAttribute('aria-pressed'), 'true')
   assert.deepEqual(await page.evaluate(() => performance.getEntriesByType('resource')
-    .filter(entry => /RanchSandbox3D|\/three[._-]/i.test(entry.name)).map(entry => entry.name)), [])
+    .filter(entry => /RanchSandbox3D|\/three[._-]|\/lerc|terrain\.ts|arcgis.*\/tile\//i.test(entry.name)).map(entry => entry.name)), [])
   await id('map-view-3d').click()
   await id('map3d-zone-zone-north').waitFor()
+  const terrainReady = () => page.waitForFunction(() => {
+    const mode = document.querySelector('[data-testid="map3d-canvas"]')?.dataset.terrain
+    return mode === 'satellite' || mode === 'offline'
+  }, undefined, { timeout: 25000 })
+  await terrainReady()
+  assert.equal(await canvas.getAttribute('data-terrain'), satellite ? 'satellite' : 'offline')
   assert.equal(await canvas.getAttribute('data-ready'), 'true')
   await id('weather-forecast-trigger').waitFor()
   assert.ok(await page.evaluate(() => performance.getEntriesByType('resource')
     .some(entry => /\/three[._-]/i.test(entry.name))), 'Three.js should load on demand')
   assert.match(await id('map3d-label-zone-north').innerText(), /W.*470/s)
   assert.equal(await id('map-grid-background').isVisible(), false)
-  await page.screenshot({ path: resolve(output, 'map3d-day.png') })
-  for (const mode of ['dusk', 'night', 'day']) {
-    await id('map3d-lighting-' + mode).click()
-    assert.equal(await id('map3d-view').getAttribute('data-lighting'), mode)
-    if (mode !== 'day') await page.screenshot({ path: resolve(output, 'map3d-' + mode + '.png') })
+  async function lightingShots(device) {
+    for (const mode of ['day','dusk','night']) {
+      await id('map3d-lighting-' + mode).click()
+      assert.equal(await id('map3d-view').getAttribute('data-lighting'), mode)
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      await page.screenshot({ path: resolve(output, 'map3d-' + (satellite ? 'satellite-' : 'offline-') + device + '-' + mode + '.png') })
+    }
+    await id('map3d-lighting-day').click()
+  }
+  await lightingShots('desktop')
+  const measureFps = async device => console.log('3D',device,await canvas.getAttribute('data-terrain'),'fps', await page.evaluate(async () => {
+    const start=performance.now()
+    let frames=0
+    while(performance.now()-start<1500) {
+      await new Promise(requestAnimationFrame)
+      frames++
+    }
+    return Math.round(frames * 1000/(performance.now()-start))
+  }))
+  await measureFps('desktop')
+  if (satellite) {
+    await canvas.dragTo(canvas, {sourcePosition:{x:100,y:490},targetPosition:{x:100,y:400}})
+    await id('map3d-lighting-dusk').click()
+    await measureFps('orbit')
+    await page.screenshot({path:resolve(output,'map3d-horizon.png')})
+    await id('map3d-lighting-day').click()
+    await id('map3d-reset-btn').click()
+    await finishFlight()
   }
   const tone = () => id('map3d-label-zone-south').evaluate(el => el.style.getPropertyValue('--tone'))
   const original = await tone()
@@ -331,14 +369,19 @@ async function checkSandbox(page) {
     const box = await id(key).boundingBox()
     assert.ok(box && box.width >= 40 && box.height >= 40 && box.x + box.width <= 1024, key + ' touch target')
   }
-  await page.screenshot({ path: resolve(output, 'map3d-ipad.png') })
+  await lightingShots('ipad')
+  await measureFps('ipad')
   await id('map-edit-mode-btn').click()
   await id('zone-edit-dock').waitFor()
   await canvas.waitFor({ state: 'detached' })
   await close(id('zone-edit-dock'))
   assert.equal(await id('map-view-2d').getAttribute('aria-pressed'), 'true')
   await page.setViewportSize({ width: 1440, height: 900 })
+  if (satellite) await page.route(tileUrl, route => route.fulfill({status:200,body:''}))
   await id('map-view-3d').click()
+  await terrainReady()
+  assert.equal(await canvas.getAttribute('data-terrain'), 'offline')
+  await page.screenshot({path:resolve(output,'map3d-fallback.png')})
   await page.waitForFunction(() => document.querySelector('[data-testid="map3d-canvas"]')?.dataset.ready === 'true')
   await canvas.evaluate(el => el.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext())
   await id('map3d-unavailable').waitFor()
@@ -377,15 +420,18 @@ async function run() {
 
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
     page.setDefaultTimeout(10000)
+    if (!satellite) await page.route(tileUrl, route => route.fulfill({status:200,body:''}))
+    page.on('requestfailed', req => {if (tileUrl.test(req.url()) && req.failure()?.errorText !== 'net::ERR_ABORTED') console.warn(req.failure()?.errorText,req.url())})
     // 发布包保留地图密钥，测试中模拟卫星地图授权失败，回退至可复现的网格。
     if (dist) await page.route('https://maps.googleapis.com/**', route =>
       route.fulfill({ contentType: 'application/javascript', body: 'window.gm_authFailure()' }))
     page.on('pageerror', err => pageErrors.push(err.message))
     page.on('console', msg => {
-      if (msg.type() === 'error') pageErrors.push(msg.text())
+      if (msg.type() === 'error') { pageErrors.push(msg.text()); console.error(msg.text().slice(0,500)) }
       if (msg.type() === 'warning' && /THREE|WebGL|Error/.test(msg.text())) console.warn(msg.text())
     })
     page.on('response', res => {
+      if(tileUrl.test(res.url()))apiStatuses.push(res.url()+' -> '+res.status())
       if (res.url().includes('/api/')) apiStatuses.push(`${res.request().method()} ${new URL(res.url()).pathname} -> ${res.status()}`)
     })
 
@@ -422,8 +468,8 @@ async function run() {
                 locality: 'Canberra',
                 state_code: 'ACT',
                 time_zone: 'Australia/Sydney',
-                longitude: 149.124,
-                latitude: -35.28,
+                longitude: satellite ? 148.914 : 149.124,
+                latitude: satellite ? -34.92 : -35.28,
               },
               role: 'owner',
             },
