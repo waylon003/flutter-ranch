@@ -16,7 +16,7 @@ import {
   IcosahedronGeometry,
   InstancedMesh,
   LineBasicMaterial,
-  LineLoop,
+  LineSegments,
   MathUtils,
   Mesh,
   MeshBasicMaterial,
@@ -35,6 +35,7 @@ import type { MapTransferEdge, ZoneOverlayData } from '../map/types'
 import type { Point, Zone } from '../workspace'
 import { pointInPolygon } from '../zoneColors'
 import { cachedRunner, loadModel, type ModelName, type ModelPart } from './assets'
+import { planGates, tripMs, type Gap } from './farmGates'
 import type { createProjection } from './projection'
 import { makeTerrain, type Survey, type Terrain } from './terrain'
 
@@ -193,10 +194,10 @@ function trail(
     }
     return out.lerpVectors(points[lo], points[hi], (at - lengths[lo]) / (lengths[hi] - lengths[lo]))
   }
-  return { points, distance, sample }
+  return { points, lengths, distance, sample }
 }
 
-function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean) {
+function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean, cuts?: Gap[][]) {
   const { step, sampleTerrainHeight: h } = terrain
   const points: Vector3[] = []
   const stakes: Vector3[] = []
@@ -208,20 +209,41 @@ function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean)
       dz = v - z
     const distance = Math.hypot(dx, dz)
     if (!distance) continue
-    for (const t of gridCuts(x, z, u, v, step)) {
+    // 每一道实体铁丝、地块线和警示带使用相同的断点，不让闭合线重新跨过门洞。
+    const gaps = cuts?.[i] ?? []
+    const knots = gridCuts(x, z, u, v, step)
+    for (const [start, end] of gaps) knots.push(start, end)
+    knots.push(1)
+    knots.sort((a, b) => a - b)
+    function blocked(t: number) {
+      return gaps.some(([start, end]) => t >= start && t <= end)
+    }
+    function vertex(t: number) {
       const px = x + dx * t,
         pz = z + dz * t
       points.push(new Vector3(px, h(px, pz) + scale * 0.0014, pz))
       offsets.push([-dz / distance, dx / distance])
     }
+    for (let j = 1; j < knots.length; j++) {
+      const a = knots[j - 1],
+        b = knots[j]
+      if (b <= a || blocked((a + b) / 2)) continue
+      vertex(a)
+      vertex(b)
+    }
     const count = Math.ceil(distance / (scale * 0.045))
     for (let j = 0; j < count; j++) {
+      if (
+        blocked(j / count) ||
+        (j === 0 && cuts?.[(i + ring.length - 1) % ring.length].some(([, end]) => end === 1))
+      )
+        continue
       const px = x + (dx * j) / count,
         pz = z + (dz * j) / count
       stakes.push(new Vector3(px, h(px, pz), pz))
     }
   }
-  const line = new LineLoop(
+  const line = new LineSegments(
     new BufferGeometry().setFromPoints(points),
     new LineBasicMaterial({ toneMapped: false }),
   )
@@ -241,7 +263,7 @@ function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean)
   line.add(posts)
   const wire = new LineBasicMaterial({ color: '#bdc4c5', transparent: true, opacity: 0.62 })
   for (const level of [0.42, 0.82]) {
-    const strand = new LineLoop(line.geometry, wire)
+    const strand = new LineSegments(line.geometry, wire)
     strand.position.y = (0.015 * level - 0.0014) * scale
     line.add(strand)
   }
@@ -254,13 +276,13 @@ function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean)
     points.forEach(({ x, y, z }, i) => {
       const [dx, dz] = offsets[i]
       const base = i * levels.length,
-        next = ((i + 1) % points.length) * levels.length
+        next = base + levels.length
       levels.forEach((t, j) => {
         const a = x + (vertical ? 0 : dx * t * scale * 0.012),
           b = z + (vertical ? 0 : dz * t * scale * 0.012)
         pos.push(a, vertical ? y + t * scale * 0.029 : h(a, b) + 0.001 * scale, b)
         colors.push(1, 1, 1, vertical ? (1 - t) ** 2 : 1 - Math.abs(t))
-        if (j) {
+        if (j && i % 2 === 0) {
           const k = base + j,
             l = next + j
           index.push(k - 1, l - 1, k, k, l - 1, l)
@@ -466,6 +488,10 @@ function transferTeam(
   const slot = index % maxTeams
   const turns = Math.ceil((total - slot) / maxTeams)
   const turn = Math.floor(index / maxTeams)
+  const period = turns * tripMs
+  function elapsed(time: number) {
+    return (((time + (slot * 0.382 - turn) * tripMs) % period) + period) % period
+  }
   const centre = new Vector3(),
     before = new Vector3(),
     after = new Vector3()
@@ -476,10 +502,10 @@ function transferTeam(
     contact.material.opacity = opacity
   }
   function animate(time: number) {
-    const cycle = time / 8500 + slot * 0.382
-    group.visible = Math.floor(cycle) % turns === turn
+    const t = elapsed(time)
+    group.visible = t < tripMs
     if (!group.visible) return
-    const progress = (cycle % 1) * (path.distance + tail)
+    const progress = (t / tripMs) * (path.distance + tail)
     for (let i = 0; i < members.length; i++) {
       const member = members[i]
       const body = member.body
@@ -509,7 +535,20 @@ function transferTeam(
     }
     shade.needsUpdate = true
   }
-  return { edge, points: path.points, group, members, animate, focus, light }
+  return {
+    edge,
+    points: path.points,
+    lengths: path.lengths,
+    length,
+    tail,
+    elapsed,
+    period,
+    group,
+    members,
+    animate,
+    focus,
+    light,
+  }
 }
 
 function flock(
@@ -631,7 +670,7 @@ function disposeTree(root: Object3D, disposeTextures = true) {
   const materials = new Set<MeshStandardMaterial | MeshBasicMaterial | LineBasicMaterial | ShaderMaterial>()
   root.traverse((obj) => {
     if (obj instanceof InstancedMesh) obj.dispose()
-    if (obj instanceof Mesh || obj instanceof LineLoop) {
+    if (obj instanceof Mesh || obj instanceof LineSegments) {
       obj.geometry.dispose()
       for (const material of [obj.material].flat()) materials.add(material)
     }
@@ -861,8 +900,8 @@ function buildPlot(
     toneMapped: false,
   })
   const ground = new Mesh(geometry, tint)
-  const { line, wall, glow } = fence(ring, terrain, scale, data.hasWithholding)
-  group.add(ground, line)
+  const boundary = fence(ring, terrain, scale, data.hasWithholding)
+  group.add(ground, boundary.line)
   const space = clearance(center, ring)
   const obstacles: Footprint[] = []
   const shed =
@@ -928,9 +967,9 @@ function buildPlot(
     group,
     ground,
     tint,
-    wall,
-    glow,
-    line,
+    boundary,
+    scale,
+    hasGates: false,
     cluster,
     beacons,
     shed,
@@ -985,6 +1024,7 @@ export function buildScene(
   scene.add(routes)
   const anchors = new Map(plots.map((plot) => [plot.zone.id, plot.anchor]))
   const paths: ReturnType<typeof transferTeam>[] = []
+  let gates: ReturnType<typeof planGates>['gates'] = []
   const viewport = new Vector2(1, 1)
   let lastRoutes = ''
   let night = false
@@ -1027,6 +1067,21 @@ export function buildScene(
       paths.push(team)
       routes.add(team.group)
     }
+    const plan = planGates(projection.rings, paths, terrain, radius)
+    gates = plan.gates
+    for (const gate of gates) routes.add(gate.root)
+    for (const plot of plots) {
+      const cuts = plan.cuts.get(plot.zone.id)
+      const hasGates = !!cuts?.some((gaps) => gaps.length)
+      if (!hasGates && !plot.hasGates) continue
+      const old = plot.boundary
+      plot.group.remove(old.line)
+      disposeTree(old.line)
+      plot.boundary = fence(projection.rings.get(plot.zone.id)!, terrain, plot.scale, !!old.wall, cuts)
+      plot.group.add(plot.boundary.line)
+      plot.hasGates = hasGates
+    }
+    sun.shadow.needsUpdate = true
   }
   const a = new Vector3(),
     b = new Vector3()
@@ -1126,7 +1181,13 @@ export function buildScene(
     selected: string | null,
     hover: string | null,
   ) {
-    for (const { zone, tint, line, glow, beacons, wall, cluster } of plots) {
+    for (const {
+      zone,
+      tint,
+      boundary: { line, glow, wall },
+      beacons,
+      cluster,
+    } of plots) {
       const highlighted = selected === zone.id || hover === zone.id
       const dim = !active.has(zone.id) && !highlighted
       tint.color.set(colors[zone.id])
@@ -1159,9 +1220,10 @@ export function buildScene(
     for (let i = 0; i < plots.length; i++) {
       const plot = plots[i]
       plot.cluster?.animate(time)
-      if (plot.wall) plot.wall.material.opacity = 0.82 + 0.17 * Math.sin(time * 0.0027)
+      if (plot.boundary.wall) plot.boundary.wall.material.opacity = 0.82 + 0.17 * Math.sin(time * 0.0027)
     }
     for (let i = 0; i < paths.length; i++) paths[i].animate(time)
+    for (let i = 0; i < gates.length; i++) gates[i].animate(time)
   }
   function dispose() {
     disposed = true

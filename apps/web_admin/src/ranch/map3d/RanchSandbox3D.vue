@@ -143,6 +143,7 @@ function updateRoutes() {
     hoveredRoute.value = null
   }
   world?.showTransfers(props.transfers ?? [], props.filteredZoneIds)
+  stylePlots()
   focusRoutes()
 }
 function focusRoutes() {
@@ -165,7 +166,6 @@ function build() {
   labelsDirty = true
   renderer.toneMappingExposure = exposure[props.lightingMode]
   world.light(props.lightingMode)
-  stylePlots()
   updateRoutes()
   if (first) resize()
 }
@@ -249,7 +249,7 @@ function projectLabels() {
     .sort(
       (a, b) =>
         Number(b.zone.id === props.selectedZoneId) - Number(a.zone.id === props.selectedZoneId) ||
-        Number(!!b.wall) - Number(!!a.wall),
+        Number(!!b.boundary.wall) - Number(!!a.boundary.wall),
     )
   for (const { zone, anchor, group } of ordered) {
     const el = labels.get(zone.id)
