@@ -8,6 +8,7 @@ import {
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
+  DynamicDrawUsage,
   Float32BufferAttribute,
   FogExp2,
   Group,
@@ -24,12 +25,15 @@ import {
   Scene,
   ShaderMaterial,
   SphereGeometry,
+  Texture,
+  TorusGeometry,
   Vector2,
   Vector3,
 } from 'three'
 import type { MapTransferEdge, ZoneOverlayData } from '../map/types'
 import type { Point, Zone } from '../workspace'
 import { pointInPolygon } from '../zoneColors'
+import { loadModel, type ModelName, type ModelPart } from './assets'
 import type { createProjection } from './projection'
 import { makeTerrain, type Survey, type Terrain } from './terrain'
 
@@ -247,6 +251,12 @@ function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean)
   })
   posts.castShadow = true
   line.add(posts)
+  const wire = new LineBasicMaterial({ color: '#bdc4c5', transparent: true, opacity: 0.62 })
+  for (const level of [0.42, 0.82]) {
+    const strand = new LineLoop(line.geometry, wire)
+    strand.position.y = (0.015 * level - 0.0014) * scale
+    line.add(strand)
+  }
 
   function ribbon(vertical: boolean) {
     const pos: number[] = [],
@@ -307,7 +317,12 @@ function clearance([x, z]: Point, ring: Point[]) {
   return Math.sqrt(distance)
 }
 
-function flock(ring: Point[], center: Point, size: number, count: number, terrain: Terrain) {
+type Upgrade = (name: ModelName, apply: (parts: ModelPart[]) => void) => void
+type Footprint = { x: number; z: number; radius: number }
+type Animal = Footprint & { angle: number; phase: number; stride: number; unit: number }
+
+function fallbackFlock(animals: Animal[], terrain: Terrain) {
+  const count = animals.length
   const wool = new InstancedMesh(
     new IcosahedronGeometry(1, 1),
     new MeshStandardMaterial({ color: '#f8f0da', flatShading: true, emissive: '#363536' }),
@@ -319,40 +334,9 @@ function flock(ring: Point[], center: Point, size: number, count: number, terrai
     count,
   )
   const legs = new InstancedMesh(new CylinderGeometry(0.12, 0.09, 0.74, 5), heads.material, count * 4)
-  const random = randomSource()
   const dummy = new Object3D()
-  const space = clearance(center, ring)
-  const unit = Math.min(size, space / 12)
-  const groups = count >= 16 ? 3 : 2
-  const centers: Point[] = []
-  for (let i = 0; i < groups; i++) {
-    const angle = ((i + 0.25) * Math.PI) / groups
-    centers.push([center[0] + Math.cos(angle) * space * 0.58, center[1] + Math.sin(angle) * space * 0.52])
-  }
-  const positions: Point[] = []
-  const shade: number[] = [],
-    fade: number[] = [],
-    triangles: number[] = []
-  for (let attempt = 0; attempt < count * 35 && positions.length < count; attempt++) {
-    const cluster = centers[attempt % groups]
-    const x = cluster[0] + (random() + random() - 1) * unit * 7
-    const z = cluster[1] + (random() + random() - 1) * unit * 6
-    if (!pointInPolygon([x, z], ring) || clearance([x, z], ring) < unit * 1.3) continue
-    if (positions.some(([a, b]) => (a - x) ** 2 + (b - z) ** 2 < 4 * unit * unit)) continue
-    const i = positions.push([x, z]) - 1
-    const angle = random() * Math.PI * 2
+  animals.forEach(({ x, z, angle, unit }, i) => {
     const height = terrain.sampleTerrainHeight(x, z)
-    // 把柔和接触阴影也投到斜坡上。同一羊群只额外绘制一次。
-    const base = shade.length / 3
-    shade.push(x, height + unit * 0.03, z)
-    fade.push(1, 1, 1, 0.52)
-    for (let j = 0; j < 10; j++) {
-      const u = x + Math.cos((j * Math.PI) / 5) * unit * 1.2,
-        v = z + Math.sin((j * Math.PI) / 5) * unit * 1.2
-      shade.push(u, terrain.sampleTerrainHeight(u, v) + unit * 0.03, v)
-      fade.push(1, 1, 1, 0)
-      triangles.push(base, base + 1 + ((j + 1) % 10), base + 1 + j)
-    }
     function place(
       mesh: InstancedMesh,
       index: number,
@@ -380,21 +364,159 @@ function flock(ring: Point[], center: Point, size: number, count: number, terrai
     }
     place(wool, i, 0, 0.83, 0, 0.94, 0.58, 0.54)
     place(heads, i, 0.96, 0.82, 0, 0.34, 0.35, 0.32)
-    for (let j = 0; j < 4; j++) place(legs, i * 4 + j, j < 2 ? -0.42 : 0.42, 0.33, j % 2 ? -0.27 : 0.27, 1, 1, 1)
-  }
-  wool.count = heads.count = positions.length
-  legs.count = positions.length * 4
+    for (let j = 0; j < 4; j++)
+      place(legs, i * 4 + j, j < 2 ? -0.42 : 0.42, 0.33, j % 2 ? -0.27 : 0.27, 1, 1, 1)
+  })
   wool.castShadow = true
-  const shadows = new BufferGeometry()
-  shadows.setAttribute('position', new Float32BufferAttribute(shade, 3))
-  shadows.setAttribute('color', new Float32BufferAttribute(fade, 4))
-  shadows.setIndex(triangles)
-  const contact = new Mesh(
-    shadows,
-    new MeshBasicMaterial({ color: '#211c14', vertexColors: true, transparent: true, depthWrite: false }),
-  )
   wool.add(heads, legs)
-  return { wool, contact }
+  return wool
+}
+
+function flock(
+  ring: Point[],
+  center: Point,
+  size: number,
+  data: ZoneOverlayData,
+  terrain: Terrain,
+  obstacles: Footprint[],
+  upgrade: Upgrade,
+) {
+  const count = Math.min(40, Math.max(5, Math.round(Math.log10(data.totalHead + 1) * 11)))
+  let cattle = 0,
+    sheep = 0
+  for (const f of data.flocks) {
+    const heads = Math.max(0, f.quantity ?? 1)
+    if (/cattle|beef|angus|bovine|hereford|brahman|cow|牛/i.test([f.species, f.breed].join(' ')))
+      cattle += heads
+    else sheep += heads
+  }
+  const cows =
+    cattle && sheep
+      ? Math.max(1, Math.min(count - 1, Math.round((count * cattle) / (cattle + sheep))))
+      : cattle
+        ? count
+        : 0
+  const random = randomSource()
+  const space = clearance(center, ring)
+  const unit = Math.min(size, space / 16)
+  let placed = 0
+  const batches: Record<'yang' | 'niu', Animal[]> = { yang: [], niu: [] }
+  for (let attempt = 0; attempt < count * 60 && placed < count; attempt++) {
+    const i = placed
+    const cow = Math.round(((i + 1) * cows) / count) > Math.round((i * cows) / count)
+    const u = unit * (cow ? 1.38 : 1)
+    const stride = u * (0.32 + random() * 0.38)
+    // 包含转身、低头后的完整包围圆，以及漫步半径。
+    const radius = 1.55 * u + stride
+    const cluster = ((attempt % 3) - 1) * 0.45
+    const x = center[0] + cluster * space + (random() + random() - 1) * unit * 10
+    const z = center[1] + space * (0.32 - Math.abs(cluster)) + (random() + random() - 1) * unit * 10
+    if (!pointInPolygon([x, z], ring) || clearance([x, z], ring) < radius) continue
+    if (obstacles.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.radius + radius) ** 2)) continue
+    const animal = { x, z, radius, unit: u, stride, angle: random() * Math.PI * 2, phase: i * 2.4 }
+    placed++
+    obstacles.push(animal)
+    batches[cow ? 'niu' : 'yang'].push(animal)
+  }
+
+  const root = new Group()
+  const updates: Array<(time: number) => void> = []
+  const materials: MeshStandardMaterial[] = []
+  let night = false
+  function light(dark: boolean) {
+    night = dark
+    for (const material of materials) material.emissive.set(dark ? 0x303849 : 0x000000)
+  }
+  for (const name of ['yang', 'niu'] as const) {
+    const animals = batches[name]
+    if (!animals.length) continue
+    const fallback = fallbackFlock(animals, terrain)
+    root.add(fallback)
+    // 一批共用一张接触阴影网格，外沿逐点采样，避免坡面悬空。
+    const shade = new Float32BufferAttribute(new Float32Array(animals.length * 33), 3)
+    const fade: number[] = [],
+      triangles: number[] = []
+    const circle: Point[] = [[0, 0]]
+    for (let j = 0; j < 10; j++)
+      circle.push([Math.cos((j * Math.PI) / 5) * 1.2, Math.sin((j * Math.PI) / 5) * 1.2])
+    function shadow(i: number, x: number, z: number) {
+      const u = animals[i].unit
+      for (let j = 0; j < circle.length; j++) {
+        const a = x + circle[j][0] * u,
+          b = z + circle[j][1] * u
+        shade.setXYZ(i * 11 + j, a, terrain.sampleTerrainHeight(a, b) + u * 0.03, b)
+      }
+    }
+    animals.forEach(({ x, z }, i) => {
+      shadow(i, x, z)
+      fade.push(1, 1, 1, 0.52)
+      const base = i * 11
+      for (let j = 0; j < 10; j++) {
+        fade.push(1, 1, 1, 0)
+        triangles.push(base, base + 1 + ((j + 1) % 10), base + 1 + j)
+      }
+    })
+    const shadows = new BufferGeometry()
+    shadows.setAttribute('position', shade.setUsage(DynamicDrawUsage))
+    shadows.setAttribute('color', new Float32BufferAttribute(fade, 4))
+    shadows.setIndex(triangles)
+    const contact = new Mesh(
+      shadows,
+      new MeshBasicMaterial({ color: '#211c14', vertexColors: true, transparent: true, depthWrite: false }),
+    )
+    contact.raycast = () => {}
+    root.add(contact)
+
+    upgrade(name, ([part]) => {
+      const mesh = new InstancedMesh(part.geometry, part.material.clone(), animals.length)
+      mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+      mesh.castShadow = mesh.receiveShadow = true
+      materials.push(mesh.material)
+      light(night)
+      const dummy = new Object3D()
+      const h = terrain.sampleTerrainHeight
+      function move(time: number) {
+        const t = time * 0.001
+        for (let i = 0; i < animals.length; i++) {
+          const a = animals[i]
+          const drift = a.stride * Math.sin(t * 0.094 + a.phase)
+          const x = a.x + Math.sin(a.angle) * drift,
+            z = a.z + Math.cos(a.angle) * drift
+          dummy.position.set(x, h(x, z), z)
+          const dx = h(x + a.unit, z) - h(x - a.unit, z)
+          const dz = h(x, z + a.unit) - h(x, z - a.unit)
+          dummy.rotation.set(
+            -Math.atan2(dz, 2 * a.unit),
+            a.angle + Math.sin(t * 0.57 + a.phase) * 0.14,
+            Math.atan2(dx, 2 * a.unit),
+            'ZXY',
+          )
+          dummy.scale.setScalar(a.unit * 2.12)
+          dummy.updateMatrix()
+          mesh.setMatrixAt(i, dummy.matrix)
+          part.morphTargetInfluences![0] = 0.5 + 0.5 * Math.sin(t * 0.73 + a.phase)
+          mesh.setMorphAt(i, part)
+          shadow(i, x, z)
+        }
+        mesh.instanceMatrix.needsUpdate = true
+        mesh.morphTexture!.needsUpdate = true
+        shade.needsUpdate = true
+      }
+      move(performance.now())
+      mesh.computeBoundingSphere()
+      mesh.boundingSphere!.radius += unit * 2
+      shadows.computeBoundingSphere()
+      shadows.boundingSphere!.radius += unit * 2
+      updates.push(move)
+      root.remove(fallback)
+      disposeTree(fallback)
+      root.add(mesh)
+    })
+  }
+  function animate(time: number) {
+    if (root.visible) for (let i = 0; i < updates.length; i++) updates[i](time)
+  }
+  return { root, animate, light }
 }
 
 function disposeTree(root: Object3D) {
@@ -407,16 +529,16 @@ function disposeTree(root: Object3D) {
     }
   })
   for (const material of materials) {
-    if (material instanceof MeshBasicMaterial) material.alphaMap?.dispose()
+    for (const value of Object.values(material)) if (value instanceof Texture) value.dispose()
     material.dispose()
   }
   root.clear()
 }
 
 // 屋脊沿东西向，基础下沿埋入坡面，双坡铁皮屋顶、檐口和卷帘门以本地坐标建模。
-function shearingShed(ring: Point[], origin: Point, scale: number, terrain: Terrain) {
+function shearingShed(ring: Point[], origin: Point, scale: number, terrain: Terrain, upgrade: Upgrade) {
   const group = new Group()
-  const unit = Math.min(clearance(origin, ring) * 0.68, scale * 0.085)
+  const unit = Math.min(clearance(origin, ring) * 0.56, scale * 0.085)
   const [x, z] = origin
   const h = terrain.sampleTerrainHeight
   const base = h(x, z)
@@ -461,9 +583,160 @@ function shearingShed(ring: Point[], origin: Point, scale: number, terrain: Terr
   }
   group.add(ribs)
   box(1.52, 0.04, 0.07, 0, 0.57, 0, trim)
+  upgrade('yangmaopeng', ([part]) => {
+    disposeTree(group)
+    // 沿用坡面最高点和最低点之间的基础，防止下坡侧悬空。
+    solid(
+      group,
+      new BoxGeometry(1.38, depth, 0.79),
+      new MeshStandardMaterial({ color: '#888981' }),
+      0,
+      -depth / 2,
+      0,
+    )
+    const model = solid(group, part.geometry, part.material, 0, 0, 0)
+    model.rotation.y = Math.PI / 2
+    model.scale.setScalar(1.5)
+  })
   return { group, windowLight, roof }
 }
-function buildPlot(zone: Zone, projection: Projection, terrain: Terrain, data: ZoneOverlayData) {
+function solid(
+  group: Group,
+  geometry: BufferGeometry,
+  material: MeshStandardMaterial,
+  x: number,
+  y: number,
+  z: number,
+) {
+  const mesh = new Mesh(geometry, material)
+  mesh.position.set(x, y, z)
+  mesh.castShadow = mesh.receiveShadow = true
+  group.add(mesh)
+  return mesh
+}
+
+function waterStation() {
+  const group = new Group()
+  const iron = new MeshStandardMaterial({ color: '#b7c2c3', metalness: 0.38, roughness: 0.56 })
+  const rim = new MeshStandardMaterial({ color: '#809093', metalness: 0.25 })
+  solid(group, new CylinderGeometry(0.42, 0.42, 0.78, 32), iron, -0.27, 0.31, 0)
+  solid(group, new CylinderGeometry(0.1, 0.445, 0.105, 32), rim, -0.27, 0.75, 0)
+  solid(group, new CylinderGeometry(0.085, 0.085, 0.035, 16), iron, -0.27, 0.815, 0)
+  const ribs = new InstancedMesh(new TorusGeometry(0.421, 0.012, 6, 32), iron, 15)
+  const dummy = new Object3D()
+  dummy.rotation.x = Math.PI / 2
+  for (let i = 0; i < ribs.count; i++) {
+    dummy.position.set(-0.27, 0.035 + i * 0.046, 0)
+    dummy.updateMatrix()
+    ribs.setMatrixAt(i, dummy.matrix)
+  }
+  group.add(ribs)
+  solid(group, new BoxGeometry(0.31, 0.29, 0.99), rim, 0.43, 0.055, 0)
+  const water = new MeshStandardMaterial({ color: '#519aa7', roughness: 0.18, metalness: 0.18 })
+  solid(group, new BoxGeometry(0.264, 0.008, 0.94), water, 0.43, 0.201, 0)
+  solid(group, new CylinderGeometry(0.024, 0.024, 0.3, 8), iron, 0.26, 0.31, 0).rotation.z = Math.PI / 2
+  return group
+}
+
+function hayRoll() {
+  const group = new Group()
+  const straw = new MeshStandardMaterial({ color: '#dca644', roughness: 1 })
+  const twine = new MeshStandardMaterial({ color: '#a57b34' })
+  solid(group, new CylinderGeometry(0.46, 0.46, 1, 24), straw, 0, 0.44, 0).rotation.x = Math.PI / 2
+  for (const z of [-0.29, 0.29]) solid(group, new TorusGeometry(0.459, 0.013, 5, 24), twine, 0, 0.44, z)
+  return group
+}
+
+function hardware(device: ZoneOverlayData['devices'][number]) {
+  const group = new Group()
+  const dark = new MeshStandardMaterial({ color: '#34424d' })
+  const white = new MeshStandardMaterial({ color: '#ecf0eb' })
+  const panel = new MeshStandardMaterial({ color: '#102434', roughness: 0.34 })
+  const lamp = new Mesh(
+    new SphereGeometry(0.038, 10, 6),
+    new MeshBasicMaterial({ color: device.online ? '#43ffda' : '#deb573', toneMapped: false }),
+  )
+  if (device.product_type === 'ai_camera') {
+    solid(group, new CylinderGeometry(0.036, 0.054, 1.76, 10), dark, 0, 0.84, 0)
+    solid(group, new BoxGeometry(0.43, 0.055, 0.065), dark, 0.18, 1.62, 0)
+    solid(group, new CylinderGeometry(0.112, 0.112, 0.36, 16), white, 0.34, 1.51, 0.04).rotation.x = 1.8
+    solid(group, new CylinderGeometry(0.089, 0.089, 0.038, 16), panel, 0.34, 1.466, 0.23).rotation.x = 1.8
+    lamp.position.set(0.24, 1.51, 0.14)
+  } else if (device.product_type === 'wool_analyzer') {
+    solid(group, new BoxGeometry(0.58, 1.05, 0.46), white, 0, 0.51, 0)
+    solid(group, new BoxGeometry(0.38, 0.24, 0.03), panel, 0, 0.8, 0.235)
+    solid(group, new BoxGeometry(0.4, 0.055, 0.04), dark, 0, 0.43, 0.235)
+    lamp.position.set(0.16, 0.57, 0.24)
+  } else {
+    solid(group, new BoxGeometry(0.24, 0.55, 0.24), dark, 0, 0.25, 0)
+    solid(group, new BoxGeometry(0.72, 0.06, 0.55), white, 0, 0.55, 0)
+    solid(group, new BoxGeometry(0.5, 0.31, 0.43), dark, 0, 0.735, 0)
+    solid(group, new BoxGeometry(0.5, 0.07, 0.43), white, 0, 0.9, 0)
+    solid(group, new BoxGeometry(0.31, 0.04, 0.08), panel, 0, 0.71, 0.218)
+    lamp.position.set(0.16, 0.81, 0.22)
+  }
+  group.add(lamp)
+  return group
+}
+
+// 在地块外侧取样，剔除相邻地块及围栏附近的点。全场按材质合批。
+function shelterBelt(scene: Scene, projection: Projection, terrain: Terrain, upgrade: Upgrade) {
+  const random = randomSource()
+  const rings = [...projection.rings.values()]
+  const trees: Object3D[] = []
+  const unit = projection.radius * 0.064
+  for (let i = 0; i < 180 && trees.length < 18 && rings.length; i++) {
+    const ring = rings[i % rings.length]
+    const j = Math.floor(random() * ring.length)
+    const [a, b] = ring[j],
+      [c, d] = ring[(j + 1) % ring.length]
+    const t = random(),
+      angle = random() * Math.PI * 2
+    const dist = unit * (0.72 + random() * 1.9)
+    const x = a + (c - a) * t + Math.sin(angle) * dist
+    const z = b + (d - b) * t + Math.cos(angle) * dist
+    if (rings.some((r) => pointInPolygon([x, z], r) || clearance([x, z], r) < unit * 0.72)) continue
+    if (trees.some((p) => Math.hypot(x - p.position.x, z - p.position.z) < unit * 0.9)) continue
+    const tree = new Object3D()
+    tree.position.set(x, terrain.sampleTerrainHeight(x, z), z)
+    tree.rotation.y = random() * Math.PI * 2
+    tree.scale.setScalar(unit * (0.8 + 0.45 * random()))
+    tree.updateMatrix()
+    trees.push(tree)
+  }
+  if (!trees.length) return
+  function plant(parent: Object3D, geometry: BufferGeometry, material: MeshStandardMaterial) {
+    const mesh = new InstancedMesh(geometry, material, trees.length)
+    trees.forEach((tree, i) => mesh.setMatrixAt(i, tree.matrix))
+    mesh.castShadow = mesh.receiveShadow = true
+    parent.add(mesh)
+  }
+  const fallback = new Group()
+  plant(
+    fallback,
+    new CylinderGeometry(0.027, 0.046, 0.53, 7).translate(0, 0.26, 0),
+    new MeshStandardMaterial({ color: '#69523c' }),
+  )
+  plant(
+    fallback,
+    new IcosahedronGeometry(0.34, 1).translate(0, 0.59, 0),
+    new MeshStandardMaterial({ color: '#526d38' }),
+  )
+  scene.add(fallback)
+  upgrade('tree', (parts) => {
+    for (const part of parts) plant(scene, part.geometry, part.material)
+    scene.remove(fallback)
+    disposeTree(fallback)
+  })
+}
+
+function buildPlot(
+  zone: Zone,
+  projection: Projection,
+  terrain: Terrain,
+  data: ZoneOverlayData,
+  upgrade: Upgrade,
+) {
   const ring = projection.rings.get(zone.id)!
   const center = projection.getZoneCenter(zone)
   const scale = Math.min(projection.radius, projection.getZoneBounds(zone).radius * 3)
@@ -481,45 +754,65 @@ function buildPlot(zone: Zone, projection: Projection, terrain: Terrain, data: Z
   const ground = new Mesh(geometry, tint)
   const { line, wall, glow } = fence(ring, terrain, scale, data.hasWithholding)
   group.add(ground, line)
-  const shed = zone.land_use === 'YARD' ? shearingShed(ring, center, scale, terrain) : null
-  if (shed) group.add(shed.group)
-  const cluster = data.flockCount
-    ? flock(
-        ring,
-        center,
-        scale * 0.0085,
-        Math.min(40, Math.max(5, Math.round(Math.log10(data.totalHead + 1) * 11))),
-        terrain,
-      )
-    : null
-  const sheep = cluster?.wool
-  if (cluster) group.add(cluster.wool, cluster.contact)
+  const space = clearance(center, ring)
+  const obstacles: Footprint[] = []
+  const shed =
+    zone.land_use === 'YARD' && space > 0 ? shearingShed(ring, center, scale, terrain, upgrade) : null
+  if (shed) {
+    group.add(shed.group)
+    obstacles.push({ x: center[0], z: center[1], radius: shed.group.scale.x })
+  }
+  function place(parent: Group, item: Group, x: number, z: number, unit: number) {
+    item.position.set(x, terrain.sampleTerrainHeight(x, z), z)
+    item.scale.setScalar(unit)
+    parent.add(item)
+    obstacles.push({ x, z, radius: unit * 0.8 })
+  }
+  // 在内切圆靠近围栏的一侧布置设施，保留中间放牧与剪毛空间。
+  const unit = Math.min(scale * 0.04, space * 0.17)
+  let edge: Point = [0, 0],
+    margin = Infinity
+  for (let i = 0; i < 16; i++) {
+    const angle = (i * Math.PI) / 8
+    const point: Point = [
+      center[0] + space * 0.83 * Math.cos(angle),
+      center[1] + space * 0.83 * Math.sin(angle),
+    ]
+    const gap = clearance(point, ring)
+    if (gap < margin) {
+      edge = point
+      margin = gap
+    }
+  }
+  if (zone.land_use === 'PASTURE') place(group, waterStation(), ...edge, unit)
+  if (zone.land_use === 'YARD' || zone.land_use === 'FODDER') {
+    const size = unit * 0.54
+    const angle = Math.atan2(edge[0] - center[0], edge[1] - center[1])
+    for (let i = -1; i <= 1; i++) {
+      const bale = hayRoll()
+      bale.rotation.y = angle + 0.16 + 0.09 * i
+      const offset = i * size * 1.13
+      place(group, bale, edge[0] + Math.cos(angle) * offset, edge[1] - Math.sin(angle) * offset, size)
+    }
+  }
   const beacons = new Group()
   group.add(beacons)
-  const lamps = data.devices.map((device, i) => {
-    const pole = new Mesh(
-      new CylinderGeometry(0.003, 0.005, 0.085, 7),
-      new MeshStandardMaterial({ color: '#395767' }),
-    )
-    const lamp = new Mesh(
-      new IcosahedronGeometry(0.016, 1),
-      new MeshBasicMaterial({ color: device.online ? '#43ffda' : '#deb573' }),
-    )
-    const halo = new Mesh(
-      new IcosahedronGeometry(0.029, 1),
-      new MeshBasicMaterial({ color: lamp.material.color, transparent: true, opacity: 0.32, depthWrite: false }),
-    )
+  data.devices.forEach((device, i) => {
     const angle = (2 * Math.PI * i) / data.devices.length + 0.82
-    const radius = Math.min(scale * 0.25, clearance(center, ring) * 0.86)
-    pole.position.set(center[0] + Math.cos(angle) * radius, 0.043 * scale, center[1] + Math.sin(angle) * radius)
-    pole.position.y += terrain.sampleTerrainHeight(pole.position.x, pole.position.z)
-    pole.scale.setScalar(scale)
-    lamp.position.y = 0.05
-    lamp.add(halo)
-    pole.add(lamp)
-    beacons.add(pole)
-    return lamp
+    const radius = Math.min(scale * 0.25, space * 0.76)
+    place(
+      beacons,
+      hardware(device),
+      center[0] + Math.cos(angle) * radius,
+      center[1] + Math.sin(angle) * radius,
+      unit,
+    )
   })
+  const cluster =
+    data.flockCount && space > 0
+      ? flock(ring, center, scale * 0.0085, data, terrain, obstacles, upgrade)
+      : null
+  if (cluster) group.add(cluster.root)
 
   return {
     zone,
@@ -529,11 +822,9 @@ function buildPlot(zone: Zone, projection: Projection, terrain: Terrain, data: Z
     wall,
     glow,
     line,
-    sheep,
+    cluster,
     beacons,
-    lamps,
     shed,
-    contact: cluster?.contact,
     anchor: new Vector3(center[0], terrain.sampleTerrainHeight(...center), center[1]),
   }
 }
@@ -568,9 +859,18 @@ export function buildScene(
   sun.shadow.autoUpdate = false
   const sky = new HemisphereLight(0xc8deff, 0xb59c78)
   scene.add(dome, sun, sky, terrain.mesh)
+  let disposed = false
+  const upgrade: Upgrade = (name, apply) => {
+    void loadModel(name).then((parts) => {
+      if (disposed || !parts) return
+      apply(parts)
+      sun.shadow.needsUpdate = true
+    })
+  }
+  shelterBelt(scene, projection, terrain, upgrade)
   const plots = zones
     .filter((zone) => projection.rings.has(zone.id))
-    .map((zone) => buildPlot(zone, projection, terrain, overlays[zone.id]))
+    .map((zone) => buildPlot(zone, projection, terrain, overlays[zone.id], upgrade))
   for (const plot of plots) scene.add(plot.group)
   const routes = new Group()
   scene.add(routes)
@@ -628,11 +928,15 @@ export function buildScene(
       mesh.material.uniforms.intensity.value = match ? 1 : selected || hovered ? 0.13 : 0.74
     }
   }
-  const targets = plots.flatMap(({ ground, sheep }) => (sheep ? [ground, sheep] : [ground]))
+  const targets: Object3D[] = []
   const hits = new Map<Object3D, { zone: Zone; flock: boolean }>()
-  for (const { ground, sheep, zone } of plots) {
+  for (const { ground, cluster, zone } of plots) {
+    targets.push(ground)
     hits.set(ground, { zone, flock: false })
-    sheep?.traverse((part) => hits.set(part, { zone, flock: true }))
+    if (cluster) {
+      targets.push(cluster.root)
+      hits.set(cluster.root, { zone, flock: true })
+    }
   }
 
   let night = false
@@ -652,13 +956,12 @@ export function buildScene(
     sky.color.set(night ? '#6684cd' : mode === 'day' ? '#d2eaff' : '#ffd4bc')
     sky.groundColor.set(night ? '#364566' : '#bd9d71')
     sky.intensity = preset.fill
-    for (const { lamps, shed, sheep } of plots) {
-      for (const lamp of lamps) lamp.scale.setScalar(night ? 1.4 : 1)
+    for (const { shed, cluster } of plots) {
+      cluster?.light(night)
       if (shed) {
         shed.windowLight.emissive.set(mode === 'day' ? 0x000000 : 0xffb855)
         shed.roof.emissive.set(night ? 0x31405b : 0x000000)
       }
-      if (sheep) sheep.material.emissive.set(night ? 0x656a77 : 0x363536)
     }
   }
   function style(
@@ -668,7 +971,7 @@ export function buildScene(
     selected: string | null,
     hover: string | null,
   ) {
-    for (const { zone, tint, line, glow, beacons, wall, sheep, contact } of plots) {
+    for (const { zone, tint, line, glow, beacons, wall, cluster } of plots) {
       const highlighted = selected === zone.id || hover === zone.id
       const dim = !active.has(zone.id) && !highlighted
       tint.color.set(colors[zone.id])
@@ -681,23 +984,35 @@ export function buildScene(
       glow.material.opacity = highlighted ? 0.75 : 0.36
       glow.material.color.copy(line.material.color)
       if (wall) wall.visible = !dim
-      if (contact) contact.visible = !dim
-      if (sheep && sheep.visible === dim) {
-        sheep.visible = !dim
+      if (cluster && cluster.root.visible === dim) {
+        cluster.root.visible = !dim
         sun.shadow.needsUpdate = true
       }
+      if (beacons.visible !== (devices && !dim)) sun.shadow.needsUpdate = true
       beacons.visible = devices && !dim
     }
   }
+  let lastShadow = 0
+  const hasFlocks = plots.some((plot) => plot.cluster)
   function animate(time: number, width: number, height: number, pixelRatio: number) {
     viewport.set(width, height)
-    for (const { wall } of plots) if (wall) wall.material.opacity = 0.82 + 0.17 * Math.sin(time * 0.0027)
+    // 软阴影逐帧跟随，较昂贵的太阳投影仅随缓慢位移间歇刷新。
+    if (hasFlocks && time - lastShadow > 1500) {
+      sun.shadow.needsUpdate = true
+      lastShadow = time
+    }
+    for (let i = 0; i < plots.length; i++) {
+      const plot = plots[i]
+      plot.cluster?.animate(time)
+      if (plot.wall) plot.wall.material.opacity = 0.82 + 0.17 * Math.sin(time * 0.0027)
+    }
     for (const { mesh } of paths) {
       mesh.material.uniforms.travel.value = time * 0.0001 * radius
       mesh.material.uniforms.pixelRatio.value = pixelRatio
     }
   }
   function dispose() {
+    disposed = true
     disposeTree(scene)
     sun.shadow.dispose()
     terrain.dispose()

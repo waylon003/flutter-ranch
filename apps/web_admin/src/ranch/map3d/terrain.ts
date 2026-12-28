@@ -298,10 +298,11 @@ export function makeTerrain(p: Projection, survey: Survey | null, anisotropy: nu
       j = cell(z)
     const u = (x - axis[i]) / (axis[i + 1] - axis[i]),
       v = (z - axis[j]) / (axis[j + 1] - axis[j])
-    const at = (k: number) => positions[3 * (j * n + i + k) + 1]
+    const a = 3 * (j * n + i) + 1,
+      b = a + 3 * n
     return u + v <= 1
-      ? at(0) * (1 - u - v) + at(1) * u + at(n) * v
-      : at(n + 1) * (u + v - 1) + at(1) * (1 - v) + at(n) * (1 - u)
+      ? positions[a] * (1 - u - v) + positions[a + 3] * u + positions[b] * v
+      : positions[b + 3] * (u + v - 1) + positions[a + 3] * (1 - v) + positions[b] * (1 - u)
   }
 
   // 裁出分区包围盒内的原始三角形，使用独立遮罩精确裁切凹多边形。

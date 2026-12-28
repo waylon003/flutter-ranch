@@ -206,7 +206,8 @@ const entities = computed(() =>
         data.totalHead,
         data.flockCount,
         data.hasWithholding,
-        data.devices.map((device) => device.online),
+        data.flocks.map(({ species, breed, quantity }) => [species, breed, quantity]),
+        data.devices.map(({ product_type, online }) => [product_type, online]),
       ]
     }),
   ),
@@ -306,7 +307,11 @@ function pick(e: PointerEvent) {
   pointer.set(((e.clientX - rect.left) / width) * 2 - 1, 1 - ((e.clientY - rect.top) / height) * 2)
   ray.setFromCamera(pointer, camera)
   for (const hit of ray.intersectObjects(world.targets, true)) {
-    const target = world.hits.get(hit.object)
+    // 牛羊模型异步替换，拾取始终绑定到稳定的畜群容器。
+    let target = world.hits.get(hit.object)
+    for (let parent = hit.object.parent; !target && parent; parent = parent.parent) {
+      target = world.hits.get(parent)
+    }
     if (!target) continue
     if (
       target.flock

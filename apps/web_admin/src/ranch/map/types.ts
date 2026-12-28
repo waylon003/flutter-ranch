@@ -5,6 +5,8 @@ export type MapColorMode = 'zone' | 'enterprise' | 'land_use' | 'stocking'
 export interface MapSummaryFlock {
   id: string
   name: string
+  species?: string
+  breed?: string
   quantity: number | null
   dse_per_head: number | null
   in_withholding?: boolean

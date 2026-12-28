@@ -334,7 +334,10 @@ const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
       pressureColor: rotation ? pressureColor(dseVal) : null,
       dseText: dseVal != null ? `${number(dseVal, 1)} DSE/ha` : '',
       flockCount: summaryFlocks.length,
-      flocks: summaryFlocks,
+      flocks: summaryFlocks.map(f => {
+        const full = flockById.value[f.id]
+        return { ...f, species: full?.species ?? f.species, breed: full?.breed ?? f.breed }
+      }),
       hasWithholding: withholdingFlocks.length > 0,
       withholdingFlocks,
       maxWithholdingUntil,
