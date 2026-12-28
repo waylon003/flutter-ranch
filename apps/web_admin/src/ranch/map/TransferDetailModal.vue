@@ -55,13 +55,13 @@ function openCameraSession() {
 
 <template>
   <NModal
+    v-if="transfer"
     :show="!!transfer"
     mask-closable
     :close-on-esc="false"
     @update:show="v => { if (!v) emit('close') }"
   >
     <div
-      v-if="transfer"
       role="dialog"
       aria-modal="true"
       class="panel-dialog transfer-modal"

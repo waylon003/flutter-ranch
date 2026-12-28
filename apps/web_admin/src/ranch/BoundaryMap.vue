@@ -963,10 +963,13 @@ onUnmounted(() => {
     </div>
 
     <slot name="drawer" />
+    <slot name="sandbox" />
 
     <div
       ref="view"
       class="map-view"
+      :inert="!!$slots.sandbox"
+      :style="{ visibility: $slots.sandbox ? 'hidden' : undefined }"
       :class="{
         gridmap: grid,
         'is-dragging-transfer': dragState.active && dragState.moved,
@@ -1615,7 +1618,7 @@ onUnmounted(() => {
       <slot :toggle-coordinate="toggleCoordinate" :adding="vertex === -2" />
     </div>
 
-    <div class="map-footer">
+    <div v-if="!$slots.sandbox" class="map-footer">
       <span>{{ t(failure ? 'mapFailed' : grid ? 'gridMap' : loading ? 'loading' : layer) }}</span>
       <span v-if="!locator">WGS84 {{ center[0].toFixed(6) }}, {{ center[1].toFixed(6) }}</span>
     </div>

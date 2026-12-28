@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { cloneVNode, computed, h, nextTick, onMounted, onUnmounted, reactive, ref, watch, type VNode } from 'vue'
+import { cloneVNode, computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, reactive, ref, watch, type VNode } from 'vue'
 import {
   NButton,
   NCheckbox,
@@ -17,6 +17,7 @@ import Choice from '../Choice.vue'
 import { MConfirmModal, inputTestAttrs } from '../components/ui'
 import { useDirty } from '../guard'
 import BoundaryMap from './BoundaryMap.vue'
+import type { LightingMode } from './map3d/sceneBuilder'
 import { area, boundaryIssue } from './geometry'
 import IconGlyph from './IconGlyph.vue'
 import RanchWeatherBar from './RanchWeatherBar.vue'
@@ -60,6 +61,7 @@ import {
 } from './workspace'
 
 const POLL_INTERVAL_MS = 20_000
+const RanchSandbox3D = defineAsyncComponent(() => import('./map3d/RanchSandbox3D.vue'))
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -138,6 +140,18 @@ const pendingTransfer = ref<PendingTransfer | null>(null)
 const transferAction = useAction()
 
 const map = ref<InstanceType<typeof BoundaryMap>>()
+const sandbox = ref<InstanceType<typeof RanchSandbox3D>>()
+const viewMode = ref<'2d' | '3d'>('2d')
+const lightingMode = ref<LightingMode>('day')
+function switchView(mode: '2d' | '3d') {
+  map.value?.closeLayer()
+  clearTransferLock()
+  viewMode.value = mode
+}
+function fitZone(zone: Zone) {
+  if (viewMode.value === '3d') sandbox.value?.fitZone(zone)
+  else map.value?.fitZone(zone)
+}
 const detailDrawerRef = ref<InstanceType<typeof ZoneDetailDrawer>>()
 
 const home: Point = [ranch.longitude ?? 133.7751, ranch.latitude ?? -25.2744]
@@ -415,7 +429,7 @@ watch(transferEdges, () => {
 
 async function toggleTransferLock(id: string, fit = true) {
   const edge = transferEdges.value.find(item => item.id === id)
-  if (!edge) {
+  if (!edge || viewMode.value === '3d') {
     activeTransferDetail.value = effectiveSummary.value.recent_transfers.find(tr => tr.id === id) ?? null
     return
   }
@@ -431,6 +445,7 @@ async function toggleTransferLock(id: string, fit = true) {
 async function replayTransfer(targetEdge?: MapTransferEdge) {
   const edge = targetEdge ?? detailEdge.value
   if (!edge) return
+  if (viewMode.value === '3d') switchView('2d')
   activeTransferDetail.value = null
   detailOpen.value = false
   overviewOpen.value = false
@@ -618,7 +633,7 @@ function focusAndOpenZone(zone: Zone) {
   searchQuery.value = ''
   if (!editMode.value) {
     selectZoneFromMap(zone)
-    void nextTick(() => map.value?.fitZone(zone))
+    void nextTick(() => fitZone(zone))
   } else {
     void loadZoneIntoEditor(zone)
   }
@@ -636,17 +651,17 @@ function handleSearchSelect(match: RanchSearchMatch) {
   }
   if (match.kind === 'flock') {
     openFlocksModalFromMap(match.zone, match.flockId ?? null)
-    void nextTick(() => map.value?.fitZone(match.zone))
+    void nextTick(() => fitZone(match.zone))
     return
   }
   if (match.kind === 'device') {
     showDevicesLayer.value = true
     openZoneDevicesFromMap(match.zone)
-    void nextTick(() => map.value?.fitZone(match.zone))
+    void nextTick(() => fitZone(match.zone))
     return
   }
   selectZoneFromMap(match.zone)
-  void nextTick(() => map.value?.fitZone(match.zone))
+  void nextTick(() => fitZone(match.zone))
 }
 
 function leaveSearch(event: FocusEvent) {
@@ -659,6 +674,7 @@ function handleSearchEnter() {
   const pair = raw.split(/[,，]/).map(v => (v.trim() ? Number(v) : NaN))
   if (pair.length === 2 && Number.isFinite(pair[0]) && Number.isFinite(pair[1]) && Math.abs(pair[0]) <= 180 && Math.abs(pair[1]) <= 90) {
     searchFocused.value = false
+    if (viewMode.value === '3d') switchView('2d')
     map.value?.navigate([pair[0], pair[1]], 15)
     return
   }
@@ -752,6 +768,7 @@ async function toggleEditMode(targetZone?: Zone) {
   overviewOpen.value = false
   flocksModalOpen.value = false
   activeTransferDetail.value = null
+  switchView('2d')
   editMode.value = true
   // 只有从分区抽屉点击「编辑边界」时才载入该分区；从顶栏进入默认空白新建态。
   hydrateEditor(targetZone)
@@ -1182,6 +1199,10 @@ function handleFocusZoneById(zoneId: string) {
   focusAndOpenZone(z)
 }
 
+watch(() => route.query.zone_id, id => {
+  if (typeof id === 'string' && !editMode.value) handleFocusZoneById(id)
+})
+
 onMounted(() => {
   window.addEventListener('resize', updateViewport)
   window.addEventListener('keydown', handleGlobalKeydown, true)
@@ -1267,11 +1288,35 @@ onUnmounted(() => {
     @replay-transfer="edge => { void replayTransfer(edge) }"
     @blank-click="handleBlankMapClick"
   >
+    <template v-if="viewMode === '3d'" #sandbox>
+      <RanchSandbox3D
+        ref="sandbox"
+        v-model:lighting-mode="lightingMode"
+        v-model:show-devices="showDevicesLayer"
+        :zones="zones"
+        :home="home"
+        :zone-colors="zoneColors"
+        :zone-overlays="zoneOverlays"
+        :selected-zone-id="selectedZoneId"
+        :filtered-zone-ids="filteredZoneIds"
+        :transfers="filters.showTransfers ? transferEdges : []"
+        @choose-zone="selectZoneFromMap"
+        @open-flocks="openFlocksModalFromMap"
+        @blank-click="handleBlankMapClick"
+        @fallback="switchView('2d')"
+      />
+    </template>
+
     <!-- Single-row Top Command Toolbar -->
     <template #topbar>
       <header class="tactical-topbar float-panel" :class="{ compact: rightInset > 0 }" data-testid="map-topbar">
-        <!-- Read-Only Tactical Toolbar (5 controls only) -->
         <template v-if="!editMode">
+          <div class="view-mode" role="group" data-testid="map-view-mode-toggle" :aria-label="t('mapViewMode')">
+            <button v-for="mode in (['2d','3d'] as const)" :key="mode" type="button"
+              :aria-pressed="viewMode === mode" :data-testid="'map-view-' + mode" @click="switchView(mode)">
+              {{ t('mapView_' + mode) }}
+            </button>
+          </div>
           <!-- 1. Filter Popover -->
           <NPopover
             v-model:show="filterOpen"
@@ -1343,6 +1388,8 @@ onUnmounted(() => {
             v-model:value="colorMode"
             size="small"
             class="topbar-color-select"
+            :consistent-menu-width="false"
+            :menu-props="{ style: 'min-width: 195px' }"
             :options="colorModeOptions"
             :render-option="renderColorModeOption"
             :aria-label="t('mapColorMode')"
@@ -1486,6 +1533,7 @@ onUnmounted(() => {
       <div
         v-if="!editMode && !pendingTransfer && colorLegend.length"
         class="map-legend float-panel"
+        :class="{ 'sandbox-legend': viewMode === '3d' }"
         data-testid="map-color-legend"
       >
         <span v-for="item in colorLegend" :key="item.key" class="legend-chip">
@@ -1668,7 +1716,7 @@ onUnmounted(() => {
     @select-transfer="toggleTransferLock($event.id)"
     @update:show="detailOpen = $event"
     @edit-map="z => { void toggleEditMode(z) }"
-    @fit-zone="z => { map?.fitZone(z) }"
+    @fit-zone="fitZone"
     @open-flock-table="openFlocksModalFromMap"
     @quick-transfer="handleQuickTransferFromDrawer"
     @mutated="() => { void refreshSummaryAndFlocks(true) }"
@@ -1687,7 +1735,7 @@ onUnmounted(() => {
     :zone-colors="zoneColors"
     :highlight-flock-id="highlightFlockId"
     @update:show="v => { flocksModalOpen = v; if (!v) highlightFlockId = null }"
-    @open-drawer="selectZoneFromMap"
+    @open-drawer="viewMode === '3d' ? focusAndOpenZone($event) : selectZoneFromMap($event)"
     @quick-transfer="handleQuickTransferFromDrawer"
     @quick-count="handleQuickCountFromModal"
     @mutated="() => { void refreshSummaryAndFlocks(true) }"
@@ -1752,6 +1800,28 @@ onUnmounted(() => {
   width: 100%;
   min-height: 46px;
 }
+.view-mode {
+  display: flex;
+  background: var(--bg-subtle);
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--border-default);
+}
+.view-mode button {
+  min-width: 42px;
+  min-height: 40px;
+  border-radius: 9px;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  font-weight: 650;
+  cursor: pointer;
+}
+.view-mode button[aria-pressed=true] { background: #135d50; color: white; }
+.topbar-search :deep(.n-input) { --n-height: 40px !important; }
+.filter-popover :deep(.n-button), .filter-popover :deep(.n-base-selection-label),
+.tactical-topbar :deep(.n-button), .tactical-topbar :deep(.n-base-selection-label),
+.topbar-search :deep(.n-input-input__input), .search-item, .filter-checks :deep(.n-checkbox),
+:global([data-testid^="map-color-mode-select-option-"]) { min-height: 40px; }
 .topbar-color-select {
   width: 164px;
   flex: none;
@@ -1893,6 +1963,10 @@ onUnmounted(() => {
   font-weight: 550;
   color: var(--ink);
 }
+.map-legend.sandbox-legend {
+  bottom: 16px;
+  max-width: min(540px, calc(100% - var(--right-inset, 0px) - 320px));
+}
 .legend-chip {
   display: inline-flex;
   align-items: center;
@@ -1980,6 +2054,10 @@ onUnmounted(() => {
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+@container (width < 1120px) {
+  .topbar-search { flex-basis: 145px; }
+  .tactical-topbar :deep(.weather-cond) { display: none; }
+}
 @container (width < 880px) {
   .tactical-topbar {
     flex-wrap: wrap;
@@ -2013,7 +2091,7 @@ onUnmounted(() => {
   }
 }
 @container (width < 1080px) {
-  .tactical-topbar.compact > :not(.topbar-search) { display: none; }
+  .tactical-topbar.compact > :not(.topbar-search, .view-mode) { display: none; }
   .tactical-topbar.compact .topbar-search { flex: 1; max-width: none; }
 }
 @media (pointer: coarse), (max-width: 1180px) {

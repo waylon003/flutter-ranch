@@ -23,12 +23,13 @@ export default defineConfig({
     },
   }],
   // 首次按需加载报表模块时避免开发服务器重新预构建并刷新筛选页。
-  optimizeDeps: { include: ['jspdf'] },
+  optimizeDeps: { include: ['jspdf', 'three', 'three/addons/controls/OrbitControls.js'] },
   build: {
     rollupOptions: {
       output: {
         onlyExplicitManualChunks:true,
         manualChunks(id) {
+          if (id.includes('/node_modules/three/')) return 'three'
           if (id.includes('/node_modules/naive-ui/es/')) {
             if (/\/(date-picker|time-picker|calendar)\//.test(id)) return 'calendar'
             return 'naive-ui'

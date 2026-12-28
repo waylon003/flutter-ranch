@@ -92,7 +92,6 @@ onUnmounted(() => {
     @update:show="v => { if (!v && !busy) emit('cancel') }"
   >
     <div
-      v-if="show"
       role="dialog"
       aria-modal="true"
       class="panel-dialog transfer-confirm-modal"

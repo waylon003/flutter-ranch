@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { createServer } from 'vite'
+import { createServer, preview } from 'vite'
 import { chromium } from 'playwright'
 import { fillInputByTestId } from './controls.mjs'
 
@@ -239,16 +239,133 @@ function makeFixture() {
   }
 }
 
+async function checkSandbox(page) {
+  const id = name => page.getByTestId(name)
+  const canvas = id('map3d-canvas')
+  const drawer = id('zone-detail-drawer')
+  const modal = id('zone-flocks-modal')
+  const finishFlight = () => page.waitForFunction(() =>
+    document.querySelector('[data-testid="map3d-canvas"]')?.dataset.flying === 'false')
+  const close = async locator => {
+    await page.keyboard.press('Escape')
+    await locator.waitFor({ state: 'hidden' })
+  }
+  const search = async (query, key) => {
+    await id('map-paddock-search-input').click()
+    await id('map-paddock-search-input').fill(query)
+    await id('map-search-result-' + key).click()
+  }
+  assert.equal(await id('map-view-2d').getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(await page.evaluate(() => performance.getEntriesByType('resource')
+    .filter(entry => /RanchSandbox3D|\/three[._-]/i.test(entry.name)).map(entry => entry.name)), [])
+  await id('map-view-3d').click()
+  await id('map3d-zone-zone-north').waitFor()
+  assert.equal(await canvas.getAttribute('data-ready'), 'true')
+  await id('weather-forecast-trigger').waitFor()
+  assert.ok(await page.evaluate(() => performance.getEntriesByType('resource')
+    .some(entry => /\/three[._-]/i.test(entry.name))), 'Three.js should load on demand')
+  assert.match(await id('map3d-label-zone-north').innerText(), /W.*470/s)
+  assert.equal(await id('map-grid-background').isVisible(), false)
+  await page.screenshot({ path: resolve(output, 'map3d-day.png') })
+  for (const mode of ['dusk', 'night', 'day']) {
+    await id('map3d-lighting-' + mode).click()
+    assert.equal(await id('map3d-view').getAttribute('data-lighting'), mode)
+    if (mode !== 'day') await page.screenshot({ path: resolve(output, 'map3d-' + mode + '.png') })
+  }
+  const tone = () => id('map3d-label-zone-south').evaluate(el => el.style.getPropertyValue('--tone'))
+  const original = await tone()
+  for (const [mode, color] of [['enterprise', '#F39A50'], ['land_use', '#3FB97A'], ['stocking', '#60A5FA'], ['zone', original]]) {
+    await id('map-color-mode-select').click()
+    await id('map-color-mode-select-option-' + mode).click()
+    assert.equal(await tone(), color)
+  }
+  await id('map-filter-btn').click()
+  await id('map-filter-has-flocks').click()
+  await id('map3d-label-zone-south').waitFor({ state: 'detached' })
+  await id('map-filter-clear-btn').click()
+  await close(id('map-filter-popover'))
+  const south = await id('map3d-zone-zone-south').boundingBox()
+  const view = await canvas.boundingBox()
+  const position = { x: south.x + south.width / 2 - view.x, y: south.y + south.height + 20 - view.y }
+  await canvas.hover({ position })
+  assert.match(await id('map3d-hover').innerText(), /South Flat/)
+  await canvas.click({ position })
+  await drawer.waitFor()
+  await id('zone-detail-fit-btn').click()
+  await finishFlight()
+  const focused = await id('map3d-zone-zone-south').boundingBox()
+  const resized = await canvas.boundingBox()
+  assert.ok(Math.abs(focused.x + focused.width / 2 - resized.x - resized.width / 2) < 3)
+  await close(drawer)
+  await id('map3d-reset-btn').click()
+  await id('map3d-flocks-zone-north').click()
+  await modal.waitFor()
+  await id('zone-flocks-modal-open-drawer-btn').click()
+  await drawer.waitFor()
+  await close(drawer)
+  await search('Breeding Ewes','flock-flock-ewes')
+  await modal.waitFor()
+  assert.equal(await id('zone-modal-flock-row-flock-ewes').getAttribute('data-highlighted'), 'true')
+  await id('zone-modal-flock-transfer-flock-ewes').click()
+  await id('map-transfer-whp-warning').waitFor()
+  await close(id('map-transfer-confirm-modal'))
+  await search('North Gate Counter','device-dev-cam-1')
+  await id('zone-tab-devices').waitFor()
+  assert.equal(await id('map3d-devices-btn').getAttribute('aria-pressed'), 'true')
+  await close(drawer)
+  await id('map3d-devices-btn').click()
+  await search('South Flat','zone-south')
+  await drawer.waitFor()
+  await close(drawer)
+  await id('map-overview-drawer-btn').click()
+  await id('overview-zone-item-zone-west').click()
+  await drawer.waitFor()
+  await close(drawer)
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await id('map3d-reset-btn').click()
+  await finishFlight()
+  await id('map3d-zone-zone-south').waitFor()
+  for (const key of ['map-view-2d','map-view-3d','weather-forecast-trigger','map-color-mode-select','map-paddock-search-input',
+    'map3d-lighting-day','map3d-lighting-dusk','map3d-lighting-night',
+    'map3d-reset-btn','map3d-devices-btn','map3d-zone-zone-south','map3d-flocks-zone-north','map-edit-mode-btn']) {
+    const box = await id(key).boundingBox()
+    assert.ok(box && box.width >= 40 && box.height >= 40 && box.x + box.width <= 1024, key + ' touch target')
+  }
+  await page.screenshot({ path: resolve(output, 'map3d-ipad.png') })
+  await id('map-edit-mode-btn').click()
+  await id('zone-edit-dock').waitFor()
+  await canvas.waitFor({ state: 'detached' })
+  await close(id('zone-edit-dock'))
+  assert.equal(await id('map-view-2d').getAttribute('aria-pressed'), 'true')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await id('map-view-3d').click()
+  await page.waitForFunction(() => document.querySelector('[data-testid="map3d-canvas"]')?.dataset.ready === 'true')
+  await canvas.evaluate(el => el.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext())
+  await id('map3d-unavailable').waitFor()
+  await id('map3d-fallback-btn').click()
+  await page.evaluate(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (type, options) {
+      return type === 'webgl2' ? null : getContext.call(this, type, options)
+    }
+  })
+  await id('map-view-3d').click()
+  await id('map3d-unavailable').waitFor()
+  await id('map3d-fallback-btn').click()
+  await id('map-grid-background').waitFor()
+  await page.reload()
+  await id('map-zone-label-zone-north').waitFor()
+}
+
 async function run() {
   await mkdir(output, { recursive: true })
   process.env.VITE_GOOGLE_MAPS_API_KEY = ''
-  const vite = await createServer({
-    server: { host: '127.0.0.1', port: 0, strictPort: false },
-    logLevel: 'error',
-  })
-  await vite.listen()
+  const server = { host: '127.0.0.1', port: 0, strictPort: false }
+  const dist = process.argv.includes('--dist')
+  const vite = dist ? await preview({preview:server,logLevel:'error'}) : await createServer({server,logLevel:'error'})
+  if (!dist) await vite.listen()
   const baseUrl = `http://127.0.0.1:${vite.httpServer.address().port}`
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
   const apiStatuses = []
 
   try {
@@ -260,7 +377,14 @@ async function run() {
 
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
     page.setDefaultTimeout(10000)
+    // 发布包保留地图密钥，测试中模拟卫星地图授权失败，回退至可复现的网格。
+    if (dist) await page.route('https://maps.googleapis.com/**', route =>
+      route.fulfill({ contentType: 'application/javascript', body: 'window.gm_authFailure()' }))
     page.on('pageerror', err => pageErrors.push(err.message))
+    page.on('console', msg => {
+      if (msg.type() === 'error') pageErrors.push(msg.text())
+      if (msg.type() === 'warning' && /THREE|WebGL|Error/.test(msg.text())) console.warn(msg.text())
+    })
     page.on('response', res => {
       if (res.url().includes('/api/')) apiStatuses.push(`${res.request().method()} ${new URL(res.url()).pathname} -> ${res.status()}`)
     })
@@ -307,7 +431,9 @@ async function run() {
         })
       }
       if (pathname.endsWith('/me/ranch-invitations')) return route.fulfill({ json: [] })
-      if (pathname.endsWith('/weather')) return route.fulfill({ json: { available: false } })
+      if (pathname.endsWith('/weather')) return route.fulfill({ json: {
+        available: true, current: {temperature_c:24,condition_code:'CLEAR'}, forecast:[]
+      } })
       if (pathname.endsWith('/enterprises')) return route.fulfill({ json: fixture.enterprises })
       if (pathname.endsWith('/devices')) return route.fulfill({ json: fixture.devices })
       if (pathname.endsWith('/flocks')) return route.fulfill({ json: fixture.flocks })
@@ -375,6 +501,8 @@ async function run() {
     await page.goto(`${baseUrl}/ranch/zones`)
     await page.getByTestId('map-topbar').waitFor()
     await page.getByTestId('map-zone-label-zone-north').waitFor()
+
+    await checkSandbox(page)
 
     // 1. Overview count sync (5 loaded zones, never 0) + Visual decoupling
     await page.waitForFunction(() => {
@@ -643,11 +771,12 @@ async function run() {
     assert.ok(ipadZoom && ipadZoom.width >= 44 && ipadZoom.height >= 44, `iPad zoom button must be >= 44px, got ${ipadZoom?.width}x${ipadZoom?.height}`)
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`)
-    console.log('PASS: All 9 map UX optimizations verified across desktop and iPad!')
+    console.log('PASS: 2D + 3D map regression, desktop, iPad landscape and WebGL fallback')
   } catch (err) {
     const visibleAlerts = await browser.contexts().flatMap(c => c.pages())[0]?.locator('[role="alert"]:visible').allTextContents().catch(() => [])
     console.error('Visible alerts:', visibleAlerts)
     console.error('Recent API statuses:', apiStatuses.slice(-12))
+    await browser.contexts()[0]?.pages()[0]?.screenshot({path:resolve(output,'map-failure.png')}).catch(()=>{})
     throw err
   } finally {
     await browser.close()
