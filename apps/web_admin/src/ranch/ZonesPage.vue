@@ -34,6 +34,7 @@ import {
 import type {
   MapColorMode,
   MapFilters,
+  MapFixedAsset,
   MapMemberItem,
   MapSummaryDevice,
   MapSummaryFlock,
@@ -74,6 +75,7 @@ const notification = useNotification()
 
 const zones = ref<Zone[]>([])
 const devices = ref<Device[]>([])
+const fixedAssets = ref<MapFixedAsset[]>([])
 const flocks = ref<Flock[]>([])
 const enterprises = ref<Enterprise[]>([])
 const tasks = ref<MapTaskItem[]>([])
@@ -262,6 +264,10 @@ function renderColorModeOption({ node, option }: { node: VNode; option: { value?
 const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
   const out: Record<string, ZoneOverlayData> = {}
   const activeIds = filteredZoneIds.value
+  const assetCounts = new Map<string, number>()
+  for (const asset of fixedAssets.value) {
+    if (asset.zone_id) assetCounts.set(asset.zone_id, (assetCounts.get(asset.zone_id) ?? 0) + 1)
+  }
   const rotation = colorMode.value === 'zone' || colorMode.value === 'stocking'
   const resting = restDaysByZone(effectiveSummary.value.recent_transfers, localToday())
   for (const z of zones.value) {
@@ -295,9 +301,8 @@ const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
       hasWithholding: withholdingFlocks.length > 0,
       withholdingFlocks,
       maxWithholdingUntil,
-      cameraDevices: zDevices.filter(d => d.product_type === 'ai_camera'),
-      woolDevices: zDevices.filter(d => d.product_type === 'wool_analyzer'),
-      otherDevices: zDevices.filter(d => d.product_type !== 'ai_camera' && d.product_type !== 'wool_analyzer'),
+      devices: zDevices,
+      assetCount: assetCounts.get(z.id) ?? 0,
       dimmed: !activeIds.has(z.id),
     }
   }
@@ -370,11 +375,35 @@ const transferEdges = computed<MapTransferEdge[]>(() => {
 })
 
 const hoveredTransfer = ref<string | null>(null)
+const lockedTransferId = ref<string | null>(null)
 const detailEdge = computed(() => transferEdges.value.find(edge => edge.id === activeTransferDetail.value?.id))
 
-watch([overviewOpen, detailOpen, activeTransferDetail, editMode, () => filters.showTransfers], () => {
+const lockedEdge = computed(() => transferEdges.value.find(edge => edge.id === lockedTransferId.value))
+
+function clearTransferLock() {
   hoveredTransfer.value = null
+  lockedTransferId.value = null
+}
+
+watch([editMode, () => filters.showTransfers], clearTransferLock)
+watch(transferEdges, () => {
+  if (!lockedEdge.value) clearTransferLock()
 })
+
+async function toggleTransferLock(id: string, fit = true) {
+  const edge = transferEdges.value.find(item => item.id === id)
+  if (!edge) {
+    activeTransferDetail.value = effectiveSummary.value.recent_transfers.find(tr => tr.id === id) ?? null
+    return
+  }
+  const unlock = lockedTransferId.value === id
+  clearTransferLock()
+  if (unlock) return
+  filters.showTransfers = true
+  await nextTick()
+  lockedTransferId.value = id
+  if (fit) map.value?.fitTransfer(edge)
+}
 
 async function replayTransfer() {
   const edge = detailEdge.value
@@ -383,16 +412,46 @@ async function replayTransfer() {
   detailOpen.value = false
   overviewOpen.value = false
   await nextTick()
+  clearTransferLock()
   map.value?.replay(edge)
 }
 
-const searchMatches = computed(() => {
+type RanchSearchMatch = {
+  id: string
+  icon: string
+  title: string
+  detail: string
+  zone: Zone
+}
+
+const searchMatches = computed<RanchSearchMatch[]>(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return zones.value.slice(0, 8)
-  return zones.value.filter(z => z.name.toLowerCase().includes(q)).slice(0, 8)
+  const matches: RanchSearchMatch[] = []
+  const byZone = new Map(zones.value.map(z => [z.id, z]))
+  for (const zone of zones.value) {
+    if (!q || zone.name.toLowerCase().includes(q)) {
+      matches.push({ id: zone.id, icon: 'fence', title: zone.name, detail: [t('mapSearchZoneType'), zoneOverlays.value[zone.id]?.areaText || t('noBoundary')].join(' · '), zone })
+    }
+  }
+  if (q) {
+    for (const flock of flocks.value) {
+      if (!flock.zone_id || ![flock.name, flock.number].some(value => value.toLowerCase().includes(q))) continue
+      const zone = byZone.get(flock.zone_id)
+      if (zone) matches.push({ id: `flock-${flock.id}`, icon: flock.species || 'SHEEP', title: flock.name, detail: `${t('mapSearchFlockType')} · ${flock.number} · ${zone.name}`, zone })
+    }
+    for (const device of devices.value) {
+      if (!device.zone_id || ![device.name, device.device_sn].some(value => value.toLowerCase().includes(q))) continue
+      const zone = byZone.get(device.zone_id)
+      if (zone) matches.push({ id: `device-${device.id}`, icon: device.product_type, title: device.name, detail: `${t('mapSearchDeviceType')} · ${device.device_sn} · ${zone.name}`, zone })
+    }
+  }
+  return q ? matches : matches.slice(0, 8)
 })
 
-const rightInset = computed(() => (overviewOpen.value && !editMode.value ? 348 : 0))
+const viewport = ref(window.innerWidth)
+function updateViewport() { viewport.value = window.innerWidth }
+const detailWidth = computed(() => Math.min(540, Math.max(340, viewport.value * 0.43), viewport.value - 48))
+const rightInset = computed(() => editMode.value ? 0 : detailOpen.value ? detailWidth.value : overviewOpen.value ? 348 : 0)
 
 const editZoneOptions = computed(() =>
   zones.value.map(z => ({ label: z.name, value: z.id })),
@@ -424,22 +483,26 @@ const pendingTargetZoneOptions = computed(() =>
 
 // --- Search & Navigation ---
 function selectZoneFromMap(zone: Zone) {
-  if (busy.value || editMode.value) return
+  if (editMode.value) return
+  clearTransferLock()
+  overviewOpen.value = false
   selectedZoneId.value = zone.id
   detailOpen.value = true
 }
 
 function focusAndOpenZone(zone: Zone) {
-  selectedZoneId.value = zone.id
   searchFocused.value = false
-  if (zone.boundary_geojson) {
-    map.value?.fitZone(zone)
-  }
+  searchQuery.value = ''
   if (!editMode.value) {
-    detailOpen.value = true
+    selectZoneFromMap(zone)
+    void nextTick(() => map.value?.fitZone(zone))
   } else {
     void loadZoneIntoEditor(zone)
   }
+}
+
+function leaveSearch(event: FocusEvent) {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) searchFocused.value = false
 }
 
 function handleSearchEnter() {
@@ -453,7 +516,7 @@ function handleSearchEnter() {
   }
   const first = searchMatches.value[0]
   if (first) {
-    focusAndOpenZone(first)
+    focusAndOpenZone(first.zone)
   }
 }
 
@@ -814,10 +877,11 @@ function handleFocusZoneById(zoneId: string) {
 }
 
 onMounted(() => {
+  window.addEventListener('resize', updateViewport)
   window.addEventListener('keydown', handleEditShortcut)
   document.addEventListener('visibilitychange', handleVisibilityChange)
   void run(async () => {
-    const [zoneList, deviceList, flockList, entList, summaryData, taskList, memberList] = await Promise.all([
+    const [zoneList, deviceList, flockList, entList, summaryData, taskList, memberList, assetList] = await Promise.all([
       api<Zone[]>('/zones'),
       api<Device[]>('/devices'),
       api<Flock[]>('/flocks'),
@@ -825,6 +889,7 @@ onMounted(() => {
       canReadAssets ? api<ZoneMapSummary>('/zones/map-summary').catch(() => null) : Promise.resolve(null),
       canReadTasks ? api<MapTaskItem[]>('/tasks').catch(() => [] as MapTaskItem[]) : Promise.resolve([] as MapTaskItem[]),
       api<MapMemberItem[]>('/members').catch(() => [] as MapMemberItem[]),
+      canReadAssets ? api<MapFixedAsset[]>('/fixed-assets').catch(() => [] as MapFixedAsset[]) : Promise.resolve([] as MapFixedAsset[]),
     ])
     zones.value = zoneList
     devices.value = deviceList
@@ -832,6 +897,7 @@ onMounted(() => {
     enterprises.value = entList
     tasks.value = taskList
     members.value = memberList
+    fixedAssets.value = assetList.filter(asset => asset.status !== 'DISPOSED')
     if (summaryData) {
       mapSummary.value = summaryData
       captureSnapshot(summaryData)
@@ -841,10 +907,7 @@ onMounted(() => {
     const deepLinked = queryZoneId ? zoneList.find(z => z.id === queryZoneId) : null
     await nextTick()
     if (deepLinked) {
-      selectedZoneId.value = deepLinked.id
-      detailOpen.value = true
-      if (deepLinked.boundary_geojson) map.value?.fitZone(deepLinked)
-      else map.value?.fit()
+      focusAndOpenZone(deepLinked)
     } else {
       map.value?.fit()
     }
@@ -853,6 +916,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('resize', updateViewport)
   window.removeEventListener('keydown', handleEditShortcut)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   stopPolling()
@@ -870,7 +934,9 @@ onUnmounted(() => {
     :zone-overlays="zoneOverlays"
     :transfers="filters.showTransfers ? transferEdges : []"
     :hovered-transfer="hoveredTransfer"
+    :locked-transfer-id="lockedTransferId"
     @hover-transfer="hoveredTransfer = $event"
+    @clear-transfer-lock="clearTransferLock"
     :device-counts="deviceCounts"
     :points="editMode ? points : []"
     :others="editMode ? others : zones"
@@ -883,11 +949,11 @@ onUnmounted(() => {
     @change="changePoints"
     @choose="selectZoneFromMap"
     @drop-transfer="handleDropTransfer"
-    @select-transfer="edge => { activeTransferDetail = edge.transfer }"
+    @select-transfer="toggleTransferLock($event.id, false)"
   >
     <!-- Single-row Top Command Toolbar -->
     <template #topbar>
-      <header class="tactical-topbar float-panel" data-testid="map-topbar">
+      <header class="tactical-topbar float-panel" :class="{ compact: rightInset > 0 }" data-testid="map-topbar">
         <!-- Read-Only Tactical Toolbar (5 controls only) -->
         <template v-if="!editMode">
           <!-- 1. Filter Popover -->
@@ -968,37 +1034,32 @@ onUnmounted(() => {
           />
 
           <!-- 3. Paddock Search -->
-          <div class="topbar-search">
+          <div class="topbar-search" @focusout="leaveSearch" @keydown.esc="searchFocused = false">
             <NInput
               v-model:value="searchQuery"
               size="small"
               clearable
-              :placeholder="t('mapSearchPaddock')"
-              :input-props="inputTestAttrs('map-paddock-search-input', { type: 'search', 'aria-label': t('mapSearchPaddock') })"
+              :placeholder="t('mapSearchRanchAll')"
+              :input-props="inputTestAttrs('map-paddock-search-input', { type: 'search', 'aria-label': t('mapSearchRanchAll') })"
               @focus="searchFocused = true"
-              @blur="searchFocused = false"
+              @click="searchFocused = true"
               @keydown.enter.prevent="handleSearchEnter"
             />
             <div v-if="searchFocused && (searchMatches.length || searchQuery.trim())" class="search-dropdown float-panel" data-testid="map-paddock-search-results">
               <button
-                v-for="z in searchMatches"
-                :key="z.id"
+                v-for="match in searchMatches"
+                :key="match.id"
                 type="button"
                 class="search-item"
-                :data-testid="'map-search-result-' + z.id"
+                :data-testid="'map-search-result-' + match.id"
                 @mousedown.prevent
-                @click="focusAndOpenZone(z)"
+                @click="focusAndOpenZone(match.zone)"
               >
                 <span class="search-item__left">
-                  <span class="zone-dot" :style="{ background: zoneColors[z.id] ?? '#F39A50' }" />
-                  <b>{{ z.name }}</b>
+                  <IconGlyph :name="match.icon" :size="16" />
+                  <b>{{ match.title }}</b>
                 </span>
-                <small class="tabular">
-                  {{ zoneOverlays[z.id]?.areaText || t('noBoundary') }}
-                  <template v-if="(summaryByZone[z.id]?.total_head ?? 0) > 0">
-                    · {{ summaryByZone[z.id]?.total_head }} {{ t('headUnit') }}
-                  </template>
-                </small>
+                <small class="tabular">{{ match.detail }}</small>
               </button>
               <p v-if="!searchMatches.length" class="search-empty">{{ t('noResults') }}</p>
             </div>
@@ -1026,7 +1087,7 @@ onUnmounted(() => {
             size="small"
             :type="overviewOpen ? 'primary' : 'default'"
             data-testid="map-overview-drawer-btn"
-            @click="overviewOpen = !overviewOpen"
+            @click="detailOpen = false; overviewOpen = !overviewOpen"
           >
             <template #icon><IconGlyph name="list" /></template>
             {{ t('mapOverviewList') }} ({{ zones.length }})
@@ -1095,12 +1156,13 @@ onUnmounted(() => {
         :devices="devices"
         :tasks="tasks"
         :recent-transfers="effectiveSummary.recent_transfers"
+        :locked-transfer-id="lockedTransferId"
         :selected-zone-id="selectedZoneId ?? undefined"
         :can-read-tasks="canReadTasks"
         @close="overviewOpen = false"
         @focus-zone="focusAndOpenZone"
         @hover-transfer="hoveredTransfer = $event"
-        @select-transfer="tr => { activeTransferDetail = tr }"
+        @select-transfer="toggleTransferLock($event.id)"
       />
 
       <div
@@ -1123,6 +1185,13 @@ onUnmounted(() => {
     <template #default="{ toggleCoordinate, adding }">
       <p v-if="error && !removing" role="alert" class="alert map-alert">{{ t(error) }}</p>
 
+      <div v-if="lockedEdge && !pendingTransfer && !editMode" class="locked-route float-panel" data-testid="map-locked-route">
+        <span>{{ lockedEdge.fromZoneName }} → {{ lockedEdge.toZoneName }}</span>
+        <NButton data-testid="map-transfer-details-btn" @click="activeTransferDetail = lockedEdge.transfer">{{ t('viewDetail') }}</NButton>
+        <NButton quaternary :aria-label="t('close')" data-testid="map-transfer-unlock-btn" @click="clearTransferLock">
+          <IconGlyph name="close" />
+        </NButton>
+      </div>
       <!-- Lightweight Transfer Confirmation Bar (Drag-and-drop / Quick Transfer) -->
       <section
         v-if="!editMode && pendingTransfer"
@@ -1311,14 +1380,17 @@ onUnmounted(() => {
     :zones="zones"
     :flocks="flocks"
     :devices="devices"
+    :locked-transfer-id="lockedTransferId"
+    :width="detailWidth"
     :summary-devices="effectiveSummary.devices"
+    :fixed-assets="fixedAssets"
     :enterprises="enterprises"
     :tasks="tasks"
     :members="members"
     :recent-transfers="effectiveSummary.recent_transfers"
     :zone-colors="zoneColors"
     @hover-transfer="hoveredTransfer = $event"
-    @select-transfer="activeTransferDetail = $event"
+    @select-transfer="toggleTransferLock($event.id)"
     @update:show="detailOpen = $event"
     @edit-map="z => { void toggleEditMode(z) }"
     @fit-zone="z => { map?.fitZone(z) }"
@@ -1360,6 +1432,7 @@ onUnmounted(() => {
 <style scoped>
 .tactical-topbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
@@ -1376,7 +1449,8 @@ onUnmounted(() => {
 }
 .topbar-search {
   position: relative;
-  width: min(220px, 26vw);
+  flex: 1 1 240px;
+  max-width: 400px;
   min-width: 140px;
 }
 .topbar-spacer {
@@ -1439,6 +1513,10 @@ onUnmounted(() => {
   gap: 3px;
 }
 .search-item {
+  flex: none;
+  flex-wrap: wrap;
+  min-height: 44px;
+  overflow-wrap: anywhere;
   border: 1px solid transparent;
   background: transparent;
   border-radius: 8px;
@@ -1645,5 +1723,22 @@ onUnmounted(() => {
   .edit-dock small {
     font-size: 12px;
   }
+}
+@container (width < 1080px) {
+  .tactical-topbar.compact > :not(.topbar-search) { display: none; }
+  .tactical-topbar.compact .topbar-search { flex: 1; max-width: none; }
+}
+.locked-route { display: flex; align-items: center; gap: 6px; padding: 4px 8px; max-width: 100%; }
+.locked-route span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse), (max-width: 1180px) {
+  .tactical-topbar :deep(.n-button), .dock-buttons :deep(.n-button), .locked-route :deep(.n-button),
+  .filter-popover :deep(.n-button), .filter-checks :deep(.n-checkbox) {
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+  }
+  .tactical-topbar :deep(.n-base-selection-label), .topbar-search :deep(.n-input-input__input),
+  :global([data-testid^="map-color-mode-select-option-"]) { min-height: 44px; }
+  .topbar-search { max-width: none; }
 }
 </style>

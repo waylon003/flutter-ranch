@@ -21,10 +21,55 @@ LatLng? _validLocation(num? lat, num? lng) {
 }
 
 class _MapSearchButton extends StatelessWidget {
-  const _MapSearchButton({required this.map, this.enabled = true});
+  const _MapSearchButton({
+    required this.map,
+    this.enabled = true,
+    this.zones,
+    this.scope,
+    this.summary,
+    this.devices = const [],
+    this.onSelectZone,
+  });
   final GoogleMapController? Function() map;
   final bool enabled;
+  final List<LocalZone>? zones;
+  final RanchScope? scope;
+  final ZoneMapSummary? summary;
+  final List<LocalDevice> devices;
+  final ValueChanged<LocalZone>? onSelectZone;
   Future<void> _open(BuildContext context) async {
+    if (zones != null && zones!.isNotEmpty && onSelectZone != null) {
+      final target = scope!;
+      final db = ProviderScope.containerOf(
+        context,
+        listen: false,
+      ).read(ranchDatabaseProvider);
+      final local =
+          await (db.select(db.localFlocks)..where(
+                (f) =>
+                    f.accountId.equals(target.userId) &
+                    f.ranchId.equals(target.ranchId) &
+                    f.status.equals('active'),
+              ))
+              .get();
+      if (!context.mounted) return;
+      await showMoxtonSheet<void>(
+        context,
+        (_) => _RanchQuickSearchSheet(
+          zones: zones!,
+          local: local,
+          summary: summary,
+          devices: devices,
+          onSelectZone: onSelectZone!,
+        ),
+        title: RanchStrings.of(context).text('mapSearch'),
+      );
+      return;
+    }
+    await _openAddressSearch(context);
+  }
+
+  Future<void> _openAddressSearch(BuildContext context) async {
     final strings = RanchStrings.of(context);
     final reduce = MediaQuery.disableAnimationsOf(context);
     final target = await showGeneralDialog<LatLng>(
@@ -66,9 +111,139 @@ class _MapSearchButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _MapAction(
     icon: Icons.search,
-    label: RanchStrings.of(context).text('mapSearch'),
+    label: RanchStrings.of(
+      context,
+    ).text(zones?.isNotEmpty == true ? 'mapSearchRanchHint' : 'mapSearch'),
     onPressed: enabled ? () => _open(context) : null,
   );
+}
+
+class _RanchQuickSearchSheet extends StatefulWidget {
+  const _RanchQuickSearchSheet({
+    required this.zones,
+    required this.local,
+    required this.summary,
+    required this.devices,
+    required this.onSelectZone,
+  });
+  final List<LocalZone> zones;
+  final List<LocalFlock> local;
+  final ZoneMapSummary? summary;
+  final List<LocalDevice> devices;
+  final ValueChanged<LocalZone> onSelectZone;
+
+  @override
+  State<_RanchQuickSearchSheet> createState() => _RanchQuickSearchSheetState();
+}
+
+class _RanchQuickSearchSheetState extends State<_RanchQuickSearchSheet> {
+  final _query = TextEditingController();
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _query.text.trim().toLowerCase();
+    final numbers = {for (final f in widget.local) f.flockId: f.number};
+    final summaryByZone = {
+      for (final zone in widget.summary?.zones ?? const <ZoneMapZoneSummary>[])
+        zone.id: zone,
+    };
+    final rows =
+        <({LocalZone zone, IconData icon, String label, String name})>[];
+    for (final zone in widget.zones) {
+      if (q.isEmpty || zone.name.toLowerCase().contains(q)) {
+        rows.add((
+          zone: zone,
+          icon: Icons.fence_outlined,
+          label: RanchStrings.of(context).text('mapSearchZoneType'),
+          name: zone.name,
+        ));
+      }
+      final summary = summaryByZone[zone.zoneId];
+      final names = {
+        if (widget.summary == null)
+          for (final f in widget.local)
+            if (f.zoneId == zone.zoneId) f.flockId: f.name,
+        for (final f in summary?.flocks ?? const <ZoneMapFlockSummary>[])
+          f.id: f.name,
+      };
+      for (final entry in names.entries) {
+        final number = numbers[entry.key] ?? entry.key;
+        final name = '${entry.value} · $number';
+        if (name.toLowerCase().contains(q) ||
+            entry.key.toLowerCase().contains(q)) {
+          rows.add((
+            zone: zone,
+            icon: Icons.pets_outlined,
+            label: RanchStrings.of(context).text('mapSearchFlockType'),
+            name: name,
+          ));
+        }
+      }
+      for (final device in widget.devices.where(
+        (item) => item.zoneId == zone.zoneId,
+      )) {
+        if (q.isEmpty ||
+            '${device.name} ${device.deviceSn}'.toLowerCase().contains(q)) {
+          rows.add((
+            zone: zone,
+            icon: Icons.sensors_outlined,
+            label: RanchStrings.of(context).text('mapSearchDeviceType'),
+            name: '${device.name} · ${device.deviceSn}',
+          ));
+        }
+      }
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _query,
+          autofocus: true,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            hintText: RanchStrings.of(context).text('mapSearchRanchHint'),
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _query.text.isEmpty
+                ? null
+                : IconButton(
+                    onPressed: () {
+                      _query.clear();
+                      setState(() {});
+                    },
+                    icon: const Icon(Icons.close),
+                  ),
+          ),
+        ),
+        const SizedBox(height: MoxtonSpacing.tight),
+        if (rows.isEmpty && q.isNotEmpty)
+          Padding(
+            padding: MoxtonSpacing.controlPadding,
+            child: Text(RanchStrings.of(context).text('pickerEmpty')),
+          ),
+        for (final row in q.isEmpty ? rows.take(12) : rows)
+          ListTile(
+            leading: Icon(row.icon, color: MoxtonColors.textSecondary),
+            title: Text(row.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(
+              '${row.label} · ${row.zone.name}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            onTap: () {
+              widget.onSelectZone(row.zone);
+              Navigator.pop(context);
+            },
+          ),
+      ],
+    );
+  }
 }
 
 class _MapSearchPanel extends ConsumerStatefulWidget {
@@ -206,64 +381,72 @@ class _MapSearchState extends ConsumerState<_MapSearchPanel> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
             child: MoxtonMapControl(
-              child: MoxtonTopProgressBar(
-                visible: _busy,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      autofocus: true,
-                      controller: _controller,
-                      textInputAction: TextInputAction.search,
-                      onChanged: _search,
-                      onSubmitted: (v) => _search(v, submit: true),
-                      decoration: InputDecoration(
-                        hintText: strings.text('mapSearchHint'),
-                        prefixIcon: const Icon(Icons.search),
-                        suffixIcon: IconButton(
-                          tooltip: MaterialLocalizations.of(
-                            context,
-                          ).closeButtonTooltip,
-                          onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ),
-                    ),
-                    Flexible(
-                      child: SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            MoxtonInlineAlert(
-                              message: _error == null
-                                  ? null
-                                  : strings.text(_error!),
-                              type: MoxtonAlertType.warning,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    autofocus: true,
+                    controller: _controller,
+                    textInputAction: TextInputAction.search,
+                    onChanged: _search,
+                    onSubmitted: (v) => _search(v, submit: true),
+                    decoration: InputDecoration(
+                      hintText: strings.text('mapSearchHint'),
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_busy) ...[
+                            const Padding(
+                              padding: EdgeInsets.all(MoxtonSpacing.iconGap),
+                              child: MoxtonSpinner(size: 14),
                             ),
-                            if (_point != null)
-                              ListTile(
-                                leading: const Icon(Icons.my_location),
-                                title: Text(strings.text('mapGo')),
-                                onTap: () => Navigator.pop(context, _point),
-                              ),
-                            for (final item in _options)
-                              ListTile(
-                                leading: const Icon(Icons.place_outlined),
-                                title: Text(
-                                  item['description'] as String,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                onTap: _busy
-                                    ? null
-                                    : () => _select(item['place_id'] as String),
-                              ),
                           ],
-                        ),
+                          IconButton(
+                            tooltip: MaterialLocalizations.of(
+                              context,
+                            ).closeButtonTooltip,
+                            onPressed: () => Navigator.pop(context),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          MoxtonInlineAlert(
+                            message: _error == null
+                                ? null
+                                : strings.text(_error!),
+                            type: MoxtonAlertType.warning,
+                          ),
+                          if (_point != null)
+                            ListTile(
+                              leading: const Icon(Icons.my_location),
+                              title: Text(strings.text('mapGo')),
+                              onTap: () => Navigator.pop(context, _point),
+                            ),
+                          for (final item in _options)
+                            ListTile(
+                              leading: const Icon(Icons.place_outlined),
+                              title: Text(
+                                item['description'] as String,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              onTap: _busy
+                                  ? null
+                                  : () => _select(item['place_id'] as String),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

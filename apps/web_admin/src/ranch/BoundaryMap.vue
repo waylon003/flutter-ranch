@@ -30,6 +30,7 @@ const props = defineProps<{
   zoneOverlays?: Record<string, ZoneOverlayData>
   transfers?: MapTransferEdge[]
   hoveredTransfer?: string | null
+  lockedTransferId?: string | null
   canDragTransfer?: boolean
   rightInset?: number
   showDseLabels?: boolean
@@ -42,6 +43,7 @@ const emit = defineEmits<{
   'drop-transfer': [payload: { fromZoneId: string; toZoneId: string }]
   'hover-transfer': [id: string | null]
   'select-transfer': [transfer: MapTransferEdge]
+  'clear-transfer-lock': []
 }>()
 
 const { t, locale } = useI18n()
@@ -58,6 +60,8 @@ function flockBubbleTitle(name: string, overlay: ZoneOverlayData): string {
 }
 const fullscreen = ref(false)
 const layerOpen = ref(false)
+const deviceLayer = ref(false)
+const topbar = ref<HTMLElement>()
 const screenAction = computed(() => (fullscreen.value ? 'exitFullscreen' : 'fullscreen'))
 const dock = ref<HTMLElement>()
 
@@ -186,7 +190,7 @@ function replay(edge: MapTransferEdge) {
 watch(tacticalReadOnly, enabled => {
   if (!enabled) stopReplay()
 })
-const focusEdge = computed(() => playback.value?.edge ?? props.transfers?.find(e => e.id === props.hoveredTransfer))
+const focusEdge = computed(() => playback.value?.edge ?? props.transfers?.find(e => e.id === (props.lockedTransferId ?? props.hoveredTransfer)))
 const replayFrame = computed(() => {
   const state = playback.value
   if (!state) return null
@@ -224,6 +228,8 @@ const tacticalPolygons = computed(() => {
       color,
       overlay,
       isSelected,
+      hasStock: !!overlay && (overlay.totalHead > 0 || overlay.hasWithholding || replayFrame.value?.counts[z.id] != null),
+      expandDevices: deviceLayer.value || (isSelected && zoom.value >= 17 && !focused),
       endpoint,
       isDropTarget,
       isDragSource,
@@ -267,10 +273,12 @@ const renderedTransfers = computed<RenderedTransfer[]>(() => {
     // Normal perpendicular vector to curve arrows cleanly & fan parallel edges
     const nx = -uy
     const ny = ux
-    const baseOffset = Math.min(58, Math.max(22, len * 0.2))
-    const gap = Math.min(64, Math.max(18, height.value / Math.max(1, edge.curveTotal)))
+    // 短路线让中点胶囊避开两端的分区汇总。
+    const baseOffset = len < 240 ? 132 : Math.min(58, Math.max(22, len * 0.2))
+    const gap = Math.min(104, Math.max(28, height.value / Math.max(1, edge.curveTotal)))
     const fanOffset = (edge.curveIndex - (edge.curveTotal - 1) / 2) * gap
-    const curveOffset = edge.curveTotal === 1 ? baseOffset : fanOffset
+    const curveOffset = edge.curveTotal === 1 ? baseOffset
+      : len < 240 ? fanOffset + (fanOffset >= 0 ? 112 : -112) : fanOffset
     const cx = (sx + ex) / 2 + nx * curveOffset
     const cy = (sy + ey) / 2 + ny * curveOffset
 
@@ -541,7 +549,7 @@ function fitPoints(points: Point[]) {
   const bottom = Math.max(...ys)
   const west = !props.commandMode && props.drawer && width.value >= 680 ? 292 : 24
   const east = 64 + (props.rightInset ?? 0)
-  const north = props.locator ? 0 : 78
+  const north = props.locator ? 0 : Math.max(78, (topbar.value?.offsetHeight ?? 0) + 24)
   const south = (dock.value?.offsetHeight ?? 0) + 42
   const w = Math.max(100, width.value - west - east)
   const h = Math.max(80, height.value - north - south)
@@ -600,7 +608,12 @@ watch(
   { flush: 'post' },
 )
 
-defineExpose({ fit, fitZone, navigate, replay })
+function fitTransfer(edge: MapTransferEdge) {
+  const endpoints = tacticalZones.value.filter(z => z.id === edge.fromZoneId || z.id === edge.toZoneId)
+  fitPoints(endpoints.flatMap(z => z.boundary_geojson?.coordinates[0] ?? []))
+}
+
+defineExpose({ fit, fitZone, fitTransfer, navigate, replay })
 
 function fail(reason: MapFailure) {
   if (disposed || failure.value) return
@@ -615,6 +628,7 @@ const unsubscribe = observeFailure(() => fail('auth'))
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
   const updateSize = () => {
+    if (topbar.value) view.value?.style.setProperty('--controls-top', `${topbar.value.offsetHeight + 20}px`)
     const previousWidth = width.value
     width.value = view.value!.clientWidth
     height.value = view.value!.clientHeight
@@ -625,6 +639,7 @@ onMounted(async () => {
   }
   observer = new ResizeObserver(updateSize)
   observer.observe(view.value!)
+  if (topbar.value) observer.observe(topbar.value)
   updateSize()
   fit()
   if (!configured) return
@@ -657,6 +672,10 @@ onMounted(async () => {
         loading.value = false
       }),
       map.addListener('click', (event: google.maps.MapMouseEvent) => {
+        if (tacticalReadOnly.value) {
+          emit('clear-transfer-lock')
+          return
+        }
         if (event.latLng) add([event.latLng.lng(), event.latLng.lat()])
       }),
     )
@@ -704,7 +723,7 @@ onUnmounted(() => {
       <span v-if="locationError" class="alert">{{ t('notFound') }}</span>
     </div>
 
-    <div v-if="commandMode && $slots.topbar" class="map-topbar-wrap">
+    <div v-if="commandMode && $slots.topbar" ref="topbar" class="map-topbar-wrap">
       <slot name="topbar" />
     </div>
 
@@ -719,7 +738,7 @@ onUnmounted(() => {
       :data-map-error="failure"
     >
       <div v-show="!grid" ref="tile" class="tiles"></div>
-      <div v-if="grid" class="gridpad" @click="add(geo($event))"></div>
+      <div v-if="grid" class="gridpad" data-testid="map-grid-background" @click="tacticalReadOnly ? emit('clear-transfer-lock') : add(geo($event))"></div>
 
       <svg class="map-paths" width="100%" height="100%" aria-hidden="true">
         <defs>
@@ -940,76 +959,52 @@ onUnmounted(() => {
             :class="{ 'is-selected': item.isSelected, 'is-drop-target': item.isDropTarget, 'route-endpoint': item.endpoint, 'is-replaying': playback && item.endpoint }"
             :style="{ left: `${item.at[0]}px`, top: `${item.at[1]}px` }"
           >
-            <button
-              type="button"
-              class="paddock-label"
-              :data-testid="'map-zone-label-' + item.z.id"
-              @mousedown.stop
-              @click.stop="emit('choose', item.z)"
+            <NTooltip
+              v-if="item.overlay"
+              placement="bottom"
+              :keep-alive-on-hover="false"
+              :style="{ pointerEvents: 'none' }"
+              :disabled="!item.overlay.hasWithholding || dragState.active"
             >
-              <span class="paddock-label__name">{{ item.z.name }}</span>
-              <span v-if="item.overlay?.areaText" class="paddock-label__area">· {{ item.overlay.areaText }}</span>
-            </button>
-
-            <span
-              v-if="item.overlay?.restDays != null && !(playback && item.endpoint)"
-              class="rest-chip"
-              :data-testid="'map-rest-' + item.z.id"
-            >
-              {{ t('mapRestDays', { n: item.overlay.restDays }) }}
-            </span>
-            <span v-if="showDseLabels && item.overlay?.dseText" class="paddock-dse-chip">
-              {{ item.overlay.dseText }}
-            </span>
-
-            <div
-              v-if="item.overlay && (replayFrame?.counts[item.z.id] != null || item.overlay.flockCount > 0 || item.overlay.cameraDevices.length > 0 || item.overlay.woolDevices.length > 0 || item.overlay.otherDevices.length > 0)"
-              class="paddock-badges"
-            >
-              <!-- Dark rounded livestock headcount bubble (draggable to target paddock) -->
-              <NTooltip
-                v-if="item.overlay.flockCount > 0 || replayFrame?.counts[item.z.id] != null"
-                trigger="hover"
-                placement="bottom"
-                :keep-alive-on-hover="false"
-                :style="{ pointerEvents: 'none' }"
-                :disabled="!item.overlay.hasWithholding || dragState.active"
-              >
-                <template #trigger>
-                  <div
-                    role="button"
-                    tabindex="0"
-                    class="flock-bubble"
-                    :class="{
-                      'is-draggable': canDragTransfer,
-                      'is-dragging': dragState.active && dragState.moved && dragState.fromZoneId === item.z.id,
-                      'is-withholding': item.overlay.hasWithholding,
-                    }"
-                    :data-testid="'map-flock-bubble-' + item.z.id"
-                    :title="flockBubbleTitle(item.z.name, item.overlay)"
-                    @mousedown.stop
-                    @click.stop="!canDragTransfer && emit('choose', item.z)"
-                    @pointerdown.stop="startBubbleDrag($event, item.z, item.at, `${item.overlay.totalHead} ${t('headUnit')}`)"
-                    @pointermove="moveBubbleDrag"
-                    @pointerup="endBubbleDrag($event, item.z)"
-                    @pointercancel="cancelBubbleDrag"
-                    @keydown.enter.prevent="emit('choose', item.z)"
-                  >
-                    <svg class="flock-bubble__icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M6 10Q2 10 3 6Q5 4 7 6C8 1 16 1 17 6Q20 4 21 6Q22 10 18 10L16 18Q12 23 8 18Z M9 11v1 M15 11v1 M11 16h2" />
-                    </svg>
-                    <span class="flock-bubble__count">{{ replayFrame?.counts[item.z.id] ?? item.overlay.totalHead }}</span>
-                    <span v-if="item.overlay.flockCount > 1" class="flock-bubble__multi">×{{ item.overlay.flockCount }}</span>
-                    <span
-                      v-if="item.overlay.hasWithholding"
-                      class="flock-bubble__whp"
-                      :data-testid="'map-flock-whp-badge-' + item.z.id"
-                      :aria-label="t('whpMapTooltipTitle')"
-                    >
-                      W
-                    </span>
-                  </div>
-                </template>
+              <template #trigger>
+                <button
+                  type="button"
+                  class="flock-bubble"
+                  :class="{
+                    'is-draggable': canDragTransfer && item.hasStock,
+                    'is-dragging': item.isDragSource,
+                    'is-withholding': item.overlay.hasWithholding,
+                  }"
+                  :data-testid="'map-zone-label-' + item.z.id"
+                  :title="item.hasStock ? flockBubbleTitle(item.z.name, item.overlay) : item.z.name"
+                  @mousedown.stop
+                  @click.stop="(!item.hasStock || !canDragTransfer || $event.detail === 0) && emit('choose', item.z)"
+                  @pointerdown.stop="item.hasStock && startBubbleDrag($event, item.z, item.at, `${item.overlay.totalHead} ${t('headUnit')}`)"
+                  @pointermove="moveBubbleDrag"
+                  @pointerup="endBubbleDrag($event, item.z)"
+                  @pointercancel="cancelBubbleDrag"
+                >
+                  <span class="zone-caption">{{ item.z.name }}</span>
+                  <span v-if="item.hasStock" class="stock-total" :data-testid="'map-flock-bubble-' + item.z.id">
+                    <IconGlyph name="sheep" :size="15" />
+                    {{ replayFrame?.counts[item.z.id] ?? item.overlay.totalHead }}
+                  </span>
+                  <span v-if="item.overlay.hasWithholding" class="flock-bubble__whp"
+                    :data-testid="'map-flock-whp-badge-' + item.z.id" :aria-label="t('whpMapTooltipTitle')">W</span>
+                  <span v-if="item.overlay.devices.length" class="resource-count"
+                    :data-testid="'map-zone-device-count-' + item.z.id" :aria-label="t('zoneDeviceBadge', { n: item.overlay.devices.length })">
+                    <IconGlyph name="devices" :size="14" />{{ item.overlay.devices.length }}
+                  </span>
+                  <span v-if="item.overlay.assetCount" class="resource-count"
+                    :data-testid="'map-zone-asset-count-' + item.z.id" :aria-label="t('mapAssetCount', { n: item.overlay.assetCount })">
+                    <IconGlyph name="assets" :size="14" />{{ item.overlay.assetCount }}
+                  </span>
+                  <span v-if="item.overlay.restDays != null && !item.hasStock && !item.endpoint" class="rest-chip" :data-testid="'map-rest-' + item.z.id">
+                    {{ t('mapRestDays', { n: item.overlay.restDays }) }}
+                  </span>
+                  <span v-if="showDseLabels && item.overlay.dseText" class="paddock-dse-chip">{{ item.overlay.dseText }}</span>
+                </button>
+              </template>
                 <div class="whp-map-tooltip" :data-testid="'map-flock-whp-tooltip-' + item.z.id">
                   <div class="whp-map-tooltip__head">
                     <span class="whp-map-tooltip__mark">W</span>
@@ -1024,56 +1019,11 @@ onUnmounted(() => {
                     <span class="whp-map-tooltip__date">{{ t('whpUntil', { date: formatDisplayDate(wf.withholdingUntil, locale) }) }}</span>
                   </div>
                 </div>
-              </NTooltip>
-
-              <!-- AI Camera (数羊仪) online badge -->
-              <button
-                v-if="item.overlay.cameraDevices.length > 0"
-                type="button"
-                class="device-badge is-camera"
-                :data-testid="'map-zone-camera-badge-' + item.z.id"
-                :title="`${t('mapCameraDevice')}: ${item.overlay.cameraDevices.map(d => d.name).join(', ')}`"
-                @mousedown.stop
-                @click.stop="emit('choose', item.z)"
-              >
-                <span class="device-badge__dot" />
-                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M3 5h12v14H3z M15 10l6-4v12l-6-4" />
-                </svg>
-                <span v-if="item.overlay.cameraDevices.length > 1" class="device-badge__num">{{ item.overlay.cameraDevices.length }}</span>
-              </button>
-
-              <!-- Wool Analyzer (测毛仪) online badge -->
-              <button
-                v-if="item.overlay.woolDevices.length > 0"
-                type="button"
-                class="device-badge is-wool"
-                :data-testid="'map-zone-wool-badge-' + item.z.id"
-                :title="`${t('mapWoolDevice')}: ${item.overlay.woolDevices.map(d => d.name).join(', ')}`"
-                @mousedown.stop
-                @click.stop="emit('choose', item.z)"
-              >
-                <span class="device-badge__dot" />
-                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M3 20h18 M5 16v-5 M10 16V4 M15 16V7 M20 16v-3" />
-                </svg>
-                <span v-if="item.overlay.woolDevices.length > 1" class="device-badge__num">{{ item.overlay.woolDevices.length }}</span>
-              </button>
-
-              <!-- Other active devices badge -->
-              <button
-                v-if="item.overlay.otherDevices.length > 0"
-                type="button"
-                class="device-badge is-other"
-                :title="item.overlay.otherDevices.map(d => d.name).join(', ')"
-                @mousedown.stop
-                @click.stop="emit('choose', item.z)"
-              >
-                <span class="device-badge__dot" />
-                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M6 4h12v16H6z M9 8h6 M11 16h2" />
-                </svg>
-                <span v-if="item.overlay.otherDevices.length > 1" class="device-badge__num">{{ item.overlay.otherDevices.length }}</span>
+            </NTooltip>
+            <div v-if="item.expandDevices && item.overlay?.devices.length" class="zone-devices">
+              <button v-for="dev in item.overlay.devices" :key="dev.id" type="button"
+                :data-testid="'map-device-' + dev.id" @click.stop="emit('choose', item.z)">
+                <IconGlyph :name="dev.product_type" :size="15" />{{ dev.name }}
               </button>
             </div>
           </div>
@@ -1085,6 +1035,7 @@ onUnmounted(() => {
             v-if="rt.inView"
             type="button"
             class="transfer-pill"
+            :aria-pressed="lockedTransferId === rt.edge.id"
             :class="{ 'is-camera': rt.edge.isCamera, 'route-muted': focusEdge && focusEdge.id !== rt.edge.id, 'route-active': focusEdge?.id === rt.edge.id }"
             @mouseenter="emit('hover-transfer', rt.edge.id)"
             @mouseleave="emit('hover-transfer', null)"
@@ -1158,6 +1109,14 @@ onUnmounted(() => {
             @click="setLayer(item)"
           >
             {{ t(item) }}
+          </NButton>
+          <NButton
+            v-if="tacticalReadOnly" quaternary size="small" class="layer-choice-btn"
+            data-testid="map-device-layer" :aria-pressed="deviceLayer"
+            @click="deviceLayer = !deviceLayer; layerOpen = false"
+          >
+            <template #icon><IconGlyph name="devices" /></template>
+            {{ t('mapDeviceLayer') }}
           </NButton>
         </div>
         <NButton
@@ -1262,7 +1221,7 @@ onUnmounted(() => {
 .transfer-flow-group { transition: opacity 150ms; }
 .route-muted { opacity: 0.15; }
 .route-muted .transfer-flow-line { animation-play-state: paused; }
-.transfer-pill.route-active, .paddock-overlay.route-endpoint {
+.transfer-pill.route-active {
   z-index: 3;
   outline: 2px solid #fff;
   outline-offset: 2px;
@@ -1401,51 +1360,34 @@ onUnmounted(() => {
   pointer-events: none;
   user-select: none;
 }
-.paddock-label {
+.zone-caption, .zone-devices button {
+  max-width: 108px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stock-total, .resource-count { display: inline-flex; align-items: center; gap: 3px; }
+.stock-total { font-size: 15px; }
+.stock-total .icon-glyph { color: #ffc186; }
+.resource-count { font-size: 11px; color: #dbeafe; border-left: 1px solid #ffffff45; padding-left: 5px; }
+.paddock-dse-chip { color: #fef3c7; white-space: nowrap; font-size: 11px; }
+.paddock-overlay.is-selected .flock-bubble { outline: 2px solid white; outline-offset: 2px; }
+.zone-devices {
+  position: absolute;
+  top: calc(100% + 4px);
   pointer-events: auto;
-  border: none;
-  background: rgba(20, 20, 22, 0.56);
-  backdrop-filter: blur(4px);
-  color: #ffffff;
-  border-radius: 999px;
-  padding: 2px 9px;
-  font-size: 12px;
-  line-height: 1.35;
-  font-weight: 650;
-  white-space: nowrap;
+  display: grid;
+  gap: 3px;
+  max-height: 144px;
+  overflow: auto;
+}
+.zone-devices button {
+  background: #18181bed;
+  color: white;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid #ffffff55;
   cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.24);
-  transition: background 0.14s ease, transform 0.14s ease;
-}
-.paddock-label:hover,
-.paddock-overlay.is-selected .paddock-label {
-  background: rgba(20, 20, 22, 0.84);
-}
-.paddock-label__area {
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.88);
-  font-variant-numeric: tabular-nums;
-}
-.paddock-dse-chip {
-  font-size: 10.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(20, 20, 22, 0.78);
-  color: #fef3c7;
-  white-space: nowrap;
-}
-.paddock-badges {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  pointer-events: none;
 }
 .flock-bubble {
   pointer-events: auto;
@@ -1463,10 +1405,11 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
   cursor: pointer;
-  touch-action: none;
+  touch-action: manipulation;
   transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 .flock-bubble.is-draggable {
+  touch-action: none;
   cursor: grab;
 }
 .flock-bubble.is-draggable:hover {
@@ -1477,18 +1420,6 @@ onUnmounted(() => {
 .flock-bubble.is-dragging {
   opacity: 0.48;
   cursor: grabbing;
-}
-.flock-bubble__icon {
-  color: #f39a50;
-  flex: none;
-}
-.flock-bubble__multi {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: rgba(243, 154, 80, 0.24);
-  color: #fbd3a8;
 }
 .flock-bubble.is-withholding {
   border-color: #f87171;
@@ -1543,43 +1474,6 @@ onUnmounted(() => {
 .whp-map-tooltip__date {
   color: #fecaca;
   font-weight: 600;
-}
-.device-badge {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: rgba(20, 20, 22, 0.9);
-  color: #f4f5f7;
-  border: 1.5px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: transform 0.14s ease, border-color 0.14s ease;
-}
-.device-badge:hover {
-  transform: translateY(-1px);
-}
-.device-badge.is-camera {
-  border-color: rgba(45, 212, 191, 0.72);
-  color: #ccfbf1;
-}
-.device-badge.is-wool {
-  border-color: rgba(243, 154, 80, 0.75);
-  color: #ffedd5;
-}
-.device-badge__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #4ade80;
-  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.24);
-  flex: none;
 }
 .transfer-pill {
   position: absolute;
@@ -1675,7 +1569,7 @@ onUnmounted(() => {
   transition: right 0.2s ease;
 }
 .command-mode .map-controls {
-  top: 72px;
+  top: var(--controls-top, 72px);
   right: calc(12px + var(--right-inset, 0px));
 }
 .layer-panel {
@@ -1753,14 +1647,20 @@ onUnmounted(() => {
     transform: none;
     width: calc(100% - 82px);
   }
-  .command-mode .map-controls {
-    top: 120px;
-    right: 10px;
-  }
+
   .vertex-edit {
     display: grid;
     grid-template-columns: 1fr 1fr auto;
   }
+}
+@media (pointer: coarse), (max-width: 1180px) {
+  .map-controls :deep(.map-ctrl-btn), .layer-panel :deep(.layer-choice-btn),
+  .transfer-pill, .flock-bubble, .zone-devices button, .vertex-edit :deep(.n-button) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .transfer-pill { justify-content: center; }
+  .layer-panel :deep(.layer-choice-btn) { width: auto; padding-inline: 12px; }
 }
 </style>
 <style>

@@ -58,6 +58,15 @@ export interface MapFilters {
   showTransfers: boolean
 }
 
+export interface MapFixedAsset {
+  id: string
+  name: string
+  identifier: string
+  asset_group: string
+  status: string
+  zone_id: string | null
+}
+
 export interface ZoneOverlayData {
   zoneId: string
   name: string
@@ -74,9 +83,8 @@ export interface ZoneOverlayData {
   hasWithholding: boolean
   withholdingFlocks: Array<{ id: string; name: string; withholdingUntil: string | null }>
   maxWithholdingUntil: string | null
-  cameraDevices: MapSummaryDevice[]
-  woolDevices: MapSummaryDevice[]
-  otherDevices: MapSummaryDevice[]
+  devices: MapSummaryDevice[]
+  assetCount: number
   dimmed: boolean
 }
 

@@ -14,6 +14,8 @@ import { useI18n } from 'vue-i18n'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import RowActions from '../RowActions.vue'
+import IconGlyph from './IconGlyph.vue'
+import ZoneBadge from './ZoneBadge.vue'
 import {
   MConfirmModal,
   MDataTable,
@@ -25,7 +27,6 @@ import {
   renderNumCell,
   type PageKpiItem,
 } from '../components/ui'
-import IconGlyph from './IconGlyph.vue'
 import { datePickerFormat, formatDisplayDate } from './date'
 import { zoneColorMap } from './zoneColors'
 import { useAction, useRanch, type Zone } from './workspace'
@@ -288,14 +289,6 @@ function latestIssueNote(asset: FixedAsset): string {
   return typeof raw === 'string' ? raw.trim() : ''
 }
 
-const GROUP_PATHS: Record<string, string> = {
-  BUILDING: 'M4 20V9l8-5 8 5v11H4Z M9 20v-6h6v6 M9 11h2 M13 11h2',
-  VEHICLE: 'M3 14l2-5h10l3 5v4h-2 M3 14v4h2 M5 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M15 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M9 18h6',
-  STRUCTURE: 'M3 20h18 M5 20V7 M12 20V7 M19 20V7 M3 10h18 M3 15h18',
-  PLANT: 'M4 15h9l2-5h4v5 M7 17a3 3 0 1 0 0 .01 M17 18a2 2 0 1 0 0 .01 M10 10V6h4',
-  EQUIPMENT: 'M14.7 6.3a3.5 3.5 0 0 0-4.9 4.9L5 16a1.4 1.4 0 1 0 2 2l4.8-4.8a3.5 3.5 0 0 0 4.9-4.9l-2 2-2-2 2-2Z',
-}
-
 const columns = computed<DataTableColumns<FixedAsset>>(() => {
   const cols: DataTableColumns<FixedAsset> = [
     {
@@ -307,6 +300,7 @@ const columns = computed<DataTableColumns<FixedAsset>>(() => {
           asset.name,
           [t('assetGroup_' + asset.asset_group), asset.sub_type, asset.identifier].filter(Boolean).join(' · '),
           {
+            badge: h(IconGlyph, { name: asset.asset_group, size: 16 }),
             onClick: () => openDetail(asset),
             testId: 'asset-detail-' + asset.id,
           },
@@ -317,11 +311,7 @@ const columns = computed<DataTableColumns<FixedAsset>>(() => {
       title: t('zones'),
       minWidth: 136,
       render: asset => {
-        if (!asset.zone_id) return h('span', { class: 'm-cell-secondary' }, '—')
-        return h('span', { class: 'zone-label-inline' }, [
-          h('span', { class: 'zone-dot', style: { background: zoneColors.value[asset.zone_id] ?? '#F39A50' } }),
-          h('span', zoneName(asset.zone_id)),
-        ])
+        return h(ZoneBadge, { zoneId: asset.zone_id, label: zoneName(asset.zone_id), color: asset.zone_id ? zoneColors.value[asset.zone_id] : undefined })
       },
     },
     {
@@ -499,9 +489,7 @@ onMounted(refresh)
               @error="brokenThumbIds[asset.id] = true"
             >
             <div v-else class="asset-placeholder" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
-                <path :d="GROUP_PATHS[asset.asset_group] || GROUP_PATHS.EQUIPMENT" />
-              </svg>
+              <IconGlyph :name="asset.asset_group" :size="38" :stroke-width="1.35" />
               <span>{{ t('assetGroup_' + asset.asset_group) }}</span>
             </div>
             <div class="asset-card__badge">
@@ -520,7 +508,7 @@ onMounted(refresh)
                 {{ asset.name }}
               </button>
               <div class="asset-card__sub">
-                <span>{{ t('assetGroup_' + asset.asset_group) }}</span>
+                <span><IconGlyph :name="asset.asset_group" :size="15" /> {{ t('assetGroup_' + asset.asset_group) }}</span>
                 <span v-if="asset.sub_type">· {{ asset.sub_type }}</span>
                 <span v-if="asset.identifier" class="mono">· {{ asset.identifier }}</span>
               </div>
@@ -538,11 +526,7 @@ onMounted(refresh)
               <div>
                 <dt>{{ t('zones') }}</dt>
                 <dd>
-                  <span v-if="asset.zone_id" class="zone-label-inline">
-                    <span class="zone-dot" :style="{ background: zoneColors[asset.zone_id] ?? '#F39A50' }" />
-                    <span>{{ zoneName(asset.zone_id) }}</span>
-                  </span>
-                  <span v-else class="muted">—</span>
+                  <ZoneBadge :zone-id="asset.zone_id" :label="zoneName(asset.zone_id)" :color="asset.zone_id ? zoneColors[asset.zone_id] : undefined" />
                 </dd>
               </div>
               <div>
@@ -629,9 +613,7 @@ onMounted(refresh)
           @error="brokenThumbIds[selected.id] = true"
         >
         <div v-else class="asset-placeholder asset-placeholder--lg" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-            <path :d="GROUP_PATHS[selected.asset_group] || GROUP_PATHS.EQUIPMENT" />
-          </svg>
+          <IconGlyph :name="selected.asset_group" :size="44" :stroke-width="1.35" />
           <span>{{ t('noAssetPhoto') }}</span>
         </div>
       </div>
@@ -639,10 +621,10 @@ onMounted(refresh)
       <section class="detail-group">
         <h3>{{ t('basicInfo') }}</h3>
         <div class="detail-kv-grid">
-          <div><span>{{ t('assetGroup') }}</span><b>{{ t('assetGroup_' + selected.asset_group) }}</b></div>
+          <div><span>{{ t('assetGroup') }}</span><b><IconGlyph :name="selected.asset_group" :size="16" /> {{ t('assetGroup_' + selected.asset_group) }}</b></div>
           <div><span>{{ t('assetSubType') }}</span><b>{{ selected.sub_type || '—' }}</b></div>
           <div><span>{{ t('identifier') }}</span><b class="mono">{{ selected.identifier || '—' }}</b></div>
-          <div><span>{{ t('zones') }}</span><b>{{ zoneName(selected.zone_id) }}</b></div>
+          <div><span>{{ t('zones') }}</span><b><ZoneBadge :zone-id="selected.zone_id" :label="zoneName(selected.zone_id)" :color="selected.zone_id ? zoneColors[selected.zone_id] : undefined" /></b></div>
         </div>
       </section>
 
@@ -995,11 +977,6 @@ onMounted(refresh)
   font-size: 13px;
 }
 
-:deep(.zone-label-inline) {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
 :deep(.asset-actions-cell) {
   display: inline-flex;
   align-items: center;

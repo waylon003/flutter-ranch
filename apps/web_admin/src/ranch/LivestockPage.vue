@@ -18,6 +18,8 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import RowActions from '../RowActions.vue'
+import IconGlyph from './IconGlyph.vue'
+import ZoneBadge from './ZoneBadge.vue'
 import {
   MConfirmModal,
   MDataTable,
@@ -30,7 +32,6 @@ import {
   type PageKpiItem,
 } from '../components/ui'
 import { area } from './geometry'
-import IconGlyph from './IconGlyph.vue'
 import LivestockReconciliationTab from './LivestockReconciliationTab.vue'
 import MlaMarketTicker from './MlaMarketTicker.vue'
 import TablePager from './TablePager.vue'
@@ -616,12 +617,13 @@ const flockColumns = computed<DataTableColumns<Flock>>(() => [
         f.name,
         [f.number, types.includes(f.flock_type) ? t(f.flock_type) : f.flock_type, f.breed].filter(Boolean).join(' · '),
         {
-          badge: f.in_withholding
-            ? h(WithholdingBadge, {
-                until: f.withholding_until,
-                testId: 'flock-whp-badge-' + f.id,
-              })
-            : undefined,
+          badge: h('span', { class: 'ledger-type-icons' }, [
+            h(IconGlyph, { name: f.species || 'SHEEP', size: 16 }),
+            ...(f.in_withholding ? [h(WithholdingBadge, {
+              until: f.withholding_until,
+              testId: 'flock-whp-badge-' + f.id,
+            })] : []),
+          ]),
           onClick: () => {
             form.value = f
             modal.value = 'flockDetails'
@@ -635,11 +637,7 @@ const flockColumns = computed<DataTableColumns<Flock>>(() => [
     title: t('zones'),
     minWidth: 140,
     render: f => {
-      if (!f.zone_id) return h('span', { class: 'm-cell-secondary' }, '—')
-      return h('span', { class: 'zone-label-inline' }, [
-        h('span', { class: 'zone-dot', style: { background: zoneColors.value[f.zone_id] ?? '#F39A50' } }),
-        h('span', byId(zones.value, f.zone_id)),
-      ])
+      return h(ZoneBadge, { zoneId: f.zone_id, label: byId(zones.value, f.zone_id), color: f.zone_id ? zoneColors.value[f.zone_id] : undefined })
     },
   },
   {
@@ -1044,7 +1042,7 @@ onMounted(refresh)
             <div class="paddock-card__body">
               <header class="paddock-card__head">
                 <div class="paddock-card__title-wrap">
-                  <h3>{{ card.name }}</h3>
+                  <h3><ZoneBadge :zone-id="card.zone?.id" :label="card.name" :color="card.color" /></h3>
                   <span v-if="card.landUse" class="paddock-card__use">{{ t('landUse_' + card.landUse) }}</span>
                 </div>
                 <span v-if="card.attentionCount > 0" class="paddock-card__alert-dot" :title="t('attentionFlocks')" />
@@ -1084,7 +1082,7 @@ onMounted(refresh)
               <!-- Compact flock preview chips -->
               <div v-if="card.flocks.length" class="paddock-chips">
                 <span v-for="f in card.flocks.slice(0, 3)" :key="f.id" class="paddock-chip">
-                  <span>{{ f.name }}</span>
+                  <IconGlyph :name="f.species || 'SHEEP'" :size="16" /><span>{{ f.name }}</span>
                   <WithholdingBadge
                     v-if="f.in_withholding"
                     compact
@@ -1246,8 +1244,8 @@ onMounted(refresh)
           >
             <div class="paddock-flock-item__top">
               <div class="m-cell-stack">
-                <button type="button" class="m-cell-link" @click="form = f; modal = 'flockDetails'">
-                  {{ f.name }}
+                <button type="button" class="m-cell-link" :data-testid="'paddock-flock-detail-' + f.id" @click="form = f; modal = 'flockDetails'">
+                  <IconGlyph :name="f.species || 'SHEEP'" :size="16" /> {{ f.name }}
                 </button>
                 <span class="m-cell-secondary">
                   {{ [f.number, types.includes(f.flock_type) ? t(f.flock_type) : f.flock_type, f.breed].filter(Boolean).join(' · ') }}
@@ -1341,6 +1339,7 @@ onMounted(refresh)
     @cancel="modal = ''"
   >
     <template #header-extra>
+      <IconGlyph :name="form.species || 'SHEEP'" />
       <WithholdingBadge
         v-if="form.in_withholding"
         :until="form.withholding_until"
@@ -1351,7 +1350,7 @@ onMounted(refresh)
     </template>
 
     <div class="detail-kv-grid">
-      <div><span>{{ t('zones') }}</span><b>{{ byId(zones, form.zone_id) }}</b></div>
+      <div><span>{{ t('zones') }}</span><b><ZoneBadge :zone-id="form.zone_id" :label="byId(zones, form.zone_id)" :color="form.zone_id ? zoneColors[form.zone_id] : undefined" /></b></div>
       <div><span>{{ t('breed') }}</span><b>{{ form.breed || '—' }}</b></div>
       <div><span>{{ t('quantity') }}</span><b class="m-cell-num">{{ form.quantity ?? t('undeclared') }}</b></div>
       <div><span>{{ t('currentTags') }}</span><b class="m-cell-num">{{ form.tag_count ?? 0 }}</b></div>
@@ -1962,11 +1961,7 @@ onMounted(refresh)
   margin: 0 0 10px;
 }
 
-:deep(.zone-label-inline) {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
+:deep(.ledger-type-icons) { display: inline-flex; align-items: center; gap: 6px; }
 :deep(.flock-dual-num) {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;

@@ -10,12 +10,15 @@ import { h,computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PanelDialog from './PanelDialog.vue'
 import IconGlyph from './IconGlyph.vue'
+import ZoneBadge from './ZoneBadge.vue'
 import { useRanch, useAction, byId, type Device, type Zone } from './workspace'
+import { zoneColorMap } from './zoneColors'
 
 const { t } = useI18n()
 const { api, maintain } = useRanch()
 const { busy, error, run } = useAction()
 const devices = ref<Device[]>([]), zones = ref<Zone[]>([])
+const zoneColors = computed(() => zoneColorMap(zones.value))
 const products = ['wool_analyzer', 'ai_camera', 'rfid_printer'] as const
 const q = ref(''), type = ref(''), status = ref(''), zone = ref('')
 const route=useRoute(),toast=useMessage(),highlight=ref('')
@@ -99,9 +102,9 @@ onMounted(async()=>{await refresh();if(maintain&&route.query.add)open('addDevice
         :placeholder="t('findDevice')"
         :input-props="inputTestAttrs('device-search-input', { type: 'search', 'aria-label': t('findDevice') })"
       />
-      <Choice v-model="type" :items="products" empty="allTypes" :aria-label="t('product')" />
-      <Choice v-model="zone" :items="[{id:'__unassigned__',name:t('unassigned')},...zones]" empty="allZones" :aria-label="t('zones')" />
-      <Choice v-model="status" :items="['active','inactive']" empty="allStatus" :aria-label="t('status')" />
+      <Choice data-testid="device-filter-type" v-model="type" :items="products" empty="allTypes" :aria-label="t('product')" />
+      <Choice data-testid="device-filter-zone" v-model="zone" :items="[{id:'__unassigned__',name:t('unassigned')},...zones]" empty="allZones" :aria-label="t('zones')" />
+      <Choice data-testid="device-filter-status" v-model="status" :items="['active','inactive']" empty="allStatus" :aria-label="t('status')" />
 
     </div>
     <p v-if="(error||readError) && !modal" class="alert" role="alert">{{ t(error||readError) }}</p>
@@ -109,8 +112,11 @@ onMounted(async()=>{await refresh();if(maintain&&route.query.add)open('addDevice
     <div class="table-wrap" :aria-busy="initial">
       <table>
         <thead><tr><th>{{ t('deviceName') }}</th><th>{{ t('sn') }}</th><th>{{ t('product') }}</th><th>{{ t('zones') }}</th><th>{{ t('status') }}</th><th>{{ t('actions') }}</th></tr></thead>
-        <tbody><tr v-for="d in filtered" :class="{highlight:d.id===highlight}" :key="d.id">
-          <td><b>{{ d.name }}</b></td><td class="mono">{{ d.device_sn }}</td><td>{{ t(d.product_type) }}</td><td>{{ byId(zones,d.zone_id) }}</td>
+        <tbody><tr v-for="d in filtered" :data-testid="'device-row-' + d.id" :class="{highlight:d.id===highlight}" :key="d.id">
+          <td><b>{{ d.name }}</b></td>
+          <td class="mono">{{ d.device_sn }}</td>
+          <td><IconGlyph :name="d.product_type" :size="16" /> {{ t(d.product_type) }}</td>
+          <td><ZoneBadge :zone-id="d.zone_id" :label="byId(zones, d.zone_id)" :color="d.zone_id ? zoneColors[d.zone_id] : undefined" /></td>
           <td><span class="badge" :class="d.status">{{ t(d.status) }}</span></td>
           <td>
             <router-link v-if="d.product_type!=='rfid_printer'" class="text-btn" :to="{path:d.product_type==='ai_camera'?'/ranch/camera':'/ranch/wool',query:{device_id:d.id}}">{{t(d.product_type==='ai_camera'?'sessions':'records')}}</router-link>
@@ -135,6 +141,10 @@ onMounted(async()=>{await refresh();if(maintain&&route.query.add)open('addDevice
       <b>{{ form.name }} · {{ form.device_sn }}</b><p>{{ t('emptyDevicesOnly') }}</p>
     </template>
     <NForm v-else label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="submit">
+      <div v-if="form.id" class="span-all">
+        <IconGlyph :name="form.product_type" /> {{ t(form.product_type) }}
+        <ZoneBadge :zone-id="form.zone_id" :label="byId(zones, form.zone_id)" :color="form.zone_id ? zoneColors[form.zone_id] : undefined" />
+      </div>
       <NFormItem :label="t('sn')" class="span-all" required>
         <NInput
           v-model:value="form.device_sn"

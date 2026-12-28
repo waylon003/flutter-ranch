@@ -1055,6 +1055,7 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                                 selectedSns: activeSelected,
                                 onLongPressDevice: _enterDeviceEdit,
                                 onToggleSelect: _toggleDeviceSelection,
+                                onZoneTap: _openFullscreenMap,
                               ),
                             ),
                     ),

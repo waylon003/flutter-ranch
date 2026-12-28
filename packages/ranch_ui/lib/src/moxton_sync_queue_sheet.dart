@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'moxton_components.dart';
 import 'moxton_feedback.dart';
 import 'moxton_haptics.dart';
+import 'moxton_loading.dart';
 import 'moxton_theme.dart';
 import 'ranch_strings.dart';
 
@@ -125,10 +126,7 @@ class MoxtonSyncQueuePill extends StatelessWidget {
                       SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: accent,
-                        ),
+                        child: MoxtonSpinner(size: 16, color: accent),
                       )
                     else
                       Icon(icon, size: MoxtonIconSize.small, color: accent),
@@ -289,15 +287,13 @@ class MoxtonSyncStepList extends StatelessWidget {
                   value: '${(ratio * 100).round()}%',
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(MoxtonRadius.pill),
-                    child: LinearProgressIndicator(
-                      minHeight: 6,
+                    child: MoxtonMeter(
                       value: ratio,
                       color: hasFailure
                           ? MoxtonColors.warning
                           : done == total
                           ? MoxtonColors.success
                           : MoxtonColors.accentBright,
-                      backgroundColor: MoxtonColors.surface,
                     ),
                   ),
                 ),
@@ -314,11 +310,7 @@ class MoxtonSyncStepList extends StatelessWidget {
                   OutlinedButton.icon(
                     onPressed: retryBusy ? null : onRetryAll,
                     icon: retryBusy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
+                        ? const MoxtonSpinner(size: 16)
                         : const Icon(Icons.refresh_rounded),
                     label: Text(
                       retryAllLabel ??

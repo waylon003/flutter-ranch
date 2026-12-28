@@ -86,6 +86,7 @@ class IdentityScaffold extends StatelessWidget {
     this.busy = false,
     this.error,
     this.onDismiss,
+    this.onRefresh,
     super.key,
   });
   final String title;
@@ -93,19 +94,22 @@ class IdentityScaffold extends StatelessWidget {
   final bool busy;
   final MoxtonFailureNotice? error;
   final VoidCallback? onDismiss;
+  final Future<void> Function()? onRefresh;
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       toolbarHeight: MediaQuery.textScalerOf(context).scale(56).clamp(56, 112),
       title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
     ),
-    body: MoxtonTopProgressBar(
-      visible: busy,
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
+    body: Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 600),
+        child: RefreshIndicator(
+          onRefresh: onRefresh ?? () async {},
+          notificationPredicate: (_) => onRefresh != null,
           child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: MoxtonSpacing.pageInsets(context),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1167,6 +1171,7 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
       busy: _busy,
       error: _error,
       onDismiss: () => setState(() => _error = null),
+      onRefresh: _refresh,
       children: [
         if (!ref.watch(ranchCloudAuthorizedProvider))
           Padding(
@@ -1177,6 +1182,53 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
           Text(identityText(context, 'switchRanchNotice')),
           const SizedBox(height: MoxtonSpacing.regular),
         ],
+        if (_invitations.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: MoxtonSpacing.section),
+            child: MoxtonCard(
+              borderColor: MoxtonColors.accent.withValues(alpha: 0.55),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  MoxtonSectionTitle(
+                    title: identityText(context, 'invitation'),
+                  ),
+                  const SizedBox(height: MoxtonSpacing.tight),
+                  for (final (index, invite) in _invitations.indexed) ...[
+                    if (index > 0) const Divider(),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(invite['ranch_name'] as String),
+                      subtitle: Text(
+                        '${identityText(context, invite['role'] as String)} · ${identityText(context, 'expiresAt', {'time': invite['expires_at'] as String})}',
+                      ),
+                      trailing: TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () async {
+                                setState(() => _busy = true);
+                                try {
+                                  await ref
+                                      .read(ranchIdentityControllerProvider)
+                                      .acceptInvitation(invite['id'] as String);
+                                  await _refresh();
+                                } catch (error) {
+                                  if (mounted) {
+                                    setState(() {
+                                      _busy = false;
+                                      _error = identityFailure(context, error);
+                                    });
+                                  }
+                                }
+                              },
+                        child: Text(identityText(context, 'acceptInvitation')),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         if (ranches.isEmpty)
           MoxtonCard(
             child: Column(
@@ -1204,7 +1256,28 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
                     ),
                   ListTile(
                     title: Text(ranch.name),
-                    subtitle: Text(identityText(context, ranch.role.name)),
+                    subtitle: Text(
+                      [
+                        identityText(context, ranch.role.name),
+                        if ((ranch.ranch['locality'] as String?)
+                                    ?.trim()
+                                    .isNotEmpty ==
+                                true ||
+                            (ranch.ranch['state_code'] as String?)
+                                    ?.trim()
+                                    .isNotEmpty ==
+                                true)
+                          [
+                                (ranch.ranch['locality'] as String?)?.trim(),
+                                (ranch.ranch['state_code'] as String?)?.trim(),
+                              ]
+                              .whereType<String>()
+                              .where((value) => value.isNotEmpty)
+                              .join(', '),
+                      ].join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     trailing: ref.watch(activeRanchIdProvider) == ranch.id
                         ? const Icon(
                             Icons.check_circle,
@@ -1220,101 +1293,69 @@ class _RanchSelectionPageState extends ConsumerState<RanchSelectionPage> {
               ],
             ),
           ),
-        const SizedBox(height: MoxtonSpacing.regular),
-        FilledButton.icon(
-          onPressed: _busy
-              ? null
-              : () async {
-                  await Navigator.push<void>(
-                    context,
-                    MaterialPageRoute(builder: (_) => const RanchEditPage()),
-                  );
-                  if (mounted) _refresh();
-                },
-          icon: const Icon(Icons.add),
-          label: Text(identityText(context, 'createRanch')),
-        ),
         const SizedBox(height: MoxtonSpacing.section),
-        MoxtonCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        if (ranches.isEmpty)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                identityText(context, 'joinByCode'),
-                style: Theme.of(context).textTheme.titleMedium,
+              FilledButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        await Navigator.push<void>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const RanchEditPage(),
+                          ),
+                        );
+                        if (mounted) _refresh();
+                      },
+                icon: const Icon(Icons.add),
+                label: Text(identityText(context, 'createRanch')),
               ),
-              const SizedBox(height: MoxtonSpacing.inline),
-              Text(
-                identityText(context, 'joinCodeHelp'),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: MoxtonSpacing.regular),
-              MoxtonButton(
-                variant: MoxtonButtonVariant.secondary,
-                icon: Icons.mail_outline,
-                label: identityText(context, 'enterInviteCode'),
+              const SizedBox(height: MoxtonSpacing.tight),
+              FilledButton.icon(
+                icon: const Icon(Icons.mail_outline),
+                label: Text(identityText(context, 'enterInviteCode')),
                 onPressed: _busy ? null : _joinWithCode,
               ),
             ],
-          ),
-        ),
-        const SizedBox(height: MoxtonSpacing.section),
-        MoxtonSectionTitle(title: identityText(context, 'invitation')),
-        const SizedBox(height: MoxtonSpacing.tight),
-        if (!_busy && _invitations.isEmpty)
-          MoxtonCard(
-            child: Text(
-              identityText(context, 'noInvitations'),
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-          ),
-        if (_invitations.isNotEmpty)
-          MoxtonCard(
-            padding: EdgeInsets.zero,
-            child: Column(
+          )
+        else
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final (index, invite) in _invitations.indexed) ...[
-                  if (index > 0)
-                    const Divider(
-                      indent: MoxtonSpacing.card,
-                      endIndent: MoxtonSpacing.card,
-                    ),
-                  ListTile(
-                    title: Text(invite['ranch_name'] as String),
-                    subtitle: Text(
-                      '${identityText(context, invite['role'] as String)} · ${identityText(context, 'expiresAt', {'time': invite['expires_at'] as String})}',
-                    ),
-                    trailing: TextButton(
-                      onPressed: _busy
-                          ? null
-                          : () async {
-                              setState(() => _busy = true);
-                              try {
-                                await ref
-                                    .read(ranchIdentityControllerProvider)
-                                    .acceptInvitation(invite['id'] as String);
-                                await _refresh();
-                              } catch (error) {
-                                if (mounted) {
-                                  setState(() {
-                                    _busy = false;
-                                    _error = identityFailure(context, error);
-                                  });
-                                }
-                              }
-                            },
-                      child: Text(identityText(context, 'acceptInvitation')),
-                    ),
+                Expanded(
+                  child: MoxtonButton(
+                    variant: MoxtonButtonVariant.secondary,
+                    icon: Icons.add,
+                    label: identityText(context, 'createRanch'),
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            await Navigator.push<void>(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const RanchEditPage(),
+                              ),
+                            );
+                            if (mounted) _refresh();
+                          },
                   ),
-                ],
+                ),
+                const SizedBox(width: MoxtonSpacing.tight),
+                Expanded(
+                  child: MoxtonButton(
+                    variant: MoxtonButtonVariant.secondary,
+                    icon: Icons.mail_outline,
+                    label: identityText(context, 'enterInviteCode'),
+                    onPressed: _busy ? null : _joinWithCode,
+                  ),
+                ),
               ],
             ),
           ),
-        const SizedBox(height: MoxtonSpacing.regular),
-        OutlinedButton(
-          onPressed: _busy ? null : _refresh,
-          child: Text(identityText(context, 'refresh')),
-        ),
         if (!ref.watch(ranchCloudAuthorizedProvider))
           TextButton(
             onPressed: () => identityReauthenticate(context),
@@ -1432,7 +1473,7 @@ String newPlacesSessionToken() {
 
 class _RanchEditPageState extends ConsumerState<RanchEditPage> {
   final _form = GlobalKey<FormState>();
-  late final TextEditingController _name, _locality, _address;
+  late final TextEditingController _name, _locality, _address, _placeQuery;
   late String _state, _timeZone;
   String? _selectedLocality;
   MoxtonFailureNotice? _error;
@@ -1455,6 +1496,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
     );
     _selectedLocality = ranch?['locality'] as String?;
     _address = TextEditingController(text: ranch?['address'] as String? ?? '');
+    _placeQuery = TextEditingController();
     _state = ranch?['state_code'] as String? ?? 'NSW';
     _timeZone = ranch?['time_zone'] as String? ?? 'Australia/Sydney';
     final lat = ranch?['latitude'];
@@ -1472,6 +1514,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
     _name.dispose();
     _locality.dispose();
     _address.dispose();
+    _placeQuery.dispose();
     super.dispose();
   }
 
@@ -1521,7 +1564,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
               language: identityLocale(context),
               sessionToken: _placesSessionToken,
             );
-        if (!mounted || _address.text.trim() != query) return;
+        if (!mounted || _placeQuery.text.trim() != query) return;
         final items = response.configured
             ? response.suggestions
             : <Map<String, dynamic>>[];
@@ -1546,7 +1589,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
     if (placeId.isEmpty) {
       if (fallbackDesc.isNotEmpty) {
         setState(() {
-          _address.text = fallbackDesc;
+          _placeQuery.text = fallbackDesc;
           _addressSuggestions = [];
         });
       }
@@ -1570,6 +1613,7 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
       final lat = details['latitude'];
       final lng = details['longitude'];
       setState(() {
+        _placeQuery.text = fallbackDesc;
         _address.text = formatted.isNotEmpty
             ? formatted
             : (line1.isNotEmpty ? line1 : fallbackDesc);
@@ -1641,9 +1685,96 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                     : null,
               ),
               const SizedBox(height: MoxtonSpacing.regular),
+              TextField(
+                key: const ValueKey('ranch-place-search-field'),
+                controller: _placeQuery,
+                maxLength: 300,
+                decoration: InputDecoration(
+                  labelText: identityText(context, 'placeSearch'),
+                  hintText: identityText(context, 'addressSearchHint'),
+                  counterText: '',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _searchingAddress
+                      ? const Padding(
+                          padding: EdgeInsets.all(14),
+                          child: SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: MoxtonSpinner(),
+                          ),
+                        )
+                      : null,
+                ),
+                enabled: !_busy,
+                onChanged: (value) {
+                  if (_error != null) setState(() => _error = null);
+                  _onAddressChanged(value);
+                },
+              ),
+              if (_addressSuggestions.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: MoxtonSpacing.inline),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: MoxtonColors.surfaceRaised,
+                      borderRadius: BorderRadius.circular(MoxtonRadius.control),
+                      border: Border.all(color: MoxtonColors.border),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (
+                          var i = 0;
+                          i < _addressSuggestions.length;
+                          i++
+                        ) ...[
+                          if (i > 0) const Divider(height: 1),
+                          ListTile(
+                            dense: true,
+                            leading: const Icon(
+                              Icons.location_on_outlined,
+                              size: MoxtonIconSize.small,
+                              color: MoxtonColors.accentBright,
+                            ),
+                            title: Text(
+                              (_addressSuggestions[i]['main_text'] as String?)
+                                          ?.isNotEmpty ==
+                                      true
+                                  ? _addressSuggestions[i]['main_text']
+                                        as String
+                                  : (_addressSuggestions[i]['description']
+                                            as String? ??
+                                        ''),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle:
+                                (_addressSuggestions[i]['secondary_text']
+                                            as String?)
+                                        ?.isNotEmpty ==
+                                    true
+                                ? Text(
+                                    _addressSuggestions[i]['secondary_text']
+                                        as String,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  )
+                                : null,
+                            onTap: _busy
+                                ? null
+                                : () => _selectAddressSuggestion(
+                                    _addressSuggestions[i],
+                                  ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              const SizedBox(height: MoxtonSpacing.regular),
               MoxtonSelectField<String>(
                 key: ValueKey('state-$_state'),
-                label: identityText(context, 'state'),
+                label: identityText(context, 'stateRegion'),
                 value: _state,
                 items: auStateCodes,
                 itemLabel: (state) => state,
@@ -1699,6 +1830,19 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                     _results = [];
                   }),
                 ),
+              const SizedBox(height: MoxtonSpacing.regular),
+              TextFormField(
+                controller: _address,
+                maxLength: 300,
+                maxLines: 2,
+                minLines: 1,
+                decoration: InputDecoration(
+                  labelText: identityText(context, 'address'),
+                  counterText: '',
+                  prefixIcon: const Icon(Icons.place_outlined),
+                ),
+                enabled: !_busy,
+              ),
               const SizedBox(height: MoxtonSpacing.tight),
               MoxtonSelectField<String>(
                 key: ValueKey(_timeZone),
@@ -1716,91 +1860,6 @@ class _RanchEditPageState extends ConsumerState<RanchEditPage> {
                       }),
               ),
               const SizedBox(height: MoxtonSpacing.regular),
-              TextFormField(
-                controller: _address,
-                maxLength: 300,
-                decoration: InputDecoration(
-                  labelText: identityText(context, 'address'),
-                  hintText: identityText(context, 'addressSearchHint'),
-                  counterText: '',
-                  prefixIcon: const Icon(Icons.place_outlined),
-                  suffixIcon: _searchingAddress
-                      ? const Padding(
-                          padding: EdgeInsets.all(14),
-                          child: SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: MoxtonSpinner(),
-                          ),
-                        )
-                      : null,
-                ),
-                enabled: !_busy,
-                onChanged: (value) {
-                  if (_error != null) setState(() => _error = null);
-                  _onAddressChanged(value);
-                },
-              ),
-              if (_addressSuggestions.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: MoxtonSpacing.inline),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: MoxtonColors.surfaceRaised,
-                      borderRadius: BorderRadius.circular(MoxtonRadius.control),
-                      border: Border.all(color: MoxtonColors.border),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (
-                          var i = 0;
-                          i < _addressSuggestions.length;
-                          i++
-                        ) ...[
-                          if (i > 0) const Divider(height: 1),
-                          ListTile(
-                            dense: true,
-                            leading: const Icon(
-                              Icons.location_on_outlined,
-                              size: MoxtonIconSize.small,
-                              color: MoxtonColors.accentBright,
-                            ),
-                            title: Text(
-                              (_addressSuggestions[i]['main_text'] as String?)
-                                          ?.isNotEmpty ==
-                                      true
-                                  ? _addressSuggestions[i]['main_text']
-                                        as String
-                                  : (_addressSuggestions[i]['description']
-                                            as String? ??
-                                        ''),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle:
-                                (_addressSuggestions[i]['secondary_text']
-                                            as String?)
-                                        ?.isNotEmpty ==
-                                    true
-                                ? Text(
-                                    _addressSuggestions[i]['secondary_text']
-                                        as String,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  )
-                                : null,
-                            onTap: _busy
-                                ? null
-                                : () => _selectAddressSuggestion(
-                                    _addressSuggestions[i],
-                                  ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
               if (_latitude != null && _longitude != null)
                 Padding(
                   padding: const EdgeInsets.only(top: MoxtonSpacing.iconGap),
@@ -2374,13 +2433,10 @@ class _ChangeIdentifierSheetState
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        MoxtonTopProgressBar(
-          visible: _busy,
-          child: MoxtonSheetTitle(
-            identityText(
-              context,
-              widget.phone ? 'changeIdentifier' : 'changeEmailOnly',
-            ),
+        MoxtonSheetTitle(
+          identityText(
+            context,
+            widget.phone ? 'changeIdentifier' : 'changeEmailOnly',
           ),
         ),
         const SizedBox(height: MoxtonSpacing.regular),
@@ -2684,6 +2740,7 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
       busy: _busy,
       error: _error,
       onDismiss: () => setState(() => _error = null),
+      onRefresh: _refresh,
       children: [
         if (_members.isEmpty && _busy) const MoxtonSkeletonList(count: 2),
         if (_members.isEmpty && !_busy)
@@ -2714,6 +2771,17 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
                     ),
                   ],
                 ),
+                if ((member['email'] as String?)?.trim().isNotEmpty == true &&
+                    _memberDisplayName(context, member, profile) !=
+                        (member['email'] as String).trim()) ...[
+                  const SizedBox(height: MoxtonSpacing.inline),
+                  Text(
+                    (member['email'] as String).trim(),
+                    style: Theme.of(context).textTheme.bodySmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
                 const SizedBox(height: MoxtonSpacing.inline),
                 Text(
                   identityText(context, member['status'] as String),
@@ -2753,10 +2821,33 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
                           for (final role in allowed)
                             PopupMenuItem(
                               value: role,
-                              child: MoxtonMenuItem(
-                                Icons.manage_accounts_outlined,
-                                identityText(context, role.name),
-                                selected: member['role'] == role.name,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minWidth: 240,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    MoxtonMenuItem(
+                                      Icons.manage_accounts_outlined,
+                                      identityText(context, role.name),
+                                      selected: member['role'] == role.name,
+                                    ),
+                                    const SizedBox(
+                                      height: MoxtonSpacing.inline,
+                                    ),
+                                    Text(
+                                      identityText(
+                                        context,
+                                        'rolePermission${role.name[0].toUpperCase()}${role.name.substring(1)}',
+                                      ),
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                         ],
@@ -2850,12 +2941,14 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
               const SizedBox(height: MoxtonSpacing.tight),
               TextField(
                 controller: _identifier,
+                keyboardType: TextInputType.emailAddress,
                 onChanged: (_) {
                   if (_error != null) setState(() => _error = null);
                 },
                 enabled: !_busy,
                 decoration: InputDecoration(
-                  labelText: identityText(context, 'identifier'),
+                  labelText: identityText(context, 'memberEmail'),
+                  hintText: identityText(context, 'memberEmailHint'),
                   prefixIcon: const Icon(Icons.person_add_alt_outlined),
                 ),
               ),
@@ -2865,6 +2958,11 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
                 value: _role,
                 items: allowed,
                 itemLabel: (role) => identityText(context, role.name),
+                itemDetail: (role) => identityText(
+                  context,
+                  'rolePermission${role.name[0].toUpperCase()}${role.name.substring(1)}',
+                ),
+                sheetSubtitle: identityText(context, 'rolePermissionsWeb'),
                 enabled: !_busy,
                 onChanged: _busy
                     ? null
@@ -2894,11 +2992,6 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
               ),
             ],
           ),
-        ),
-        const SizedBox(height: MoxtonSpacing.regular),
-        OutlinedButton(
-          onPressed: _busy ? null : _refresh,
-          child: Text(identityText(context, 'refresh')),
         ),
       ],
     );

@@ -17,6 +17,7 @@ const props = defineProps<{
   zoneColors: Record<string, string>
   flocks: Flock[]
   devices: Device[]
+  lockedTransferId: string | null
   tasks: MapTaskItem[]
   recentTransfers: MapSummaryTransfer[]
   selectedZoneId?: string
@@ -161,6 +162,7 @@ function focusTask(task: MapTaskItem) {
           :key="tr.id"
           type="button"
           class="transfer-mini-chip"
+          :aria-pressed="lockedTransferId === tr.id"
           :class="{ 'is-camera': tr.source_ref_type === 'CAMERA_SESSION' }"
           :data-testid="'overview-transfer-' + tr.id"
           @mouseenter="emit('hover-transfer', tr.id)"
@@ -316,6 +318,19 @@ function focusTask(task: MapTaskItem) {
   padding: 14px;
   overflow: hidden;
 }
+@media (pointer: coarse), (max-width: 1180px) {
+  .overview-drawer {
+    top: 56px;
+    right: 10px;
+    bottom: 14px;
+    width: min(336px, calc(100% - 66px));
+    padding: 12px;
+  }
+  .overview-drawer__head > :deep(button) { min-width: 44px; min-height: 44px; }
+  .overview-drawer__head { gap: 6px; }
+  .transfer-mini-chip { min-height: 44px; padding: 8px 10px; }
+  .overview-row { min-height: 44px; }
+}
 .overview-drawer__head {
   display: flex;
   align-items: center;
@@ -371,7 +386,7 @@ function focusTask(task: MapTaskItem) {
 .transfer-mini-chip.is-camera {
   border-color: rgba(45, 212, 191, 0.55);
 }
-.transfer-mini-chip:hover {
+.transfer-mini-chip[aria-pressed=true], .transfer-mini-chip:hover {
   background: var(--brand-accent-soft);
 }
 .transfer-mini-dest {

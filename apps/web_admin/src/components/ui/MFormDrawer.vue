@@ -11,6 +11,7 @@ const props = withDefaults(defineProps<{
   subtitle?: string
   width?: string | number
   wide?: boolean
+  modeless?: boolean
   busy?: boolean
   error?: string
   action?: string
@@ -79,6 +80,9 @@ async function handleSubmit() {
   <NDrawer
     :show="show"
     placement="right"
+    :show-mask="!modeless"
+    :block-scroll="!modeless"
+    :trap-focus="!modeless"
     :width="width ?? (wide ? 'min(680px, 100vw)' : 'min(520px, 100vw)')"
     :mask-closable="!(action || actionText) && !busy"
     :close-on-esc="!busy"
@@ -86,7 +90,7 @@ async function handleSubmit() {
   >
     <div
       role="dialog"
-      aria-modal="true"
+      :aria-modal="!modeless"
       class="panel-dialog drawer m-form-drawer"
       :aria-label="title"
       @input="changed = true"
@@ -199,6 +203,10 @@ async function handleSubmit() {
   height: 34px;
   font-size: 22px;
   color: var(--text-secondary);
+}
+@media (pointer: coarse), (max-width: 1180px) {
+  .m-form-drawer__head { padding: 14px 16px; }
+  .m-form-drawer__close { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
 }
 .m-form-drawer__body {
   flex: 1;

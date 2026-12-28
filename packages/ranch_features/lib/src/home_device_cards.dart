@@ -46,6 +46,7 @@ class HomeDeviceCards extends ConsumerStatefulWidget {
     this.selectedSns = const {},
     this.onLongPressDevice,
     this.onToggleSelect,
+    this.onZoneTap,
     super.key,
   });
   final RanchScope scope;
@@ -59,6 +60,7 @@ class HomeDeviceCards extends ConsumerStatefulWidget {
   final Set<String> selectedSns;
   final ValueChanged<String>? onLongPressDevice;
   final ValueChanged<String>? onToggleSelect;
+  final ValueChanged<String>? onZoneTap;
 
   @override
   ConsumerState<HomeDeviceCards> createState() => HomeDeviceCardsState();
@@ -314,39 +316,34 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
 
           return PopScope(
             canPop: !busy,
-            child: MoxtonTopProgressBar(
-              visible: busy,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  MoxtonErrorBanner(
-                    notice: error,
-                    onDismiss: () => setSheet(() => error = null),
-                  ),
-                  const SizedBox(height: MoxtonSpacing.tight),
-                  MoxtonPickerTile(
-                    label: strings.text('noZone'),
-                    selected: false,
-                    icon: Icons.layers_clear_outlined,
-                    onTap: busy ? null : () => select(null),
-                  ),
-                  for (final zone in widget.zones)
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        top: MoxtonSpacing.iconGap,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                MoxtonErrorBanner(
+                  notice: error,
+                  onDismiss: () => setSheet(() => error = null),
+                ),
+                const SizedBox(height: MoxtonSpacing.tight),
+                MoxtonPickerTile(
+                  label: strings.text('noZone'),
+                  selected: false,
+                  icon: Icons.layers_clear_outlined,
+                  onTap: busy ? null : () => select(null),
+                ),
+                for (final zone in widget.zones)
+                  Padding(
+                    padding: const EdgeInsets.only(top: MoxtonSpacing.iconGap),
+                    child: MoxtonPickerTile(
+                      label: zone.name,
+                      selected: false,
+                      leading: _ZoneDotLeading(
+                        color: widget.zoneColors[zone.zoneId],
                       ),
-                      child: MoxtonPickerTile(
-                        label: zone.name,
-                        selected: false,
-                        leading: _ZoneDotLeading(
-                          color: widget.zoneColors[zone.zoneId],
-                        ),
-                        onTap: busy ? null : () => select(zone.zoneId),
-                      ),
+                      onTap: busy ? null : () => select(zone.zoneId),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           );
         },
@@ -677,39 +674,34 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
 
           return PopScope(
             canPop: !busy,
-            child: MoxtonTopProgressBar(
-              visible: busy,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  MoxtonErrorBanner(
-                    notice: error,
-                    onDismiss: () => setSheet(() => error = null),
-                  ),
-                  const SizedBox(height: MoxtonSpacing.tight),
-                  MoxtonPickerTile(
-                    label: strings.text('noZone'),
-                    selected: device.zoneId == null,
-                    icon: Icons.layers_clear_outlined,
-                    onTap: busy ? null : () => select(null),
-                  ),
-                  for (final zone in widget.zones)
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        top: MoxtonSpacing.iconGap,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                MoxtonErrorBanner(
+                  notice: error,
+                  onDismiss: () => setSheet(() => error = null),
+                ),
+                const SizedBox(height: MoxtonSpacing.tight),
+                MoxtonPickerTile(
+                  label: strings.text('noZone'),
+                  selected: device.zoneId == null,
+                  icon: Icons.layers_clear_outlined,
+                  onTap: busy ? null : () => select(null),
+                ),
+                for (final zone in widget.zones)
+                  Padding(
+                    padding: const EdgeInsets.only(top: MoxtonSpacing.iconGap),
+                    child: MoxtonPickerTile(
+                      label: zone.name,
+                      selected: device.zoneId == zone.zoneId,
+                      leading: _ZoneDotLeading(
+                        color: widget.zoneColors[zone.zoneId],
                       ),
-                      child: MoxtonPickerTile(
-                        label: zone.name,
-                        selected: device.zoneId == zone.zoneId,
-                        leading: _ZoneDotLeading(
-                          color: widget.zoneColors[zone.zoneId],
-                        ),
-                        onTap: busy ? null : () => select(zone.zoneId),
-                      ),
+                      onTap: busy ? null : () => select(zone.zoneId),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           );
         },
@@ -819,6 +811,10 @@ class HomeDeviceCardsState extends ConsumerState<HomeDeviceCards> {
             zoneColor: device.zoneId != null
                 ? widget.zoneColors[device.zoneId]
                 : null,
+            onZoneTap:
+                editing || device.zoneId == null || widget.onZoneTap == null
+                ? null
+                : () => widget.onZoneTap!(device.zoneId!),
             onLongPress: widget.onLongPressDevice != null
                 ? () => widget.onLongPressDevice!(device.deviceSn)
                 : options,

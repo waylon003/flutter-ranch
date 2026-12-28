@@ -13,6 +13,7 @@ import 'external_data_widgets.dart';
 import 'field_mutation_sync.dart';
 import 'field_photo.dart';
 import 'inventory_application_sheet.dart';
+import 'ranch_maps.dart';
 
 typedef FixedAssetPhotoPicker =
     Future<String?> Function(RanchScope scope, ImageSource source);
@@ -134,6 +135,23 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
     return _zones.where((zone) => zone['id'] == id).firstOrNull?['name']
             as String? ??
         id.toString();
+  }
+
+  IconData _assetIcon(Object? group) => switch (group) {
+    'BUILDING' => Icons.warehouse_outlined,
+    'VEHICLE' => Icons.local_shipping_outlined,
+    'STRUCTURE' => Icons.fence_outlined,
+    'PLANT' => Icons.agriculture_outlined,
+    _ => Icons.construction_outlined,
+  };
+
+  Future<void> _openZoneMap(String zoneId) async {
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            RanchMapWorkspacePage(scope: scope, selectedZoneId: zoneId),
+      ),
+    );
   }
 
   Future<void> _editAsset([Map<String, dynamic>? asset]) async {
@@ -724,6 +742,12 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                             children: [
                               Row(
                                 children: [
+                                  Icon(
+                                    _assetIcon(asset['asset_group']),
+                                    size: MoxtonIconSize.regular,
+                                    color: MoxtonColors.textSecondary,
+                                  ),
+                                  const SizedBox(width: MoxtonSpacing.iconGap),
                                   Expanded(
                                     child: Text(
                                       asset['name'] as String? ?? '',
@@ -742,8 +766,30 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                               ),
                               const SizedBox(height: MoxtonSpacing.tight),
                               Text(
-                                '${tr('assetType_${asset['asset_group']}')} · ${asset['identifier'] ?? '—'} · ${_zoneName(asset['zone_id'])}',
+                                '${tr('assetType_${asset['asset_group']}')} · ${asset['identifier'] ?? '—'}',
                                 maxLines: 2,
+                              ),
+                              const SizedBox(height: MoxtonSpacing.inline),
+                              Builder(
+                                builder: (context) {
+                                  final zoneId = asset['zone_id'] as String?;
+                                  final zoneIds = _zones
+                                      .map((zone) => zone['id'] as String)
+                                      .toList(growable: false);
+                                  return MoxtonZoneBadge(
+                                    label: _zoneName(zoneId),
+                                    assigned: zoneId != null,
+                                    color: zoneId == null
+                                        ? null
+                                        : MoxtonColors.zoneColor(
+                                            zoneId,
+                                            zoneIds,
+                                          ),
+                                    onTap: zoneId == null
+                                        ? null
+                                        : () => _openZoneMap(zoneId),
+                                  );
+                                },
                               ),
                               if (_canSeeCost &&
                                   asset['purchase_cost'] != null) ...[
@@ -822,9 +868,25 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(
-                              flock['name'] as String? ?? '',
-                              style: Theme.of(context).textTheme.titleMedium,
+                            Row(
+                              children: [
+                                Icon(
+                                  flock['species'] == 'CATTLE'
+                                      ? Icons.agriculture_outlined
+                                      : Icons.pets_outlined,
+                                  color: MoxtonColors.textSecondary,
+                                  size: MoxtonIconSize.regular,
+                                ),
+                                const SizedBox(width: MoxtonSpacing.iconGap),
+                                Expanded(
+                                  child: Text(
+                                    flock['name'] as String? ?? '',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleMedium,
+                                  ),
+                                ),
+                              ],
                             ),
                             if (flock['in_withholding'] == true) ...[
                               const SizedBox(height: MoxtonSpacing.inline),
@@ -843,6 +905,25 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                             Text(
                               '${flock['number'] ?? ''} · ${tr('species')} ${flock['species'] ?? 'SHEEP'} · ${tr('quantity')} ${flock['quantity'] ?? '—'}',
                               maxLines: 2,
+                            ),
+                            const SizedBox(height: MoxtonSpacing.inline),
+                            Builder(
+                              builder: (context) {
+                                final zoneId = flock['zone_id'] as String?;
+                                final zoneIds = _zones
+                                    .map((zone) => zone['id'] as String)
+                                    .toList(growable: false);
+                                return MoxtonZoneBadge(
+                                  label: _zoneName(zoneId),
+                                  assigned: zoneId != null,
+                                  color: zoneId == null
+                                      ? null
+                                      : MoxtonColors.zoneColor(zoneId, zoneIds),
+                                  onTap: zoneId == null
+                                      ? null
+                                      : () => _openZoneMap(zoneId),
+                                );
+                              },
                             ),
                             if (_enterprises.isNotEmpty)
                               Text(
@@ -903,6 +984,16 @@ class _FixedAssetFormPageState extends ConsumerState<FixedAssetFormPage> {
   late String _group;
   late String _status;
   String? _zoneId;
+
+  Future<void> _openZoneMap(String zoneId) async {
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            RanchMapWorkspacePage(scope: widget.scope, selectedZoneId: zoneId),
+      ),
+    );
+  }
+
   late String _meter;
   final List<String> _existingPhotos = [];
   final List<String> _localPhotoPaths = [];
@@ -1221,6 +1312,22 @@ class _FixedAssetFormPageState extends ConsumerState<FixedAssetFormPage> {
                     clearLabel: tr('unassigned'),
                     onChanged: (value) => setState(() => _zoneId = value),
                   ),
+                  if (_zoneId != null) ...[
+                    const SizedBox(height: MoxtonSpacing.inline),
+                    MoxtonZoneBadge(
+                      label:
+                          widget.zones
+                                  .where((zone) => zone['id'] == _zoneId)
+                                  .firstOrNull?['name']
+                              as String? ??
+                          _zoneId!,
+                      color: MoxtonColors.zoneColor(
+                        _zoneId!,
+                        widget.zones.map((zone) => zone['id'] as String),
+                      ),
+                      onTap: () => _openZoneMap(_zoneId!),
+                    ),
+                  ],
                   const SizedBox(height: MoxtonSpacing.tight),
                   MoxtonSelectField<String>(
                     label: tr('status'),
@@ -1407,13 +1514,9 @@ class _FixedAssetFormPageState extends ConsumerState<FixedAssetFormPage> {
                     key: const ValueKey('asset-form-save-btn'),
                     onPressed: _saving ? null : _save,
                     child: _saving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: MoxtonColors.accentOn,
-                            ),
+                        ? const MoxtonSpinner(
+                            size: 18,
+                            color: MoxtonColors.accentOn,
                           )
                         : Text(tr('save')),
                   ),

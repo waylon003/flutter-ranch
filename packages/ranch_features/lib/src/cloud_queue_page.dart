@@ -691,7 +691,7 @@ class _RanchSyncQueueBodyState extends ConsumerState<_RanchSyncQueueBody> {
           if (data == null) {
             return const Padding(
               padding: EdgeInsets.symmetric(vertical: MoxtonSpacing.regular),
-              child: Center(child: CircularProgressIndicator()),
+              child: Center(child: MoxtonSpinner()),
             );
           }
           final hasUnresolved = data.unresolvedCount > 0;
@@ -794,7 +794,7 @@ class _ConflictEvidenceTile extends ConsumerWidget {
           if (evidence.connectionState != ConnectionState.done)
             const Padding(
               padding: EdgeInsets.all(MoxtonSpacing.tight),
-              child: LinearProgressIndicator(),
+              child: MoxtonSpinner(size: 16),
             )
           else ...[
             SingleChildScrollView(

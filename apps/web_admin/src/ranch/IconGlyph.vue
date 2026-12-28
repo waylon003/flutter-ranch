@@ -16,6 +16,13 @@ const strokes: Record<string, string> = {
   ranches:'M3 21V5h10v16 M13 10h8v11H2 M6 9h4 M6 13h4 M16 14h2 M7 21v-4h2v4',
   overview: 'M3 3h7v10H3z M14 3h7v6h-7z M3 17h7v4H3z M14 13h7v8h-7z',
   zones: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2z M9 3v16 M15 5v16',
+  BUILDING: 'M4 20V9l8-5 8 5v11H4Z M9 20v-6h6v6 M9 11h2 M13 11h2',
+  VEHICLE: 'M3 14l2-5h10l3 5v4h-2 M3 14v4h2 M5 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M15 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M9 18h6',
+  STRUCTURE: 'M3 20h18 M5 20V7 M12 20V7 M19 20V7 M3 10h18 M3 15h18',
+  PLANT: 'M4 15h9l2-5h4v5 M7 17a3 3 0 1 0 0 .01 M17 18a2 2 0 1 0 0 .01 M10 10V6h4',
+  EQUIPMENT: 'M14.7 6.3a3.5 3.5 0 0 0-4.9 4.9L5 16a1.4 1.4 0 1 0 2 2l4.8-4.8a3.5 3.5 0 0 0 4.9-4.9l-2 2-2-2 2-2Z',
+  fence: 'M4 21V5h4v16 M16 21V5h4v16 M2 9h20 M2 16h20 M4 5l2-3 2 3 M16 5l2-3 2 3',
+  cattle: 'M5 9Q2 8 3 5l4 2 M19 9q3-1 2-4l-4 2 M6 9q0-3 6-3t6 3v7q0 4-6 5-6-1-6-5z M9 11v1 M15 11v1 M10 15q2 2 4 0',
   devices: 'M6 4h12v16H6z M9 8h6 M11 16h2 M3 8v8 M21 8v8',
   wool: 'M3 20h18 M5 16v-5 M10 16V4 M15 16V7 M20 16v-3',
   camera: 'M3 5h12v14H3z M15 10l6-4v12l-6-4',
@@ -70,6 +77,12 @@ const strokes: Record<string, string> = {
   wind: 'M3 8h11a2 2 0 1 0-2-2 M3 12h15a2 2 0 1 1-2 2 M3 16h8a2 2 0 1 1-2 2',
   market: 'M3 17l6-6 4 4 8-8 M15 7h6v6',
 }
+strokes.SHEEP = strokes.sheep
+strokes.CATTLE = strokes.cattle
+strokes.OTHER = strokes.flocks
+strokes.wool_analyzer = strokes.wool
+strokes.ai_camera = strokes.camera
+strokes.rfid_printer = 'M6 8V3h12v5 M6 17H3V8h18v9h-3 M6 14h12v7H6z M17 11h1'
 </script>
 
 <template>

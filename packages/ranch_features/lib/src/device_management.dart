@@ -9,6 +9,7 @@ import 'package:ranch_ui/ranch_ui.dart';
 
 import 'device_binding.dart';
 import 'identity_pages.dart';
+import 'ranch_maps.dart';
 import 'ranch_pages.dart';
 
 class RanchDeviceManagementPage extends ConsumerStatefulWidget {
@@ -58,6 +59,16 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
       ref
           .read(ranchMembershipsProvider)
           .any((r) => r.id == widget.scope.ranchId && r.role.canManageDevices);
+
+  Future<void> _openZoneMap(String zoneId) async {
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            RanchMapWorkspacePage(scope: widget.scope, selectedZoneId: zoneId),
+      ),
+    );
+  }
+
   Future<void> _load() async {
     final db = ref.read(ranchDatabaseProvider);
     final device = await findCachedDeviceRecord(
@@ -219,6 +230,22 @@ class _DeviceManagementState extends ConsumerState<RanchDeviceManagementPage> {
                 })
               : null,
         ),
+        if (_zone != null) ...[
+          const SizedBox(height: MoxtonSpacing.inline),
+          MoxtonZoneBadge(
+            label:
+                _zones
+                    .where((zone) => zone.zoneId == _zone)
+                    .firstOrNull
+                    ?.name ??
+                _zone!,
+            color: MoxtonColors.zoneColor(
+              _zone!,
+              _zones.map((zone) => zone.zoneId),
+            ),
+            onTap: () => _openZoneMap(_zone!),
+          ),
+        ],
         if (_id == null) ...[
           const SizedBox(height: MoxtonSpacing.regular),
           Text(

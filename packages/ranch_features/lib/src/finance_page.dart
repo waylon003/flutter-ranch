@@ -502,15 +502,13 @@ class _FinancePageState extends ConsumerState<FinancePage> {
           const SizedBox(height: MoxtonSpacing.inline),
           ClipRRect(
             borderRadius: BorderRadius.circular(MoxtonRadius.pill),
-            child: LinearProgressIndicator(
-              minHeight: 6,
+            child: MoxtonMeter(
               value: progress,
               color: over
                   ? MoxtonColors.error
                   : favorable
                   ? MoxtonColors.success
                   : MoxtonColors.accentBright,
-              backgroundColor: MoxtonColors.surfaceRaised,
             ),
           ),
         ],

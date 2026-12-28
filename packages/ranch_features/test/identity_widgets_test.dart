@@ -708,8 +708,7 @@ void main() {
       accessToken: 'token',
       expiresAt: DateTime.utc(2100),
     );
-    await reveal(tester, find.text('Refresh'));
-    await tester.tap(find.text('Refresh'));
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 500));
     await tester.pumpAndSettle();
     expect(find.text('No ranch yet'), findsOneWidget);
     expect(find.text('Create ranch'), findsOneWidget);
@@ -722,7 +721,7 @@ void main() {
       find.text(
         'Enter the 8-character code sent to this account\'s email. The app will switch to that ranch after you join.',
       ),
-      findsNWidgets(2),
+      findsOneWidget,
     );
     await tester.enterText(find.byType(TextField).last, 'a1b2c3d4');
     await tester.pumpAndSettle();
@@ -822,8 +821,11 @@ void main() {
         find.byType(TextFormField).at(0),
         'Highland Station',
       );
-      await reveal(tester, find.byType(TextFormField).at(2));
-      await tester.enterText(find.byType(TextFormField).at(2), 'Armidale');
+      final placeSearch = find.byKey(
+        const ValueKey('ranch-place-search-field'),
+      );
+      await reveal(tester, placeSearch);
+      await tester.enterText(placeSearch, 'Armidale');
       await tester.pump(const Duration(milliseconds: 450));
       await tester.pumpAndSettle();
       expect(find.text('NSW 2350, Australia'), findsOneWidget);

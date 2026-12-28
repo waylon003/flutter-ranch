@@ -223,57 +223,54 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
               padding: listPadding,
               child: const MoxtonSkeletonList(count: 3),
             )
-          : MoxtonTopProgressBar(
-              visible: _loading,
-              child: RefreshIndicator(
-                onRefresh: _refresh,
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: listPadding,
-                  children: [
-                    if (_notice != null && visible.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: MoxtonSpacing.tight,
-                        ),
-                        child: Text(
-                          tr(_notice!),
-                          style: const TextStyle(color: MoxtonColors.offline),
-                        ),
+          : RefreshIndicator(
+              onRefresh: _refresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: listPadding,
+                children: [
+                  if (_notice != null && visible.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        bottom: MoxtonSpacing.tight,
                       ),
-                    if (member.canOperateTasks && visible.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: MoxtonSpacing.tight,
-                        ),
-                        child: Text(
-                          tr('taskQuickCompleteHint'),
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+                      child: Text(
+                        tr(_notice!),
+                        style: const TextStyle(color: MoxtonColors.offline),
                       ),
-                    if (hidden > 0)
-                      MoxtonCard(
-                        child: Text(tr('taskBlocked', {'count': hidden})),
+                    ),
+                  if (member.canOperateTasks && visible.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        bottom: MoxtonSpacing.tight,
                       ),
-                    if (visible.isEmpty && !_loading && hidden == 0)
-                      MoxtonCard(
-                        child: Text(
-                          tr(_notice == null ? 'taskEmpty' : 'taskNoCache'),
-                        ),
+                      child: Text(
+                        tr('taskQuickCompleteHint'),
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
-                    for (final task in visible)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: MoxtonSpacing.tight,
-                        ),
-                        child: _card(
-                          task,
-                          changes[task['id']],
-                          member.canOperateTasks,
-                        ),
+                    ),
+                  if (hidden > 0)
+                    MoxtonCard(
+                      child: Text(tr('taskBlocked', {'count': hidden})),
+                    ),
+                  if (visible.isEmpty && !_loading && hidden == 0)
+                    MoxtonCard(
+                      child: Text(
+                        tr(_notice == null ? 'taskEmpty' : 'taskNoCache'),
                       ),
-                  ],
-                ),
+                    ),
+                  for (final task in visible)
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        bottom: MoxtonSpacing.tight,
+                      ),
+                      child: _card(
+                        task,
+                        changes[task['id']],
+                        member.canOperateTasks,
+                      ),
+                    ),
+                ],
               ),
             ),
     );

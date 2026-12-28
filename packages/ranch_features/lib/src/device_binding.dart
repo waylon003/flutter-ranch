@@ -749,136 +749,133 @@ class _RanchAddDevicePageState extends ConsumerState<RanchAddDevicePage> {
       ),
       body: SafeArea(
         top: false,
-        child: MoxtonTopProgressBar(
-          visible: _busy,
-          child: ListView(
-            padding: MoxtonSpacing.pageInsets(context),
-            children: [
-              if (!allowed) ...[
-                MoxtonCard(
-                  backgroundColor: MoxtonColors.surfaceRaised,
-                  child: Text(
-                    strings.text('addDeviceNoPermission'),
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: MoxtonColors.warning,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: MoxtonSpacing.regular),
-              ],
-              Text(
-                strings.text('addDeviceType'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: MoxtonSpacing.tight),
-              for (final (type, icon, labelKey) in const [
-                (
-                  DeviceProductType.woolAnalyzer,
-                  Icons.sensors_outlined,
-                  'woolAnalyzer',
-                ),
-                (
-                  DeviceProductType.aiCamera,
-                  Icons.filter_center_focus_outlined,
-                  'sheepCounter',
-                ),
-                (
-                  DeviceProductType.rfidPrinter,
-                  Icons.print_outlined,
-                  'earTagPrinter',
-                ),
-              ]) ...[
-                _ProductOptionCard(
-                  icon: icon,
-                  label: strings.text(labelKey),
-                  selected: _productType == type,
-                  enabled: allowed && !_busy,
-                  onTap: () => setState(() {
-                    _productType = type;
-                    _manualTypePicked = true;
-                    _error = null;
-                  }),
-                ),
-                const SizedBox(height: MoxtonSpacing.iconGap),
-              ],
-              const SizedBox(height: MoxtonSpacing.tight),
-              TextField(
-                controller: _sn,
-                enabled: allowed && !_busy,
-                maxLength: 128,
-                autocorrect: false,
-                enableSuggestions: false,
-                textCapitalization: TextCapitalization.characters,
-                textInputAction: TextInputAction.next,
-                onChanged: _onSnChanged,
-                decoration: InputDecoration(
-                  labelText: strings.text('addDeviceSn'),
-                  hintText: strings.text('addDeviceSnHint'),
-                  prefixIcon: const Icon(Icons.tag),
-                  counterText: '',
+        child: ListView(
+          padding: MoxtonSpacing.pageInsets(context),
+          children: [
+            if (!allowed) ...[
+              MoxtonCard(
+                backgroundColor: MoxtonColors.surfaceRaised,
+                child: Text(
+                  strings.text('addDeviceNoPermission'),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(color: MoxtonColors.warning),
                 ),
               ),
               const SizedBox(height: MoxtonSpacing.regular),
-              TextField(
-                controller: _name,
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
-                enabled: allowed && !_busy,
-                maxLength: 100,
-                textInputAction: TextInputAction.done,
-                decoration: InputDecoration(
-                  labelText: strings.text('deviceName'),
-                  hintText: strings.text('addDeviceNameHint'),
-                  prefixIcon: const Icon(Icons.edit_outlined),
-                  counterText: '',
-                ),
-              ),
-              const SizedBox(height: MoxtonSpacing.regular),
-              MoxtonSelectField<String>(
-                key: ValueKey(
-                  '${_zones.length}:${_zones.any((z) => z.zoneId == _zoneId) ? _zoneId : null}',
-                ),
-                label: strings.text('deviceZone'),
-                hint: strings.text('noZone'),
-                prefixIcon: const Icon(Icons.map_outlined),
-                value: _zones.any((z) => z.zoneId == _zoneId) ? _zoneId : null,
-                items: [for (final z in _zones) z.zoneId],
-                itemLabel: (id) =>
-                    _zones.where((z) => z.zoneId == id).firstOrNull?.name ?? id,
-                itemLeading: (id) => Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: MoxtonColors.zoneColor(
-                      id,
-                      _zones.map((e) => e.zoneId),
-                    ),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                allowClear: true,
-                clearLabel: strings.text('noZone'),
-                enabled: allowed && !_busy,
-                onChanged: allowed && !_busy
-                    ? (v) => setState(() {
-                        _zoneId = v;
-                        _error = null;
-                      })
-                    : null,
-              ),
-              MoxtonErrorBanner(
-                notice: _error,
-                onDismiss: () => setState(() => _error = null),
-              ),
-              const SizedBox(height: MoxtonSpacing.section),
-              MoxtonButton(
-                loading: _busy,
-                onPressed: allowed && !_busy ? _submit : null,
-                label: strings.text('addDeviceConfirm'),
-              ),
             ],
-          ),
+            Text(
+              strings.text('addDeviceType'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: MoxtonSpacing.tight),
+            for (final (type, icon, labelKey) in const [
+              (
+                DeviceProductType.woolAnalyzer,
+                Icons.sensors_outlined,
+                'woolAnalyzer',
+              ),
+              (
+                DeviceProductType.aiCamera,
+                Icons.filter_center_focus_outlined,
+                'sheepCounter',
+              ),
+              (
+                DeviceProductType.rfidPrinter,
+                Icons.print_outlined,
+                'earTagPrinter',
+              ),
+            ]) ...[
+              _ProductOptionCard(
+                icon: icon,
+                label: strings.text(labelKey),
+                selected: _productType == type,
+                enabled: allowed && !_busy,
+                onTap: () => setState(() {
+                  _productType = type;
+                  _manualTypePicked = true;
+                  _error = null;
+                }),
+              ),
+              const SizedBox(height: MoxtonSpacing.iconGap),
+            ],
+            const SizedBox(height: MoxtonSpacing.tight),
+            TextField(
+              controller: _sn,
+              enabled: allowed && !_busy,
+              maxLength: 128,
+              autocorrect: false,
+              enableSuggestions: false,
+              textCapitalization: TextCapitalization.characters,
+              textInputAction: TextInputAction.next,
+              onChanged: _onSnChanged,
+              decoration: InputDecoration(
+                labelText: strings.text('addDeviceSn'),
+                hintText: strings.text('addDeviceSnHint'),
+                prefixIcon: const Icon(Icons.tag),
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: MoxtonSpacing.regular),
+            TextField(
+              controller: _name,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              enabled: allowed && !_busy,
+              maxLength: 100,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                labelText: strings.text('deviceName'),
+                hintText: strings.text('addDeviceNameHint'),
+                prefixIcon: const Icon(Icons.edit_outlined),
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: MoxtonSpacing.regular),
+            MoxtonSelectField<String>(
+              key: ValueKey(
+                '${_zones.length}:${_zones.any((z) => z.zoneId == _zoneId) ? _zoneId : null}',
+              ),
+              label: strings.text('deviceZone'),
+              hint: strings.text('noZone'),
+              prefixIcon: const Icon(Icons.map_outlined),
+              value: _zones.any((z) => z.zoneId == _zoneId) ? _zoneId : null,
+              items: [for (final z in _zones) z.zoneId],
+              itemLabel: (id) =>
+                  _zones.where((z) => z.zoneId == id).firstOrNull?.name ?? id,
+              itemLeading: (id) => Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: MoxtonColors.zoneColor(
+                    id,
+                    _zones.map((e) => e.zoneId),
+                  ),
+                  shape: BoxShape.circle,
+                ),
+              ),
+              allowClear: true,
+              clearLabel: strings.text('noZone'),
+              enabled: allowed && !_busy,
+              onChanged: allowed && !_busy
+                  ? (v) => setState(() {
+                      _zoneId = v;
+                      _error = null;
+                    })
+                  : null,
+            ),
+            MoxtonErrorBanner(
+              notice: _error,
+              onDismiss: () => setState(() => _error = null),
+            ),
+            const SizedBox(height: MoxtonSpacing.section),
+            MoxtonButton(
+              loading: _busy,
+              onPressed: allowed && !_busy ? _submit : null,
+              label: strings.text('addDeviceConfirm'),
+            ),
+          ],
         ),
       ),
     );

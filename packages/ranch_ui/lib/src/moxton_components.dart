@@ -689,6 +689,7 @@ class MoxtonDeviceCardSelectionScope extends InheritedWidget {
     required this.onToggleSelect,
     this.onQuickResize,
     this.zoneColor,
+    this.onZoneTap,
     required super.child,
     super.key,
   });
@@ -700,6 +701,7 @@ class MoxtonDeviceCardSelectionScope extends InheritedWidget {
   final VoidCallback onToggleSelect;
   final VoidCallback? onQuickResize;
   final Color? zoneColor;
+  final VoidCallback? onZoneTap;
 
   static MoxtonDeviceCardSelectionScope? maybeOf(BuildContext context) =>
       context
@@ -710,7 +712,8 @@ class MoxtonDeviceCardSelectionScope extends InheritedWidget {
       editing != oldWidget.editing ||
       selected != oldWidget.selected ||
       isLarge != oldWidget.isLarge ||
-      zoneColor != oldWidget.zoneColor;
+      zoneColor != oldWidget.zoneColor ||
+      onZoneTap != oldWidget.onZoneTap;
 }
 
 /// 设备卡片右下角的一键快连按钮，提供 48dp 独立触控热区而不干扰卡片主体点击。
@@ -806,6 +809,7 @@ class MoxtonDeviceCard extends StatelessWidget {
     this.onOpen,
     this.quickAction,
     this.details,
+    this.onZoneTap,
     super.key,
   });
 
@@ -818,6 +822,7 @@ class MoxtonDeviceCard extends StatelessWidget {
   final VoidCallback? onOpen;
   final Widget? quickAction;
   final Widget? details;
+  final VoidCallback? onZoneTap;
 
   @override
   Widget build(BuildContext context) {
@@ -940,35 +945,13 @@ class MoxtonDeviceCard extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ],
-                          const SizedBox(height: MoxtonSpacing.iconGap),
-                          Row(
-                            children: [
-                              if (scope?.zoneColor != null)
-                                Container(
-                                  width: 7,
-                                  height: 7,
-                                  decoration: BoxDecoration(
-                                    color: scope!.zoneColor,
-                                    shape: BoxShape.circle,
-                                  ),
-                                )
-                              else
-                                const Icon(
-                                  Icons.place_outlined,
-                                  size: 14,
-                                  color: MoxtonColors.textMuted,
-                                ),
-                              const SizedBox(width: MoxtonSpacing.inline),
-                              Expanded(
-                                child: Text(
-                                  zone,
-                                  style: text.labelSmall,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
+                          MoxtonZoneBadge(
+                            label: zone,
+                            color: scope?.zoneColor,
+                            assigned: scope?.zoneColor != null,
+                            onTap: scope?.zoneColor == null
+                                ? null
+                                : (onZoneTap ?? scope?.onZoneTap),
                           ),
                         ],
                       ),
@@ -978,7 +961,7 @@ class MoxtonDeviceCard extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     MoxtonSpacing.card,
-                    MoxtonSpacing.iconGap,
+                    0,
                     MoxtonSpacing.card,
                     MoxtonSpacing.card,
                   ),
@@ -1042,5 +1025,66 @@ class MoxtonDeviceCard extends StatelessWidget {
       ),
     );
     return card;
+  }
+}
+
+/// 三类牧场台账共用的分区入口标记。
+class MoxtonZoneBadge extends StatelessWidget {
+  const MoxtonZoneBadge({
+    required this.label,
+    this.color,
+    this.assigned = true,
+    this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final Color? color;
+  final bool assigned;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final iconColor = assigned
+        ? (color ?? MoxtonColors.textSecondary)
+        : MoxtonColors.textMuted;
+    final badge = ConstrainedBox(
+      constraints: BoxConstraints(
+        minHeight: onTap == null ? 32 : kMinInteractiveDimension,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            assigned ? Icons.fence_outlined : Icons.location_off_outlined,
+            size: MoxtonIconSize.small,
+            color: iconColor,
+          ),
+          const SizedBox(width: MoxtonSpacing.inline),
+          Flexible(
+            child: Text(
+              label,
+              style: Theme.of(
+                context,
+              ).textTheme.labelMedium?.copyWith(color: iconColor),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (onTap == null) return badge;
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(MoxtonRadius.control),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: MoxtonSpacing.inline),
+          child: badge,
+        ),
+      ),
+    );
   }
 }
