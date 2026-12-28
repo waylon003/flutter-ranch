@@ -668,6 +668,13 @@ function leaveSearch(event: FocusEvent) {
   if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) searchFocused.value = false
 }
 
+function dismissSearch(event: KeyboardEvent) {
+  if (event.isComposing) return
+  searchFocused.value = false
+  // 全屏搜索收起后移出输入框，让下一次 Esc 回到地图的关闭栈。
+  if (map.value?.isFullscreen() && event.target instanceof HTMLInputElement) event.target.blur()
+}
+
 function handleSearchEnter() {
   const raw = searchQuery.value.trim()
   if (!raw) return
@@ -1288,9 +1295,11 @@ onUnmounted(() => {
     @replay-transfer="edge => { void replayTransfer(edge) }"
     @blank-click="handleBlankMapClick"
   >
-    <template v-if="viewMode === '3d'" #sandbox>
+    <template v-if="viewMode === '3d'" #sandbox="{ screenAction, toggleFullscreen }">
       <RanchSandbox3D
         ref="sandbox"
+        :screen-action="screenAction"
+        @toggle-fullscreen="toggleFullscreen"
         v-model:lighting-mode="lightingMode"
         v-model:show-devices="showDevicesLayer"
         :zones="zones"
@@ -1397,7 +1406,7 @@ onUnmounted(() => {
           />
 
           <!-- 3. Paddock Search -->
-          <div class="topbar-search" @focusout="leaveSearch" @keydown.esc="searchFocused = false">
+          <div class="topbar-search" @focusout="leaveSearch" @keydown.esc="dismissSearch">
             <NInput
               v-model:value="searchQuery"
               size="small"

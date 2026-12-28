@@ -28,6 +28,7 @@ const props = defineProps<{
   home: Point
   filteredZoneIds: Set<string>
   lightingMode: LightingMode
+  screenAction: 'fullscreen' | 'exitFullscreen'
   transfers?: MapTransferEdge[]
 }>()
 const emit = defineEmits<{
@@ -36,6 +37,7 @@ const emit = defineEmits<{
   'blank-click': []
   'update:lightingMode': [mode: LightingMode]
   'update:showDevices': [show: boolean]
+  'toggle-fullscreen': []
   fallback: []
 }>()
 const { t } = useI18n()
@@ -107,6 +109,7 @@ function fitAll() {
 }
 defineExpose({ fitZone, fitAll })
 
+let lastScreenAction = props.screenAction
 function resize() {
   if (!canvas.value || !controls || !renderer) return
   width = canvas.value.clientWidth
@@ -122,7 +125,11 @@ function resize() {
   camera.near = radius * 0.001
   camera.far = controls.maxDistance + radius * 28
   camera.updateProjectionMatrix()
-  fly(focusZone, !flight)
+  // 切换全屏只更新投影，保留手动旋转、缩放和平移后的观察位置。
+  const toggled = lastScreenAction !== props.screenAction
+  lastScreenAction = props.screenAction
+  if (toggled && !flight) clearHover()
+  else fly(focusZone, !flight)
 }
 
 function stylePlots() {
@@ -488,7 +495,17 @@ onUnmounted(dispose)
           :aria-label="t('map3dReset')"
           @click="fitAll"
         >
-          <IconGlyph name="fit" :size="18" />
+          <IconGlyph name="home" :size="18" />
+        </button>
+        <button
+          type="button"
+          data-testid="map3d-fullscreen-btn"
+          :title="t(screenAction)"
+          :aria-label="t(screenAction)"
+          :aria-pressed="screenAction === 'exitFullscreen'"
+          @click="emit('toggle-fullscreen')"
+        >
+          <IconGlyph :name="screenAction" :size="18" />
         </button>
       </div>
     </template>

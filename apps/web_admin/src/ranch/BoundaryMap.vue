@@ -81,7 +81,10 @@ function toggleDeviceLayer() {
   layerOpen.value = false
 }
 const topbar = ref<HTMLElement>()
-const screenAction = computed(() => (fullscreen.value ? 'exitFullscreen' : 'fullscreen'))
+const screenAction = computed<'fullscreen' | 'exitFullscreen'>(() => fullscreen.value ? 'exitFullscreen' : 'fullscreen')
+function toggleFullscreen() {
+  fullscreen.value = !fullscreen.value
+}
 const dock = ref<HTMLElement>()
 
 // Live drawing preview & closure state
@@ -963,7 +966,7 @@ onUnmounted(() => {
     </div>
 
     <slot name="drawer" />
-    <slot name="sandbox" />
+    <slot name="sandbox" :screen-action="screenAction" :toggle-fullscreen="toggleFullscreen" />
 
     <div
       ref="view"
@@ -1512,7 +1515,7 @@ onUnmounted(() => {
           data-testid="map-fullscreen-btn"
           :aria-label="t(screenAction)"
           :title="t(screenAction)"
-          @click="fullscreen = !fullscreen"
+          @click="toggleFullscreen"
         >
           <template #icon><IconGlyph :name="screenAction" /></template>
         </NButton>

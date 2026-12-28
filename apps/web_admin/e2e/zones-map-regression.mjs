@@ -252,6 +252,20 @@ function makeFixture() {
 async function checkSandbox(page) {
   const id = name => page.getByTestId(name)
   const canvas = id('map3d-canvas')
+  const fullscreen = id('map3d-fullscreen-btn')
+  async function checkFullscreen(active) {
+    assert.equal(await fullscreen.getAttribute('aria-pressed'), String(active))
+    await page.waitForFunction(expected => {
+      const el = document.querySelector('[data-testid="map3d-canvas"]')
+      const rect = el.getBoundingClientRect()
+      const fillsView = rect.x === 0 && rect.y === 0 && rect.width === innerWidth && rect.height === innerHeight
+      return fillsView === expected && el.width === rect.width * devicePixelRatio && el.height === rect.height * devicePixelRatio
+    }, active)
+  }
+  async function fullscreenShot(name) {
+    await checkFullscreen(true)
+    await page.screenshot({path:resolve(output, 'map3d-fullscreen-' + (satellite ? 'satellite-' : 'offline-') + name + '.png')})
+  }
   const drawer = id('zone-detail-drawer')
   const modal = id('zone-flocks-modal')
   const finishFlight = () => page.waitForFunction(() =>
@@ -259,6 +273,7 @@ async function checkSandbox(page) {
   const close = async locator => {
     await page.keyboard.press('Escape')
     await locator.waitFor({ state: 'hidden' })
+    if (await canvas.isVisible()) assert.equal(await fullscreen.getAttribute('aria-pressed'), 'true')
   }
   const search = async (query, key) => {
     await id('map-paddock-search-input').click()
@@ -304,6 +319,7 @@ async function checkSandbox(page) {
     return Math.round(frames * 1000/(performance.now()-start))
   }))
   await measureFps('desktop')
+  await checkFullscreen(false)
   if (satellite) {
     // 实景样点上，手动转场牧道穿过北侧两块草地之间的空隙。
     await canvas.hover({position:{x:528,y:313}})
@@ -315,10 +331,16 @@ async function checkSandbox(page) {
     await id('map3d-lighting-dusk').click()
     await measureFps('orbit')
     await page.screenshot({path:resolve(output,'map3d-horizon.png')})
+    await fullscreen.click()
+    await fullscreenShot('desktop-dusk')
+    await fullscreen.click()
+    await checkFullscreen(false)
     await id('map3d-lighting-day').click()
     await id('map3d-reset-btn').click()
     await finishFlight()
   }
+  await fullscreen.click()
+  await fullscreenShot('desktop-day')
   const tone = () => id('map3d-label-zone-south').evaluate(el => el.style.getPropertyValue('--tone'))
   const original = await tone()
   for (const [mode, color] of [['enterprise', '#F39A50'], ['land_use', '#3FB97A'], ['stocking', '#60A5FA'], ['zone', original]]) {
@@ -370,23 +392,49 @@ async function checkSandbox(page) {
   await id('overview-zone-item-zone-west').click()
   await drawer.waitFor()
   await close(drawer)
+  await id('map-paddock-search-input').click()
+  await id('map-paddock-search-results').waitFor()
+  await close(id('map-paddock-search-results'))
+  await page.keyboard.press('Escape')
+  await checkFullscreen(false)
   await page.setViewportSize({ width: 1024, height: 768 })
   await id('map3d-reset-btn').click()
   await finishFlight()
   await id('map3d-zone-zone-south').waitFor()
   for (const key of ['map-view-2d','map-view-3d','weather-forecast-trigger','map-color-mode-select','map-paddock-search-input',
     'map3d-lighting-day','map3d-lighting-dusk','map3d-lighting-night',
-    'map3d-reset-btn','map3d-devices-btn','map3d-zone-zone-south','map3d-flocks-zone-north','map-edit-mode-btn']) {
+    'map3d-reset-btn','map3d-fullscreen-btn','map3d-devices-btn','map3d-zone-zone-south','map3d-flocks-zone-north','map-edit-mode-btn']) {
     const box = await id(key).boundingBox()
     assert.ok(box && box.width >= 40 && box.height >= 40 && box.x + box.width <= 1024, key + ' touch target')
   }
   await lightingShots('ipad')
   await measureFps('ipad')
+  await fullscreen.click()
+  await fullscreenShot('ipad-day')
+  await id('map3d-zone-zone-south').click()
+  await drawer.waitFor()
+  await id('zone-detail-fit-btn').click()
+  await finishFlight()
+  await page.screenshot({path:resolve(output,'map3d-fullscreen-ipad-drawer.png')})
+  await close(drawer)
+  await id('map3d-reset-btn').click()
+  await finishFlight()
+  await id('map3d-flocks-zone-north').click()
+  await modal.waitFor()
+  await close(modal)
+  await checkFullscreen(true)
+  await fullscreen.click()
+  await checkFullscreen(false)
+  await fullscreen.click()
+  await checkFullscreen(true)
   await id('map-edit-mode-btn').click()
   await id('zone-edit-dock').waitFor()
   await canvas.waitFor({ state: 'detached' })
   await close(id('zone-edit-dock'))
   assert.equal(await id('map-view-2d').getAttribute('aria-pressed'), 'true')
+  assert.equal((await id('map-grid-background').boundingBox()).y, 0)
+  await id('map-fullscreen-btn').click()
+  assert.ok((await id('map-grid-background').boundingBox()).y > 0)
   await page.setViewportSize({ width: 1440, height: 900 })
   if (satellite) await page.route(tileUrl, route => route.fulfill({status:200,body:''}))
   await id('map-view-3d').click()
