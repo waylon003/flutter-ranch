@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   NButton,
   NDatePicker,
@@ -44,6 +44,7 @@ const props = defineProps<{
   enterprises: Enterprise[]
   recentTransfers: MapSummaryTransfer[]
   zoneColors: Record<string, string>
+  highlightFlockId?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -60,6 +61,43 @@ const toast = useMessage()
 const { api, ranch, canReadAssets, canOperateAssets } = useRanch()
 
 const today = computed(() => todayIso(ranch.time_zone))
+
+// Soft 2.5s highlight when jumping directly to a searched flock
+const highlightedFlockId = ref<string | null>(null)
+let highlightTimer: number | null = null
+
+function clearHighlightTimer() {
+  if (highlightTimer !== null) {
+    window.clearTimeout(highlightTimer)
+    highlightTimer = null
+  }
+}
+
+watch(
+  () => [props.show, props.highlightFlockId] as const,
+  ([visible, targetId]) => {
+    clearHighlightTimer()
+    if (!visible || !targetId) {
+      highlightedFlockId.value = null
+      return
+    }
+    highlightedFlockId.value = targetId
+    void nextTick(() => {
+      document
+        .querySelector(`[data-testid="zone-modal-flock-row-${targetId}"]`)
+        ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    })
+    highlightTimer = window.setTimeout(() => {
+      highlightedFlockId.value = null
+      highlightTimer = null
+    }, 2500)
+  },
+  { immediate: true },
+)
+
+onUnmounted(() => {
+  clearHighlightTimer()
+})
 
 function formatNum(value: number, maxFractionDigits = 1) {
   return value.toLocaleString(locale.value, { maximumFractionDigits: maxFractionDigits })
@@ -299,7 +337,7 @@ function gotoInventoryTreatments() {
   <NModal
     :show="show && !!zone"
     mask-closable
-    close-on-esc
+    :close-on-esc="false"
     @update:show="emit('update:show', $event)"
   >
     <div
@@ -380,6 +418,8 @@ function gotoInventoryTreatments() {
               <tr
                 v-for="flock in zoneFlocks"
                 :key="flock.id"
+                :class="{ 'is-highlighted': highlightedFlockId === flock.id }"
+                :data-highlighted="highlightedFlockId === flock.id ? 'true' : undefined"
                 :data-testid="'zone-modal-flock-row-' + flock.id"
               >
                 <td>
@@ -682,6 +722,15 @@ function gotoInventoryTreatments() {
 }
 .flocks-table tbody tr:hover td {
   background: rgba(243, 154, 80, 0.05);
+}
+.flocks-table tbody tr td {
+  transition: background-color 0.35s ease;
+}
+.flocks-table tbody tr.is-highlighted td {
+  background: rgba(243, 154, 80, 0.22);
+}
+.flocks-table tbody tr.is-highlighted td:first-child {
+  box-shadow: inset 3px 0 0 var(--brand-accent);
 }
 .flocks-table .col-num {
   text-align: right;

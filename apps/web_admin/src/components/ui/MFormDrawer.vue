@@ -12,6 +12,7 @@ const props = withDefaults(defineProps<{
   width?: string | number
   wide?: boolean
   modeless?: boolean
+  closeOnEsc?: boolean
   busy?: boolean
   error?: string
   action?: string
@@ -27,6 +28,7 @@ const props = withDefaults(defineProps<{
   subtitle: undefined,
   width: undefined,
   wide: false,
+  closeOnEsc: true,
   busy: false,
   error: '',
   action: undefined,
@@ -84,8 +86,8 @@ async function handleSubmit() {
     :block-scroll="!modeless"
     :trap-focus="!modeless"
     :width="width ?? (wide ? 'min(680px, 100vw)' : 'min(520px, 100vw)')"
-    :mask-closable="!(action || actionText) && !busy"
-    :close-on-esc="!busy"
+    :mask-closable="!modeless && !(action || actionText) && !busy"
+    :close-on-esc="closeOnEsc && !busy"
     @update:show="v => { if (!v) void handleClose() }"
   >
     <div

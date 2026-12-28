@@ -503,6 +503,7 @@ defineExpose({
     :title="zone?.name ?? ''"
     :subtitle="drawerSubtitle"
     modeless
+    :close-on-esc="false"
     :width="width"
     close-test-id="zone-detail-close-btn"
     @update:show="emit('update:show', $event)"

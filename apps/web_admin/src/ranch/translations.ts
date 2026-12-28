@@ -836,6 +836,14 @@ const labels: Record<string, [string, string]> = {
   mapDeviceLayerOff: ["设备标点","Devices"],
   mapNoFlocksModalHint: ["该分区当前暂无在养畜群","No active flocks in this paddock"],
   mapAreaAutoHint: ["自动计算","Auto"],
+  mapTransferWhpWarning: ["该畜群处于停药期内（截止 {date}），转场后停药期记录仍持续生效，请核对目标草场。","This flock is under a withholding period until {date}. Compliance records remain active after transfer—verify the destination paddock."],
+  mapTransferDropSameZone: ["当前位于原草场「{name}」，拖至其他草场或松手取消","Still over origin paddock “{name}” — drag to another paddock or release to cancel"],
+  mapTransferDropInvalid: ["未对准目标草场，松手将取消转场","Not over a paddock — release to cancel transfer"],
+  mapTransferShortcutHint: ["Ctrl/⌘ + Enter 快捷确认，Esc 取消","Ctrl/⌘ + Enter to confirm · Esc to cancel"],
+  mapFitAll: ["全览归位","Fit all paddocks"],
+  mapSaveDisabledNoName: ["请先输入分区名称","Enter a paddock name first"],
+  mapVertexReopenedHint: ["顶点数不足 3 个，已退回未闭合绘制态，点击地图可继续补点","Fewer than 3 vertices — drawing reopened. Click the map to add points."],
+  mapInsertMidpointHint: ["点击或拖动插入新顶点","Click or drag to insert a vertex"],
 }
 export const ranchZh = Object.fromEntries(Object.entries(labels).map(([key, value]) => [key, value[0]]))
 export const ranchEn = Object.fromEntries(Object.entries(labels).map(([key, value]) => [key, value[1]]))

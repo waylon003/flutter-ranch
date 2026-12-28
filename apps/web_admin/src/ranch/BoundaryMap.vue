@@ -7,7 +7,7 @@ import IconGlyph from './IconGlyph.vue'
 import { area, boundaryIssue, distance, project, unproject } from './geometry'
 import { configured, geocode, loadMaps, observeFailure } from './maps'
 import { flockFrame, flockPoints, interpolate, sharedGate } from './map/replay'
-import type { MapTransferEdge, ZoneOverlayData } from './map/types'
+import type { MapSummaryTransfer, MapTransferEdge, ZoneOverlayData } from './map/types'
 import { ZONE_PALETTE, hexAlpha, pointInPolygon, visualCenter, zoneColor } from './zoneColors'
 import type { Point, Zone } from './workspace'
 
@@ -44,11 +44,16 @@ const emit = defineEmits<{
   'open-flocks': [zone: Zone]
   change: [points: Point[], continuing?: boolean]
   'drop-transfer': [payload: { fromZoneId: string; toZoneId: string }]
+  'drag-transfer-start': []
   'hover-transfer': [id: string | null]
   'select-transfer': [transfer: MapTransferEdge]
+  'open-transfer-detail': [transfer: MapSummaryTransfer]
+  'replay-transfer': [transfer: MapTransferEdge]
   'clear-transfer-lock': []
+  'blank-click': []
   'update:show-devices': [value: boolean]
   'drawing-closed-change': [closed: boolean]
+  'vertex-reopened': []
 }>()
 
 const { t, locale } = useI18n()
@@ -106,8 +111,25 @@ watch(drawingClosed, closed => {
   emit('drawing-closed-change', closed)
 }, { immediate: true })
 
+const hoveredZoneId = ref<string | null>(null)
+
 function handleKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape') return
+  if (e.isComposing) return
+  const active = document.activeElement
+  const isEditable =
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement ||
+    active instanceof HTMLSelectElement ||
+    (active instanceof HTMLElement && active.isContentEditable)
+
+  if (props.editing && vertex.value >= 0 && (e.key === 'Delete' || e.key === 'Backspace')) {
+    if (isEditable) return
+    e.preventDefault()
+    remove(vertex.value)
+    return
+  }
+  // In commandMode, ZonesPage owns the unified Escape priority stack
+  if (props.commandMode || e.key !== 'Escape') return
   if (dragState.active) {
     cancelBubbleDrag()
     return
@@ -115,6 +137,15 @@ function handleKeydown(e: KeyboardEvent) {
   if (layerOpen.value) layerOpen.value = false
   else if (vertex.value !== -1) vertex.value = -1
   else fullscreen.value = false
+}
+
+function handleBlankMapClick() {
+  if (!tacticalReadOnly.value) return
+  if (layerOpen.value) {
+    layerOpen.value = false
+    return
+  }
+  emit('blank-click')
 }
 
 const view = ref<HTMLDivElement>()
@@ -257,6 +288,7 @@ const tacticalPolygons = computed(() => {
     const focused = focusEdge.value
     const endpoint = focused?.fromZoneId === z.id || focused?.toZoneId === z.id
     const isSelected = focused ? endpoint : props.selectedZone?.id === z.id
+    const isHovered = !dragState.active && hoveredZoneId.value === z.id
     const isDropTarget = dragState.active && dragState.moved && dragState.hoverZoneId === z.id
     const isDragSource = dragState.active && dragState.moved && dragState.fromZoneId === z.id
     const dimmed = !!overlay?.dimmed && !isSelected && !isDropTarget
@@ -269,6 +301,7 @@ const tacticalPolygons = computed(() => {
       color,
       overlay,
       isSelected,
+      isHovered,
       hasStock: !!overlay && (overlay.totalHead > 0 || overlay.hasWithholding || replayFrame.value?.counts[z.id] != null),
       expandDevices: deviceLayer.value && !focused,
       endpoint,
@@ -487,11 +520,11 @@ const dragState = reactive({
   localY: 0,
   hoverZoneId: null as string | null,
   hoverZoneName: '',
+  hoverStatus: 'origin' as 'target' | 'origin' | 'empty',
 })
 
-function hitTestZone(point: Point, excludeZoneId: string): Zone | null {
+function hitTestZoneAll(point: Point): Zone | null {
   for (const item of tacticalPolygons.value) {
-    if (item.z.id === excludeZoneId) continue
     if (pointInPolygon(point, item.ring)) return item.z
   }
   return null
@@ -515,6 +548,7 @@ function startBubbleDrag(e: PointerEvent, zone: Zone, at: Point, headText: strin
   dragState.localY = e.clientY - rect.top
   dragState.hoverZoneId = null
   dragState.hoverZoneName = ''
+  dragState.hoverStatus = 'origin'
   try {
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
   } catch {
@@ -526,15 +560,30 @@ function moveBubbleDrag(e: PointerEvent) {
   if (!dragState.active || e.pointerId !== dragState.pointerId) return
   const rect = view.value?.getBoundingClientRect()
   if (!rect) return
-  if (!dragState.moved && Math.hypot(e.clientX - dragState.startClientX, e.clientY - dragState.startClientY) < 6) {
+  if (!dragState.moved && Math.hypot(e.clientX - dragState.startClientX, e.clientY - dragState.startClientY) < 10) {
     return
   }
-  dragState.moved = true
+  if (!dragState.moved) {
+    dragState.moved = true
+    layerOpen.value = false
+    emit('drag-transfer-start')
+  }
   dragState.localX = e.clientX - rect.left
   dragState.localY = e.clientY - rect.top
-  const target = hitTestZone(geo(e), dragState.fromZoneId)
-  dragState.hoverZoneId = target?.id ?? null
-  dragState.hoverZoneName = target?.name ?? ''
+  const hit = hitTestZoneAll(geo(e))
+  if (hit && hit.id !== dragState.fromZoneId) {
+    dragState.hoverZoneId = hit.id
+    dragState.hoverZoneName = hit.name
+    dragState.hoverStatus = 'target'
+  } else if (hit && hit.id === dragState.fromZoneId) {
+    dragState.hoverZoneId = null
+    dragState.hoverZoneName = ''
+    dragState.hoverStatus = 'origin'
+  } else {
+    dragState.hoverZoneId = null
+    dragState.hoverZoneName = ''
+    dragState.hoverStatus = 'empty'
+  }
 }
 
 function endBubbleDrag(e: PointerEvent, zone: Zone) {
@@ -560,6 +609,7 @@ function cancelBubbleDrag() {
   dragState.fromZoneName = ''
   dragState.hoverZoneId = null
   dragState.hoverZoneName = ''
+  dragState.hoverStatus = 'origin'
 }
 
 function screen(p: Point): Point {
@@ -651,16 +701,33 @@ function endDrag(e: PointerEvent) {
 }
 
 function remove(i: number) {
-  if (props.editing) emit('change', props.points.filter((_, index) => index !== i))
+  if (!props.editing) return
+  const reopened = props.points.length <= 3 && drawingClosed.value
+  if (reopened) {
+    drawingClosed.value = false
+    emit('vertex-reopened')
+  }
+  vertex.value = -1
+  emit('change', props.points.filter((_, index) => index !== i))
 }
 
-function insert(i: number) {
-  if (!props.editing || props.points.length >= 999) return
+function midpointDown(e: PointerEvent, i: number) {
+  if (!props.editing || props.points.length >= 999 || e.button !== 0 || !e.isPrimary) return
+  vertex.value = -1
+  hoverGeo.value = null
   const next = [...props.points]
   const a = next[i]
   const b = next[(i + 1) % next.length]
   next.splice(i + 1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])
-  emit('change', next)
+  emit('change', next, false)
+  start = [e.clientX, e.clientY]
+  moved = true
+  dragging.value = i + 1
+  try {
+    ;(e.currentTarget as SVGCircleElement).setPointerCapture(e.pointerId)
+  } catch {
+    // Ignore when pointer capture is unavailable
+  }
 }
 
 function navigate(position: Point, level: number) {
@@ -748,7 +815,28 @@ function fitTransfer(edge: MapTransferEdge) {
   fitPoints(endpoints.flatMap(z => z.boundary_geojson?.coordinates[0] ?? []))
 }
 
-defineExpose({ fit, fitZone, fitTransfer, navigate, replay })
+defineExpose({
+  fit,
+  fitZone,
+  fitTransfer,
+  navigate,
+  replay,
+  isLayerOpen: () => layerOpen.value,
+  closeLayer: () => {
+    layerOpen.value = false
+  },
+  isDraggingBubble: () => dragState.active,
+  cancelDrag: cancelBubbleDrag,
+  hasActiveVertex: () => vertex.value !== -1,
+  clearVertex: () => {
+    vertex.value = -1
+  },
+  isFullscreen: () => fullscreen.value,
+  exitFullscreen: () => {
+    fullscreen.value = false
+  },
+  getZoom: () => zoom.value,
+})
 
 function fail(reason: MapFailure) {
   if (disposed || failure.value) return
@@ -808,7 +896,7 @@ onMounted(async () => {
       }),
       map.addListener('click', (event: google.maps.MapMouseEvent) => {
         if (tacticalReadOnly.value) {
-          emit('clear-transfer-lock')
+          handleBlankMapClick()
           return
         }
         if (event.latLng) add([event.latLng.lng(), event.latLng.lat()])
@@ -894,7 +982,7 @@ onUnmounted(() => {
         v-if="grid"
         class="gridpad"
         data-testid="map-grid-background"
-        @click="tacticalReadOnly ? emit('clear-transfer-lock') : add(geo($event))"
+        @click="tacticalReadOnly ? handleBlankMapClick() : add(geo($event))"
         @dblclick.prevent="closeDrawingPolygon"
         @pointermove="updateHoverFromMouse"
       ></div>
@@ -917,12 +1005,20 @@ onUnmounted(() => {
             :points="item.svgPoints"
             :data-testid="'map-zone-polygon-' + item.z.id"
             :stroke="item.isDropTarget || item.endpoint ? '#FFFFFF' : item.overlay?.pressureColor ?? item.color"
-            :stroke-width="item.endpoint ? 4 : item.isDropTarget || item.overlay?.pressureColor ? 3.5 : item.isSelected ? 3 : 2"
+            :stroke-width="item.endpoint ? 4 : item.isDropTarget || item.overlay?.pressureColor ? 3.5 : item.isHovered ? 3.2 : item.isSelected ? 3 : 2"
             :stroke-dasharray="item.dimmed ? '5 4' : item.isDropTarget ? '8 4' : undefined"
             :stroke-opacity="item.dimmed ? 0.36 : 0.96"
-            :fill="item.isDropTarget ? hexAlpha(item.color, 0.42) : item.isSelected ? hexAlpha(item.color, 0.32) : item.dimmed ? hexAlpha(item.color, 0.06) : hexAlpha(item.color, 0.21)"
+            :fill="item.isDropTarget ? hexAlpha(item.color, 0.42) : item.isSelected ? hexAlpha(item.color, 0.32) : item.isHovered ? hexAlpha(item.color, 0.33) : item.dimmed ? hexAlpha(item.color, 0.06) : hexAlpha(item.color, 0.21)"
             class="pick tactical-polygon"
-            :class="{ 'drop-target': item.isDropTarget, 'drag-source': item.isDragSource, 'route-endpoint': item.endpoint, 'under-pressure': item.overlay?.pressureColor }"
+            :class="{
+              'drop-target': item.isDropTarget,
+              'drag-source': item.isDragSource,
+              'route-endpoint': item.endpoint,
+              'under-pressure': item.overlay?.pressureColor,
+              'is-hovered': item.isHovered,
+            }"
+            @mouseenter="hoveredZoneId = item.z.id"
+            @mouseleave="hoveredZoneId === item.z.id && (hoveredZoneId = null)"
             @click.stop="emit('choose', item.z)"
           />
 
@@ -993,7 +1089,7 @@ onUnmounted(() => {
               :y1="dragState.fromCenter[1]"
               :x2="dragState.localX"
               :y2="dragState.localY"
-              :stroke="dragState.hoverZoneId ? '#4ADE80' : '#F59E0B'"
+              :stroke="dragState.hoverStatus === 'target' ? '#4ADE80' : '#94A3B8'"
               stroke-width="2.2"
               stroke-dasharray="6 4"
               stroke-linecap="round"
@@ -1002,7 +1098,7 @@ onUnmounted(() => {
               :cx="dragState.localX"
               :cy="dragState.localY"
               r="5"
-              :fill="dragState.hoverZoneId ? '#4ADE80' : '#F59E0B'"
+              :fill="dragState.hoverStatus === 'target' ? '#4ADE80' : '#94A3B8'"
               stroke="#141416"
               stroke-width="1.5"
             />
@@ -1097,8 +1193,21 @@ onUnmounted(() => {
           <text v-for="(edge, i) in edges" :key="i" :x="edge.x" :y="edge.y - 12">{{ edge.label }}</text>
           <g v-if="editing && points.length >= 3 && points.length < 999">
             <g v-for="(edge, i) in edges" :key="i" :transform="`translate(${edge.x}, ${edge.y})`">
-              <circle r="5" class="midpoint" />
-              <circle r="20" fill="transparent" class="hit insert" @click.stop="insert(i)" />
+              <circle r="9" class="midpoint-handle" />
+              <path d="M-3.5 0 H3.5 M0 -3.5 V3.5" class="midpoint-plus" />
+              <circle
+                r="20"
+                fill="transparent"
+                class="hit insert"
+                :data-testid="'map-edge-midpoint-' + i"
+                @pointerdown.stop="midpointDown($event, i)"
+                @pointermove="move"
+                @pointerup="endDrag"
+                @pointercancel="dragging = -1"
+                @click.stop
+              >
+                <title>{{ t('mapInsertMidpointHint') }}</title>
+              </circle>
             </g>
           </g>
           <g v-for="(pt, i) in points" :key="i" :transform="`translate(${screen(pt)})`">
@@ -1255,9 +1364,11 @@ onUnmounted(() => {
             <button
               type="button"
               class="zone-ground-label"
-              :class="{ 'is-selected': item.isSelected }"
+              :class="{ 'is-selected': item.isSelected, 'is-hovered': item.isHovered }"
               :data-testid="'map-zone-label-' + item.z.id"
               :title="item.z.name"
+              @mouseenter="hoveredZoneId = item.z.id"
+              @mouseleave="hoveredZoneId === item.z.id && (hoveredZoneId = null)"
               @mousedown.stop
               @click.stop="emit('choose', item.z)"
             >
@@ -1294,42 +1405,96 @@ onUnmounted(() => {
           </div>
         </template>
 
-        <!-- 72h Recent Transfer Midpoint Badges -->
+        <!-- 72h Recent Transfer Midpoint Badges with In-Place Locked Actions -->
         <template v-for="rt in renderedTransfers" :key="'pill-' + rt.edge.id">
-          <button
+          <div
             v-if="rt.inView"
-            type="button"
-            class="transfer-pill"
-            :aria-pressed="lockedTransferId === rt.edge.id"
-            :class="{ 'is-camera': rt.edge.isCamera, 'route-muted': focusEdge && focusEdge.id !== rt.edge.id, 'route-active': focusEdge?.id === rt.edge.id }"
+            class="transfer-pill-wrap"
+            :class="{
+              'is-locked': lockedTransferId === rt.edge.id,
+              'route-muted': focusEdge && focusEdge.id !== rt.edge.id,
+              'route-active': focusEdge?.id === rt.edge.id,
+            }"
+            :style="{ left: `${rt.midX}px`, top: `${rt.midY}px` }"
             @mouseenter="emit('hover-transfer', rt.edge.id)"
             @mouseleave="emit('hover-transfer', null)"
-            @focus="emit('hover-transfer', rt.edge.id)"
-            @blur="emit('hover-transfer', null)"
-            :data-testid="'map-transfer-arrow-' + rt.edge.id"
-            :style="{ left: `${rt.midX}px`, top: `${rt.midY}px` }"
-            :title="`${rt.edge.fromZoneName} → ${rt.edge.toZoneName} · ${rt.edge.transfer.flock_name}`"
-            @mousedown.stop
-            @click.stop="emit('select-transfer', rt.edge)"
           >
-            <span class="transfer-pill__arrow" :style="{ transform: `rotate(${rt.heading}rad)` }"><IconGlyph name="arrowRight" :size="12" /></span>
-            <span class="transfer-pill__head">{{ rt.headText }}</span>
-            <span v-if="rt.edge.isCamera" class="transfer-pill__camera" :data-testid="'map-transfer-camera-badge-' + rt.edge.id">
-              {{ t('mapCameraVerified') }}
-            </span>
-          </button>
+            <button
+              type="button"
+              class="transfer-pill"
+              :aria-pressed="lockedTransferId === rt.edge.id"
+              :class="{ 'is-camera': rt.edge.isCamera, 'is-locked': lockedTransferId === rt.edge.id }"
+              @focus="emit('hover-transfer', rt.edge.id)"
+              @blur="emit('hover-transfer', null)"
+              :data-testid="'map-transfer-arrow-' + rt.edge.id"
+              :title="`${rt.edge.fromZoneName} → ${rt.edge.toZoneName} · ${rt.edge.transfer.flock_name}`"
+              @mousedown.stop
+              @click.stop="emit('select-transfer', rt.edge)"
+            >
+              <span class="transfer-pill__arrow" :style="{ transform: `rotate(${rt.heading}rad)` }"><IconGlyph name="arrowRight" :size="12" /></span>
+              <span class="transfer-pill__head">{{ rt.headText }}</span>
+              <span v-if="rt.edge.isCamera" class="transfer-pill__camera" :data-testid="'map-transfer-camera-badge-' + rt.edge.id">
+                {{ t('mapCameraVerified') }}
+              </span>
+            </button>
+            <div
+              v-if="lockedTransferId === rt.edge.id"
+              class="transfer-pill-actions"
+              data-testid="map-transfer-inline-actions"
+              @mousedown.stop
+              @click.stop
+            >
+              <button
+                type="button"
+                class="transfer-inline-btn"
+                data-testid="map-transfer-details-btn"
+                @click="emit('open-transfer-detail', rt.edge.transfer)"
+              >
+                {{ t('viewDetail') }}
+              </button>
+              <button
+                type="button"
+                class="transfer-inline-btn is-replay"
+                data-testid="map-transfer-replay-btn"
+                @click="emit('replay-transfer', rt.edge)"
+              >
+                {{ t('mapTransferReplay') }}
+              </button>
+              <button
+                type="button"
+                class="transfer-inline-btn is-close"
+                data-testid="map-transfer-unlock-btn"
+                :aria-label="t('close')"
+                :title="t('close')"
+                @click="emit('clear-transfer-lock')"
+              >
+                <IconGlyph name="close" :size="14" />
+              </button>
+            </div>
+          </div>
         </template>
 
         <!-- Floating Drag Ghost -->
         <div
           v-if="dragState.active && dragState.moved"
           class="drag-ghost"
-          :class="{ 'has-target': !!dragState.hoverZoneId }"
+          :class="{
+            'has-target': dragState.hoverStatus === 'target',
+            'is-invalid': dragState.hoverStatus !== 'target',
+          }"
+          :data-drop-status="dragState.hoverStatus"
+          data-testid="map-drag-ghost"
           :style="{ left: `${dragState.localX}px`, top: `${dragState.localY - 34}px` }"
         >
           <span class="drag-ghost__mob">{{ dragState.fromZoneName }} · {{ dragState.headText }}</span>
           <span class="drag-ghost__hint">
-            {{ dragState.hoverZoneId ? t('mapTransferDropInto', { name: dragState.hoverZoneName }) : t('mapTransferDragHint') }}
+            {{
+              dragState.hoverStatus === 'target'
+                ? t('mapTransferDropInto', { name: dragState.hoverZoneName })
+                : dragState.hoverStatus === 'origin'
+                  ? t('mapTransferDropSameZone', { name: dragState.fromZoneName })
+                  : t('mapTransferDropInvalid')
+            }}
           </span>
         </div>
       </div>
@@ -1390,13 +1555,14 @@ onUnmounted(() => {
             {{ deviceLayer ? t('mapDeviceLayerOn') : t('mapDeviceLayerOff') }}
           </NButton>
         </div>
+        <div v-if="!locator" class="map-controls-divider" />
         <NButton
           quaternary
           size="small"
           class="map-ctrl-btn"
-          data-testid="map-fit-btn"
-          :aria-label="t('fit')"
-          :title="t('fit')"
+          data-testid="map-fit-all-btn"
+          :aria-label="t('mapFitAll')"
+          :title="t('mapFitAll')"
           @click="fit"
         >
           <template #icon><IconGlyph name="fit" /></template>
@@ -1407,6 +1573,7 @@ onUnmounted(() => {
           class="map-ctrl-btn"
           data-testid="map-zoom-in-btn"
           :aria-label="t('zoomIn')"
+          :title="t('zoomIn')"
           @click="navigate(center, zoom + 1)"
         >
           <template #icon><IconGlyph name="plus" :size="16" /></template>
@@ -1417,6 +1584,7 @@ onUnmounted(() => {
           class="map-ctrl-btn"
           data-testid="map-zoom-out-btn"
           :aria-label="t('zoomOut')"
+          :title="t('zoomOut')"
           @click="navigate(center, zoom - 1)"
         >
           <template #icon><IconGlyph name="minus" :size="16" /></template>
@@ -1477,7 +1645,10 @@ onUnmounted(() => {
   cursor: pointer;
 }
 .tactical-polygon {
-  transition: fill 0.14s ease, stroke-width 0.14s ease;
+  transition: fill 0.14s ease, stroke-width 0.14s ease, filter 0.14s ease;
+}
+.tactical-polygon.is-hovered {
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.48));
 }
 .transfer-flow-line {
   animation: transferFlowDash 5s linear infinite;
@@ -1621,10 +1792,23 @@ onUnmounted(() => {
   border-color: #f39a50;
   color: #ffedd5;
 }
-.midpoint {
-  fill: var(--brand-accent-soft);
-  stroke: var(--ink);
+.midpoint-handle {
+  fill: rgba(255, 255, 255, 0.84);
+  stroke: rgba(15, 23, 42, 0.78);
   stroke-width: 1.5px;
+  pointer-events: none;
+  transition: fill 0.12s ease, transform 0.12s ease;
+}
+.midpoint-plus {
+  stroke: #0f172a;
+  stroke-width: 1.8px;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+g:has(> .insert:hover) > .midpoint-handle {
+  fill: #ffffff;
+  stroke: var(--brand-accent);
+  stroke-width: 2px;
 }
 .map-search {
   position: absolute;
@@ -1888,14 +2072,26 @@ onUnmounted(() => {
   color: #fecaca;
   font-weight: 600;
 }
-.transfer-pill {
+.transfer-pill-wrap {
   position: absolute;
   transform: translate(-50%, -50%);
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
+  gap: 6px;
+  z-index: 2;
+  transition: opacity 0.15s ease;
+}
+.transfer-pill-wrap.route-active,
+.transfer-pill-wrap.is-locked {
+  z-index: 4;
+}
+.transfer-pill {
+  display: inline-flex;
+  align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  min-height: 36px;
+  padding: 5px 11px;
   border-radius: 999px;
   background: rgba(20, 20, 22, 0.92);
   border: 1.5px solid #f59e0b;
@@ -1909,8 +2105,12 @@ onUnmounted(() => {
   transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 .transfer-pill:hover {
-  transform: translate(-50%, -50%) scale(1.05);
+  transform: scale(1.04);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.transfer-pill.is-locked {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 .transfer-pill.is-camera {
   border-color: #2dd4bf;
@@ -1934,6 +2134,53 @@ onUnmounted(() => {
   color: #5eead4;
   border: 1px solid rgba(45, 212, 191, 0.4);
 }
+.transfer-pill-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+}
+.transfer-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.transfer-inline-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+.transfer-inline-btn.is-replay {
+  background: rgba(243, 154, 80, 0.24);
+  color: #fed7aa;
+}
+.transfer-inline-btn.is-replay:hover {
+  background: rgba(243, 154, 80, 0.4);
+  color: #ffffff;
+}
+.transfer-inline-btn.is-close {
+  min-width: 40px;
+  padding: 0;
+  background: transparent;
+  color: #cbd5e1;
+}
+.transfer-inline-btn.is-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
 .drag-ghost {
   position: absolute;
   transform: translate(-50%, -100%);
@@ -1943,16 +2190,22 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: 6px 12px;
+  padding: 7px 12px;
   border-radius: 10px;
   background: rgba(20, 20, 22, 0.94);
-  border: 1.5px solid #f59e0b;
+  border: 1.5px solid #94a3b8;
   color: #ffffff;
   white-space: nowrap;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 .drag-ghost.has-target {
   border-color: #4ade80;
+  background: rgba(15, 39, 25, 0.95);
+}
+.drag-ghost.is-invalid {
+  border-color: rgba(148, 163, 184, 0.72);
+  background: rgba(30, 41, 59, 0.92);
 }
 .drag-ghost__mob {
   font-size: 12px;
@@ -1960,7 +2213,7 @@ onUnmounted(() => {
 }
 .drag-ghost__hint {
   font-size: 11px;
-  color: #d6d3d1;
+  color: #cbd5e1;
 }
 .drag-ghost.has-target .drag-ghost__hint {
   color: #86efac;
@@ -1989,7 +2242,8 @@ onUnmounted(() => {
   right: calc(100% + 6px);
   top: 0;
 }
-.layer-divider {
+.layer-divider,
+.map-controls-divider {
   height: 1px;
   background: rgba(255, 255, 255, 0.18);
   margin: 2px 4px;
@@ -2011,8 +2265,8 @@ onUnmounted(() => {
 .map-controls :deep(.map-ctrl-btn),
 .layer-panel :deep(.layer-choice-btn) {
   color: #ffffff;
-  min-width: 36px;
-  height: 36px;
+  min-width: 40px;
+  height: 40px;
   border: none;
   background: transparent;
 }

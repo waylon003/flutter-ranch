@@ -57,7 +57,7 @@ function openCameraSession() {
   <NModal
     :show="!!transfer"
     mask-closable
-    close-on-esc
+    :close-on-esc="false"
     @update:show="v => { if (!v) emit('close') }"
   >
     <div

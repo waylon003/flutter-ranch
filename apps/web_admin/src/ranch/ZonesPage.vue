@@ -7,7 +7,7 @@ import {
   NInputNumber,
   NPopover,
   NSelect,
-  NTag,
+  NTooltip,
   useMessage,
   useNotification,
 } from 'naive-ui'
@@ -21,6 +21,7 @@ import { area, boundaryIssue } from './geometry'
 import IconGlyph from './IconGlyph.vue'
 import RanchWeatherBar from './RanchWeatherBar.vue'
 import MapOverviewDrawer from './map/MapOverviewDrawer.vue'
+import TransferConfirmModal from './map/TransferConfirmModal.vue'
 import TransferDetailModal from './map/TransferDetailModal.vue'
 import ZoneDetailDrawer from './map/ZoneDetailDrawer.vue'
 import ZoneFlocksModal from './map/ZoneFlocksModal.vue'
@@ -88,6 +89,7 @@ const editMode = ref(false)
 const overviewOpen = ref(false)
 const detailOpen = ref(false)
 const flocksModalOpen = ref(false)
+const highlightFlockId = ref<string | null>(null)
 const selectedZoneId = ref<string | null>(null)
 const colorMode = ref<MapColorMode>('zone')
 const filterOpen = ref(false)
@@ -426,12 +428,13 @@ async function toggleTransferLock(id: string, fit = true) {
   if (fit) map.value?.fitTransfer(edge)
 }
 
-async function replayTransfer() {
-  const edge = detailEdge.value
+async function replayTransfer(targetEdge?: MapTransferEdge) {
+  const edge = targetEdge ?? detailEdge.value
   if (!edge) return
   activeTransferDetail.value = null
   detailOpen.value = false
   overviewOpen.value = false
+  flocksModalOpen.value = false
   await nextTick()
   clearTransferLock()
   map.value?.replay(edge)
@@ -439,10 +442,13 @@ async function replayTransfer() {
 
 type RanchSearchMatch = {
   id: string
+  kind: 'zone' | 'flock' | 'device'
   icon: string
   title: string
   detail: string
   zone: Zone
+  flockId?: string
+  deviceId?: string
 }
 
 const searchMatches = computed<RanchSearchMatch[]>(() => {
@@ -451,19 +457,46 @@ const searchMatches = computed<RanchSearchMatch[]>(() => {
   const byZone = new Map(zones.value.map(z => [z.id, z]))
   for (const zone of zones.value) {
     if (!q || zone.name.toLowerCase().includes(q)) {
-      matches.push({ id: zone.id, icon: 'fence', title: zone.name, detail: [t('mapSearchZoneType'), zoneOverlays.value[zone.id]?.areaText || t('noBoundary')].join(' · '), zone })
+      matches.push({
+        id: zone.id,
+        kind: 'zone',
+        icon: 'fence',
+        title: zone.name,
+        detail: [t('mapSearchZoneType'), zoneOverlays.value[zone.id]?.areaText || t('noBoundary')].join(' · '),
+        zone,
+      })
     }
   }
   if (q) {
     for (const flock of flocks.value) {
       if (!flock.zone_id || ![flock.name, flock.number].some(value => value.toLowerCase().includes(q))) continue
       const zone = byZone.get(flock.zone_id)
-      if (zone) matches.push({ id: `flock-${flock.id}`, icon: flock.species || 'SHEEP', title: flock.name, detail: `${t('mapSearchFlockType')} · ${flock.number} · ${zone.name}`, zone })
+      if (zone) {
+        matches.push({
+          id: `flock-${flock.id}`,
+          kind: 'flock',
+          icon: flock.species || 'SHEEP',
+          title: flock.name,
+          detail: `${t('mapSearchFlockType')} · ${flock.number} · ${zone.name}`,
+          zone,
+          flockId: flock.id,
+        })
+      }
     }
     for (const device of devices.value) {
       if (!device.zone_id || ![device.name, device.device_sn].some(value => value.toLowerCase().includes(q))) continue
       const zone = byZone.get(device.zone_id)
-      if (zone) matches.push({ id: `device-${device.id}`, icon: device.product_type, title: device.name, detail: `${t('mapSearchDeviceType')} · ${device.device_sn} · ${zone.name}`, zone })
+      if (zone) {
+        matches.push({
+          id: `device-${device.id}`,
+          kind: 'device',
+          icon: device.product_type,
+          title: device.name,
+          detail: `${t('mapSearchDeviceType')} · ${device.device_sn} · ${zone.name}`,
+          zone,
+          deviceId: device.id,
+        })
+      }
     }
   }
   return q ? matches : matches.slice(0, 8)
@@ -478,28 +511,45 @@ const editZoneOptions = computed(() =>
   zones.value.map(z => ({ label: z.name, value: z.id })),
 )
 
-// Pending transfer options
+const saveDisabledReason = computed<string>(() => {
+  if (busy.value) return ''
+  if (!name.value.trim()) return t('mapSaveDisabledNoName')
+  if (issue.value === 'threePoints') return t('threePoints')
+  if (issue.value === 'intersection') return t('intersection')
+  if (issue.value) return t(issue.value)
+  return ''
+})
+
+// Pending transfer options (enriched with WHP status from both summary & flocks)
 const pendingFromZone = computed(() =>
   pendingTransfer.value ? zones.value.find(z => z.id === pendingTransfer.value!.fromZoneId) ?? null : null,
 )
 const pendingSourceFlocks = computed<MapSummaryFlock[]>(() => {
   if (!pendingTransfer.value) return []
-  const fromSummary = summaryByZone.value[pendingTransfer.value.fromZoneId]
-  if (fromSummary?.flocks.length) return fromSummary.flocks
+  const fromSummary = summaryByZone.value[pendingTransfer.value.fromZoneId]?.flocks ?? []
+  if (fromSummary.length) {
+    return fromSummary.map(sf => {
+      const full = flockById.value[sf.id]
+      return {
+        ...sf,
+        in_withholding: Boolean(sf.in_withholding || full?.in_withholding),
+        withholding_until: sf.withholding_until || full?.withholding_until || null,
+      }
+    })
+  }
   return flocks.value
     .filter(f => f.zone_id === pendingTransfer.value!.fromZoneId && f.status === 'active')
-    .map(f => ({ id: f.id, name: f.name, quantity: f.quantity, dse_per_head: f.dse_per_head ?? null }))
+    .map(f => ({
+      id: f.id,
+      name: f.name,
+      quantity: f.quantity,
+      dse_per_head: f.dse_per_head ?? null,
+      in_withholding: Boolean(f.in_withholding),
+      withholding_until: f.withholding_until ?? null,
+    }))
 })
-const pendingFlockOptions = computed(() =>
-  pendingSourceFlocks.value.map(f => ({
-    label: `${f.name}${f.quantity != null ? ` (${f.quantity} ${t('headUnit')})` : ` (${t('undeclared')})`}`,
-    value: f.id,
-  })),
-)
-const pendingTargetZoneOptions = computed(() =>
-  zones.value
-    .filter(z => z.id !== pendingTransfer.value?.fromZoneId)
-    .map(z => ({ label: z.name, value: z.id })),
+const pendingTargetZones = computed(() =>
+  zones.value.filter(z => z.id !== pendingTransfer.value?.fromZoneId),
 )
 
 // --- Search & Navigation ---
@@ -508,6 +558,7 @@ function selectZoneFromMap(zone: Zone) {
   clearTransferLock()
   overviewOpen.value = false
   flocksModalOpen.value = false
+  highlightFlockId.value = null
   selectedZoneId.value = zone.id
   detailOpen.value = true
   void nextTick(() => detailDrawerRef.value?.setActiveTab('flocks'))
@@ -518,18 +569,42 @@ function openZoneDevicesFromMap(zone: Zone) {
   clearTransferLock()
   overviewOpen.value = false
   flocksModalOpen.value = false
+  highlightFlockId.value = null
   selectedZoneId.value = zone.id
   detailOpen.value = true
   void nextTick(() => detailDrawerRef.value?.setActiveTab('devices'))
 }
 
-function openFlocksModalFromMap(zone: Zone) {
+function openFlocksModalFromMap(zone: Zone, targetFlockId: string | null = null) {
   if (editMode.value) return
   clearTransferLock()
   overviewOpen.value = false
   detailOpen.value = false
   selectedZoneId.value = zone.id
+  highlightFlockId.value = targetFlockId
   flocksModalOpen.value = true
+}
+
+function handleDragTransferStart() {
+  detailOpen.value = false
+  overviewOpen.value = false
+  filterOpen.value = false
+  searchFocused.value = false
+}
+
+function handleBlankMapClick() {
+  if (editMode.value) return
+  filterOpen.value = false
+  searchFocused.value = false
+  if (lockedTransferId.value) {
+    clearTransferLock()
+    return
+  }
+  if (detailOpen.value || overviewOpen.value || selectedZoneId.value) {
+    detailOpen.value = false
+    overviewOpen.value = false
+    selectedZoneId.value = null
+  }
 }
 
 function handleQuickCountFromModal(payload: { zone: Zone; flock: Flock }) {
@@ -549,6 +624,31 @@ function focusAndOpenZone(zone: Zone) {
   }
 }
 
+function handleSearchSelect(match: RanchSearchMatch) {
+  searchFocused.value = false
+  searchQuery.value = ''
+  if (document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur()
+  }
+  if (editMode.value) {
+    void loadZoneIntoEditor(match.zone)
+    return
+  }
+  if (match.kind === 'flock') {
+    openFlocksModalFromMap(match.zone, match.flockId ?? null)
+    void nextTick(() => map.value?.fitZone(match.zone))
+    return
+  }
+  if (match.kind === 'device') {
+    showDevicesLayer.value = true
+    openZoneDevicesFromMap(match.zone)
+    void nextTick(() => map.value?.fitZone(match.zone))
+    return
+  }
+  selectZoneFromMap(match.zone)
+  void nextTick(() => map.value?.fitZone(match.zone))
+}
+
 function leaveSearch(event: FocusEvent) {
   if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) searchFocused.value = false
 }
@@ -564,7 +664,7 @@ function handleSearchEnter() {
   }
   const first = searchMatches.value[0]
   if (first) {
-    focusAndOpenZone(first.zone)
+    handleSearchSelect(first)
   }
 }
 
@@ -674,17 +774,141 @@ function undoChange(reverse = false) {
   }
 }
 
-function handleEditShortcut(e: KeyboardEvent) {
-  if (
-    editMode.value &&
-    !(e.target instanceof HTMLInputElement) &&
-    !(e.target instanceof HTMLTextAreaElement) &&
-    (e.ctrlKey || e.metaKey) &&
-    e.key.toLowerCase() === 'z'
-  ) {
+function handleGlobalKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return
+  const active = document.activeElement
+  const isEditable =
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement ||
+    active instanceof HTMLSelectElement ||
+    (active instanceof HTMLElement && active.isContentEditable)
+
+  if (editMode.value && !isEditable && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault()
     undoChange(e.shiftKey)
+    return
   }
+
+  if (e.key !== 'Escape') return
+  if (isEditable) return
+  // Let nested confirm/sub-drawers handle their own Escape
+  if (removing.value) return
+  if (
+    document.querySelector(
+      '[data-testid="zone-quick-movement-drawer"], [data-testid="zone-quick-task-drawer"], [data-testid="zone-quick-treatment-drawer"], [data-testid="zone-sale-whp-modal"], .n-dialog',
+    )
+  ) {
+    return
+  }
+
+  if (map.value?.isDraggingBubble()) {
+    map.value.cancelDrag()
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
+
+  // 1. Layer panel / filter popover / more attributes popover / search dropdown
+  if (map.value?.isLayerOpen()) {
+    map.value.closeLayer()
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
+  if (filterOpen.value) {
+    filterOpen.value = false
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
+  if (moreAttrsOpen.value) {
+    moreAttrsOpen.value = false
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
+  if (searchFocused.value) {
+    searchFocused.value = false
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
+
+  // 2. Centered modals (TransferConfirmModal / ZoneFlocksModal / TransferDetailModal)
+  if (pendingTransfer.value) {
+    if (!transferAction.busy.value) {
+      pendingTransfer.value = null
+      transferAction.error.value = ''
+    }
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
+  if (flocksModalOpen.value) {
+    flocksModalOpen.value = false
+    highlightFlockId.value = null
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
+  if (activeTransferDetail.value) {
+    activeTransferDetail.value = null
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
+
+  // 3. Right drawers (ZoneDetailDrawer / MapOverviewDrawer)
+  if (detailOpen.value) {
+    detailOpen.value = false
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
+  if (overviewOpen.value) {
+    overviewOpen.value = false
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
+
+  // 4. Transfer route lock
+  if (lockedTransferId.value) {
+    clearTransferLock()
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
+
+  // 5. Edit mode: active vertex -> undo last unclosed vertex -> cancelEdit (dirty check)
+  if (editMode.value) {
+    if (map.value?.hasActiveVertex()) {
+      map.value.clearVertex()
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
+    if (!drawingClosed.value && points.value.length > 0) {
+      changePoints(points.value.slice(0, -1))
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    void cancelEdit()
+    return
+  }
+
+  if (map.value?.isFullscreen()) {
+    map.value.exitFullscreen()
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+}
+
+function handleVertexReopened() {
+  toast.info(t('mapVertexReopenedHint'))
 }
 
 function changePoints(next: Point[], continuing = false) {
@@ -960,7 +1184,7 @@ function handleFocusZoneById(zoneId: string) {
 
 onMounted(() => {
   window.addEventListener('resize', updateViewport)
-  window.addEventListener('keydown', handleEditShortcut)
+  window.addEventListener('keydown', handleGlobalKeydown, true)
   document.addEventListener('visibilitychange', handleVisibilityChange)
   void run(async () => {
     const [zoneList, deviceList, flockList, entList, summaryData, taskList, memberList, assetList] = await Promise.all([
@@ -999,7 +1223,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', updateViewport)
-  window.removeEventListener('keydown', handleEditShortcut)
+  window.removeEventListener('keydown', handleGlobalKeydown, true)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   stopPolling()
 })
@@ -1031,12 +1255,17 @@ onUnmounted(() => {
     :show-devices="showDevicesLayer"
     @update:show-devices="showDevicesLayer = $event"
     @drawing-closed-change="drawingClosed = $event"
+    @vertex-reopened="handleVertexReopened"
     @change="changePoints"
     @choose="selectZoneFromMap"
     @choose-device="openZoneDevicesFromMap"
-    @open-flocks="openFlocksModalFromMap"
+    @open-flocks="z => openFlocksModalFromMap(z, null)"
+    @drag-transfer-start="handleDragTransferStart"
     @drop-transfer="handleDropTransfer"
     @select-transfer="toggleTransferLock($event.id, false)"
+    @open-transfer-detail="tr => { activeTransferDetail = tr }"
+    @replay-transfer="edge => { void replayTransfer(edge) }"
+    @blank-click="handleBlankMapClick"
   >
     <!-- Single-row Top Command Toolbar -->
     <template #topbar>
@@ -1140,7 +1369,7 @@ onUnmounted(() => {
                 class="search-item"
                 :data-testid="'map-search-result-' + match.id"
                 @mousedown.prevent
-                @click="focusAndOpenZone(match.zone)"
+                @click="handleSearchSelect(match)"
               >
                 <span class="search-item__left">
                   <IconGlyph :name="match.icon" :size="16" />
@@ -1270,94 +1499,9 @@ onUnmounted(() => {
       </div>
     </template>
 
-    <!-- Bottom Floating Dock: Compact Transfer Confirm Bar (Read Mode) OR Boundary Edit Dock (Edit Mode) -->
+    <!-- Bottom Floating Dock: Boundary Edit Dock (Edit Mode Only) -->
     <template #default="{ toggleCoordinate, adding }">
       <p v-if="error && !removing" role="alert" class="alert map-alert">{{ t(error) }}</p>
-
-      <div v-if="lockedEdge && !pendingTransfer && !editMode" class="locked-route float-panel" data-testid="map-locked-route">
-        <span>{{ lockedEdge.fromZoneName }} → {{ lockedEdge.toZoneName }}</span>
-        <NButton data-testid="map-transfer-details-btn" @click="activeTransferDetail = lockedEdge.transfer">{{ t('viewDetail') }}</NButton>
-        <NButton quaternary :aria-label="t('close')" data-testid="map-transfer-unlock-btn" @click="clearTransferLock">
-          <IconGlyph name="close" />
-        </NButton>
-      </div>
-      <!-- Lightweight Transfer Confirmation Bar (Drag-and-drop / Quick Transfer) -->
-      <section
-        v-if="!editMode && pendingTransfer"
-        class="float-panel transfer-confirm-bar"
-        data-testid="map-transfer-confirm-bar"
-      >
-        <div class="transfer-confirm-bar__top">
-          <div class="transfer-route-pills">
-            <NTag size="small" round :bordered="false" type="primary">
-              {{ t('mapTransferConfirmTitle') }}
-            </NTag>
-            <span class="transfer-zone-chip">
-              <span
-                v-if="pendingFromZone"
-                class="zone-dot"
-                :style="{ background: zoneColors[pendingFromZone.id] ?? '#F39A50' }"
-              />
-              <b>{{ pendingFromZone?.name ?? '—' }}</b>
-            </span>
-            <span class="transfer-arrow"><IconGlyph name="arrowRight" :size="15" /></span>
-            <NSelect
-              v-model:value="pendingTransfer.toZoneId"
-              size="small"
-              class="transfer-inline-select"
-              :options="pendingTargetZoneOptions"
-              :placeholder="t('mapTransferSelectZone')"
-              :disabled="transferAction.busy.value"
-              data-testid="map-transfer-target-select"
-            />
-          </div>
-          <div class="transfer-confirm-bar__fields">
-            <NSelect
-              v-if="pendingFlockOptions.length > 1"
-              v-model:value="pendingTransfer.flockId"
-              size="small"
-              class="transfer-flock-select"
-              :options="pendingFlockOptions"
-              :disabled="transferAction.busy.value"
-              data-testid="map-transfer-flock-select"
-            />
-            <span v-else-if="pendingFlockOptions.length === 1" class="transfer-single-flock">
-              {{ pendingFlockOptions[0].label }}
-            </span>
-            <NInput
-              v-model:value="pendingTransfer.notes"
-              size="small"
-              clearable
-              class="transfer-notes-input"
-              :maxlength="200"
-              :disabled="transferAction.busy.value"
-              :placeholder="t('mapTransferNotesPlaceholder')"
-              :input-props="inputTestAttrs('map-transfer-notes-input', { 'aria-label': t('notes') })"
-            />
-            <NButton
-              size="small"
-              :disabled="transferAction.busy.value"
-              data-testid="map-transfer-cancel-btn"
-              @click="pendingTransfer = null; transferAction.error.value = ''"
-            >
-              {{ t('cancel') }}
-            </NButton>
-            <NButton
-              size="small"
-              type="primary"
-              :loading="transferAction.busy.value"
-              :disabled="transferAction.busy.value || !pendingTransfer.flockId || !pendingTransfer.toZoneId"
-              data-testid="map-transfer-confirm-btn"
-              @click="confirmPendingTransfer"
-            >
-              {{ t('mapTransferConfirmBtn') }}
-            </NButton>
-          </div>
-        </div>
-        <p v-if="transferAction.error.value" role="alert" class="alert transfer-error">
-          {{ t(transferAction.error.value) }}
-        </p>
-      </section>
 
       <!-- Slimmed Boundary Drawing & Metadata Edit Dock (Edit Mode Only) -->
       <section v-if="editMode" class="float-panel edit-dock" data-testid="zone-edit-dock">
@@ -1480,15 +1624,22 @@ onUnmounted(() => {
           <NButton size="small" class="push" :disabled="busy" data-testid="zone-edit-cancel-btn" @click="cancelEdit">
             {{ t('cancel') }}
           </NButton>
-          <NButton
-            size="small"
-            type="primary"
-            :disabled="busy || !name.trim() || !!issue"
-            data-testid="zone-save-btn"
-            @click="saveZone"
-          >
-            {{ t('save') }}
-          </NButton>
+          <NTooltip :disabled="!saveDisabledReason" placement="top">
+            <template #trigger>
+              <span class="save-btn-wrap" data-testid="zone-save-btn-wrap">
+                <NButton
+                  size="small"
+                  type="primary"
+                  :disabled="busy || !name.trim() || !!issue"
+                  data-testid="zone-save-btn"
+                  @click="saveZone"
+                >
+                  {{ t('save') }}
+                </NButton>
+              </span>
+            </template>
+            <span data-testid="zone-save-disabled-tooltip">{{ saveDisabledReason }}</span>
+          </NTooltip>
         </div>
       </section>
     </template>
@@ -1534,18 +1685,38 @@ onUnmounted(() => {
     :enterprises="enterprises"
     :recent-transfers="effectiveSummary.recent_transfers"
     :zone-colors="zoneColors"
-    @update:show="flocksModalOpen = $event"
+    :highlight-flock-id="highlightFlockId"
+    @update:show="v => { flocksModalOpen = v; if (!v) highlightFlockId = null }"
     @open-drawer="selectZoneFromMap"
     @quick-transfer="handleQuickTransferFromDrawer"
     @quick-count="handleQuickCountFromModal"
     @mutated="() => { void refreshSummaryAndFlocks(true) }"
   />
 
+  <!-- Centered Paddock Transfer Confirmation Modal -->
+  <TransferConfirmModal
+    :show="!editMode && !!pendingTransfer"
+    :from-zone="pendingFromZone"
+    :to-zone-id="pendingTransfer?.toZoneId ?? null"
+    :flock-id="pendingTransfer?.flockId ?? null"
+    :notes="pendingTransfer?.notes ?? ''"
+    :source-flocks="pendingSourceFlocks"
+    :target-zones="pendingTargetZones"
+    :zone-colors="zoneColors"
+    :busy="transferAction.busy.value"
+    :error="transferAction.error.value"
+    @update:to-zone-id="v => { if (pendingTransfer) pendingTransfer.toZoneId = v }"
+    @update:flock-id="v => { if (pendingTransfer) pendingTransfer.flockId = v }"
+    @update:notes="v => { if (pendingTransfer) pendingTransfer.notes = v }"
+    @cancel="pendingTransfer = null; transferAction.error.value = ''"
+    @confirm="confirmPendingTransfer"
+  />
+
   <!-- 72h Transfer & Camera Session Detail Modal -->
   <TransferDetailModal
     :transfer="activeTransferDetail"
     :can-replay="!!detailEdge"
-    @replay="replayTransfer"
+    @replay="() => { void replayTransfer() }"
     :zones="zones"
     :flocks="flocks"
     :devices="devices"
@@ -1740,64 +1911,8 @@ onUnmounted(() => {
 .map-alert {
   margin: 0;
 }
-.transfer-confirm-bar {
-  width: min(820px, 100%);
-  padding: 10px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.transfer-confirm-bar__top {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: space-between;
-}
-.transfer-route-pills {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.transfer-zone-chip {
+.save-btn-wrap {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
-  color: var(--ink);
-}
-.transfer-arrow {
-  display: inline-flex;
-  align-items: center;
-  color: var(--brand-accent);
-  font-weight: 700;
-}
-.transfer-inline-select {
-  width: 170px;
-}
-.transfer-confirm-bar__fields {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.transfer-flock-select {
-  width: 190px;
-}
-.transfer-single-flock {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-  padding: 0 4px;
-}
-.transfer-notes-input {
-  width: 170px;
-}
-.transfer-error {
-  margin: 0;
-  padding: 6px 10px;
-  font-size: 12.5px;
 }
 .edit-dock {
   padding: 8px 12px;
@@ -1901,10 +2016,8 @@ onUnmounted(() => {
   .tactical-topbar.compact > :not(.topbar-search) { display: none; }
   .tactical-topbar.compact .topbar-search { flex: 1; max-width: none; }
 }
-.locked-route { display: flex; align-items: center; gap: 6px; padding: 4px 8px; max-width: 100%; }
-.locked-route span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (pointer: coarse), (max-width: 1180px) {
-  .tactical-topbar :deep(.n-button), .dock-buttons :deep(.n-button), .locked-route :deep(.n-button),
+  .tactical-topbar :deep(.n-button), .dock-buttons :deep(.n-button),
   .filter-popover :deep(.n-button), .filter-checks :deep(.n-checkbox) {
     min-width: 44px;
     min-height: 44px;

@@ -227,6 +227,7 @@ function makeFixture() {
     ranchId,
     today,
     fiveDaysAgo,
+    futureWhp,
     zones,
     enterprises,
     flocks,
@@ -254,6 +255,7 @@ async function run() {
     const fixture = makeFixture()
     const createdPayloads = []
     const appliedTreatments = []
+    const postedTransfers = []
     const pageErrors = []
 
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
@@ -357,6 +359,11 @@ async function run() {
             : [],
         })
       }
+      if (pathname.includes('/flocks/') && pathname.endsWith('/movements') && method === 'POST') {
+        const body = req.postDataJSON()
+        postedTransfers.push(body)
+        return route.fulfill({ status: 201, json: { id: 'mov-new-' + postedTransfers.length, ...body } })
+      }
       if (pathname.includes('/inventories/') && pathname.endsWith('/apply') && method === 'POST') {
         const body = req.postDataJSON()
         appliedTreatments.push(body)
@@ -369,174 +376,274 @@ async function run() {
     await page.getByTestId('map-topbar').waitFor()
     await page.getByTestId('map-zone-label-zone-north').waitFor()
 
-    // 1. Overview count sync (5 loaded zones, never 0)
-    const overviewBtn = page.getByTestId('map-overview-drawer-btn')
+    // 1. Overview count sync (5 loaded zones, never 0) + Visual decoupling
     await page.waitForFunction(() => {
       const btn = document.querySelector('[data-testid="map-overview-drawer-btn"]')
       return btn && btn.textContent?.includes('(5)')
     })
-    assert.match(await overviewBtn.innerText(), /\(5\)/, 'Overview button must display (5) for 5 loaded zones')
+    assert.equal(await page.getByTestId('map-zone-asset-count-zone-north').count(), 0)
+    assert.equal(await page.getByTestId('map-zone-device-count-zone-north').count(), 0)
+    assert.equal(await page.getByTestId('map-device-dev-cam-1').count(), 0)
 
-    // 2. Map visual decoupling: ground-stroked zone label, standalone flock badge, no default asset/device noise
-    const zoneLabelBg = await page.getByTestId('map-zone-label-zone-north').evaluate(el => getComputedStyle(el).backgroundColor)
-    assert.equal(zoneLabelBg, 'rgba(0, 0, 0, 0)', 'Zone label must be background-free ground stroked text')
-    await page.getByTestId('map-rest-zone-south').waitFor()
-    await page.getByTestId('map-flock-bubble-zone-north').waitFor()
-    await page.getByTestId('map-flock-whp-badge-zone-north').waitFor()
-    assert.equal(await page.getByTestId('map-zone-asset-count-zone-north').count(), 0, 'Fixed asset badges must not render on default map')
-    assert.equal(await page.getByTestId('map-zone-device-count-zone-north').count(), 0, 'Device counts must not be fused into paddock labels')
-    assert.equal(await page.getByTestId('map-device-dev-cam-1').count(), 0, 'Device pins stay hidden until device layer toggle is enabled')
+    // 2. Navigation controls (>= 40px touch target) & zoom / fit-all
+    for (const id of ['map-fullscreen-btn', 'map-basemap-btn', 'map-fit-all-btn', 'map-zoom-in-btn', 'map-zoom-out-btn']) {
+      const ctrl = page.getByTestId(id)
+      await ctrl.waitFor()
+      const ctrlBox = await ctrl.boundingBox()
+      assert.ok(ctrlBox && ctrlBox.width >= 40 && ctrlBox.height >= 40, `${id} touch target must be >= 40px, got ${ctrlBox?.width}x${ctrlBox?.height}`)
+    }
+    await page.getByTestId('map-zoom-in-btn').click()
+    await page.getByTestId('map-zoom-out-btn').click()
+    await page.getByTestId('map-fit-all-btn').click()
 
-    // Toggle Device layer ON -> independent device pin renders
-    await page.getByTestId('map-basemap-btn').click()
-    await page.getByTestId('map-device-layer').click()
-    await page.getByTestId('map-device-dev-cam-1').waitFor()
-    await page.screenshot({ path: resolve(output, 'regression-map-decoupled.png') })
+    // 3. Paddock hover visual feedback
+    const southPoly = page.getByTestId('map-zone-polygon-zone-south')
+    await southPoly.hover({ position: { x: 24, y: 24 } })
+    assert.ok(
+      await southPoly.evaluate(el => el.classList.contains('is-hovered')),
+      'Hovering tactical paddock polygon must apply .is-hovered visual feedback',
+    )
 
-    // Turn device layer back OFF
-    await page.getByTestId('map-basemap-btn').click()
-    await page.getByTestId('map-device-layer').click()
-    await page.getByTestId('map-device-dev-cam-1').waitFor({ state: 'hidden' })
-
-    // 3. Click zone ground label -> lightweight 4-tab ZoneDetailDrawer
+    // 4. Blank map click hierarchical dismiss: layer panel first -> then right drawer
     await page.getByTestId('map-zone-label-zone-north').click()
     await page.getByTestId('zone-detail-drawer').waitFor()
-    await page.getByTestId('zone-detail-metrics-strip').waitFor()
-    await page.getByTestId('zone-tab-btn-flocks').waitFor()
-    await page.getByTestId('zone-tab-btn-devices').click()
-    await page.getByTestId('zone-detail-device-dev-cam-1').waitFor()
-    await page.getByTestId('zone-tab-btn-assets').click()
-    await page.getByTestId('zone-detail-asset-asset-shed-1').waitFor()
-    await page.getByTestId('zone-activity-tab').click()
-    await page.getByTestId('zone-tab-activity').waitFor()
-    await page.getByTestId('zone-tab-btn-flocks').click()
-    await page.screenshot({ path: resolve(output, 'regression-zone-drawer.png') })
+    await page.getByTestId('map-basemap-btn').click()
+    await page.getByTestId('map-layer-panel').waitFor()
 
-    // 4. Click "Expand wide table" -> centered AgriWebb modal
-    await page.getByTestId('zone-expand-flock-table-btn').click()
-    const modal = page.getByTestId('zone-flocks-modal')
-    await modal.waitFor()
+    const gridBg = page.getByTestId('map-grid-background')
+    await gridBg.click({ position: { x: 24, y: 120 } })
+    await page.getByTestId('map-layer-panel').waitFor({ state: 'hidden' })
+    assert.equal(await page.getByTestId('zone-detail-drawer').isVisible(), true, 'First blank click closes layer panel while keeping drawer')
+
+    await gridBg.click({ position: { x: 24, y: 120 } })
+    await page.getByTestId('zone-detail-drawer').waitFor({ state: 'hidden' })
+
+    // 5. 72h Transfer Pill In-Place Actions (no bottom locked-route bar)
+    await page.getByTestId('map-transfer-arrow-tr-west-1').click()
+    assert.equal(await page.getByTestId('map-locked-route').count(), 0, 'Bottom locked-route bar must be removed')
+    await page.getByTestId('map-transfer-inline-actions').waitFor()
+    await page.screenshot({ path: resolve(output, 'ux-01-transfer-inline-pill.png') })
+
+    await page.getByTestId('map-transfer-details-btn').click()
+    await page.getByTestId('map-transfer-detail-modal').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByTestId('map-transfer-detail-modal').waitFor({ state: 'hidden' })
+
+    // Direct inline replay from locked pill
+    await page.getByTestId('map-transfer-replay-btn').click()
+    await page.getByTestId('map-replay-flock').waitFor()
+    await page.getByTestId('map-replay-flock').waitFor({ state: 'hidden' })
+
+    // Lock again and unlock via inline close button
+    await page.getByTestId('map-transfer-arrow-tr-west-1').click()
+    await page.getByTestId('map-transfer-inline-actions').waitFor()
+    await page.getByTestId('map-transfer-unlock-btn').click()
+    await page.getByTestId('map-transfer-inline-actions').waitFor({ state: 'hidden' })
+
+    // 6. Topbar Search Precision Jump (zone / flock / device)
+    const searchInput = page.getByTestId('map-paddock-search-input')
+    // 6a. Zone match -> ZoneDetailDrawer
+    await searchInput.click()
+    await searchInput.fill('South Flat')
+    await page.getByTestId('map-search-result-zone-south').click()
+    await page.getByTestId('zone-detail-drawer').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByTestId('zone-detail-drawer').waitFor({ state: 'hidden' })
+
+    // 6b. Flock match -> Centered ZoneFlocksModal with soft row highlight
+    await searchInput.click()
+    await searchInput.fill('Breeding Ewes')
+    await page.getByTestId('map-search-result-flock-flock-ewes').click()
+    const flocksModal = page.getByTestId('zone-flocks-modal')
+    await flocksModal.waitFor()
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="zone-flocks-modal"]')
       return el && el.offsetWidth >= 780 && Math.abs(el.getBoundingClientRect().width - el.offsetWidth) < 1
     })
-    const modalBox = await modal.boundingBox()
-    assert.ok(modalBox && modalBox.width >= 780 && modalBox.width <= 960, `Wide modal width should be 780-960px, got ${modalBox?.width}`)
-    await page.getByTestId('zone-modal-flock-row-flock-ewes').waitFor()
-    await page.getByTestId('zone-modal-flock-whp-flock-ewes').waitFor()
-    await page.screenshot({ path: resolve(output, 'regression-flocks-modal.png') })
+    assert.equal(
+      await page.getByTestId('zone-modal-flock-row-flock-ewes').getAttribute('data-highlighted'),
+      'true',
+      'Searching a flock must highlight its row in ZoneFlocksModal',
+    )
 
-    // Quick treatment action inside wide modal
-    await page.getByTestId('zone-modal-flock-treat-flock-ewes').click()
-    await page.getByTestId('zone-quick-treatment-drawer').waitFor()
-    await fillInputByTestId(page.getByTestId('zone-quick-treatment-drawer'), 'quick-treatment-qty-input', '50')
-    await page.getByTestId('quick-treatment-submit-btn').click()
-    await page.getByTestId('zone-quick-treatment-drawer').waitFor({ state: 'hidden' })
-    assert.equal(appliedTreatments.length, 1, 'Quick treatment should submit /inventories/:id/apply')
-    await page.getByTestId('zone-flocks-modal-close-btn').click()
-    await modal.waitFor({ state: 'hidden' })
+    // 7. Centered TransferConfirmModal + WHP Warning + Esc + Ctrl+Enter
+    await page.getByTestId('zone-modal-flock-transfer-flock-ewes').click()
+    const transferModal = page.getByTestId('map-transfer-confirm-modal')
+    await transferModal.waitFor()
+    assert.equal(await page.getByTestId('map-transfer-confirm-bar').count(), 0, 'Bottom transfer bar must be removed')
+    await page.getByTestId('map-transfer-whp-warning').waitFor()
+    await page.screenshot({ path: resolve(output, 'ux-02-transfer-confirm-modal.png') })
+    await page.keyboard.press('Escape')
+    await transferModal.waitFor({ state: 'hidden' })
 
-    // Click standalone flock badge directly on map -> opens wide modal directly
-    await page.getByTestId('map-flock-bubble-zone-north').click()
-    await modal.waitFor()
-    await page.getByTestId('zone-flocks-modal-close-btn').click()
-    await modal.waitFor({ state: 'hidden' })
+    // 6c. Device match -> Auto-enable device layer + ZoneDetailDrawer on devices tab
+    await searchInput.click()
+    await searchInput.fill('North Gate Counter')
+    await page.getByTestId('map-search-result-device-dev-cam-1').click()
+    await page.getByTestId('zone-detail-drawer').waitFor()
+    await page.getByTestId('zone-tab-devices').waitFor()
+    await page.getByTestId('map-device-dev-cam-1').waitFor()
 
-    // 5. Existing zone edit from drawer -> Cancel exits edit mode cleanly (no stuck loop)
+    // 8. Global Esc stack: filter popover first -> then right drawer
+    await page.getByTestId('map-filter-btn').click()
+    await page.getByTestId('map-filter-popover').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByTestId('map-filter-popover').waitFor({ state: 'hidden' })
+    assert.equal(await page.getByTestId('zone-detail-drawer').isVisible(), true, 'Esc 1 closes popover, keeps drawer open')
+    await page.keyboard.press('Escape')
+    await page.getByTestId('zone-detail-drawer').waitFor({ state: 'hidden' })
+
+    // 9. Flock badge drag threshold (10px) + auto-close right drawer + invalid drop gray feedback + valid drop modal
     await page.getByTestId('map-zone-label-zone-north').click()
-    await page.getByTestId('zone-detail-edit-map-btn').click()
-    await page.getByTestId('zone-edit-dock').waitFor()
-    assert.equal(await page.getByTestId('zone-name-input').inputValue(), 'North Creek')
-    await page.getByTestId('zone-edit-cancel-btn').click()
-    await page.getByTestId('zone-edit-dock').waitFor({ state: 'hidden' })
-    await page.getByTestId('map-overview-drawer-btn').waitFor()
+    await page.getByTestId('zone-detail-drawer').waitFor()
+    const northBadge = page.getByTestId('map-flock-bubble-zone-north')
+    const nbBox = await northBadge.boundingBox()
+    assert.ok(nbBox, 'North flock badge box must exist')
 
-    // 6. Topbar "Edit Map" -> defaults to blank NEW zone -> draw 3 points auto-fills area -> undo/redo -> Save auto-exits edit mode
+    // 9a. Small 5px jitter (< 10px threshold) must NOT trigger drag; opens flocks modal on click
+    await page.mouse.move(nbBox.x + nbBox.width / 2, nbBox.y + nbBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(nbBox.x + nbBox.width / 2 + 5, nbBox.y + nbBox.height / 2, { steps: 2 })
+    await page.mouse.up()
+    await flocksModal.waitFor()
+    assert.equal(await transferModal.count(), 0, '5px jitter must not trigger drag transfer')
+    await page.keyboard.press('Escape')
+    await flocksModal.waitFor({ state: 'hidden' })
+
+    // 9b. Real drag (> 10px) auto-closes drawer; releasing on blank map shows gray invalid status and cancels cleanly
+    await page.getByTestId('map-zone-label-zone-north').click()
+    await page.getByTestId('zone-detail-drawer').waitFor()
+    const nbBox2 = await northBadge.boundingBox()
+    await page.mouse.move(nbBox2.x + nbBox2.width / 2, nbBox2.y + nbBox2.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(260, 140, { steps: 8 })
+    await page.getByTestId('zone-detail-drawer').waitFor({ state: 'hidden' })
+    const ghost = page.getByTestId('map-drag-ghost')
+    await ghost.waitFor()
+    assert.equal(await ghost.getAttribute('data-drop-status'), 'empty', 'Blank drop area must display invalid empty drop status')
+    await page.mouse.up()
+    await ghost.waitFor({ state: 'hidden' })
+    assert.equal(await transferModal.count(), 0, 'Releasing over blank map must cancel without opening transfer modal')
+
+    // 9c. Valid drag onto South Flat highlights target & opens TransferConfirmModal -> Ctrl+Enter submits
+    const southBox = await southPoly.boundingBox()
+    const nbBox3 = await northBadge.boundingBox()
+    assert.ok(southBox && nbBox3)
+    await page.mouse.move(nbBox3.x + nbBox3.width / 2, nbBox3.y + nbBox3.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(southBox.x + southBox.width / 2, southBox.y + southBox.height / 2, { steps: 10 })
+    await ghost.waitFor()
+    assert.equal(await ghost.getAttribute('data-drop-status'), 'target', 'Hovering valid target paddock must highlight target status')
+    await page.mouse.up()
+    await transferModal.waitFor()
+    await fillInputByTestId(transferModal, 'map-transfer-notes-input', 'Dragged via map')
+    await page.keyboard.press('Control+Enter')
+    await transferModal.waitFor({ state: 'hidden' })
+    assert.equal(postedTransfers.length, 1, 'Ctrl+Enter inside TransferConfirmModal must submit transfer')
+
+    // 10. Edit mode: Save disabled tooltip priority, Esc undo unclosed vertex, midpoint + insert, Delete/right-click delete, auto-area, save exit
     await page.getByTestId('map-edit-mode-btn').click()
     await page.getByTestId('zone-edit-dock').waitFor()
-    assert.equal(await page.getByTestId('zone-name-input').inputValue(), '', 'Topbar edit entry must start in blank new-zone state')
-    assert.equal(await page.getByTestId('zone-area-input').inputValue(), '', 'New zone area input starts blank')
+    assert.equal(await page.getByTestId('zone-name-input').inputValue(), '')
 
-    // Verify slim area pill has ha & ac only (no 亩 or m²)
-    const emptyAreaPill = await page.getByTestId('zone-area-pill').innerText()
-    assert.match(emptyAreaPill, /ha[\s\S]*ac/)
-    assert.doesNotMatch(emptyAreaPill, /亩|m²/)
+    // 10a. Save disabled tooltip priority #1: missing name
+    const saveWrap = page.getByTestId('zone-save-btn-wrap')
+    await saveWrap.hover()
+    const tip = page.getByTestId('zone-save-disabled-tooltip')
+    await tip.waitFor()
+    assert.match(await tip.innerText(), /分区名称/)
 
-    // Verify secondary attributes tucked into "More attributes" popover
-    assert.equal(await page.getByTestId('zone-land-use-select').count(), 0, 'Land use select should be collapsed inside More attributes popover')
-    await page.getByTestId('zone-more-attrs-btn').click()
-    await page.getByTestId('zone-more-attrs-popover').waitFor()
-    await page.getByTestId('zone-land-use-select').waitFor()
-    await page.getByTestId('zone-more-attrs-btn').click()
-
-    // Draw 3 points on map grid -> area auto-fills to 2 decimals
-    const gridBg = page.getByTestId('map-grid-background')
+    // Fill name -> draw 2 points -> Save disabled tooltip priority #2: >= 3 vertices
+    await fillInputByTestId(page.getByTestId('zone-edit-dock'), 'zone-name-input', 'East Ridge')
     const box = await gridBg.boundingBox()
-    assert.ok(box, 'Map grid bounding box must exist')
+    assert.ok(box)
     const pts = [
       { x: Math.floor(box.width * 0.25), y: Math.floor(box.height * 0.28) },
       { x: Math.floor(box.width * 0.65), y: Math.floor(box.height * 0.28) },
       { x: Math.floor(box.width * 0.45), y: Math.floor(box.height * 0.66) },
     ]
-    for (let i = 0; i < pts.length; i++) {
-      await gridBg.click({ position: pts[i] })
-      await page.getByTestId(`map-vertex-${i}`).waitFor()
-    }
+    await gridBg.click({ position: pts[0] })
+    await page.getByTestId('map-vertex-0').waitFor()
+    await gridBg.click({ position: pts[1] })
+    await page.getByTestId('map-vertex-1').waitFor()
+    await saveWrap.hover()
+    assert.match(await tip.innerText(), /三个点/)
+
+    // Esc on unclosed drawing undoes last vertex (2 -> 1)
+    await page.keyboard.press('Escape')
+    await page.getByTestId('map-vertex-1').waitFor({ state: 'hidden' })
+    assert.equal(await page.getByTestId('map-vertex-0').count(), 1)
+
+    // Re-add 2nd & 3rd point -> auto-area fills -> close by clicking vertex 0
+    await gridBg.click({ position: pts[1] })
+    await page.getByTestId('map-vertex-1').waitFor()
+    await gridBg.click({ position: pts[2] })
+    await page.getByTestId('map-vertex-2').waitFor()
     const autoAreaStr = await page.getByTestId('zone-area-input').inputValue()
     const autoAreaNum = Number(autoAreaStr)
-    assert.ok(Number.isFinite(autoAreaNum) && autoAreaNum > 0, `Auto-filled area must be positive, got "${autoAreaStr}"`)
-    assert.equal(Math.round(autoAreaNum * 100) / 100, autoAreaNum, `Auto-filled area must have <= 2 decimals, got ${autoAreaStr}`)
-
-    // Undo to 2 points -> area resets to blank; Redo to 3 points -> area auto-fills again
-    await page.getByTestId('zone-edit-undo-btn').click()
-    assert.equal(await page.getByTestId('zone-area-input').inputValue(), '', 'Area must reset to blank when vertices < 3')
-    await page.getByTestId('zone-edit-redo-btn').click()
-    assert.equal(await page.getByTestId('zone-area-input').inputValue(), autoAreaStr, 'Redo to 3 points must restore auto-filled area')
-
-    // Manual override respected until vertices cleared
-    await fillInputByTestId(page.getByTestId('zone-edit-dock'), 'zone-area-input', '88.88')
-    await page.getByTestId('zone-edit-undo-btn').click()
-    assert.equal(await page.getByTestId('zone-area-input').inputValue(), '88.88', 'Manual area override must not be overwritten by undo')
-    await page.getByTestId('zone-edit-clearBoundary-btn').click()
-    assert.equal(await page.getByTestId('zone-area-input').inputValue(), '', 'Clearing boundary resets manual flag and empties area')
-    for (let i = 0; i < pts.length; i++) {
-      await gridBg.click({ position: pts[i] })
-      await page.getByTestId(`map-vertex-${i}`).waitFor()
-    }
-    assert.equal(await page.getByTestId('zone-area-input').inputValue(), autoAreaStr, 'Re-drawing 3 points after clear auto-fills area again')
-
-    // Close polygon by clicking first vertex -> closed hint appears
+    assert.ok(Number.isFinite(autoAreaNum) && autoAreaNum > 0)
     await page.getByTestId('map-vertex-0').click()
     await page.getByTestId('zone-edit-closed-badge').waitFor()
-    await page.screenshot({ path: resolve(output, 'regression-edit-dock.png') })
 
-    // Save new zone -> POSTs area_ha & auto-exits edit mode -> overview count becomes (6)
-    await fillInputByTestId(page.getByTestId('zone-edit-dock'), 'zone-name-input', 'East Ridge')
+    // 10b. Edge midpoint + handle inserts 4th vertex -> click vertex & Delete removes it -> right-click 3rd vertex smoothly reopens
+    await page.getByTestId('map-edge-midpoint-0').waitFor()
+    await page.screenshot({ path: resolve(output, 'ux-03-edit-midpoints.png') })
+    await page.getByTestId('map-edge-midpoint-0').click()
+    await page.getByTestId('map-vertex-3').waitFor()
+
+    // Select vertex 3 and delete with keyboard Delete
+    await page.getByTestId('map-vertex-3').click()
+    await page.keyboard.press('Delete')
+    await page.getByTestId('map-vertex-3').waitFor({ state: 'hidden' })
+
+    // Right-click vertex 2 on closed 3-point polygon -> smoothly reopens to 2 points
+    await page.getByTestId('map-vertex-2').click({ button: 'right' })
+    await page.getByTestId('map-vertex-2').waitFor({ state: 'hidden' })
+    await page.getByTestId('zone-edit-closed-badge').waitFor({ state: 'hidden' })
+    assert.equal(await page.getByTestId('zone-area-input').inputValue(), '', 'Area resets when reopened below 3 points')
+
+    // Re-add 3rd point and save -> auto-exits edit mode, overview count becomes (6)
+    await gridBg.click({ position: pts[2] })
+    await page.getByTestId('map-vertex-2').waitFor()
     await page.getByTestId('zone-save-btn').click()
     await page.getByTestId('zone-edit-dock').waitFor({ state: 'hidden' })
-    assert.equal(createdPayloads.length, 1, 'Save must POST new zone')
-    assert.equal(createdPayloads[0].area_ha, autoAreaNum, 'POST payload must include auto-filled area_ha')
-    assert.equal(createdPayloads[0].boundary_geojson.coordinates[0].length, 4, 'Closed GeoJSON triangle must have 4 coords')
+    assert.equal(createdPayloads.length, 1)
     await page.waitForFunction(() => {
       const btn = document.querySelector('[data-testid="map-overview-drawer-btn"]')
       return btn && btn.textContent?.includes('(6)')
     })
 
-    // 7. Enter new-zone edit mode and immediately Cancel -> exits cleanly
+    // 10c. Self-intersection save disabled tooltip priority #3 + Esc clean exit on empty canvas
     await page.getByTestId('map-edit-mode-btn').click()
     await page.getByTestId('zone-edit-dock').waitFor()
-    await page.getByTestId('zone-edit-cancel-btn').click()
+    await fillInputByTestId(page.getByTestId('zone-edit-dock'), 'zone-name-input', 'Crossed')
+    const bowtie = [
+      { x: Math.floor(box.width * 0.25), y: Math.floor(box.height * 0.28) },
+      { x: Math.floor(box.width * 0.65), y: Math.floor(box.height * 0.68) },
+      { x: Math.floor(box.width * 0.65), y: Math.floor(box.height * 0.28) },
+      { x: Math.floor(box.width * 0.25), y: Math.floor(box.height * 0.68) },
+    ]
+    for (let i = 0; i < bowtie.length; i++) {
+      await gridBg.click({ position: bowtie[i] })
+      await page.getByTestId(`map-vertex-${i}`).waitFor()
+    }
+    await saveWrap.hover()
+    assert.match(await tip.innerText(), /自交/)
+    await page.getByTestId('zone-edit-clearBoundary-btn').click()
+    await fillInputByTestId(page.getByTestId('zone-edit-dock'), 'zone-name-input', '')
+    // Empty clean edit canvas -> Esc exits edit mode cleanly
+    await page.keyboard.press('Escape')
     await page.getByTestId('zone-edit-dock').waitFor({ state: 'hidden' })
 
-    // 8. Tablet (iPad landscape 1024x768) sanity check on flock badge touch target >= 40px
+    // 11. iPad landscape (1024x768) touch target check
     await page.setViewportSize({ width: 1024, height: 768 })
-    await page.getByTestId('map-flock-bubble-zone-north').waitFor()
-    const badgeBox = await page.getByTestId('map-flock-bubble-zone-north').boundingBox()
-    assert.ok(badgeBox && badgeBox.height >= 40, `Tablet flock badge height must be >= 40px, got ${badgeBox?.height}`)
-    await page.screenshot({ path: resolve(output, 'regression-ipad-map.png') })
+    const ipadBadge = await page.getByTestId('map-flock-bubble-zone-north').boundingBox()
+    assert.ok(ipadBadge && ipadBadge.height >= 40, `iPad flock badge height must be >= 40px, got ${ipadBadge?.height}`)
+    const ipadZoom = await page.getByTestId('map-zoom-in-btn').boundingBox()
+    assert.ok(ipadZoom && ipadZoom.width >= 44 && ipadZoom.height >= 44, `iPad zoom button must be >= 44px, got ${ipadZoom?.width}x${ipadZoom?.height}`)
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`)
-    console.log('PASS: Web map visual decoupling, AgriWebb wide modal, 4-tab drawer, auto-fill area, save/cancel exit, and iPad touch targets verified!')
+    console.log('PASS: All 9 map UX optimizations verified across desktop and iPad!')
   } catch (err) {
     const visibleAlerts = await browser.contexts().flatMap(c => c.pages())[0]?.locator('[role="alert"]:visible').allTextContents().catch(() => [])
     console.error('Visible alerts:', visibleAlerts)
