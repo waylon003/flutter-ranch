@@ -399,6 +399,7 @@ const transferEdges = computed<MapTransferEdge[]>(() => {
     out.push({
       id: tr.id,
       transfer: tr,
+      flock: flockById.value[tr.flock_id],
       fromZoneId: tr.from_zone_id!,
       toZoneId: tr.to_zone_id,
       fromPoint: centers.get(tr.from_zone_id!)!,
@@ -1314,6 +1315,7 @@ onUnmounted(() => {
         :transfers="filters.showTransfers ? transferEdges : []"
         @choose-zone="selectZoneFromMap"
         @open-flocks="openFlocksModalFromMap"
+        @open-transfer="toggleTransferLock($event)"
         @blank-click="handleBlankMapClick"
         @fallback="switchView('2d')"
       />

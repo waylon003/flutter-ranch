@@ -93,6 +93,7 @@ export interface ZoneOverlayData {
 export interface MapTransferEdge {
   id: string
   transfer: MapSummaryTransfer
+  flock?: Pick<Flock, 'species' | 'breed'>
   fromZoneId: string
   toZoneId: string
   fromPoint: Point

@@ -17,6 +17,7 @@ import {
   InstancedMesh,
   LineBasicMaterial,
   LineLoop,
+  MathUtils,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -33,7 +34,7 @@ import {
 import type { MapTransferEdge, ZoneOverlayData } from '../map/types'
 import type { Point, Zone } from '../workspace'
 import { pointInPolygon } from '../zoneColors'
-import { loadModel, type ModelName, type ModelPart } from './assets'
+import { cachedRunner, loadModel, type ModelName, type ModelPart } from './assets'
 import type { createProjection } from './projection'
 import { makeTerrain, type Survey, type Terrain } from './terrain'
 
@@ -100,14 +101,47 @@ function gridCuts(x: number, z: number, u: number, v: number, step: number) {
   return cuts.sort((a, b) => a - b)
 }
 
+// 对两条共线围栏投影取交集，允许一侧多出分段点。角点相接不算共用围栏。
+function sharedGate(from: Point[], to: Point[], tolerance: number) {
+  let best = tolerance
+  let gate: Point | undefined
+  for (let i = 0; i < from.length; i++) {
+    const [x, z] = from[i],
+      [u, v] = from[(i + 1) % from.length]
+    const length = Math.hypot(u - x, v - z)
+    if (length <= tolerance) continue
+    const dx = (u - x) / length,
+      dz = (v - z) / length
+    for (let j = 0; j < to.length; j++) {
+      const [a, b] = to[j],
+        [c, d] = to[(j + 1) % to.length]
+      if (
+        Math.abs((a - x) * dz - (b - z) * dx) > tolerance ||
+        Math.abs((c - x) * dz - (d - z) * dx) > tolerance
+      )
+        continue
+      const p = (a - x) * dx + (b - z) * dz,
+        q = (c - x) * dx + (d - z) * dz
+      const low = Math.max(0, Math.min(p, q)),
+        high = Math.min(length, Math.max(p, q))
+      if (high - low <= best) continue
+      best = high - low
+      const mid = (low + high) / 2
+      gate = [x + dx * mid, z + dz * mid]
+    }
+  }
+  return gate
+}
+
 function trail(
   edge: MapTransferEdge,
   start: Vector3,
   end: Vector3,
   terrain: Terrain,
-  radius: number,
-  viewport: Vector2,
+  projection: Projection,
 ) {
+  const { radius, rings } = projection
+  const gate = sharedGate(rings.get(edge.fromZoneId)!, rings.get(edge.toZoneId)!, radius * 1e-5)
   const dx = end.x - start.x,
     dz = end.z - start.z
   const span = Math.hypot(dx, dz)
@@ -116,96 +150,50 @@ function trail(
   const gap = Math.min(span * 0.065, radius * 0.045, (radius * 0.3) / edge.curveTotal)
   const bend = (edge.fromZoneId < edge.toZoneId ? 1 : -1) * Math.min(span * 0.085, radius * 0.07) + lane * gap
   const points: Vector3[] = []
-  const lift = radius * 0.004
+  const lengths: number[] = []
+  let distance = 0
   function add(x: number, z: number) {
-    const pt = new Vector3(x, terrain.sampleTerrainHeight(x, z) + lift, z)
-    if (!points.length || pt.distanceToSquared(points[points.length - 1]) > radius * radius * 1e-14)
-      points.push(pt)
+    const pt = new Vector3(x, terrain.sampleTerrainHeight(x, z), z)
+    const previous = points.at(-1)
+    if (previous) {
+      const segment = pt.distanceTo(previous)
+      if (segment < radius * 1e-7) return
+      distance += segment
+    }
+    points.push(pt)
+    lengths.push(distance)
   }
   let x = start.x,
     z = start.z
-  for (let i = 1; i <= 32; i++) {
-    const t = i / 32,
-      offset = (Math.sin(t * Math.PI) * bend) / span
-    const u = start.x + dx * t - dz * offset,
-      v = start.z + dz * t + dx * offset
+  function lineTo(u: number, v: number) {
     for (const cut of gridCuts(x, z, u, v, terrain.step)) add(x + (u - x) * cut, z + (v - z) * cut)
     x = u
     z = v
   }
-  add(end.x, end.z)
-  // 沿三维折线累计实际里程，粒子跨坡、跨网格时也保持匀速。
-  const positions: number[] = [],
-    directions: number[] = [],
-    uv: number[] = [],
-    indices: number[] = []
-  const tangent = new Vector3()
-  let distance = 0
-  points.forEach((point, i) => {
-    if (i) distance += point.distanceTo(points[i - 1])
-    tangent.subVectors(points[i + 1] ?? point, points[i - 1] ?? point).normalize()
-    for (const sign of [-1, 1]) {
-      positions.push(point.x, point.y, point.z)
-      directions.push(tangent.x, tangent.y, tangent.z)
-      uv.push(distance, sign)
+  if (gate) {
+    lineTo(gate[0], gate[1])
+    lineTo(end.x, end.z)
+  } else {
+    for (let i = 1; i <= 32; i++) {
+      const t = i / 32,
+        offset = (Math.sin(t * Math.PI) * bend) / span
+      lineTo(start.x + dx * t - dz * offset, start.z + dz * t + dx * offset)
     }
-    const k = i * 2
-    if (i) indices.push(k - 2, k - 1, k, k, k - 1, k + 1)
-  })
-  const geometry = new BufferGeometry()
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('along', new Float32BufferAttribute(directions, 3))
-  geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2))
-  geometry.setIndex(indices)
-  // 在屏幕空间展开光带，缩放时保持线宽。虚线、柔光和流光共用一次绘制。
-  const material = new ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    forceSinglePass: true,
-    uniforms: {
-      viewport: { value: viewport },
-      tint: { value: new Color(edge.isCamera ? '#36efcf' : '#ffc05a') },
-      intensity: { value: 0.72 },
-      travel: { value: 0 },
-      pixelRatio: { value: 1 },
-      spacing: { value: distance / (span > radius * 0.5 ? 3 : 2) },
-    },
-    vertexShader: `
-      attribute vec3 along;
-      uniform vec2 viewport;
-      varying vec2 track;
-      void main(){
-        vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.);
-        vec4 d=projectionMatrix*modelViewMatrix*vec4(along,0.);
-        vec2 direction=(d.xy*p.w-p.xy*d.w)*viewport;
-        vec2 normal=vec2(-direction.y,direction.x)/max(length(direction),.00001);
-        p.xy+=normal*uv.y*10.*p.w/viewport;
-        track=vec2(uv.x,uv.y*5.);
-        gl_Position=p;
-      }`,
-    fragmentShader: `
-      uniform vec3 tint;
-      uniform float intensity, travel, spacing, pixelRatio;
-      varying vec2 track;
-      void main(){
-        float side=abs(track.y);
-        float phase=fract((track.x-travel)/spacing+.5)-.5;
-        float px=max(length(vec2(dFdx(track.x),dFdy(track.x))),.00001);
-        float alongPx=phase*spacing/(px*pixelRatio);
-        float pulse=length(vec2(alongPx*.78,side));
-        float point=1.-smoothstep(1.05,2.15,pulse);
-        float dash=1.-smoothstep(.64,.78,fract(track.x*6./spacing));
-        float line=(1.-smoothstep(.3,1.15,side))*(.38+.55*dash);
-        float glow=exp(-side*side*.26)*.2+exp(-pulse*pulse*.09)*.38;
-        float alpha=min(1.,line+glow+point);
-        gl_FragColor=vec4(mix(tint,vec3(1.),point*.5),alpha*intensity);
-        #include <colorspace_fragment>
-      }`,
-  })
-  const mesh = new Mesh(geometry, material)
-  mesh.renderOrder = 3
-  return { edge, points, mesh }
+  }
+  add(end.x, end.z)
+
+  // 按三维里程采样，坡度和地形网格密度不影响行进速度。
+  function sample(at: number, out: Vector3) {
+    let lo = 0,
+      hi = lengths.length - 1
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1
+      if (lengths[mid] < at) lo = mid
+      else hi = mid
+    }
+    return out.lerpVectors(points[lo], points[hi], (at - lengths[lo]) / (lengths[hi] - lengths[lo]))
+  }
+  return { points, distance, sample }
 }
 
 function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean) {
@@ -372,6 +360,158 @@ function fallbackFlock(animals: Animal[], terrain: Terrain) {
   return wool
 }
 
+function contactShadows(count: number, terrain: Terrain) {
+  // 一批共用一张接触阴影网格，外沿逐点采样，避免坡面悬空。
+  const shade = new Float32BufferAttribute(new Float32Array(count * 33), 3)
+  const fade: number[] = [],
+    triangles: number[] = []
+  const circle: Point[] = [[0, 0]]
+  for (let j = 0; j < 10; j++)
+    circle.push([Math.cos((j * Math.PI) / 5) * 1.2, Math.sin((j * Math.PI) / 5) * 1.2])
+  function shadow(i: number, x: number, z: number, u: number) {
+    for (let j = 0; j < circle.length; j++) {
+      const a = x + circle[j][0] * u,
+        b = z + circle[j][1] * u
+      shade.setXYZ(i * 11 + j, a, terrain.sampleTerrainHeight(a, b) + u * 0.03, b)
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    fade.push(1, 1, 1, 0.52)
+    const base = i * 11
+    for (let j = 0; j < 10; j++) {
+      fade.push(1, 1, 1, 0)
+      triangles.push(base, base + 1 + ((j + 1) % 10), base + 1 + j)
+    }
+  }
+  const shadows = new BufferGeometry()
+  shadows.setAttribute('position', shade.setUsage(DynamicDrawUsage))
+  shadows.setAttribute('color', new Float32BufferAttribute(fade, 4))
+  shadows.setIndex(triangles)
+  const contact = new Mesh(
+    shadows,
+    new MeshBasicMaterial({ color: '#211c14', vertexColors: true, transparent: true, depthWrite: false }),
+  )
+  contact.raycast = () => {}
+  return { contact, shadow, shade, shadows }
+}
+
+function isCattle(f: { species?: string; breed?: string }) {
+  return /cattle|beef|angus|bovine|hereford|brahman|cow|牛/i.test([f.species, f.breed].join(' '))
+}
+
+function transferSpecies(edge: MapTransferEdge, overlays: Record<string, ZoneOverlayData>): 'yang' | 'niu' {
+  const flocks = [...overlays[edge.toZoneId].flocks, ...overlays[edge.fromZoneId].flocks]
+  const flock = edge.flock ?? flocks.find((f) => f.id === edge.transfer.flock_id) ?? flocks[0]
+  return flock && isCattle(flock) ? 'niu' : 'yang'
+}
+
+// 以身长为单位的前后间距和侧向偏移。领头先进入，队尾离开后整队才进入下一轮。
+const formation = [
+  [0, 0],
+  [1.12, -0.55],
+  [1.48, 0.51],
+  [2.33, -0.39],
+  [2.69, 0.67],
+] as const
+const maxTeams = 8
+
+function transferTeam(
+  edge: MapTransferEdge,
+  path: ReturnType<typeof trail>,
+  name: 'yang' | 'niu',
+  terrain: Terrain,
+  radius: number,
+  index: number,
+  total: number,
+) {
+  const group = new Group()
+  const cow = name === 'niu'
+  const length = Math.min(radius * (cow ? 0.041 : 0.033), path.distance * 0.043)
+  const tail = formation[formation.length - 1][0] * length
+  const { contact, shadow, shade } = contactShadows(formation.length, terrain)
+  contact.frustumCulled = false
+  group.add(contact)
+  const members = formation.map(() => {
+    const body = new Group()
+    const material = new MeshStandardMaterial({ color: cow ? '#342e2b' : '#f8f0da', transparent: true })
+    solid(body, new IcosahedronGeometry(1, 1), material, 0, 0.38, -0.06).scale.set(0.21, 0.24, 0.44)
+    solid(body, new IcosahedronGeometry(0.15, 1), material, 0, 0.48, 0.36)
+    for (const x of [-0.12, 0.12])
+      for (const z of [-0.31, 0.21])
+        solid(body, new CylinderGeometry(0.045, 0.032, 0.28, 5), material, x, 0.14, z)
+    body.traverse((part) => {
+      part.castShadow = false
+    })
+    group.add(body)
+    return { body, material, model: null as ModelPart | null }
+  })
+  let night = false
+  function light(dark: boolean) {
+    night = dark
+    for (const member of members) member.material.emissive.set(dark ? 0x424855 : 0x000000)
+  }
+  void cachedRunner(name).then((part) => {
+    if (!part || !group.parent?.parent) return
+    for (const member of members) {
+      disposeTree(member.body)
+      member.material = part.material.clone()
+      member.material.transparent = true
+      member.model = new Mesh(part.geometry, member.material)
+      member.model.receiveShadow = true
+      member.body.add(member.model)
+    }
+    light(night)
+  })
+
+  const slot = index % maxTeams
+  const turns = Math.ceil((total - slot) / maxTeams)
+  const turn = Math.floor(index / maxTeams)
+  const centre = new Vector3(),
+    before = new Vector3(),
+    after = new Vector3()
+  const h = terrain.sampleTerrainHeight
+  let opacity = 1
+  function focus(dim: boolean) {
+    opacity = dim ? 0.28 : 1
+    contact.material.opacity = opacity
+  }
+  function animate(time: number) {
+    const cycle = time / 8500 + slot * 0.382
+    group.visible = Math.floor(cycle) % turns === turn
+    if (!group.visible) return
+    const progress = (cycle % 1) * (path.distance + tail)
+    for (let i = 0; i < members.length; i++) {
+      const member = members[i]
+      const body = member.body
+      const at = MathUtils.clamp(progress - formation[i][0] * length, 0, path.distance)
+      const fade = MathUtils.smoothstep(Math.min(at, path.distance - at), 0, path.distance * 0.1)
+      path.sample(at, centre)
+      path.sample(Math.max(0, at - length * 0.4), before)
+      path.sample(Math.min(path.distance, at + length * 0.4), after)
+      const yaw = Math.atan2(after.x - before.x, after.z - before.z)
+      const stride = time * 0.014 + i * 2.4
+      const sway = Math.sin(stride)
+      const size = length * fade
+      // 领头始终走在中心线上，确保经过共用围栏的门中点。
+      const lateral = i === 0 ? 0 : (formation[i][1] + 0.035 * sway) * size
+      const x = centre.x + Math.cos(yaw) * lateral,
+        z = centre.z - Math.sin(yaw) * lateral
+      body.visible = fade > 0
+      member.material.opacity = fade * opacity
+      body.position.set(x, h(x, z), z)
+      const dx = h(x + length * 0.5, z) - h(x - length * 0.5, z)
+      const dz = h(x, z + length * 0.5) - h(x, z - length * 0.5)
+      body.rotation.set(-Math.atan2(dz, length), yaw, Math.atan2(dx, length) + sway * 0.045, 'ZXY')
+      // 从蹄底向上起伏，保持接地点不跳离坡面。
+      body.scale.set(size, size * (1 + 0.065 * Math.cos(stride * 2)), size)
+      if (member.model) member.model.morphTargetInfluences![0] = 0.5 + 0.5 * sway
+      shadow(i, x, z, size * 0.52)
+    }
+    shade.needsUpdate = true
+  }
+  return { edge, points: path.points, group, members, animate, focus, light }
+}
+
 function flock(
   ring: Point[],
   center: Point,
@@ -386,8 +526,7 @@ function flock(
     sheep = 0
   for (const f of data.flocks) {
     const heads = Math.max(0, f.quantity ?? 1)
-    if (/cattle|beef|angus|bovine|hereford|brahman|cow|牛/i.test([f.species, f.breed].join(' ')))
-      cattle += heads
+    if (isCattle(f)) cattle += heads
     else sheep += heads
   }
   const cows =
@@ -432,39 +571,8 @@ function flock(
     if (!animals.length) continue
     const fallback = fallbackFlock(animals, terrain)
     root.add(fallback)
-    // 一批共用一张接触阴影网格，外沿逐点采样，避免坡面悬空。
-    const shade = new Float32BufferAttribute(new Float32Array(animals.length * 33), 3)
-    const fade: number[] = [],
-      triangles: number[] = []
-    const circle: Point[] = [[0, 0]]
-    for (let j = 0; j < 10; j++)
-      circle.push([Math.cos((j * Math.PI) / 5) * 1.2, Math.sin((j * Math.PI) / 5) * 1.2])
-    function shadow(i: number, x: number, z: number) {
-      const u = animals[i].unit
-      for (let j = 0; j < circle.length; j++) {
-        const a = x + circle[j][0] * u,
-          b = z + circle[j][1] * u
-        shade.setXYZ(i * 11 + j, a, terrain.sampleTerrainHeight(a, b) + u * 0.03, b)
-      }
-    }
-    animals.forEach(({ x, z }, i) => {
-      shadow(i, x, z)
-      fade.push(1, 1, 1, 0.52)
-      const base = i * 11
-      for (let j = 0; j < 10; j++) {
-        fade.push(1, 1, 1, 0)
-        triangles.push(base, base + 1 + ((j + 1) % 10), base + 1 + j)
-      }
-    })
-    const shadows = new BufferGeometry()
-    shadows.setAttribute('position', shade.setUsage(DynamicDrawUsage))
-    shadows.setAttribute('color', new Float32BufferAttribute(fade, 4))
-    shadows.setIndex(triangles)
-    const contact = new Mesh(
-      shadows,
-      new MeshBasicMaterial({ color: '#211c14', vertexColors: true, transparent: true, depthWrite: false }),
-    )
-    contact.raycast = () => {}
+    const { contact, shadow, shade, shadows } = contactShadows(animals.length, terrain)
+    animals.forEach((a, i) => shadow(i, a.x, a.z, a.unit))
     root.add(contact)
 
     upgrade(name, ([part]) => {
@@ -496,7 +604,7 @@ function flock(
           mesh.setMatrixAt(i, dummy.matrix)
           part.morphTargetInfluences![0] = 0.5 + 0.5 * Math.sin(t * 0.73 + a.phase)
           mesh.setMorphAt(i, part)
-          shadow(i, x, z)
+          shadow(i, x, z, a.unit)
         }
         mesh.instanceMatrix.needsUpdate = true
         mesh.morphTexture!.needsUpdate = true
@@ -519,7 +627,7 @@ function flock(
   return { root, animate, light }
 }
 
-function disposeTree(root: Object3D) {
+function disposeTree(root: Object3D, disposeTextures = true) {
   const materials = new Set<MeshStandardMaterial | MeshBasicMaterial | LineBasicMaterial | ShaderMaterial>()
   root.traverse((obj) => {
     if (obj instanceof InstancedMesh) obj.dispose()
@@ -529,7 +637,8 @@ function disposeTree(root: Object3D) {
     }
   })
   for (const material of materials) {
-    for (const value of Object.values(material)) if (value instanceof Texture) value.dispose()
+    if (disposeTextures)
+      for (const value of Object.values(material)) if (value instanceof Texture) value.dispose()
     material.dispose()
   }
   root.clear()
@@ -875,12 +984,12 @@ export function buildScene(
   const routes = new Group()
   scene.add(routes)
   const anchors = new Map(plots.map((plot) => [plot.zone.id, plot.anchor]))
-  const paths: ReturnType<typeof trail>[] = []
+  const paths: ReturnType<typeof transferTeam>[] = []
   const viewport = new Vector2(1, 1)
+  let lastRoutes = ''
+  let night = false
   function showTransfers(edges: MapTransferEdge[], active: Set<string>) {
-    disposeTree(routes)
-    paths.length = 0
-    for (const edge of edges) {
+    const visible = edges.flatMap((edge) => {
       const start = anchors.get(edge.fromZoneId),
         end = anchors.get(edge.toZoneId)
       if (
@@ -890,18 +999,65 @@ export function buildScene(
         !active.has(edge.toZoneId) ||
         start.distanceTo(end) < radius * 1e-6
       )
-        continue
-      const route = trail(edge, start, end, terrain, radius, viewport)
-      paths.push(route)
-      routes.add(route.mesh)
+        return []
+      return [{ edge, start, end, name: transferSpecies(edge, overlays) }]
+    })
+    // 轮询新增记录时保留已有队列的出发顺序，避免整队突然跳到另一段路程。
+    const order = new Map(paths.map(({ edge }, i) => [edge.id, i]))
+    visible.sort((a, b) => (order.get(a.edge.id) ?? paths.length) - (order.get(b.edge.id) ?? paths.length))
+    const signature = JSON.stringify(
+      visible.map(({ edge, name }) => [
+        edge.id,
+        edge.fromZoneId,
+        edge.toZoneId,
+        edge.curveIndex,
+        edge.curveTotal,
+        name,
+      ]),
+    )
+    if (signature === lastRoutes) return
+    lastRoutes = signature
+    // 材质由各队独立持有，贴图仍由草场共享。
+    disposeTree(routes, false)
+    paths.length = 0
+    for (const [index, { edge, start, end, name }] of visible.entries()) {
+      const path = trail(edge, start, end, terrain, projection)
+      const team = transferTeam(edge, path, name, terrain, radius, index, visible.length)
+      team.light(night)
+      paths.push(team)
+      routes.add(team.group)
     }
   }
   const a = new Vector3(),
     b = new Vector3()
-  function routeAt(camera: Camera, x: number, y: number) {
+  function routeAt(camera: Camera, x: number, y: number, allowPath = true) {
     let nearest = 7 * 7
     let id: string | null = null
-    for (const { edge, points } of paths) {
+    // 优先拾取正在移动的动物，再检查不可见的中心线。
+    let closest = Infinity
+    for (const team of paths) {
+      if (!team.group.visible) continue
+      for (const { body } of team.members) {
+        if (!body.visible) continue
+        a.copy(body.position)
+        a.y += body.scale.y * 0.4
+        a.applyMatrix4(camera.matrixWorldInverse)
+        if (a.z >= 0) continue
+        const reach = Math.max(
+          7,
+          (body.scale.x * viewport.y * camera.projectionMatrix.elements[5] * 0.3) / -a.z,
+        )
+        a.applyMatrix4(camera.projectionMatrix)
+        const dist = ((a.x - x) * viewport.x * 0.5) ** 2 + ((a.y - y) * viewport.y * 0.5) ** 2
+        if (dist < reach * reach && dist < closest) {
+          closest = dist
+          id = team.edge.id
+        }
+      }
+    }
+    if (id || !allowPath) return id
+    for (const { edge, points, group } of paths) {
+      if (!group.visible) continue
       a.copy(points[0]).project(camera)
       for (let i = 1; i < points.length; i++) {
         b.copy(points[i]).project(camera)
@@ -923,9 +1079,9 @@ export function buildScene(
     return id
   }
   function focusRoutes(selected: string | null, hovered: string | null) {
-    for (const { edge, mesh } of paths) {
+    for (const { edge, focus } of paths) {
       const match = hovered ? edge.id === hovered : edge.fromZoneId === selected || edge.toZoneId === selected
-      mesh.material.uniforms.intensity.value = match ? 1 : selected || hovered ? 0.13 : 0.74
+      focus(!match && !!(selected || hovered))
     }
   }
   const targets: Object3D[] = []
@@ -939,11 +1095,10 @@ export function buildScene(
     }
   }
 
-  let night = false
-
   function light(mode: LightingMode) {
     const preset = skies[mode]
     night = mode === 'night'
+    for (const team of paths) team.light(night)
     const uniforms = dome.material.uniforms
     uniforms.zenith.value.set(preset.sky)
     uniforms.horizon.value.set(preset.fog)
@@ -994,7 +1149,7 @@ export function buildScene(
   }
   let lastShadow = 0
   const hasFlocks = plots.some((plot) => plot.cluster)
-  function animate(time: number, width: number, height: number, pixelRatio: number) {
+  function animate(time: number, width: number, height: number) {
     viewport.set(width, height)
     // 软阴影逐帧跟随，较昂贵的太阳投影仅随缓慢位移间歇刷新。
     if (hasFlocks && time - lastShadow > 1500) {
@@ -1006,10 +1161,7 @@ export function buildScene(
       plot.cluster?.animate(time)
       if (plot.wall) plot.wall.material.opacity = 0.82 + 0.17 * Math.sin(time * 0.0027)
     }
-    for (const { mesh } of paths) {
-      mesh.material.uniforms.travel.value = time * 0.0001 * radius
-      mesh.material.uniforms.pixelRatio.value = pixelRatio
-    }
+    for (let i = 0; i < paths.length; i++) paths[i].animate(time)
   }
   function dispose() {
     disposed = true

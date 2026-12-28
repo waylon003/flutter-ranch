@@ -16,6 +16,34 @@ export type ModelPart = Mesh<BufferGeometry, MeshStandardMaterial>
 const loader = new GLTFLoader()
 const cache = new Map<ModelName, Promise<ModelPart[] | null>>()
 
+const runners = new WeakMap<ModelPart, ModelPart>()
+
+// 仅订阅现有草场请求。独立的步态几何体在各队间共享，不改变草场的低头形态。
+export async function cachedRunner(name: 'yang' | 'niu') {
+  const parts = await cache.get(name)
+  if (!parts) return
+  const source = parts[0]
+  const ready = runners.get(source)
+  if (ready) return ready
+  const geometry = source.geometry.clone()
+  const p = geometry.getAttribute('position')
+  const stride = new Float32BufferAttribute(new Float32Array(p.count * 3), 3)
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      y = p.getY(i),
+      z = p.getZ(i)
+    const leg = 1 - MathUtils.smoothstep(y, 0, name === 'niu' ? 0.22 : 0.28)
+    const step = (x * z > 0 ? 1 : -1) * 0.075 * leg
+    p.setZ(i, z - step)
+    stride.setXYZ(i, x, y, z + step)
+  }
+  geometry.morphAttributes.position = [stride]
+  geometry.computeBoundingSphere()
+  const runner = new Mesh(geometry, source.material)
+  runners.set(source, runner)
+  return runner
+}
+
 // tree.glb 的叶片贴图是黑底 JPEG，缺失原始透明通道。仅在解码时恢复一次遮罩。
 function prepareLeaves(material: MeshStandardMaterial) {
   material.transparent = false

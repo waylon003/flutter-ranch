@@ -34,6 +34,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'choose-zone': [zone: Zone]
   'open-flocks': [zone: Zone]
+  'open-transfer': [id: string]
   'blank-click': []
   'update:lightingMode': [mode: LightingMode]
   'update:showDevices': [show: boolean]
@@ -52,6 +53,7 @@ const exposure = { day: 1.05, dusk: 1.12, night: 0.95 }
 const flying = ref(false)
 const hover = ref<string | null>(null)
 const hoveredRoute = ref<string | null>(null)
+const transferCard = computed(() => props.transfers?.find((edge) => edge.id === hoveredRoute.value))
 const card = computed(() => (hover.value ? props.zoneOverlays[hover.value] : null))
 const cardPosition = ref({ left: '0px', top: '0px' })
 const projection = computed(() => createProjection(props.zones, props.home))
@@ -291,7 +293,7 @@ function draw(time: number) {
     camera.lookAt(controls.target)
     labelsDirty = true
   }
-  world.animate(time, width, height, renderer.getPixelRatio())
+  world.animate(time, width, height)
   renderer.render(world.scene, camera)
   if (moved || labelsDirty) {
     projectLabels()
@@ -334,9 +336,9 @@ function move(e: PointerEvent) {
   if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) down = undefined
   if (e.pointerType !== 'mouse' || e.buttons || flight) return
   const target = pick(e)
-  hoveredRoute.value = world?.routeAt(camera, pointer.x, pointer.y) ?? null
+  hoveredRoute.value = world?.routeAt(camera, pointer.x, pointer.y, !target?.flock) ?? null
   hover.value = hoveredRoute.value ? null : (target?.zone.id ?? null)
-  if (hover.value)
+  if (hover.value || hoveredRoute.value)
     cardPosition.value = {
       left: Math.max(4, Math.min(width - 212, e.offsetX + 15)) + 'px',
       top: Math.max(4, Math.min(height - 126, e.offsetY + 15)) + 'px',
@@ -346,7 +348,9 @@ function end(e: PointerEvent) {
   if (!down || down.id !== e.pointerId) return
   down = undefined
   const target = pick(e)
-  if (!target) emit('blank-click')
+  const route = world?.routeAt(camera, pointer.x, pointer.y, !target?.flock)
+  if (route) emit('open-transfer', route)
+  else if (!target) emit('blank-click')
   else if (target.flock) emit('open-flocks', target.zone)
   else emit('choose-zone', target.zone)
 }
@@ -422,7 +426,7 @@ onUnmounted(dispose)
         :data-hovered-route="hoveredRoute"
         :data-flying="flying"
         :aria-label="t('map3dView')"
-        :class="{ pickable: hover }"
+        :class="{ pickable: hover || hoveredRoute }"
         @pointerdown="begin"
         @pointermove="move"
         @pointerup="end"
@@ -457,7 +461,11 @@ onUnmounted(dispose)
           </button>
         </div>
       </template>
-      <aside v-if="card" class="tip float-panel" :style="cardPosition" data-testid="map3d-hover">
+      <aside v-if="transferCard" class="tip float-panel" :style="cardPosition" data-testid="map3d-transfer-hover">
+        <strong>{{ transferCard.transfer.flock_name }}</strong>
+        <span>{{ transferCard.fromZoneName }} → {{ transferCard.toZoneName }}</span>
+      </aside>
+      <aside v-else-if="card" class="tip float-panel" :style="cardPosition" data-testid="map3d-hover">
         <strong>{{ card.name }}</strong>
         <span
           >{{ card.areaText || t('areaPending') }} ·
