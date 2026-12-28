@@ -26,10 +26,13 @@ import { byId, useAction, useRanch, type Device, type Enterprise, type Flock, ty
 import { effectiveDsePerHa, effectiveZoneAreaHa, stockingTierTone } from './coloring'
 import type { MapFixedAsset, MapMemberItem, MapMovementItem, MapSummaryDevice, MapSummaryTransfer, MapSummaryZone, MapTaskItem } from './types'
 
+export type ZoneDrawerTab = 'flocks' | 'devices' | 'assets' | 'activity'
+
 const props = defineProps<{
   show: boolean
   zone: Zone | null
   summary: MapSummaryZone | null
+  restDays?: number | null
   zones: Zone[]
   flocks: Flock[]
   devices: Device[]
@@ -48,18 +51,19 @@ const emit = defineEmits<{
   'update:show': [value: boolean]
   'edit-map': [zone: Zone]
   'fit-zone': [zone: Zone]
+  'open-flock-table': [zone: Zone]
   'hover-transfer': [id: string | null]
   'select-transfer': [transfer: MapSummaryTransfer]
   'quick-transfer': [payload: { fromZoneId: string; flockId: string }]
-  'mutated': []
+  mutated: []
   'task-created': []
 }>()
 
 const { t, locale } = useI18n()
-const { api, maintain, ranch, date, canReadAssets, canOperateAssets, canReadTasks, canCreateTasks } = useRanch()
+const { api, maintain, ranch, canReadAssets, canOperateAssets, canReadTasks, canCreateTasks } = useRanch()
 const toast = useMessage()
 
-const activeTab = ref<'flocks' | 'tasks' | 'activity'>('flocks')
+const activeTab = ref<ZoneDrawerTab>('flocks')
 const movements = ref<MapMovementItem[]>([])
 const movementsLoading = ref(false)
 
@@ -103,6 +107,7 @@ const zoneDevices = computed<MapSummaryDevice[]>(() => {
       online: d.status === 'active',
     }))
 })
+
 const zoneAssets = computed(() => props.fixedAssets.filter(asset => asset.zone_id === props.zone?.id))
 
 const areaHa = computed(() => (props.zone ? effectiveZoneAreaHa(props.zone, props.summary ?? undefined) : null))
@@ -118,16 +123,14 @@ const dsePerHa = computed(() => (props.zone ? effectiveDsePerHa(props.zone, prop
 const dseTone = computed(() => stockingTierTone(dsePerHa.value))
 
 const enterpriseName = computed(() => {
-  if (!props.zone?.enterprise_id) return t('unassigned')
+  if (!props.zone?.enterprise_id) return ''
   return byId(props.enterprises, props.zone.enterprise_id)
 })
 
 const drawerSubtitle = computed(() => {
   if (!props.zone) return ''
-  const parts: string[] = []
-  parts.push(areaHa.value != null ? `${formatNum(areaHa.value, 2)} ha` : t('areaPending'))
-  parts.push(t('landUse_' + (props.zone.land_use || 'PASTURE')))
-  if (props.zone.enterprise_id) parts.push(enterpriseName.value)
+  const parts = [t('landUse_' + (props.zone.land_use || 'PASTURE'))]
+  if (enterpriseName.value) parts.push(enterpriseName.value)
   return parts.join(' · ')
 })
 
@@ -221,7 +224,7 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
     })
   }
 
-  for (const task of linkedTasks.value.slice(0, 8)) {
+  for (const task of linkedTasks.value.slice(0, 10)) {
     const taskDate = task.completed_at ? task.completed_at.slice(0, 10) : task.planned_date || ''
     entries.push({
       id: 'task-' + task.id,
@@ -285,10 +288,15 @@ watch(
   },
 )
 
-// --- Quick Movement Drawer ---
+function setActiveTab(tab: ZoneDrawerTab) {
+  activeTab.value = tab
+}
+
+// --- Quick Movement Sub-Drawer ---
 const movementModal = ref(false)
 const saleWhpConfirmOpen = ref(false)
 const movementAction = useAction()
+const movementContextZone = ref<Zone | null>(null)
 const movementForm = reactive({
   flock_id: null as string | null,
   event_type: 'BIRTH',
@@ -300,8 +308,20 @@ const movementForm = reactive({
   notes: '',
 })
 
+const effectiveMovementZone = computed<Zone | null>(() => movementContextZone.value ?? props.zone)
+
+const movementPoolFlocks = computed<Flock[]>(() => {
+  const z = effectiveMovementZone.value
+  if (!z) return props.flocks.filter(f => f.status === 'active')
+  return props.flocks.filter(f => f.zone_id === z.id && f.status === 'active')
+})
+
 const selectedMovementFlock = computed<Flock | null>(() =>
-  movementForm.flock_id ? zoneFlocks.value.find(f => f.id === movementForm.flock_id) ?? null : null,
+  movementForm.flock_id
+    ? movementPoolFlocks.value.find(f => f.id === movementForm.flock_id) ??
+      props.flocks.find(f => f.id === movementForm.flock_id) ??
+      null
+    : null,
 )
 
 const selectedMovementWithholding = computed(() =>
@@ -315,7 +335,7 @@ const isSaleWithholdingRisk = computed(
 )
 
 const movementFlockOptions = computed(() =>
-  zoneFlocks.value.map(f => ({
+  movementPoolFlocks.value.map(f => ({
     label: `${f.name} · ${f.number}${f.quantity != null ? ` (${f.quantity} ${t('headUnit')})` : ''}`,
     value: f.id,
   })),
@@ -323,19 +343,24 @@ const movementFlockOptions = computed(() =>
 
 const transferTargetZoneOptions = computed(() =>
   props.zones
-    .filter(z => z.id !== props.zone?.id)
+    .filter(z => z.id !== effectiveMovementZone.value?.id)
     .map(z => ({ label: z.name, value: z.id })),
 )
 
-function openQuickMovement(flock?: Flock, presetType = 'BIRTH') {
+function openQuickMovement(flock?: Flock, presetType = 'BIRTH', zoneOverride?: Zone) {
   movementAction.error.value = ''
   saleWhpConfirmOpen.value = false
-  const chosen = flock ?? zoneFlocks.value[0]
+  movementContextZone.value = zoneOverride ?? props.zone
+  const pool = movementContextZone.value
+    ? props.flocks.filter(f => f.zone_id === movementContextZone.value!.id && f.status === 'active')
+    : zoneFlocks.value
+  const chosen = flock ?? pool[0]
   movementForm.flock_id = chosen?.id ?? null
   movementForm.event_type = presetType
   movementForm.event_date = localToday()
-  movementForm.headcount_delta = 1
-  movementForm.to_zone_id = transferTargetZoneOptions.value[0]?.value ?? null
+  movementForm.headcount_delta = presetType === 'COUNT_ADJUST' ? 0 : 1
+  movementForm.to_zone_id =
+    props.zones.find(z => z.id !== movementContextZone.value?.id)?.id ?? null
   movementForm.unit_price = null
   movementForm.total_amount = null
   movementForm.notes = ''
@@ -364,7 +389,7 @@ function executeQuickMovement() {
     }
     if (movementForm.event_type === 'TRANSFER') {
       body.to_zone_id = movementForm.to_zone_id
-      if (props.zone?.id) body.from_zone_id = props.zone.id
+      if (effectiveMovementZone.value?.id) body.from_zone_id = effectiveMovementZone.value.id
     } else {
       const signed = ['SALE', 'DEATH'].includes(movementForm.event_type)
         ? -Math.abs(movementForm.headcount_delta)
@@ -395,7 +420,7 @@ function submitQuickMovement() {
   executeQuickMovement()
 }
 
-// --- Quick Task Dispatch Drawer ---
+// --- Quick Task Dispatch Sub-Drawer ---
 const taskModal = ref(false)
 const taskAction = useAction()
 const taskForm = reactive({
@@ -465,7 +490,11 @@ function submitQuickTask() {
   })
 }
 
-defineExpose({ reloadMovements: loadMovements })
+defineExpose({
+  reloadMovements: loadMovements,
+  openQuickMovement,
+  setActiveTab,
+})
 </script>
 
 <template>
@@ -491,7 +520,7 @@ defineExpose({ reloadMovements: loadMovements })
         data-testid="zone-detail-fit-btn"
         @click="emit('fit-zone', zone)"
       >
-        <template #icon><IconGlyph name="fit" /></template>
+        <template #icon><IconGlyph name="fit" :size="15" /></template>
         {{ t('fit') }}
       </NButton>
       <NButton
@@ -500,248 +529,274 @@ defineExpose({ reloadMovements: loadMovements })
         data-testid="zone-detail-edit-map-btn"
         @click="emit('edit-map', zone)"
       >
-        <template #icon><IconGlyph name="edit" /></template>
+        <template #icon><IconGlyph name="edit" :size="14" /></template>
         {{ t('mapEditBoundary') }}
       </NButton>
     </template>
 
     <div v-if="zone" class="zone-detail-body" data-testid="zone-detail-drawer">
-      <!-- Dual Overview Cards -->
-      <div class="dual-cards">
-        <!-- Card 1: Basic Attributes -->
-        <section class="detail-card" data-testid="zone-detail-attr-card">
-          <header class="detail-card__head">
-            <h3>{{ t('mapAttrCard') }}</h3>
-            <NTag size="tiny" round :bordered="false">
-              {{ t('landUse_' + (zone.land_use || 'PASTURE')) }}
-            </NTag>
-          </header>
-          <dl class="attr-grid">
-            <div>
-              <dt>{{ t('areaHa') }}</dt>
-              <dd class="tabular">
-                <template v-if="areaHa != null">
-                  <b>{{ formatNum(areaHa, 2) }} ha</b>
-                  <small> · {{ formatNum(areaHa * (locale === 'zh-CN' ? 15 : 2.471054), 1) }} {{ t('areaOther') }}</small>
-                </template>
-                <span v-else class="muted">{{ t('areaPending') }}</span>
-              </dd>
-            </div>
-            <div>
-              <dt>{{ t('enterprise') }}</dt>
-              <dd>{{ enterpriseName }}</dd>
-            </div>
-          </dl>
-        </section>
+      <!-- Pinned Compact Core Metrics Strip (Single Line) -->
+      <div class="metrics-strip tabular" data-testid="zone-detail-metrics-strip">
+        <div class="metric-chip">
+          <span class="metric-chip__label">{{ t('areaHa') }}</span>
+          <strong>{{ areaHa != null ? `${formatNum(areaHa, 2)} ha` : t('areaPending') }}</strong>
+        </div>
 
-        <!-- Card 2: Stocking & DSE Summary -->
-        <section class="detail-card detail-card--stock" data-testid="zone-detail-stock-card">
-          <header class="detail-card__head">
-            <h3>{{ t('mapStockCard') }}</h3>
-            <MStatusTag
-              :status="dseTone"
-              :label="dsePerHa != null ? t('stockingDsePerHa', { n: formatNum(dsePerHa, 1) }) : t('areaPending')"
-              size="tiny"
-              dot
-            />
-          </header>
-          <div class="stock-kpis">
-            <div class="stock-kpi" data-testid="zone-detail-total-head">
-              <span class="stock-kpi__label">{{ t('mapTotalHead') }}</span>
-              <strong class="stock-kpi__value">{{ formatNum(totalHead, 0) }}</strong>
-              <small>{{ t('flockCountUnit', { n: zoneFlocks.length }) }}</small>
-            </div>
-            <div class="stock-kpi" data-testid="zone-detail-total-dse">
-              <span class="stock-kpi__label">{{ t('mapTotalDse') }}</span>
-              <strong class="stock-kpi__value">{{ formatNum(totalDse, 1) }}</strong>
-              <small>DSE</small>
-            </div>
-            <div class="stock-kpi" data-testid="zone-detail-dse-per-ha">
-              <span class="stock-kpi__label">{{ t('mapDsePerHa') }}</span>
-              <strong class="stock-kpi__value">{{ dsePerHa != null ? formatNum(dsePerHa, 1) : '—' }}</strong>
-              <small>DSE/ha</small>
-            </div>
-          </div>
-          <div class="quick-actions-row">
-            <NButton
-              v-if="canOperateAssets && zoneFlocks.length"
-              size="small"
-              type="primary"
-              data-testid="zone-quick-movement-btn"
-              @click="openQuickMovement()"
-            >
-              <template #icon><IconGlyph name="plus" /></template>
-              {{ t('mapQuickMovement') }}
-            </NButton>
-            <NButton
-              v-if="canCreateTasks"
-              size="small"
-              data-testid="zone-quick-task-btn"
-              @click="openQuickTask()"
-            >
-              <template #icon><IconGlyph name="tasks" /></template>
-              {{ t('mapQuickTask') }}
-            </NButton>
-          </div>
-        </section>
+        <span class="metric-sep" aria-hidden="true" />
+
+        <div v-if="restDays != null && totalHead === 0" class="metric-chip" data-testid="zone-detail-rest-days">
+          <NTag size="tiny" round :bordered="false" type="success">
+            {{ t('mapRestDays', { n: restDays }) }}
+          </NTag>
+        </div>
+        <div v-else class="metric-chip" data-testid="zone-detail-total-head">
+          <span class="metric-chip__label">{{ t('mapTotalHead') }}</span>
+          <strong>{{ formatNum(totalHead, 0) }} {{ t('headUnit') }}</strong>
+        </div>
+
+        <span class="metric-sep" aria-hidden="true" />
+
+        <div class="metric-chip" data-testid="zone-detail-dse-per-ha">
+          <MStatusTag
+            :status="dseTone"
+            :label="dsePerHa != null ? t('stockingDsePerHa', { n: formatNum(dsePerHa, 1) }) : t('areaPending')"
+            size="tiny"
+            dot
+          />
+        </div>
+
+        <span v-if="totalDse > 0" class="metric-dse-sub" data-testid="zone-detail-total-dse">
+          {{ formatNum(totalDse, 1) }} DSE
+        </span>
       </div>
 
-      <!-- 3 Detail Tabs -->
-      <NTabs v-model:value="activeTab" type="line" animated data-testid="zone-detail-tabs">
-        <!-- Tab 1: Current Flocks -->
+      <!-- 4 Compact Horizontal Tabs: Flocks / Devices / Assets / Activity -->
+      <NTabs
+        v-model:value="activeTab"
+        type="line"
+        size="small"
+        class="detail-tabs"
+        data-testid="zone-detail-tabs"
+      >
+        <!-- Tab 1: Flocks -->
         <NTabPane name="flocks">
-          <template #tab><span data-testid="zone-ledgers-tab">{{ t('mapLedgerGroups') }}</span></template>
-          <div class="tab-content" data-testid="zone-tab-flocks">
-            <section class="zone-ledger-group">
-              <h3><IconGlyph name="flocks" :size="17" /> {{ t('mapLedgerFlocks') }} <span>{{ zoneFlocks.length }}</span></h3>
-              <div v-if="zoneFlocks.length" class="item-list">
-                <article
-                  v-for="flock in zoneFlocks"
-                  :key="flock.id"
-                  class="item-card"
-                  :data-testid="'zone-detail-flock-' + flock.id"
-                >
-                  <div class="item-card__main">
-                    <div class="item-card__title-row">
-                      <IconGlyph :name="flock.species || 'SHEEP'" :size="16" />
-                      <strong>{{ flock.name }}</strong>
-                      <span class="muted mono">{{ flock.number }}</span>
-                      <MStatusTag :status="flock.health_status" domain="health" size="tiny" />
-                      <WithholdingBadge
-                        v-if="flockWithholding(flock).inWithholding"
-                        :until="flockWithholding(flock).until"
-                        :test-id="'zone-detail-flock-whp-' + flock.id"
-                      />
-                    </div>
-                    <div class="item-card__meta">
-                      <span>{{ flock.breed || '—' }}</span>
+          <template #tab>
+            <span data-testid="zone-tab-btn-flocks">{{ t('mapTabFlocksShort') }} ({{ zoneFlocks.length }})</span>
+          </template>
+          <div class="tab-panel" data-testid="zone-tab-flocks">
+            <div class="tab-toolbar">
+              <NButton
+                size="tiny"
+                type="primary"
+                ghost
+                data-testid="zone-expand-flock-table-btn"
+                @click="emit('open-flock-table', zone)"
+              >
+                <template #icon><IconGlyph name="table" :size="14" /></template>
+                {{ t('mapExpandWideTable') }}
+              </NButton>
+              <NButton
+                v-if="canOperateAssets && zoneFlocks.length"
+                size="tiny"
+                data-testid="zone-quick-movement-btn"
+                @click="openQuickMovement()"
+              >
+                <template #icon><IconGlyph name="plus" :size="13" /></template>
+                {{ t('mapQuickMovement') }}
+              </NButton>
+              <NButton
+                v-if="canCreateTasks"
+                size="tiny"
+                quaternary
+                data-testid="zone-quick-task-btn"
+                @click="openQuickTask()"
+              >
+                <template #icon><IconGlyph name="tasks" :size="13" /></template>
+                {{ t('mapQuickTask') }}
+              </NButton>
+            </div>
+
+            <div v-if="zoneFlocks.length" class="compact-list">
+              <article
+                v-for="flock in zoneFlocks"
+                :key="flock.id"
+                class="compact-row"
+                :data-testid="'zone-detail-flock-' + flock.id"
+              >
+                <div class="compact-row__main">
+                  <div class="compact-row__title">
+                    <IconGlyph :name="flock.species || 'SHEEP'" :size="15" class="row-icon" />
+                    <strong>{{ flock.name }}</strong>
+                    <span class="muted mono">{{ flock.number }}</span>
+                    <WithholdingBadge
+                      v-if="flockWithholding(flock).inWithholding"
+                      :until="flockWithholding(flock).until"
+                      :test-id="'zone-detail-flock-whp-' + flock.id"
+                    />
+                  </div>
+                  <div class="compact-row__sub tabular">
+                    <span>{{ flock.quantity != null ? `${formatNum(flock.quantity, 0)} ${t('headUnit')}` : t('undeclared') }}</span>
+                    <template v-if="flock.breed">
                       <span>·</span>
-                      <span class="tabular">
-                        {{ flock.quantity != null ? `${formatNum(flock.quantity, 0)} ${t('headUnit')}` : t('undeclared') }}
-                      </span>
-                      <template v-if="flock.dse_per_head != null && flock.quantity != null">
-                        <span>·</span>
-                        <span class="tabular">{{ formatNum(flock.quantity * flock.dse_per_head, 1) }} DSE</span>
-                      </template>
-                    </div>
+                      <span>{{ flock.breed }}</span>
+                    </template>
+                    <template v-if="flock.dse_per_head != null && flock.quantity != null">
+                      <span>·</span>
+                      <span>{{ formatNum(flock.quantity * flock.dse_per_head, 1) }} DSE</span>
+                    </template>
                   </div>
-                  <div class="item-card__actions">
-                    <NButton
-                      v-if="canOperateAssets"
-                      size="tiny"
-                      :data-testid="'zone-flock-movement-btn-' + flock.id"
-                      @click="openQuickMovement(flock, 'BIRTH')"
-                    >
-                      {{ t('newMovement') }}
-                    </NButton>
-                    <NButton
-                      v-if="canOperateAssets && zones.length > 1"
-                      size="tiny"
-                      quaternary
-                      :data-testid="'zone-flock-transfer-btn-' + flock.id"
-                      @click="emit('quick-transfer', { fromZoneId: zone.id, flockId: flock.id })"
-                    >
-                      <template #icon><IconGlyph name="transfer" /></template>
-                      {{ t('mapTransferFlock') }}
-                    </NButton>
-                  </div>
-                </article>
-              </div>
-              <div v-else class="tab-empty">
-                <p>{{ t('noFlocksInPaddock') }}</p>
-                <RouterLink :to="{ path: '/ranch/livestock', query: { zone_id: zone.id } }" class="accent inline-link">
-                  <span>{{ t('nav_livestock') }}</span>
-                  <IconGlyph name="arrowUpRight" :size="13" />
-                </RouterLink>
-              </div>
-            </section>
-            <div class="zone-ledger-groups">
-              <article class="zone-ledger-group">
-                <h3><IconGlyph name="devices" :size="17" /> {{ t('mapLedgerDevices') }} <span>{{ zoneDevices.length }}</span></h3>
-                <p v-if="!zoneDevices.length" class="muted">{{ t('mapLedgerEmpty') }}</p>
-                <div v-for="device in zoneDevices" :key="device.id" class="zone-ledger-group__row" :data-testid="'zone-detail-device-' + device.id">
-                  <IconGlyph :name="device.product_type" :size="15" />
-                  <span>{{ device.name }}</span>
-                  <small>{{ devices.find(d => d.id === device.id)?.device_sn || t(device.product_type) }}</small>
+                </div>
+                <div v-if="canOperateAssets" class="compact-row__actions">
+                  <NButton
+                    v-if="zones.length > 1"
+                    size="tiny"
+                    :data-testid="'zone-flock-transfer-btn-' + flock.id"
+                    @click="emit('quick-transfer', { fromZoneId: zone.id, flockId: flock.id })"
+                  >
+                    <template #icon><IconGlyph name="transfer" :size="13" /></template>
+                    {{ t('mapTransferFlock') }}
+                  </NButton>
+                  <NButton
+                    size="tiny"
+                    quaternary
+                    :data-testid="'zone-flock-movement-btn-' + flock.id"
+                    @click="openQuickMovement(flock, 'BIRTH')"
+                  >
+                    {{ t('newMovement') }}
+                  </NButton>
                 </div>
               </article>
-              <article v-if="canReadAssets" class="zone-ledger-group">
-                <h3><IconGlyph name="assets" :size="17" /> {{ t('mapLedgerAssets') }} <span>{{ zoneAssets.length }}</span></h3>
-                <p v-if="!zoneAssets.length" class="muted">{{ t('mapLedgerEmpty') }}</p>
-                <div v-for="asset in zoneAssets" :key="asset.id" class="zone-ledger-group__row" :data-testid="'zone-detail-asset-' + asset.id">
-                  <IconGlyph :name="asset.asset_group" :size="15" />
-                  <span>{{ asset.name }}</span>
-                  <small>{{ asset.identifier || t('assetGroup_' + asset.asset_group) }}</small>
-                </div>
-              </article>
+            </div>
+
+            <div v-else class="tab-empty">
+              <p>{{ t('noFlocksInPaddock') }}</p>
+            </div>
+
+            <div class="tab-footer-link">
+              <RouterLink :to="{ path: '/ranch/livestock', query: { zone_id: zone.id } }" class="accent inline-link">
+                <span>{{ t('nav_livestock') }} · {{ zoneFlocks.length }}</span>
+                <IconGlyph name="arrowUpRight" :size="13" />
+              </RouterLink>
             </div>
           </div>
         </NTabPane>
 
-        <!-- Tab 2: Linked Tasks -->
-        <NTabPane name="tasks" :tab="`${t('mapTabTasks')} (${linkedTasks.length})`">
-          <div class="tab-content" data-testid="zone-tab-tasks">
-            <p v-if="!canReadTasks" class="muted">{{ t('mapTaskPermissionHint') }}</p>
-            <template v-else>
-              <div v-if="linkedTasks.length" class="item-list">
-                <article
-                  v-for="task in linkedTasks"
-                  :key="task.id"
-                  class="item-card"
-                  :data-testid="'zone-detail-task-' + task.id"
-                >
-                  <div class="item-card__main">
-                    <div class="item-card__title-row">
-                      <strong>{{ task.title }}</strong>
-                      <MStatusTag :status="task.status" domain="task" size="tiny" dot />
-                    </div>
-                    <div class="item-card__meta">
-                      <span>{{ t('taskCategory_' + task.task_category) }}</span>
-                      <span>·</span>
-                      <span>{{ memberName(task.assignee_user_id) }}</span>
-                      <span v-if="task.planned_date" class="tabular">· {{ formatDisplayDate(task.planned_date, locale) }}</span>
-                    </div>
+        <!-- Tab 2: Devices -->
+        <NTabPane name="devices">
+          <template #tab>
+            <span data-testid="zone-tab-btn-devices">{{ t('mapTabDevicesShort') }} ({{ zoneDevices.length }})</span>
+          </template>
+          <div class="tab-panel" data-testid="zone-tab-devices">
+            <div v-if="zoneDevices.length" class="compact-list">
+              <article
+                v-for="device in zoneDevices"
+                :key="device.id"
+                class="compact-row"
+                :data-testid="'zone-detail-device-' + device.id"
+              >
+                <div class="compact-row__main">
+                  <div class="compact-row__title">
+                    <span class="online-dot" :class="{ 'is-online': device.online }" />
+                    <IconGlyph :name="device.product_type" :size="15" />
+                    <strong>{{ device.name }}</strong>
                   </div>
-                  <div class="item-card__actions">
-                    <RouterLink to="/ranch/tasks" class="accent inline-link">
-                      <span>{{ t('taskDetail') }}</span>
-                      <IconGlyph name="arrowUpRight" :size="13" />
-                    </RouterLink>
+                  <div class="compact-row__sub">
+                    <span class="mono">{{ devices.find(d => d.id === device.id)?.device_sn || '—' }}</span>
+                    <span>·</span>
+                    <span>{{ t(device.product_type) }}</span>
+                  </div>
+                </div>
+                <NTag
+                  size="tiny"
+                  round
+                  :bordered="false"
+                  :type="device.product_type === 'ai_camera' ? 'info' : device.product_type === 'wool_analyzer' ? 'warning' : 'default'"
+                >
+                  {{ device.product_type === 'ai_camera' ? t('mapCameraDevice') : device.product_type === 'wool_analyzer' ? t('mapWoolDevice') : t(device.product_type) }}
+                </NTag>
+              </article>
+            </div>
+            <div v-else class="tab-empty">
+              <p>{{ t('mapNoDevicesInZone') }}</p>
+            </div>
+            <div class="tab-footer-link">
+              <RouterLink :to="{ path: '/ranch/devices', query: { zone_id: zone.id } }" class="accent inline-link">
+                <span>{{ t('nav_devices') }} · {{ zoneDevices.length }}</span>
+                <IconGlyph name="arrowUpRight" :size="13" />
+              </RouterLink>
+            </div>
+          </div>
+        </NTabPane>
+
+        <!-- Tab 3: Fixed Assets -->
+        <NTabPane name="assets">
+          <template #tab>
+            <span data-testid="zone-tab-btn-assets">{{ t('mapTabAssetsShort') }} ({{ zoneAssets.length }})</span>
+          </template>
+          <div class="tab-panel" data-testid="zone-tab-assets">
+            <p v-if="!canReadAssets" class="tab-empty">{{ t('mapAssetPermissionHint') }}</p>
+            <template v-else>
+              <div v-if="zoneAssets.length" class="compact-list">
+                <article
+                  v-for="asset in zoneAssets"
+                  :key="asset.id"
+                  class="compact-row"
+                  :data-testid="'zone-detail-asset-' + asset.id"
+                >
+                  <div class="compact-row__main">
+                    <div class="compact-row__title">
+                      <IconGlyph :name="asset.asset_group" :size="15" />
+                      <strong>{{ asset.name }}</strong>
+                      <MStatusTag :status="asset.status" domain="asset" size="tiny" />
+                    </div>
+                    <div class="compact-row__sub">
+                      <span>{{ t('assetGroup_' + asset.asset_group) }}</span>
+                      <template v-if="asset.identifier">
+                        <span>·</span>
+                        <span class="mono">{{ asset.identifier }}</span>
+                      </template>
+                    </div>
                   </div>
                 </article>
               </div>
               <div v-else class="tab-empty">
-                <p>{{ t('mapNoTasksInZone') }}</p>
-                <NButton
-                  v-if="canCreateTasks"
-                  size="small"
-                  type="primary"
-                  data-testid="zone-tab-quick-task-btn"
-                  @click="openQuickTask()"
-                >
-                  <template #icon><IconGlyph name="plus" /></template>
-                  {{ t('mapQuickTask') }}
-                </NButton>
+                <p>{{ t('mapNoAssetsInZone') }}</p>
+              </div>
+              <div class="tab-footer-link">
+                <RouterLink to="/ranch/assets" class="accent inline-link">
+                  <span>{{ t('nav_assets') }} · {{ zoneAssets.length }}</span>
+                  <IconGlyph name="arrowUpRight" :size="13" />
+                </RouterLink>
               </div>
             </template>
           </div>
         </NTabPane>
 
-        <!-- Tab 3: Recent Activity -->
+        <!-- Tab 4: Activity (Movements + Transfers + Linked Tasks) -->
         <NTabPane name="activity">
           <template #tab>
-            <span data-testid="zone-activity-tab">{{ t('mapTabActivity') }} ({{ activityTimeline.length }})</span>
+            <span data-testid="zone-activity-tab">{{ t('mapTabActivityShort') }} ({{ activityTimeline.length }})</span>
           </template>
-          <div class="tab-content" data-testid="zone-tab-activity">
-            <NSkeleton v-if="movementsLoading" :repeat="3" height="52px" :sharp="false" />
+          <div class="tab-panel" data-testid="zone-tab-activity">
+            <div v-if="canCreateTasks" class="tab-toolbar">
+              <NButton
+                size="tiny"
+                data-testid="zone-tab-quick-task-btn"
+                @click="openQuickTask()"
+              >
+                <template #icon><IconGlyph name="plus" :size="13" /></template>
+                {{ t('mapQuickTask') }}
+              </NButton>
+            </div>
+            <NSkeleton v-if="movementsLoading" :repeat="3" height="46px" :sharp="false" />
             <div v-else-if="activityTimeline.length" class="timeline-list">
               <article
                 v-for="entry in activityTimeline"
                 :key="entry.id"
                 class="timeline-row"
                 :class="{ 'is-locked': entry.transfer?.id === lockedTransferId, 'is-transfer': !!entry.transfer }"
-                @click="entry.transfer && emit('select-transfer', entry.transfer)"
                 :data-testid="'zone-activity-' + entry.id"
+                @click="entry.transfer && emit('select-transfer', entry.transfer)"
                 @mouseenter="emit('hover-transfer', entry.transfer?.id ?? null)"
                 @mouseleave="emit('hover-transfer', null)"
                 @focusin="entry.transfer && emit('hover-transfer', entry.transfer.id)"
@@ -775,7 +830,12 @@ defineExpose({ reloadMovements: loadMovements })
                 <div class="timeline-row__meta">
                   <span class="tabular">{{ entry.dateText }}</span>
                   <span v-if="entry.subtitle">· {{ entry.subtitle }}</span>
-                  <RouterLink v-if="entry.cameraLink" @click.stop :to="entry.cameraLink" class="accent timeline-row__link inline-link">
+                  <RouterLink
+                    v-if="entry.cameraLink"
+                    :to="entry.cameraLink"
+                    class="accent timeline-row__link inline-link"
+                    @click.stop
+                  >
                     <span>{{ t('mapTransferViewCamera') }}</span>
                     <IconGlyph name="arrowUpRight" :size="13" />
                   </RouterLink>
@@ -783,25 +843,15 @@ defineExpose({ reloadMovements: loadMovements })
               </article>
             </div>
             <p v-else class="tab-empty">{{ t('mapNoActivityInZone') }}</p>
+            <div v-if="canReadTasks" class="tab-footer-link">
+              <RouterLink to="/ranch/tasks" class="accent inline-link">
+                <span>{{ t('nav_tasks') }} · {{ linkedTasks.length }}</span>
+                <IconGlyph name="arrowUpRight" :size="13" />
+              </RouterLink>
+            </div>
           </div>
         </NTabPane>
       </NTabs>
-
-      <footer class="detail-links">
-        <RouterLink :to="{ path: '/ranch/livestock', query: { zone_id: zone.id } }" class="accent inline-link">
-          <span>{{ t('nav_livestock') }} · {{ zoneFlocks.length }}</span>
-          <IconGlyph name="arrowUpRight" :size="13" />
-        </RouterLink>
-        <RouterLink :to="{ path: '/ranch/devices', query: { zone_id: zone.id } }" class="accent inline-link">
-          <span>{{ t('nav_devices') }} · {{ zoneDevices.length }}</span>
-          <IconGlyph name="arrowUpRight" :size="13" />
-        </RouterLink>
-        <RouterLink v-if="canReadTasks" to="/ranch/tasks" class="accent inline-link">
-          <span>{{ t('nav_tasks') }} · {{ linkedTasks.length }}</span>
-          <IconGlyph name="arrowUpRight" :size="13" />
-        </RouterLink>
-        <span class="muted push tabular">{{ date(Date.now()) }}</span>
-      </footer>
     </div>
   </MFormDrawer>
 
@@ -809,7 +859,7 @@ defineExpose({ reloadMovements: loadMovements })
   <MFormDrawer
     :show="movementModal"
     :title="t('mapQuickMovement')"
-    :subtitle="zone?.name"
+    :subtitle="effectiveMovementZone?.name"
     :busy="movementAction.busy.value"
     :error="movementAction.error.value"
     action="save"
@@ -1037,155 +1087,140 @@ defineExpose({ reloadMovements: loadMovements })
 
 <style scoped>
 .detail-title-dot {
-  width: 11px;
-  height: 11px;
+  width: 10px;
+  height: 10px;
+  flex: none;
 }
 .zone-detail-body {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-}
-.dual-cards {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-.detail-card {
-  background: var(--nav);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-card);
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
   gap: 12px;
+  min-height: 0;
 }
-.detail-card__head {
+/* Compact Pinned Single-Row Metrics Strip */
+.metrics-strip {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--nav);
+  border: 1px solid var(--border-hairline);
 }
-.detail-card__head h3 {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 650;
-  color: var(--ink);
-}
-.attr-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 12px;
-  margin: 0;
-}
-.attr-grid__full {
-  grid-column: 1 / -1;
-}
-.attr-grid dt {
-  font-size: 11.5px;
-  color: var(--text-muted);
-  margin-bottom: 2px;
-}
-.attr-grid dd {
-  margin: 0;
+.metric-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
   font-size: 13px;
   color: var(--ink);
 }
-.device-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.stock-kpis {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-.stock-kpi {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  border-radius: 9px;
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.stock-kpi__label {
-  font-size: 11px;
+.metric-chip__label {
+  font-size: 11.5px;
   color: var(--text-muted);
 }
-.stock-kpi__value {
-  font-size: 20px;
+.metric-chip strong {
   font-weight: 700;
-  line-height: 1.2;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
 }
-.stock-kpi small {
-  font-size: 11px;
+.metric-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-hairline);
+}
+.metric-dse-sub {
+  margin-left: auto;
+  font-size: 11.5px;
   color: var(--text-secondary);
 }
-.quick-actions-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.detail-tabs :deep(.n-tabs-nav) {
+  margin-bottom: 10px;
 }
-.tab-content {
-  min-height: 140px;
-}
-.item-list {
+.tab-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  min-height: 140px;
 }
-.item-card {
+.tab-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.compact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.compact-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: 10px;
+  padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border-hairline);
   background: var(--bg-surface);
 }
-.item-card__main {
+.compact-row__main {
   min-width: 0;
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
-.item-card__title-row {
+.compact-row__title {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  font-size: 13.5px;
+  color: var(--ink);
 }
-.item-card__meta {
+.row-icon {
+  color: var(--brand-accent);
+  flex: none;
+}
+.compact-row__sub {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
-.item-card__actions {
+.compact-row__actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex: none;
+}
+.online-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--text-muted);
+  flex: none;
+}
+.online-dot.is-online {
+  background: var(--success);
 }
 .timeline-list {
   display: flex;
   flex-direction: column;
 }
 .timeline-row {
-  padding: 11px 4px;
+  padding: 10px 4px;
   border-bottom: 1px solid var(--border-hairline);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
-.timeline-row.is-transfer { cursor: pointer; }
-.timeline-row.is-locked { background: var(--brand-accent-soft); }
+.timeline-row.is-transfer {
+  cursor: pointer;
+}
+.timeline-row.is-locked {
+  background: var(--brand-accent-soft);
+}
 .timeline-row:last-child {
   border-bottom: none;
 }
@@ -1202,7 +1237,7 @@ defineExpose({ reloadMovements: loadMovements })
   gap: 6px;
 }
 .timeline-row__delta {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
 }
 .timeline-row__delta.is-success {
@@ -1218,54 +1253,32 @@ defineExpose({ reloadMovements: loadMovements })
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 .timeline-row__link {
   margin-left: 4px;
 }
 .tab-empty {
-  padding: 28px 12px;
+  padding: 24px 12px;
   text-align: center;
   color: var(--text-secondary);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  font-size: 13px;
 }
 .tab-empty p {
   margin: 0;
 }
-.detail-links {
+.tab-footer-link {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
-  padding-top: 12px;
+  justify-content: flex-end;
+  padding-top: 8px;
   border-top: 1px solid var(--border-hairline);
   font-size: 12.5px;
 }
 .tabular {
   font-variant-numeric: tabular-nums;
 }
-.zone-ledger-groups {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
-  gap: 10px;
-  margin: 14px 0;
-}
-.zone-ledger-group {
-  min-width: 0;
-  padding: 11px;
-  border: 1px solid var(--border-hairline);
-  border-radius: 10px;
-  background: var(--bg-surface);
-}
-.zone-ledger-group h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 13px; }
-.zone-ledger-group h3 span { margin-left: auto; color: var(--text-secondary); }
-.zone-ledger-group__row { display: flex; align-items: center; gap: 7px; min-height: 40px; border-top: 1px solid var(--border-hairline); }
-.zone-ledger-group__row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.zone-ledger-group__row small { max-width: 52%; overflow-wrap: anywhere; margin-left: auto; color: var(--text-secondary); }
 .whp-inline-warning {
   display: flex;
   align-items: center;
@@ -1285,22 +1298,21 @@ defineExpose({ reloadMovements: loadMovements })
   align-items: center;
 }
 @media (pointer: coarse), (max-width: 1180px) {
-  .zone-detail-body :deep(.n-button), .zone-detail-body :deep(.n-tabs-tab),
-  [data-testid="zone-detail-edit-map-btn"], [data-testid="zone-detail-fit-btn"] { min-height: 44px; }
-  .timeline-row { min-height: 44px; }
-  .timeline-row .timeline-row__title :deep(button) { min-height: 44px; }
-}
-.zone-detail-body { container-type: inline-size; }
-@container (width < 490px) {
-  .dual-cards { grid-template-columns: minmax(0, 1fr); }
-  .item-card { flex-direction: column; align-items: stretch; }
-  .item-card__actions { flex-wrap: wrap; }
-}
-@media (max-width: 640px) {
-  .dual-cards {
-    grid-template-columns: minmax(0, 1fr);
+  .zone-detail-body :deep(.n-button),
+  .zone-detail-body :deep(.n-tabs-tab),
+  [data-testid="zone-detail-edit-map-btn"],
+  [data-testid="zone-detail-fit-btn"] {
+    min-height: 44px;
   }
-  .item-card {
+  .timeline-row {
+    min-height: 44px;
+  }
+  .timeline-row .timeline-row__title :deep(button) {
+    min-height: 44px;
+  }
+}
+@media (max-width: 520px) {
+  .compact-row {
     flex-direction: column;
     align-items: flex-start;
   }

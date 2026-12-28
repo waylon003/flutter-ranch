@@ -76,6 +76,9 @@ const strokes: Record<string, string> = {
   rain: 'M6.5 15h11a4.5 4.5 0 0 0 .9-8.9A6 6 0 0 0 6.8 4.3 4 4 0 0 0 6.5 15z M8 19l-1 2 M12 19l-1 2 M16 19l-1 2',
   wind: 'M3 8h11a2 2 0 1 0-2-2 M3 12h15a2 2 0 1 1-2 2 M3 16h8a2 2 0 1 1-2 2',
   market: 'M3 17l6-6 4 4 8-8 M15 7h6v6',
+  table: 'M3 5h18v14H3z M3 10h18 M3 15h18 M9 10v9 M15 10v9',
+  treatment: 'M18 2l4 4 M17 7l3-3 M19 9L8.7 19.3a1 1 0 0 1-1.4 0l-2.6-2.6a1 1 0 0 1 0-1.4L15 5 M9 11l4 4 M5 19l-3 3 M14 4l6 6',
+  sliders: 'M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6',
 }
 strokes.SHEEP = strokes.sheep
 strokes.CATTLE = strokes.cattle

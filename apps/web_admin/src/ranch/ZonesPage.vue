@@ -23,6 +23,7 @@ import RanchWeatherBar from './RanchWeatherBar.vue'
 import MapOverviewDrawer from './map/MapOverviewDrawer.vue'
 import TransferDetailModal from './map/TransferDetailModal.vue'
 import ZoneDetailDrawer from './map/ZoneDetailDrawer.vue'
+import ZoneFlocksModal from './map/ZoneFlocksModal.vue'
 import {
   buildColorLegend,
   computeZoneColors,
@@ -86,9 +87,11 @@ const mapSummary = ref<ZoneMapSummary | null>(null)
 const editMode = ref(false)
 const overviewOpen = ref(false)
 const detailOpen = ref(false)
+const flocksModalOpen = ref(false)
 const selectedZoneId = ref<string | null>(null)
 const colorMode = ref<MapColorMode>('zone')
 const filterOpen = ref(false)
+const showDevicesLayer = ref(false)
 const searchQuery = ref('')
 const searchFocused = ref(false)
 const activeTransferDetail = ref<MapSummaryTransfer | null>(null)
@@ -101,16 +104,26 @@ const filters = reactive<MapFilters>({
   showTransfers: true,
 })
 
+watch(
+  () => filters.hasDevicesOnly,
+  only => {
+    if (only) showDevicesLayer.value = true
+  },
+)
+
 // Edit mode state
 const editingZone = ref<Zone | undefined>(undefined)
 const removing = ref(false)
 const name = ref('')
 const areaHa = ref<number | null>(null)
+const areaManuallyEdited = ref(false)
 const landUse = ref('PASTURE')
 const enterpriseId = ref<string | null>(null)
 const points = ref<Point[]>([])
 const history = ref<Point[][]>([])
 const redo = ref<Point[][]>([])
+const moreAttrsOpen = ref(false)
+const drawingClosed = ref(false)
 
 // Drag-and-drop / quick transfer confirmation bar state
 interface PendingTransfer {
@@ -218,6 +231,14 @@ const deviceCounts = computed(() => {
   }
   return counts
 })
+
+const mapLoadedZoneCount = computed(() =>
+  zones.value.length > 0 ? zones.value.length : effectiveSummary.value.zones.length,
+)
+
+const hasSecondaryAttrOverride = computed(
+  () => landUse.value !== 'PASTURE' || enterpriseId.value !== null,
+)
 
 const activeFilterCount = computed(() => {
   let count = 0
@@ -450,7 +471,7 @@ const searchMatches = computed<RanchSearchMatch[]>(() => {
 
 const viewport = ref(window.innerWidth)
 function updateViewport() { viewport.value = window.innerWidth }
-const detailWidth = computed(() => Math.min(540, Math.max(340, viewport.value * 0.43), viewport.value - 48))
+const detailWidth = computed(() => Math.min(460, Math.max(340, viewport.value * 0.38), viewport.value - 48))
 const rightInset = computed(() => editMode.value ? 0 : detailOpen.value ? detailWidth.value : overviewOpen.value ? 348 : 0)
 
 const editZoneOptions = computed(() =>
@@ -486,8 +507,35 @@ function selectZoneFromMap(zone: Zone) {
   if (editMode.value) return
   clearTransferLock()
   overviewOpen.value = false
+  flocksModalOpen.value = false
   selectedZoneId.value = zone.id
   detailOpen.value = true
+  void nextTick(() => detailDrawerRef.value?.setActiveTab('flocks'))
+}
+
+function openZoneDevicesFromMap(zone: Zone) {
+  if (editMode.value) return
+  clearTransferLock()
+  overviewOpen.value = false
+  flocksModalOpen.value = false
+  selectedZoneId.value = zone.id
+  detailOpen.value = true
+  void nextTick(() => detailDrawerRef.value?.setActiveTab('devices'))
+}
+
+function openFlocksModalFromMap(zone: Zone) {
+  if (editMode.value) return
+  clearTransferLock()
+  overviewOpen.value = false
+  detailOpen.value = false
+  selectedZoneId.value = zone.id
+  flocksModalOpen.value = true
+}
+
+function handleQuickCountFromModal(payload: { zone: Zone; flock: Flock }) {
+  if (!canOperateAssets) return
+  selectedZoneId.value = payload.zone.id
+  detailDrawerRef.value?.openQuickMovement(payload.flock, 'COUNT_ADJUST', payload.zone)
 }
 
 function focusAndOpenZone(zone: Zone) {
@@ -529,18 +577,60 @@ function clearFilters() {
 }
 
 // --- Edit Mode Workflow ---
+function syncAutoAreaFromPoints(pts: Point[]) {
+  if (areaManuallyEdited.value) return
+  if (pts.length >= 3) {
+    const computedSqm = area(pts)
+    areaHa.value = Math.round((computedSqm / 10000) * 100) / 100
+  } else {
+    areaHa.value = null
+  }
+}
+
+function handleAreaUpdate(val: number | null) {
+  if (val === areaHa.value) return
+  areaHa.value = val
+  areaManuallyEdited.value = true
+}
+
 function hydrateEditor(zone?: Zone) {
   error.value = ''
   editingZone.value = zone
   name.value = zone?.name ?? ''
   areaHa.value = zone?.area_ha ?? null
+  areaManuallyEdited.value = false
   landUse.value = zone?.land_use ?? 'PASTURE'
   enterpriseId.value = zone?.enterprise_id ?? null
   points.value = zone?.boundary_geojson?.coordinates[0].slice(0, -1) ?? []
   history.value = []
   redo.value = []
+  moreAttrsOpen.value = false
+  drawingClosed.value = points.value.length >= 3
   void nextTick(() => {
     if (zone?.boundary_geojson) map.value?.fitZone(zone)
+    else map.value?.fit()
+  })
+}
+
+function exitEditMode(focusZone?: Zone) {
+  editMode.value = false
+  editingZone.value = undefined
+  name.value = ''
+  areaHa.value = null
+  areaManuallyEdited.value = false
+  landUse.value = 'PASTURE'
+  enterpriseId.value = null
+  points.value = []
+  history.value = []
+  redo.value = []
+  error.value = ''
+  moreAttrsOpen.value = false
+  drawingClosed.value = false
+  if (focusZone) {
+    selectedZoneId.value = focusZone.id
+  }
+  void nextTick(() => {
+    if (focusZone?.boundary_geojson) map.value?.fitZone(focusZone)
     else map.value?.fit()
   })
 }
@@ -554,22 +644,17 @@ async function toggleEditMode(targetZone?: Zone) {
   if (!maintain) return
   if (editMode.value) {
     if (!(await checkDirty())) return
-    editMode.value = false
-    editingZone.value = undefined
-    points.value = []
-    history.value = []
-    redo.value = []
-    error.value = ''
-    void nextTick(() => map.value?.fit())
+    exitEditMode()
     return
   }
   pendingTransfer.value = null
   detailOpen.value = false
   overviewOpen.value = false
+  flocksModalOpen.value = false
   activeTransferDetail.value = null
   editMode.value = true
-  const initial = targetZone ?? selectedZone.value ?? zones.value[0]
-  hydrateEditor(initial)
+  // 只有从分区抽屉点击「编辑边界」时才载入该分区；从顶栏进入默认空白新建态。
+  hydrateEditor(targetZone)
 }
 
 function handleEditZoneChange(id: string | null) {
@@ -584,6 +669,8 @@ function undoChange(reverse = false) {
   if (source.value.length) {
     target.value.push(points.value)
     points.value = source.value.pop()!
+    if (points.value.length === 0) areaManuallyEdited.value = false
+    syncAutoAreaFromPoints(points.value)
   }
 }
 
@@ -606,20 +693,16 @@ function changePoints(next: Point[], continuing = false) {
     history.value.push(points.value)
     redo.value = []
   }
+  if (next.length === 0) {
+    areaManuallyEdited.value = false
+  }
   points.value = next
+  syncAutoAreaFromPoints(next)
 }
 
 async function cancelEdit() {
   if (!(await checkDirty())) return
-  if (editingZone.value) {
-    hydrateEditor(editingZone.value)
-  } else {
-    editMode.value = false
-    points.value = []
-    history.value = []
-    redo.value = []
-    error.value = ''
-  }
+  exitEditMode()
 }
 
 function saveZone() {
@@ -641,9 +724,8 @@ function saveZone() {
     }
     const saved = await api<Zone>(current ? '/zones/' + current.id : '/zones', current ? 'PATCH' : 'POST', body)
     zones.value = current ? zones.value.map(z => (z.id === saved.id ? saved : z)) : [...zones.value, saved]
-    selectedZoneId.value = saved.id
-    hydrateEditor(saved)
     toast.success(t('saved'))
+    exitEditMode(saved)
     await refreshSummaryAndFlocks(true)
   })
 }
@@ -654,9 +736,9 @@ function removeZone() {
     const deletedId = editingZone.value!.id
     await api('/zones/' + deletedId, 'DELETE')
     zones.value = zones.value.filter(z => z.id !== deletedId)
-    if (selectedZoneId.value === deletedId) selectedZoneId.value = zones.value[0]?.id ?? null
+    if (selectedZoneId.value === deletedId) selectedZoneId.value = null
     removing.value = false
-    hydrateEditor(zones.value[0])
+    exitEditMode()
     await refreshSummaryAndFlocks(true)
   })
 }
@@ -883,8 +965,8 @@ onMounted(() => {
   void run(async () => {
     const [zoneList, deviceList, flockList, entList, summaryData, taskList, memberList, assetList] = await Promise.all([
       api<Zone[]>('/zones'),
-      api<Device[]>('/devices'),
-      api<Flock[]>('/flocks'),
+      api<Device[]>('/devices').catch(() => [] as Device[]),
+      api<Flock[]>('/flocks').catch(() => [] as Flock[]),
       api<Enterprise[]>('/enterprises').catch(() => [] as Enterprise[]),
       canReadAssets ? api<ZoneMapSummary>('/zones/map-summary').catch(() => null) : Promise.resolve(null),
       canReadTasks ? api<MapTaskItem[]>('/tasks').catch(() => [] as MapTaskItem[]) : Promise.resolve([] as MapTaskItem[]),
@@ -946,8 +1028,13 @@ onUnmounted(() => {
     :can-drag-transfer="canOperateAssets && !editMode && !busy"
     :right-inset="rightInset"
     :show-dse-labels="colorMode === 'stocking'"
+    :show-devices="showDevicesLayer"
+    @update:show-devices="showDevicesLayer = $event"
+    @drawing-closed-change="drawingClosed = $event"
     @change="changePoints"
     @choose="selectZoneFromMap"
+    @choose-device="openZoneDevicesFromMap"
+    @open-flocks="openFlocksModalFromMap"
     @drop-transfer="handleDropTransfer"
     @select-transfer="toggleTransferLock($event.id, false)"
   >
@@ -1086,11 +1173,12 @@ onUnmounted(() => {
           <NButton
             size="small"
             :type="overviewOpen ? 'primary' : 'default'"
+            :data-zone-count="mapLoadedZoneCount"
             data-testid="map-overview-drawer-btn"
-            @click="detailOpen = false; overviewOpen = !overviewOpen"
+            @click="detailOpen = false; flocksModalOpen = false; overviewOpen = !overviewOpen"
           >
             <template #icon><IconGlyph name="list" /></template>
-            {{ t('mapOverviewList') }} ({{ zones.length }})
+            <span data-testid="map-overview-count">{{ t('mapOverviewList') }} ({{ mapLoadedZoneCount }})</span>
           </NButton>
         </template>
 
@@ -1102,6 +1190,7 @@ onUnmounted(() => {
             class="topbar-edit-select"
             :options="editZoneOptions"
             :placeholder="t('mapEditSelectZone')"
+            clearable
             filterable
             :disabled="busy"
             data-testid="map-edit-zone-select"
@@ -1270,11 +1359,12 @@ onUnmounted(() => {
         </p>
       </section>
 
-      <!-- Original Boundary Drawing & Metadata Edit Dock (Edit Mode Only) -->
+      <!-- Slimmed Boundary Drawing & Metadata Edit Dock (Edit Mode Only) -->
       <section v-if="editMode" class="float-panel edit-dock" data-testid="zone-edit-dock">
         <div class="dock-info">
           <NInput
             v-model:value="name"
+            size="small"
             clearable
             class="dock-name-input"
             :maxlength="100"
@@ -1282,49 +1372,73 @@ onUnmounted(() => {
             :placeholder="t('zoneName')"
             :input-props="inputTestAttrs('zone-name-input', { 'aria-label': t('zoneName') })"
           />
-          <div class="meta-field">
-            <span>{{ t('areaHa') }}</span>
+          <div class="dock-area-input-wrap">
             <NInputNumber
-              v-model:value="areaHa"
+              :value="areaHa"
               size="small"
+              class="dock-area-input"
               :show-button="false"
               :min="0"
-              :step="0.0001"
+              :step="0.01"
               :disabled="busy"
+              :placeholder="t('areaHa')"
               :input-props="inputTestAttrs('zone-area-input', { 'aria-label': t('areaHa') })"
-            />
+              @update:value="handleAreaUpdate"
+            >
+              <template #suffix>ha</template>
+            </NInputNumber>
           </div>
-          <div class="meta-field">
-            <span>{{ t('landUse') }}</span>
-            <Choice
-              v-model="landUse"
-              size="small"
-              :disabled="busy"
-              :items="['PASTURE', 'CROP', 'FODDER', 'YARD', 'OTHER']"
-              prefix="landUse_"
-              data-testid="zone-land-use-select"
-            />
-          </div>
-          <div v-if="enterprises.length" class="meta-field">
-            <span>{{ t('enterprise') }}</span>
-            <Choice
-              v-model="enterpriseId"
-              size="small"
-              :disabled="busy"
-              :items="enterprises.filter(v => v.is_active)"
-              empty="unassigned"
-              nullable
-              data-testid="zone-enterprise-select"
-            />
-          </div>
-          <div class="area-pill" :class="{ risk: issue }">
+          <div class="area-pill tabular" :class="{ risk: issue }" data-testid="zone-area-pill">
             <span v-if="issue" role="alert">{{ t(issue) }}</span>
             <template v-else>
-              <b>{{ number(sqm / 10000) }} ha</b> · {{ number((sqm / 10000) * (locale === 'zh-CN' ? 15 : 2.471054)) }} {{ t('areaOther') }}
-              <span class="extra-area"> · {{ number(sqm) }} m²</span>
+              <b>{{ number(sqm / 10000, 2) }} ha</b> · {{ number((sqm / 10000) * 2.471054, 2) }} {{ t('mapAreaUnitAc') }}
             </template>
             · {{ t('vertices', { n: points.length }) }}
           </div>
+          <NPopover
+            v-model:show="moreAttrsOpen"
+            trigger="click"
+            placement="top-end"
+            :show-arrow="false"
+          >
+            <template #trigger>
+              <NButton
+                size="small"
+                :type="hasSecondaryAttrOverride ? 'primary' : 'default'"
+                :ghost="hasSecondaryAttrOverride"
+                :disabled="busy"
+                data-testid="zone-more-attrs-btn"
+              >
+                <template #icon><IconGlyph name="sliders" :size="14" /></template>
+                <span>{{ t('mapMoreAttrs') }}</span>
+              </NButton>
+            </template>
+            <div class="more-attrs-popover" data-testid="zone-more-attrs-popover">
+              <div class="more-attrs-field">
+                <span>{{ t('landUse') }}</span>
+                <Choice
+                  v-model="landUse"
+                  size="small"
+                  :disabled="busy"
+                  :items="['PASTURE', 'CROP', 'FODDER', 'YARD', 'OTHER']"
+                  prefix="landUse_"
+                  data-testid="zone-land-use-select"
+                />
+              </div>
+              <div v-if="enterprises.length" class="more-attrs-field">
+                <span>{{ t('enterprise') }}</span>
+                <Choice
+                  v-model="enterpriseId"
+                  size="small"
+                  :disabled="busy"
+                  :items="enterprises.filter(v => v.is_active)"
+                  empty="unassigned"
+                  nullable
+                  data-testid="zone-enterprise-select"
+                />
+              </div>
+            </div>
+          </NPopover>
         </div>
         <div class="dock-buttons">
           <NButton
@@ -1353,6 +1467,16 @@ onUnmounted(() => {
             <template #icon><IconGlyph name="plus" :size="14" /></template>
             {{ t('coordinate') }}
           </NButton>
+          <span
+            v-if="drawingClosed && points.length >= 3"
+            class="dock-status-hint dock-status-hint--closed"
+            data-testid="zone-edit-closed-badge"
+          >
+            {{ t('mapPolygonClosed') }}
+          </span>
+          <span v-else class="dock-status-hint">
+            {{ points.length === 0 ? t('mapDrawStartHint') : t('mapDrawPreviewHint') }}
+          </span>
           <NButton size="small" class="push" :disabled="busy" data-testid="zone-edit-cancel-btn" @click="cancelEdit">
             {{ t('cancel') }}
           </NButton>
@@ -1366,17 +1490,17 @@ onUnmounted(() => {
             {{ t('save') }}
           </NButton>
         </div>
-        <small>{{ t('drawTip') }}</small>
       </section>
     </template>
   </BoundaryMap>
 
-  <!-- Right Dual-Section Zone Detail Drawer -->
+  <!-- Right Lightweight 4-Tab Zone Detail Drawer -->
   <ZoneDetailDrawer
     ref="detailDrawerRef"
     :show="detailOpen && !editMode"
     :zone="selectedZone"
     :summary="selectedZone ? summaryByZone[selectedZone.id] ?? null : null"
+    :rest-days="selectedZone ? zoneOverlays[selectedZone.id]?.restDays ?? null : null"
     :zones="zones"
     :flocks="flocks"
     :devices="devices"
@@ -1394,9 +1518,27 @@ onUnmounted(() => {
     @update:show="detailOpen = $event"
     @edit-map="z => { void toggleEditMode(z) }"
     @fit-zone="z => { map?.fitZone(z) }"
+    @open-flock-table="openFlocksModalFromMap"
     @quick-transfer="handleQuickTransferFromDrawer"
     @mutated="() => { void refreshSummaryAndFlocks(true) }"
     @task-created="() => { void refreshTasks() }"
+  />
+
+  <!-- Centered AgriWebb-style Wide Flocks Table Modal -->
+  <ZoneFlocksModal
+    :show="flocksModalOpen && !editMode"
+    :zone="selectedZone"
+    :summary="selectedZone ? summaryByZone[selectedZone.id] ?? null : null"
+    :zones="zones"
+    :flocks="flocks"
+    :enterprises="enterprises"
+    :recent-transfers="effectiveSummary.recent_transfers"
+    :zone-colors="zoneColors"
+    @update:show="flocksModalOpen = $event"
+    @open-drawer="selectZoneFromMap"
+    @quick-transfer="handleQuickTransferFromDrawer"
+    @quick-count="handleQuickCountFromModal"
+    @mutated="() => { void refreshSummaryAndFlocks(true) }"
   />
 
   <!-- 72h Transfer & Camera Session Detail Modal -->
@@ -1440,8 +1582,11 @@ onUnmounted(() => {
   min-height: 46px;
 }
 .topbar-color-select {
-  width: 172px;
+  width: 164px;
   flex: none;
+}
+.tactical-topbar.compact .topbar-color-select {
+  width: 138px;
 }
 .topbar-edit-select {
   width: 210px;
@@ -1449,9 +1594,13 @@ onUnmounted(() => {
 }
 .topbar-search {
   position: relative;
-  flex: 1 1 240px;
-  max-width: 400px;
+  flex: 1 1 220px;
+  max-width: 380px;
   min-width: 140px;
+}
+.tactical-topbar.compact .topbar-search {
+  flex: 1 1 130px;
+  min-width: 110px;
 }
 .topbar-spacer {
   flex: 1;
@@ -1651,42 +1800,67 @@ onUnmounted(() => {
   font-size: 12.5px;
 }
 .edit-dock {
-  padding: 10px 14px;
+  padding: 8px 12px;
   display: grid;
-  gap: 7px;
-  width: min(780px, 100%);
+  gap: 6px;
+  width: min(760px, 100%);
 }
 .dock-buttons,
 .dock-info {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 .dock-info > .dock-name-input {
-  flex: 1;
+  flex: 1 1 150px;
   min-width: 130px;
 }
-.meta-field {
-  display: grid;
-  gap: 2px;
-  font-size: 11px;
-  color: var(--text-secondary);
-  min-width: 114px;
+.dock-area-input-wrap {
+  width: 122px;
+  flex: none;
+}
+.dock-area-input {
+  width: 100%;
 }
 .area-pill {
-  font-size: 13px;
-  padding: 6px 10px;
-  border-radius: 14px;
+  font-size: 12.5px;
+  padding: 4px 10px;
+  border-radius: 999px;
   background: var(--brand-accent-soft);
   color: var(--accent-text);
+  white-space: nowrap;
 }
 .area-pill.risk {
   color: var(--danger);
   background: var(--danger-bg);
 }
-.extra-area {
+.more-attrs-popover {
+  width: 248px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px;
+}
+.more-attrs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.dock-status-hint {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}
+.dock-status-hint--closed {
+  color: var(--success);
+  font-weight: 600;
 }
 .tabular {
   font-variant-numeric: tabular-nums;
@@ -1703,7 +1877,7 @@ onUnmounted(() => {
     width: auto;
   }
   .dock-action-label,
-  .extra-area {
+  .dock-status-hint {
     display: none;
   }
 }
@@ -1717,11 +1891,10 @@ onUnmounted(() => {
     padding: 8px;
   }
   .dock-info {
-    flex-direction: column;
     align-items: stretch;
   }
-  .edit-dock small {
-    font-size: 12px;
+  .dock-area-input-wrap {
+    flex: 1 1 110px;
   }
 }
 @container (width < 1080px) {

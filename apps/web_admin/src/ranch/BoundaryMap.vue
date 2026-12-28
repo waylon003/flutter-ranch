@@ -4,7 +4,7 @@ import { NButton, NInput, NInputNumber, NTooltip } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { formatDisplayDate } from './date'
 import IconGlyph from './IconGlyph.vue'
-import { boundaryIssue, distance, project, unproject } from './geometry'
+import { area, boundaryIssue, distance, project, unproject } from './geometry'
 import { configured, geocode, loadMaps, observeFailure } from './maps'
 import { flockFrame, flockPoints, interpolate, sharedGate } from './map/replay'
 import type { MapTransferEdge, ZoneOverlayData } from './map/types'
@@ -34,24 +34,29 @@ const props = defineProps<{
   canDragTransfer?: boolean
   rightInset?: number
   showDseLabels?: boolean
+  showDevices?: boolean
 }>()
 
 const emit = defineEmits<{
   pin: [point: Point]
   choose: [zone: Zone]
+  'choose-device': [zone: Zone]
+  'open-flocks': [zone: Zone]
   change: [points: Point[], continuing?: boolean]
   'drop-transfer': [payload: { fromZoneId: string; toZoneId: string }]
   'hover-transfer': [id: string | null]
   'select-transfer': [transfer: MapTransferEdge]
   'clear-transfer-lock': []
+  'update:show-devices': [value: boolean]
+  'drawing-closed-change': [closed: boolean]
 }>()
 
 const { t, locale } = useI18n()
 
 function flockBubbleTitle(name: string, overlay: ZoneOverlayData): string {
   const base = props.canDragTransfer
-    ? t('mapFlockBadgeTitle', { name, head: overlay.totalHead })
-    : `${name} · ${overlay.totalHead} ${t('headUnit')}`
+    ? t('mapFlockBadgeClickHint', { name, head: overlay.totalHead })
+    : t('mapFlockBadgeClickOnly', { name, head: overlay.totalHead })
   if (!overlay.hasWithholding) return base
   const whpSummary = overlay.withholdingFlocks
     .map(wf => `${wf.name}: ${t('whpUntil', { date: formatDisplayDate(wf.withholdingUntil, locale.value) })}`)
@@ -60,10 +65,46 @@ function flockBubbleTitle(name: string, overlay: ZoneOverlayData): string {
 }
 const fullscreen = ref(false)
 const layerOpen = ref(false)
-const deviceLayer = ref(false)
+const deviceLayer = ref(Boolean(props.showDevices))
+watch(() => props.showDevices, val => {
+  if (val !== undefined) deviceLayer.value = val
+})
+function toggleDeviceLayer() {
+  const next = !deviceLayer.value
+  deviceLayer.value = next
+  emit('update:show-devices', next)
+  layerOpen.value = false
+}
 const topbar = ref<HTMLElement>()
 const screenAction = computed(() => (fullscreen.value ? 'exitFullscreen' : 'fullscreen'))
 const dock = ref<HTMLElement>()
+
+// Live drawing preview & closure state
+const hoverGeo = ref<Point | null>(null)
+const drawingClosed = ref(false)
+let lastAddAt = 0
+
+watch(
+  () => [props.editing, props.selectedZone?.id] as const,
+  ([editing]) => {
+    hoverGeo.value = null
+    drawingClosed.value = editing && props.points.length >= 3
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.points.length,
+  len => {
+    if (len < 3 && drawingClosed.value) {
+      drawingClosed.value = false
+    }
+  },
+)
+
+watch(drawingClosed, closed => {
+  emit('drawing-closed-change', closed)
+}, { immediate: true })
 
 function handleKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
@@ -229,7 +270,7 @@ const tacticalPolygons = computed(() => {
       overlay,
       isSelected,
       hasStock: !!overlay && (overlay.totalHead > 0 || overlay.hasWithholding || replayFrame.value?.counts[z.id] != null),
-      expandDevices: deviceLayer.value || (isSelected && zoom.value >= 17 && !focused),
+      expandDevices: deviceLayer.value && !focused,
       endpoint,
       isDropTarget,
       isDragSource,
@@ -312,6 +353,68 @@ const edges = computed(() =>
     return [{ x: (a1[0] + b1[0]) / 2, y: (a1[1] + b1[1]) / 2, label: distance(p, b) }]
   }),
 )
+
+const closeToFirst = computed(() => {
+  if (!props.editing || drawingClosed.value || props.points.length < 3 || !hoverGeo.value || dragging.value >= 0) {
+    return false
+  }
+  const first = screen(props.points[0])
+  const cur = screen(hoverGeo.value)
+  return Math.hypot(cur[0] - first[0], cur[1] - first[1]) <= 22
+})
+
+const drawPreview = computed(() => {
+  if (!props.editing || drawingClosed.value || !props.points.length || !hoverGeo.value || dragging.value >= 0) {
+    return null
+  }
+  const snappedPoint = closeToFirst.value ? props.points[0] : hoverGeo.value
+  const lastPt = props.points[props.points.length - 1]
+  const firstPt = props.points[0]
+  const lastScreen = screen(lastPt)
+  const targetScreen = screen(snappedPoint)
+  const firstScreen = screen(firstPt)
+  const previewPts = closeToFirst.value ? props.points : [...props.points, snappedPoint]
+  const previewAreaHa = previewPts.length >= 3 ? Math.round((area(previewPts) / 10000) * 100) / 100 : null
+  return {
+    from: lastScreen,
+    to: targetScreen,
+    first: firstScreen,
+    edgeLabel: distance(lastPt, snappedPoint),
+    edgeMid: [(lastScreen[0] + targetScreen[0]) / 2, (lastScreen[1] + targetScreen[1]) / 2] as Point,
+    polygonPoints: previewPts.length >= 3 ? path(previewPts) : '',
+    showClosingEdge: !closeToFirst.value && props.points.length >= 2,
+    areaHa: previewAreaHa,
+    areaAt: [targetScreen[0], Math.max(24, targetScreen[1] - 28)] as Point,
+  }
+})
+
+const dragLiveArea = computed(() => {
+  if (!props.editing || dragging.value < 0 || props.points.length < 3) return null
+  const pt = props.points[dragging.value]
+  if (!pt) return null
+  const at = screen(pt)
+  return {
+    ha: Math.round((area(props.points) / 10000) * 100) / 100,
+    at: [at[0], Math.max(28, at[1] - 34)] as Point,
+  }
+})
+
+const firstVertexScreen = computed(() => (props.points.length ? screen(props.points[0]) : null))
+
+function updateHoverFromMouse(e: MouseEvent | PointerEvent) {
+  if (!props.editing || drawingClosed.value || dragging.value >= 0) return
+  hoverGeo.value = geo(e)
+}
+
+function clearHover() {
+  hoverGeo.value = null
+}
+
+function closeDrawingPolygon() {
+  if (!props.editing || props.points.length < 3) return
+  drawingClosed.value = true
+  hoverGeo.value = null
+}
 
 function toggleCoordinate() {
   vertex.value = vertex.value === -2 ? -1 : -2
@@ -412,7 +515,11 @@ function startBubbleDrag(e: PointerEvent, zone: Zone, at: Point, headText: strin
   dragState.localY = e.clientY - rect.top
   dragState.hoverZoneId = null
   dragState.hoverZoneName = ''
-  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  try {
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  } catch {
+    // Fallback cleanly when synthetic pointer events do not support capture
+  }
 }
 
 function moveBubbleDrag(e: PointerEvent) {
@@ -437,7 +544,7 @@ function endBubbleDrag(e: PointerEvent, zone: Zone) {
   const toZoneId = dragState.hoverZoneId
   cancelBubbleDrag()
   if (!didMove) {
-    emit('choose', zone)
+    emit('open-flocks', zone)
     return
   }
   if (toZoneId && toZoneId !== fromZoneId) {
@@ -481,17 +588,40 @@ function add(point: Point) {
     emit('pin', point)
     return
   }
-  if (!props.editing || props.points.length >= 999) return
+  if (!props.editing || props.points.length >= 999 || drawingClosed.value) return
+  const now = performance.now()
+  if (props.points.length >= 3) {
+    const first = screen(props.points[0])
+    const incoming = screen(point)
+    if (Math.hypot(incoming[0] - first[0], incoming[1] - first[1]) <= 18) {
+      closeDrawingPolygon()
+      return
+    }
+  }
+  if (props.points.length >= 1) {
+    const prev = screen(props.points[props.points.length - 1])
+    const incoming = screen(point)
+    if (now - lastAddAt < 320 && Math.hypot(incoming[0] - prev[0], incoming[1] - prev[1]) <= 6) {
+      if (props.points.length >= 3) closeDrawingPolygon()
+      return
+    }
+  }
+  lastAddAt = now
   emit('change', [...props.points, point])
 }
 
 function dragStart(e: PointerEvent, i: number) {
   if ((!props.editing && !props.movable) || e.button !== 0 || !e.isPrimary) return
   vertex.value = -1
+  hoverGeo.value = null
   start = [e.clientX, e.clientY]
   moved = false
   dragging.value = i
-  ;(e.currentTarget as SVGCircleElement).setPointerCapture(e.pointerId)
+  try {
+    ;(e.currentTarget as SVGCircleElement).setPointerCapture(e.pointerId)
+  } catch {
+    // Ignore when pointer capture is unavailable
+  }
 }
 
 function move(e: PointerEvent) {
@@ -508,11 +638,16 @@ function move(e: PointerEvent) {
 
 function endDrag(e: PointerEvent) {
   if (!e.isPrimary) return
-  if (!moved && props.editing && dragging.value >= 0) {
-    vertex.value = dragging.value
+  const idx = dragging.value
+  dragging.value = -1
+  if (!moved && props.editing && idx >= 0) {
+    if (idx === 0 && !drawingClosed.value && props.points.length >= 3) {
+      closeDrawingPolygon()
+      return
+    }
+    vertex.value = idx
     coords.value = [...props.points[vertex.value]]
   }
-  dragging.value = -1
 }
 
 function remove(i: number) {
@@ -678,6 +813,18 @@ onMounted(async () => {
         }
         if (event.latLng) add([event.latLng.lng(), event.latLng.lat()])
       }),
+      map.addListener('dblclick', () => {
+        if (props.editing && !drawingClosed.value && props.points.length >= 3) {
+          closeDrawingPolygon()
+        }
+      }),
+      map.addListener('mousemove', (event: google.maps.MapMouseEvent) => {
+        if (!props.editing || drawingClosed.value || dragging.value >= 0 || !event.latLng) return
+        hoverGeo.value = [Number(event.latLng.lng().toFixed(8)), Number(event.latLng.lat().toFixed(8))]
+      }),
+      map.addListener('mouseout', () => {
+        clearHover()
+      }),
     )
   } catch {
     fail('load')
@@ -732,13 +879,25 @@ onUnmounted(() => {
     <div
       ref="view"
       class="map-view"
-      :class="{ gridmap: grid, 'is-dragging-transfer': dragState.active && dragState.moved }"
+      :class="{
+        gridmap: grid,
+        'is-dragging-transfer': dragState.active && dragState.moved,
+        'is-drawing-open': editing && !drawingClosed,
+      }"
       :data-source="grid ? 'grid' : layer"
       :aria-busy="!grid && loading"
       :data-map-error="failure"
+      @pointerleave="clearHover"
     >
       <div v-show="!grid" ref="tile" class="tiles"></div>
-      <div v-if="grid" class="gridpad" data-testid="map-grid-background" @click="tacticalReadOnly ? emit('clear-transfer-lock') : add(geo($event))"></div>
+      <div
+        v-if="grid"
+        class="gridpad"
+        data-testid="map-grid-background"
+        @click="tacticalReadOnly ? emit('clear-transfer-lock') : add(geo($event))"
+        @dblclick.prevent="closeDrawingPolygon"
+        @pointermove="updateHoverFromMouse"
+      ></div>
 
       <svg class="map-paths" width="100%" height="100%" aria-hidden="true">
         <defs>
@@ -870,6 +1029,35 @@ onUnmounted(() => {
             stroke-width="2.5"
             :fill="invalid ? 'rgba(214,76,62,0.22)' : hexAlpha(currentColor, 0.24)"
           />
+          <!-- Live rubber-band drawing preview -->
+          <g v-if="drawPreview" class="draw-preview">
+            <polygon
+              v-if="drawPreview.polygonPoints"
+              :points="drawPreview.polygonPoints"
+              :fill="hexAlpha(currentColor, 0.14)"
+              stroke="none"
+            />
+            <line
+              v-if="drawPreview.showClosingEdge"
+              :x1="drawPreview.to[0]"
+              :y1="drawPreview.to[1]"
+              :x2="drawPreview.first[0]"
+              :y2="drawPreview.first[1]"
+              stroke="rgba(255, 255, 255, 0.7)"
+              stroke-width="1.6"
+              stroke-dasharray="4 4"
+            />
+            <line
+              :x1="drawPreview.from[0]"
+              :y1="drawPreview.from[1]"
+              :x2="drawPreview.to[0]"
+              :y2="drawPreview.to[1]"
+              :stroke="closeToFirst ? '#4ADE80' : '#FFFFFF'"
+              stroke-width="2.2"
+              stroke-dasharray="6 4"
+            />
+            <text :x="drawPreview.edgeMid[0]" :y="drawPreview.edgeMid[1] - 10">{{ drawPreview.edgeLabel }}</text>
+          </g>
           <g
             v-for="o in legacyZones"
             :key="'badge-' + o.z.id"
@@ -877,8 +1065,8 @@ onUnmounted(() => {
             :class="{ pick: !editing && !locator }"
             @click.stop="!editing && emit('choose', o.z)"
           >
-            <title>{{ o.z.name }}{{ o.count > 0 ? ' · ' + t('zoneDeviceBadge', { n: o.count }) : '' }}</title>
-            <template v-if="o.count > 0">
+            <title>{{ o.z.name }}{{ !editing && o.count > 0 ? ' · ' + t('zoneDeviceBadge', { n: o.count }) : '' }}</title>
+            <template v-if="!editing && o.count > 0">
               <rect x="-17" y="-17" width="34" height="34" rx="10" fill="rgba(23,25,31,0.92)" :stroke="o.color" stroke-width="2" />
               <g fill="none" stroke="#F4F5F7" stroke-width="1.6" stroke-linecap="round">
                 <circle cx="0" cy="0" r="2.2" fill="#F4F5F7" stroke="none" />
@@ -914,12 +1102,27 @@ onUnmounted(() => {
             </g>
           </g>
           <g v-for="(pt, i) in points" :key="i" :transform="`translate(${screen(pt)})`">
-            <circle r="7" class="vertex" :class="{ active: vertex === i || dragging === i }" />
+            <circle
+              v-if="editing && i === 0 && !drawingClosed && points.length >= 3"
+              :r="closeToFirst ? 15 : 12"
+              class="vertex-close-ring"
+              :class="{ 'is-ready': closeToFirst }"
+            />
+            <circle
+              :r="editing && i === 0 && !drawingClosed ? 8 : 7"
+              class="vertex"
+              :class="{
+                active: vertex === i || dragging === i,
+                'is-start': editing && i === 0 && !drawingClosed,
+                'is-close-ready': editing && i === 0 && closeToFirst,
+              }"
+            />
             <circle
               v-if="editing"
               r="20"
               fill="transparent"
               class="hit handle"
+              :data-testid="'map-vertex-' + i"
               @pointerdown.stop="dragStart($event, i)"
               @pointermove="move"
               @pointerup="endDrag"
@@ -947,7 +1150,35 @@ onUnmounted(() => {
         </g>
       </svg>
 
-      <!-- Tactical HTML Overlays: Paddock labels, draggable flock bubbles, device badges & transfer midpoint badges -->
+      <!-- Live drawing area / close-polygon floating hints -->
+      <div v-if="editing && (drawPreview?.areaHa != null || dragLiveArea || (closeToFirst && firstVertexScreen))" class="map-overlays">
+        <div
+          v-if="closeToFirst && firstVertexScreen"
+          class="draw-floating-pill draw-floating-pill--close"
+          data-testid="map-close-polygon-hint"
+          :style="{ left: `${firstVertexScreen[0]}px`, top: `${Math.max(24, firstVertexScreen[1] - 28)}px` }"
+        >
+          {{ t('mapCloseFirstVertexHint') }}
+        </div>
+        <div
+          v-else-if="drawPreview?.areaHa != null"
+          class="draw-floating-pill"
+          data-testid="map-preview-area-badge"
+          :style="{ left: `${drawPreview.areaAt[0]}px`, top: `${drawPreview.areaAt[1]}px` }"
+        >
+          {{ drawPreview.areaHa.toLocaleString(locale, { maximumFractionDigits: 2 }) }} ha
+        </div>
+        <div
+          v-if="dragLiveArea"
+          class="draw-floating-pill draw-floating-pill--drag"
+          data-testid="map-drag-area-badge"
+          :style="{ left: `${dragLiveArea.at[0]}px`, top: `${dragLiveArea.at[1]}px` }"
+        >
+          {{ dragLiveArea.ha.toLocaleString(locale, { maximumFractionDigits: 2 }) }} ha
+        </div>
+      </div>
+
+      <!-- Tactical HTML Overlays: Ground-stroked paddock names, standalone prominent flock badges, optional device pins & transfer badges -->
       <div v-if="tacticalReadOnly" class="map-overlays">
         <span v-if="replayFrame" class="replay-caption" data-testid="map-replay-caption">
           {{ t(replayFrame.shared ? 'mapReplayShared' : 'mapReplayIndirect') }}
@@ -956,12 +1187,18 @@ onUnmounted(() => {
           <div
             v-if="item.inView && !item.dimmed"
             class="paddock-overlay"
-            :class="{ 'is-selected': item.isSelected, 'is-drop-target': item.isDropTarget, 'route-endpoint': item.endpoint, 'is-replaying': playback && item.endpoint }"
+            :class="{
+              'is-selected': item.isSelected,
+              'is-drop-target': item.isDropTarget,
+              'route-endpoint': item.endpoint,
+              'is-replaying': playback && item.endpoint,
+            }"
             :style="{ left: `${item.at[0]}px`, top: `${item.at[1]}px` }"
           >
+            <!-- Standalone Prominent Flock Badge (Visual Hero) -->
             <NTooltip
-              v-if="item.overlay"
-              placement="bottom"
+              v-if="item.overlay && item.hasStock"
+              placement="top"
               :keep-alive-on-hover="false"
               :style="{ pointerEvents: 'none' }"
               :disabled="!item.overlay.hasWithholding || dragState.active"
@@ -969,61 +1206,89 @@ onUnmounted(() => {
               <template #trigger>
                 <button
                   type="button"
-                  class="flock-bubble"
+                  class="flock-badge"
                   :class="{
-                    'is-draggable': canDragTransfer && item.hasStock,
+                    'is-draggable': canDragTransfer,
                     'is-dragging': item.isDragSource,
                     'is-withholding': item.overlay.hasWithholding,
+                    'is-selected': item.isSelected,
                   }"
-                  :data-testid="'map-zone-label-' + item.z.id"
-                  :title="item.hasStock ? flockBubbleTitle(item.z.name, item.overlay) : item.z.name"
+                  :style="{ '--zone-accent': item.color }"
+                  :data-testid="'map-flock-bubble-' + item.z.id"
+                  :title="flockBubbleTitle(item.z.name, item.overlay)"
                   @mousedown.stop
-                  @click.stop="(!item.hasStock || !canDragTransfer || $event.detail === 0) && emit('choose', item.z)"
-                  @pointerdown.stop="item.hasStock && startBubbleDrag($event, item.z, item.at, `${item.overlay.totalHead} ${t('headUnit')}`)"
+                  @click.stop="(!canDragTransfer || $event.detail === 0) && emit('open-flocks', item.z)"
+                  @pointerdown.stop="startBubbleDrag($event, item.z, item.at, `${item.overlay.totalHead} ${t('headUnit')}`)"
                   @pointermove="moveBubbleDrag"
                   @pointerup="endBubbleDrag($event, item.z)"
                   @pointercancel="cancelBubbleDrag"
                 >
-                  <span class="zone-caption">{{ item.z.name }}</span>
-                  <span v-if="item.hasStock" class="stock-total" :data-testid="'map-flock-bubble-' + item.z.id">
-                    <IconGlyph name="sheep" :size="15" />
-                    {{ replayFrame?.counts[item.z.id] ?? item.overlay.totalHead }}
+                  <IconGlyph name="sheep" :size="16" class="flock-badge__icon" />
+                  <span class="flock-badge__count">{{ replayFrame?.counts[item.z.id] ?? item.overlay.totalHead }}</span>
+                  <span
+                    v-if="item.overlay.hasWithholding"
+                    class="flock-badge__whp"
+                    :data-testid="'map-flock-whp-badge-' + item.z.id"
+                    :aria-label="t('whpMapTooltipTitle')"
+                  >
+                    W
                   </span>
-                  <span v-if="item.overlay.hasWithholding" class="flock-bubble__whp"
-                    :data-testid="'map-flock-whp-badge-' + item.z.id" :aria-label="t('whpMapTooltipTitle')">W</span>
-                  <span v-if="item.overlay.devices.length" class="resource-count"
-                    :data-testid="'map-zone-device-count-' + item.z.id" :aria-label="t('zoneDeviceBadge', { n: item.overlay.devices.length })">
-                    <IconGlyph name="devices" :size="14" />{{ item.overlay.devices.length }}
-                  </span>
-                  <span v-if="item.overlay.assetCount" class="resource-count"
-                    :data-testid="'map-zone-asset-count-' + item.z.id" :aria-label="t('mapAssetCount', { n: item.overlay.assetCount })">
-                    <IconGlyph name="assets" :size="14" />{{ item.overlay.assetCount }}
-                  </span>
-                  <span v-if="item.overlay.restDays != null && !item.hasStock && !item.endpoint" class="rest-chip" :data-testid="'map-rest-' + item.z.id">
-                    {{ t('mapRestDays', { n: item.overlay.restDays }) }}
-                  </span>
-                  <span v-if="showDseLabels && item.overlay.dseText" class="paddock-dse-chip">{{ item.overlay.dseText }}</span>
                 </button>
               </template>
-                <div class="whp-map-tooltip" :data-testid="'map-flock-whp-tooltip-' + item.z.id">
-                  <div class="whp-map-tooltip__head">
-                    <span class="whp-map-tooltip__mark">W</span>
-                    <strong>{{ t('whpMapTooltipTitle') }}</strong>
-                  </div>
-                  <div
-                    v-for="wf in item.overlay.withholdingFlocks"
-                    :key="wf.id"
-                    class="whp-map-tooltip__row"
-                  >
-                    <span>{{ wf.name }}</span>
-                    <span class="whp-map-tooltip__date">{{ t('whpUntil', { date: formatDisplayDate(wf.withholdingUntil, locale) }) }}</span>
-                  </div>
+              <div class="whp-map-tooltip" :data-testid="'map-flock-whp-tooltip-' + item.z.id">
+                <div class="whp-map-tooltip__head">
+                  <span class="whp-map-tooltip__mark">W</span>
+                  <strong>{{ t('whpMapTooltipTitle') }}</strong>
                 </div>
+                <div
+                  v-for="wf in item.overlay.withholdingFlocks"
+                  :key="wf.id"
+                  class="whp-map-tooltip__row"
+                >
+                  <span>{{ wf.name }}</span>
+                  <span class="whp-map-tooltip__date">{{ t('whpUntil', { date: formatDisplayDate(wf.withholdingUntil, locale) }) }}</span>
+                </div>
+              </div>
             </NTooltip>
-            <div v-if="item.expandDevices && item.overlay?.devices.length" class="zone-devices">
-              <button v-for="dev in item.overlay.devices" :key="dev.id" type="button"
-                :data-testid="'map-device-' + dev.id" @click.stop="emit('choose', item.z)">
-                <IconGlyph :name="dev.product_type" :size="15" />{{ dev.name }}
+
+            <!-- Ground-Stroked Paddock Name (No dark pill background) -->
+            <button
+              type="button"
+              class="zone-ground-label"
+              :class="{ 'is-selected': item.isSelected }"
+              :data-testid="'map-zone-label-' + item.z.id"
+              :title="item.z.name"
+              @mousedown.stop
+              @click.stop="emit('choose', item.z)"
+            >
+              <span class="zone-ground-label__name">{{ item.z.name }}</span>
+              <span
+                v-if="item.overlay?.restDays != null && !item.hasStock && !item.endpoint"
+                class="zone-ground-label__rest"
+                :data-testid="'map-rest-' + item.z.id"
+              >
+                {{ t('mapRestDays', { n: item.overlay.restDays }) }}
+              </span>
+              <span v-if="showDseLabels && item.overlay?.dseText" class="zone-ground-label__dse">
+                {{ item.overlay.dseText }}
+              </span>
+            </button>
+
+            <!-- Independent Device Pin Markers (Only when Device Layer toggle is ON) -->
+            <div v-if="item.expandDevices && item.overlay?.devices.length" class="zone-device-pins">
+              <button
+                v-for="dev in item.overlay.devices"
+                :key="dev.id"
+                type="button"
+                class="device-pin"
+                :data-testid="'map-device-' + dev.id"
+                :title="`${dev.name} (${t(dev.product_type)})`"
+                @mousedown.stop
+                @click.stop="emit('choose-device', item.z)"
+              >
+                <span class="device-pin__dot" :class="{ 'is-online': dev.online }" />
+                <IconGlyph :name="dev.product_type" :size="14" />
+                <span class="device-pin__name">{{ dev.name }}</span>
               </button>
             </div>
           </div>
@@ -1088,6 +1353,7 @@ onUnmounted(() => {
           quaternary
           size="small"
           class="map-ctrl-btn"
+          :class="{ 'has-active-layer': tacticalReadOnly && deviceLayer }"
           data-testid="map-basemap-btn"
           :title="t('layers')"
           :aria-label="t('layers')"
@@ -1096,7 +1362,7 @@ onUnmounted(() => {
         >
           <template #icon><IconGlyph name="layers" /></template>
         </NButton>
-        <div v-if="layerOpen" class="layer-panel">
+        <div v-if="layerOpen" class="layer-panel" data-testid="map-layer-panel">
           <NButton
             v-for="item in ['satellite', 'hybrid', 'gridMap']"
             :key="item"
@@ -1110,13 +1376,18 @@ onUnmounted(() => {
           >
             {{ t(item) }}
           </NButton>
+          <div v-if="tacticalReadOnly" class="layer-divider" />
           <NButton
-            v-if="tacticalReadOnly" quaternary size="small" class="layer-choice-btn"
-            data-testid="map-device-layer" :aria-pressed="deviceLayer"
-            @click="deviceLayer = !deviceLayer; layerOpen = false"
+            v-if="tacticalReadOnly"
+            quaternary
+            size="small"
+            class="layer-choice-btn"
+            data-testid="map-device-layer"
+            :aria-pressed="deviceLayer"
+            @click="toggleDeviceLayer"
           >
             <template #icon><IconGlyph name="devices" /></template>
-            {{ t('mapDeviceLayer') }}
+            {{ deviceLayer ? t('mapDeviceLayerOn') : t('mapDeviceLayerOff') }}
           </NButton>
         </div>
         <NButton
@@ -1228,18 +1499,9 @@ onUnmounted(() => {
   border-radius: 14px;
 }
 .paddock-overlay.is-replaying { transform: translate(-50%, -145%); pointer-events: none; }
-.paddock-overlay.is-replaying .flock-bubble { pointer-events: none; }
+.paddock-overlay.is-replaying .flock-badge,
+.paddock-overlay.is-replaying .zone-ground-label { pointer-events: none; }
 .replay-flock { pointer-events: none; }
-.rest-chip, .replay-caption {
-  background: #132f31;
-  color: #b7f7df;
-  font-size: 12px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  border-radius: 20px;
-  padding: 3px 9px;
-  white-space: nowrap;
-}
 .replay-caption {
   position: absolute;
   bottom: 42px;
@@ -1247,7 +1509,12 @@ onUnmounted(() => {
   transform: translateX(-50%);
   background: #201e1a;
   color: #fff4d5;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  border-radius: 20px;
   padding: 6px 12px;
+  white-space: nowrap;
 }
 .transfer-flow-hit {
   pointer-events: stroke;
@@ -1285,6 +1552,10 @@ onUnmounted(() => {
 .map-view.is-dragging-transfer {
   cursor: grabbing;
 }
+.map-view.is-drawing-open .gridpad,
+.map-view.is-drawing-open .tiles {
+  cursor: crosshair;
+}
 .hit {
   pointer-events: all;
   touch-action: none;
@@ -1300,6 +1571,55 @@ onUnmounted(() => {
   fill: var(--boundary);
   stroke: white;
   stroke-width: 4px;
+}
+.vertex.is-start {
+  fill: #ffffff;
+  stroke: #16a34a;
+  stroke-width: 3px;
+}
+.vertex.is-close-ready {
+  fill: #4ade80;
+  stroke: #ffffff;
+  stroke-width: 3px;
+}
+.vertex-close-ring {
+  fill: rgba(74, 222, 128, 0.22);
+  stroke: #4ade80;
+  stroke-width: 2px;
+  pointer-events: none;
+  transition: r 0.12s ease;
+}
+.vertex-close-ring.is-ready {
+  fill: rgba(74, 222, 128, 0.36);
+  stroke-width: 2.5px;
+}
+.draw-preview {
+  pointer-events: none;
+}
+.draw-floating-pill {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+}
+.draw-floating-pill--close {
+  background: #14532d;
+  border-color: #4ade80;
+  color: #dcfce7;
+}
+.draw-floating-pill--drag {
+  background: rgba(24, 24, 27, 0.92);
+  border-color: #f39a50;
+  color: #ffedd5;
 }
 .midpoint {
   fill: var(--brand-accent-soft);
@@ -1356,88 +1676,181 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   pointer-events: none;
   user-select: none;
 }
-.zone-caption, .zone-devices button {
-  max-width: 108px;
+/* Ground-stroked paddock label (Google Maps style, no opaque pill) */
+.zone-ground-label {
+  pointer-events: auto;
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  margin: 0;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  cursor: pointer;
+  touch-action: manipulation;
+  max-width: 136px;
+  transition: transform 0.14s ease;
+}
+.zone-ground-label:hover {
+  transform: scale(1.04);
+}
+.zone-ground-label__name {
+  max-width: 132px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  line-height: 1.25;
+  -webkit-text-stroke: 3.4px rgba(15, 23, 42, 0.92);
+  paint-order: stroke fill;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92), 0 0 8px rgba(0, 0, 0, 0.55);
 }
-.stock-total, .resource-count { display: inline-flex; align-items: center; gap: 3px; }
-.stock-total { font-size: 15px; }
-.stock-total .icon-glyph { color: #ffc186; }
-.resource-count { font-size: 11px; color: #dbeafe; border-left: 1px solid #ffffff45; padding-left: 5px; }
-.paddock-dse-chip { color: #fef3c7; white-space: nowrap; font-size: 11px; }
-.paddock-overlay.is-selected .flock-bubble { outline: 2px solid white; outline-offset: 2px; }
-.zone-devices {
-  position: absolute;
-  top: calc(100% + 4px);
-  pointer-events: auto;
-  display: grid;
-  gap: 3px;
-  max-height: 144px;
-  overflow: auto;
+.zone-ground-label.is-selected .zone-ground-label__name {
+  color: #fef08a;
 }
-.zone-devices button {
-  background: #18181bed;
-  color: white;
-  padding: 6px;
-  border-radius: 8px;
-  border: 1px solid #ffffff55;
-  cursor: pointer;
-}
-.flock-bubble {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(20, 20, 22, 0.92);
-  color: #faf9f7;
-  border: 1.5px solid rgba(255, 255, 255, 0.28);
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.36);
-  font-size: 12.5px;
+.zone-ground-label__rest {
+  color: #a7f3d0;
+  font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
+  white-space: nowrap;
+  -webkit-text-stroke: 2.6px rgba(15, 23, 42, 0.92);
+  paint-order: stroke fill;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.88);
+}
+.zone-ground-label__dse {
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  -webkit-text-stroke: 2.6px rgba(15, 23, 42, 0.92);
+  paint-order: stroke fill;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.88);
+}
+/* Standalone prominent flock badge (Visual Hero) */
+.flock-badge {
+  position: relative;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  min-width: 58px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.97);
+  color: #18181b;
+  border: 2px solid var(--zone-accent, #f39a50);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.36), 0 1px 3px rgba(0, 0, 0, 0.28);
+  font-size: 14.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
   transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
-.flock-bubble.is-draggable {
+.flock-badge__icon {
+  color: #d97706;
+  flex: none;
+}
+.flock-badge__count {
+  color: #18181b;
+  letter-spacing: -0.01em;
+}
+.flock-badge.is-draggable {
   touch-action: none;
   cursor: grab;
 }
-.flock-bubble.is-draggable:hover {
-  transform: translateY(-1px) scale(1.03);
-  border-color: #f39a50;
-  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.44);
+.flock-badge:hover {
+  transform: translateY(-1px) scale(1.04);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.44);
 }
-.flock-bubble.is-dragging {
+.flock-badge.is-selected {
+  outline: 2.5px solid #ffffff;
+  outline-offset: 2px;
+}
+.flock-badge.is-dragging {
   opacity: 0.48;
   cursor: grabbing;
 }
-.flock-bubble.is-withholding {
-  border-color: #f87171;
-  box-shadow: 0 3px 14px rgba(220, 38, 38, 0.42);
+.flock-badge.is-withholding {
+  border-color: #dc2626;
+  box-shadow: 0 4px 16px rgba(220, 38, 38, 0.36), 0 1px 3px rgba(0, 0, 0, 0.25);
 }
-.flock-bubble__whp {
+.flock-badge__whp {
+  position: absolute;
+  top: -7px;
+  right: -7px;
   display: inline-grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 999px;
   background: #dc2626;
   color: #ffffff;
-  border: 1.5px solid #fecaca;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.5);
   font-size: 10.5px;
-  font-weight: 800;
+  font-weight: 850;
   line-height: 1;
+}
+/* Independent device pins (only visible when device layer is toggled ON) */
+.zone-device-pins {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  max-width: 196px;
+  margin-top: 2px;
+}
+.device-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f1f5f9;
+  border: 1.5px solid rgba(56, 189, 248, 0.72);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.34);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 152px;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.device-pin:hover {
+  transform: translateY(-1px);
+  border-color: #7dd3fc;
+}
+.device-pin__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #94a3b8;
   flex: none;
+}
+.device-pin__dot.is-online {
+  background: #4ade80;
+}
+.device-pin__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .whp-map-tooltip {
   display: flex;
@@ -1576,6 +1989,25 @@ onUnmounted(() => {
   right: calc(100% + 6px);
   top: 0;
 }
+.layer-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.18);
+  margin: 2px 4px;
+}
+.map-ctrl-btn.has-active-layer {
+  position: relative;
+}
+.map-ctrl-btn.has-active-layer::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #38bdf8;
+  box-shadow: 0 0 0 1.5px rgba(15, 23, 42, 0.85);
+}
 .map-controls :deep(.map-ctrl-btn),
 .layer-panel :deep(.layer-choice-btn) {
   color: #ffffff;
@@ -1655,9 +2087,19 @@ onUnmounted(() => {
 }
 @media (pointer: coarse), (max-width: 1180px) {
   .map-controls :deep(.map-ctrl-btn), .layer-panel :deep(.layer-choice-btn),
-  .transfer-pill, .flock-bubble, .zone-devices button, .vertex-edit :deep(.n-button) {
+  .transfer-pill, .flock-badge, .device-pin, .vertex-edit :deep(.n-button) {
     min-width: 44px;
     min-height: 44px;
+  }
+  .flock-badge {
+    min-width: 62px;
+    padding: 8px 14px;
+    font-size: 15px;
+  }
+  .zone-ground-label {
+    min-height: 40px;
+    justify-content: center;
+    padding: 4px 8px;
   }
   .transfer-pill { justify-content: center; }
   .layer-panel :deep(.layer-choice-btn) { width: auto; padding-inline: 12px; }
