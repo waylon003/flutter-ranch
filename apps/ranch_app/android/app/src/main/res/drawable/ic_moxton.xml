@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Moxton 字标中的 M，保留原字形的宽高比。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="204"
+    android:viewportHeight="204">
+    <path
+        android:fillColor="#FF7000"
+        android:pathData="M0,14.5 H59 L101.5,124 L144,14.5 H204 V189.5 H154 V107 L122,189.5 H81 L49,107 V189.5 H0 Z" />
+</vector>
