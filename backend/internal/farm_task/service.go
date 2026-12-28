@@ -20,6 +20,7 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.PATCH(base+"/:taskId", s.App.HandlePerm("patchFarmTask", 200, p.PermReq{Module: "task", MinLevel: "admin"}, s.patch))
 	g.POST(base+"/sync-batch", s.App.HandlePerm("syncFarmTasks", 200, p.PermReq{Module: "task", MinLevel: "operate"}, s.syncBatch))
 	g.POST(base+"/:taskId/complete", s.App.HandlePerm("completeFarmTask", 200, p.PermReq{Module: "task", MinLevel: "operate"}, s.complete))
+	g.POST(base+"/:taskId/cancel", s.App.HandlePerm("cancelFarmTask", 200, p.PermReq{Module: "task", MinLevel: "admin"}, s.cancel))
 	g.POST(base+"/:taskId/apply-camera-count", s.App.HandlePerm("applyCameraCount", 200, p.PermReq{Module: "task", MinLevel: "operate"}, s.applyCameraCount))
 }
 
@@ -190,6 +191,25 @@ func (s *Service) saveCosts(r *p.Request, id string, raw any) error {
 	}
 	return nil
 }
+
+func (s *Service) cancel(r *p.Request) (any, error) {
+	id := r.C.Param("taskId")
+	status, err := s.taskForWrite(r, id)
+	if err != nil {
+		return nil, err
+	}
+	switch status {
+	case "TODO", "IN_PROGRESS":
+		return p.One(r.Context(), r.DB, `UPDATE farm_tasks t
+			SET status='CANCELLED',version=version+1,updated_at=clock_timestamp()
+			WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING `+projection, r.RanchID, id)
+	case "DONE":
+		return nil, p.Conflict("TASK_ALREADY_DONE")
+	default:
+		return nil, p.Conflict("TASK_CANCELLED")
+	}
+}
+
 func (s *Service) complete(r *p.Request) (any, error) {
 	id := r.C.Param("taskId")
 	status, err := s.taskForWrite(r, id)
@@ -202,21 +222,41 @@ func (s *Service) complete(r *p.Request) (any, error) {
 	if status == "CANCELLED" {
 		return nil, p.Conflict("TASK_CANCELLED")
 	}
-	if err = s.saveCosts(r, id, r.Body["cost_items"]); err != nil {
+	if err := s.saveProgress(r, id, "DONE", r.Body); err != nil {
 		return nil, err
 	}
-	out, err := p.One(r.Context(), r.DB, "UPDATE farm_tasks t SET status='DONE',completed_at=clock_timestamp(),actual_qty=CASE WHEN $3::jsonb?'actual_qty' THEN ($3::jsonb->>'actual_qty')::numeric ELSE actual_qty END,version=version+1,updated_at=clock_timestamp() WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING "+projection, r.RanchID, id, p.JSON(r.Body))
-	if err != nil {
-		return nil, err
+	return s.visible(r)
+}
+
+// 调用方已锁定任务并检查状态。完工、记账与流水回写共用同一事务或批次保存点。
+func (s *Service) saveProgress(r *p.Request, id, status string, body map[string]any) error {
+	if err := s.saveCosts(r, id, body["cost_items"]); err != nil {
+		return err
 	}
-	_, err = r.DB.Exec(r.Context(), `INSERT INTO finance_transactions(ranch_id,tx_date,enterprise_id,account_id,direction,amount,is_cash,status,source_type,source_id,description,created_by)
+	_, err := r.DB.Exec(r.Context(), `UPDATE farm_tasks SET
+		status=coalesce(nullif($3,''),status),
+		completed_at=CASE WHEN $3='DONE' THEN clock_timestamp() ELSE completed_at END,
+		actual_qty=coalesce(($4::jsonb->>'actual_qty')::numeric,actual_qty),
+		photos=coalesce($4::jsonb->'photos',photos),
+		version=version+1,updated_at=clock_timestamp()
+		WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL`, r.RanchID, id, status, p.JSON(body))
+	if err != nil || status != "DONE" {
+		return err
+	}
+	return syncCostTransactions(r, id)
+}
+
+func syncCostTransactions(r *p.Request, id string) error {
+	_, err := r.DB.Exec(r.Context(), `INSERT INTO finance_transactions(ranch_id,tx_date,enterprise_id,account_id,direction,amount,is_cash,status,source_type,source_id,description,created_by)
 	 SELECT c.ranch_id,coalesce(t.completed_at::date,current_date),t.enterprise_id,c.account_id,'OUT',c.total_cost,true,'PENDING_REVIEW','FARM_TASK',c.id,c.item_name,$3::uuid FROM task_cost_items c JOIN farm_tasks t ON t.ranch_id=c.ranch_id AND t.id=c.task_id
 		WHERE c.ranch_id=$1 AND c.task_id=$2 AND c.synced_tx_id IS NULL ON CONFLICT(ranch_id,source_type,source_id) WHERE source_id IS NOT NULL AND deleted_at IS NULL DO NOTHING`, r.RanchID, id, r.Identity.UserID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	_, err = r.DB.Exec(r.Context(), `UPDATE task_cost_items c SET synced_tx_id=x.id FROM finance_transactions x WHERE x.ranch_id=c.ranch_id AND x.source_type='FARM_TASK' AND x.source_id=c.id AND c.ranch_id=$1 AND c.task_id=$2 AND c.synced_tx_id IS NULL`, r.RanchID, id)
-	return out, err
+	_, err = r.DB.Exec(r.Context(), `UPDATE task_cost_items c SET synced_tx_id=x.id FROM finance_transactions x
+		WHERE x.ranch_id=c.ranch_id AND x.source_type='FARM_TASK' AND x.source_id=c.id AND x.deleted_at IS NULL
+		AND c.ranch_id=$1 AND c.task_id=$2 AND c.synced_tx_id IS NULL`, r.RanchID, id)
+	return err
 }
 
 func (s *Service) syncBatch(r *p.Request) (any, error) {
@@ -246,20 +286,22 @@ func (s *Service) syncBatch(r *p.Request) (any, error) {
 			fail("FORBIDDEN")
 			continue
 		}
-		if status == "DONE" || status == "CANCELLED" {
+		next := p.S(item, "status")
+		if next == "CANCELLED" {
+			fail("FORBIDDEN")
+			continue
+		}
+		if status == "CANCELLED" || (status == "DONE" && next != "DONE") {
 			fail("TASK_STATE_CONFLICT")
 			continue
 		}
-		if err = s.saveCosts(r, id, item["cost_items"]); err != nil {
-			fail("VALIDATION_FAILED")
-			continue
+		if status != "DONE" {
+			if err := s.saveProgress(r, id, next, item); err != nil {
+				fail("VALIDATION_FAILED")
+				continue
+			}
 		}
-		out, err := p.One(r.Context(), r.DB, "UPDATE farm_tasks t SET status=coalesce(nullif($3,''),status),actual_qty=coalesce(($4::jsonb->>'actual_qty')::numeric,actual_qty),photos=coalesce($4::jsonb->'photos',photos),version=version+1,updated_at=clock_timestamp() WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING "+projection, r.RanchID, id, p.S(item, "status"), p.JSON(item))
-		if err != nil {
-			fail("VALIDATION_FAILED")
-			continue
-		}
-		out, err = s.visibleTask(r, id)
+		out, err := s.visibleTask(r, id)
 		if err != nil {
 			fail("NOT_FOUND")
 			continue

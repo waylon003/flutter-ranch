@@ -8,6 +8,7 @@ import {
   NFormItem,
   NInput,
   NInputNumber,
+  NModal,
   NSelect,
   NSkeleton,
   NTag,
@@ -18,6 +19,7 @@ import { useRoute } from 'vue-router'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import {
+  MConfirmModal,
   MDataTable,
   MFormDrawer,
   MPageShell,
@@ -26,12 +28,14 @@ import {
   renderCellStack,
   type PageKpiItem,
 } from '../components/ui'
-import { useSession } from '../session'
+import { ApiError, useSession } from '../session'
 import { datePickerFormat, formatDisplayDate } from './date'
 import IconGlyph from './IconGlyph.vue'
+import ZoneBadge from './ZoneBadge.vue'
 import { zoneColorMap } from './zoneColors'
 import {
   byId,
+  errorKey,
   useAction,
   useRanch,
   type Device,
@@ -47,10 +51,16 @@ type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'
 interface CostItem {
   id?: string
   item_name: string
-  quantity: number
+  quantity: number | null
   unit: string
-  unit_cost: number
-  total_cost: number
+  unit_cost: number | null
+  total_cost: number | null
+}
+
+interface TaskPhoto {
+  id: string
+  url?: string
+  failed: boolean
 }
 
 interface FarmTask {
@@ -114,7 +124,9 @@ const enterprises = ref<Enterprise[]>([])
 const busy = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
-const action = useAction()
+const action = useAction(error =>
+  error instanceof ApiError && error.code === 'TASK_ALREADY_DONE' ? 'taskAlreadyDone' : errorKey(error),
+)
 const currentUserId = ref('')
 
 const q = ref('')
@@ -125,6 +137,9 @@ const viewMode = ref<'kanban' | 'table'>('kanban')
 
 const dialog = ref<'edit' | 'detail' | ''>('')
 const selected = ref<FarmTask>()
+const showCancel = ref(false)
+const photos = ref<TaskPhoto[]>([])
+const preview = ref<TaskPhoto>()
 const categories = ['LIVESTOCK', 'PADDOCK', 'MAINTENANCE', 'GENERAL']
 const targetTypes: TargetType[] = ['ZONE', 'FLOCK', 'FIXED_ASSET', 'DEVICE', 'NONE']
 
@@ -240,6 +255,9 @@ const kanbanColumns = computed(() =>
 const costSubtotal = computed(() =>
   costs.value.reduce((sum, item) => sum + (Number.isFinite(Number(item.total_cost)) ? Number(item.total_cost) : 0), 0),
 )
+const costsIncomplete = computed(() =>
+  costs.value.some(cost => !cost.item_name.trim() || cost.quantity == null || cost.unit_cost == null || cost.total_cost == null),
+)
 
 function targetName(item: FarmTask) {
   const values: Record<TargetType, { id: string; name: string }[]> = {
@@ -269,6 +287,10 @@ function canAct(item: FarmTask) {
 
 function canEditTask(item: FarmTask) {
   return canAdmin && (scope !== 'assigned_only' || item.assignee_user_id === currentUserId.value)
+}
+
+function canCancelTask(item: FarmTask) {
+  return canEditTask(item) && (item.status === 'TODO' || item.status === 'IN_PROGRESS')
 }
 
 async function refresh() {
@@ -337,7 +359,26 @@ function openDetail(item: FarmTask) {
   selected.value = item
   actualQty.value = item.actual_qty
   costs.value = item.cost_items.map(cost => ({ ...cost }))
+  loadPhotos(item)
   dialog.value = 'detail'
+}
+
+function loadPhotos(task: FarmTask) {
+  preview.value = undefined
+  const prefix = 'verified/tasks/' + task.id + '/'
+  photos.value = [...new Set(task.photos ?? [])].map(key => {
+    const id = typeof key === 'string' && key.startsWith(prefix) ? key.slice(prefix.length) : ''
+    return { id, failed: !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id) }
+  })
+  for (const photo of photos.value) {
+    if (photo.failed) continue
+    void api<{ download_url: string }>(`/tasks/${task.id}/photos/${photo.id}/download`)
+      .then(({ download_url }) => {
+        photo.url = download_url
+        photo.failed = !download_url
+      })
+      .catch(() => { photo.failed = true })
+  }
 }
 
 function changeTargetType() {
@@ -353,7 +394,9 @@ function save() {
       qty_unit: form.qty_unit.trim(),
     }
     for (const key of ['enterprise_id', 'target_id', 'assignee_user_id', 'planned_date', 'planned_qty']) {
-      if (body[key] === null || body[key] === '') delete body[key]
+      if (body[key] !== null && body[key] !== '') continue
+      if (selected.value) body[key] = null
+      else delete body[key]
     }
     if (selected.value) await api('/tasks/' + selected.value.id, 'PATCH', { ...body, version: selected.value.version })
     else await api('/tasks', 'POST', { ...body, client_uuid: crypto.randomUUID() })
@@ -364,6 +407,14 @@ function save() {
 
 function addCost() {
   costs.value.push({ item_name: '', quantity: 1, unit: '', unit_cost: 0, total_cost: 0 })
+}
+
+function updateCost(cost: CostItem, key: 'quantity' | 'unit_cost', value: number | null) {
+  cost[key] = value
+  // 数量和单价均以万分之一存储，用整数相乘后四舍五入到分。
+  const quantity = BigInt(Math.round((cost.quantity ?? 0) * 10000))
+  const unitCost = BigInt(Math.round((cost.unit_cost ?? 0) * 10000))
+  cost.total_cost = Number((quantity * unitCost + 500000n) / 1000000n) / 100
 }
 
 function complete() {
@@ -377,12 +428,23 @@ function complete() {
       total_cost,
     }))
     const completed = await api<FarmTask>('/tasks/' + selected.value!.id + '/complete', 'POST', {
-      actual_qty: actualQty.value,
+      actual_qty: actualQty.value ?? undefined,
       cost_items,
     })
     selected.value = completed
     actualQty.value = completed.actual_qty
     costs.value = completed.cost_items
+    await refresh()
+  })
+}
+
+function cancelTask() {
+  const item = selected.value
+  if (!item || !canCancelTask(item)) return
+  void action.run(async () => {
+    selected.value = await api<FarmTask>('/tasks/' + item.id + '/cancel', 'POST', {})
+    showCancel.value = false
+    dialog.value = ''
     await refresh()
   })
 }
@@ -630,7 +692,7 @@ onMounted(refresh)
             >
               <!-- Line 1: Title + Weather icon + Status badge -->
               <div class="kanban-card__line1">
-                <button type="button" class="m-cell-link kanban-card__title" @click="openDetail(item)">
+                <button type="button" class="m-cell-link kanban-card__title" :data-testid="'task-title-' + item.id" @click="openDetail(item)">
                   {{ item.title }}
                 </button>
                 <div class="kanban-card__badges">
@@ -692,6 +754,16 @@ onMounted(refresh)
                   >
                     {{ t('taskStart') }}
                   </button>
+                  <button
+                    v-else-if="canAct(item) && item.status === 'IN_PROGRESS'"
+                    type="button"
+                    class="kanban-advance-btn"
+                    :data-testid="'task-complete-' + item.id"
+                    :disabled="action.busy.value"
+                    @click="openDetail(item)"
+                  >
+                    {{ t('taskQuickComplete') }}
+                  </button>
                 </div>
               </div>
             </article>
@@ -702,7 +774,7 @@ onMounted(refresh)
 
       <section v-else class="m-surface-card">
         <EmptyState :busy="busy" :filtered="hasFilters" @clear="clearFilters">
-          <NButton v-if="canCreate" size="small" type="primary" @click="openEdit()">{{ t('taskCreate') }}</NButton>
+          <NButton v-if="canCreate" size="small" type="primary" data-testid="task-empty-create-btn" @click="openEdit()">{{ t('taskCreate') }}</NButton>
         </EmptyState>
       </section>
     </template>
@@ -720,7 +792,7 @@ onMounted(refresh)
         @clear="clearFilters"
       >
         <template #empty-action>
-          <NButton v-if="canCreate" size="small" type="primary" @click="openEdit()">{{ t('taskCreate') }}</NButton>
+          <NButton v-if="canCreate" size="small" type="primary" data-testid="task-empty-create-btn" @click="openEdit()">{{ t('taskCreate') }}</NButton>
         </template>
       </MDataTable>
     </template>
@@ -790,6 +862,7 @@ onMounted(refresh)
           :options="targetSelectOptions"
           :placeholder="t('taskSelectTarget')"
           data-testid="task-target-select"
+          @clear="form.target_type = 'NONE'"
         />
       </NFormItem>
       <NFormItem :label="t('taskAssignee')">
@@ -831,6 +904,14 @@ onMounted(refresh)
           :input-props="inputTestAttrs('task-qty-unit-input', { 'aria-label': t('quantityUnit') })"
         />
       </NFormItem>
+      <NFormItem :label="t('notes')" class="span-all">
+        <NInput
+          v-model:value="form.notes"
+          type="textarea"
+          :rows="3"
+          :input-props="inputTestAttrs('task-notes-input', { 'aria-label': t('notes') })"
+        />
+      </NFormItem>
       <div class="span-all check-card">
         <NCheckbox v-model:checked="form.weather_sensitive" data-testid="task-weather-sensitive-checkbox">
           {{ t('taskWeatherSensitive') }}
@@ -845,8 +926,9 @@ onMounted(refresh)
     :title="titleText"
     :subtitle="selected?.title"
     wide
+    :close-on-esc="!showCancel && !preview"
     :busy="action.busy.value"
-    :error="action.error.value"
+    :error="showCancel ? '' : action.error.value"
     @cancel="dialog = ''"
   >
     <template v-if="selected" #header-extra>
@@ -857,7 +939,16 @@ onMounted(refresh)
       <div class="detail-kv-grid">
         <div><span>{{ t('taskCategory') }}</span><b>{{ t('taskCategory_' + selected.task_category) }}</b></div>
         <div><span>{{ t('plannedDate') }}</span><b class="m-cell-num">{{ formatDisplayDate(selected.planned_date, locale) }}</b></div>
-        <div><span>{{ t('taskTarget') }}</span><b>{{ targetName(selected) }}</b></div>
+        <div>
+          <span>{{ t('taskTarget') }}</span>
+          <ZoneBadge
+            v-if="selected.target_type === 'ZONE' && selected.target_id"
+            :zone-id="selected.target_id"
+            :label="targetName(selected)"
+            :color="zoneColors[selected.target_id]"
+          />
+          <b v-else>{{ targetName(selected) }}</b>
+        </div>
         <div><span>{{ t('taskAssignee') }}</span><b>{{ memberName(selected.assignee_user_id) }}</b></div>
         <div v-if="selected.enterprise_id"><span>{{ t('enterprise') }}</span><b>{{ byId(enterprises, selected.enterprise_id) }}</b></div>
         <div v-if="selected.planned_qty != null">
@@ -865,6 +956,31 @@ onMounted(refresh)
           <b class="m-cell-num">{{ selected.planned_qty }} {{ selected.qty_unit }}</b>
         </div>
       </div>
+
+      <section v-if="selected.notes?.trim()" class="task-notes" data-testid="task-detail-notes">
+        <h3>{{ t('notes') }}</h3>
+        <p>{{ selected.notes }}</p>
+      </section>
+      <section v-if="photos.length" class="task-photos" data-testid="task-detail-photos">
+        <h3>{{ t('taskPhotos') }}</h3>
+        <div class="task-photo-grid">
+          <template v-for="(photo, index) in photos" :key="index">
+            <span v-if="photo.failed" class="muted" :data-testid="'task-photo-unavailable-' + index">
+              {{ t('taskPhotoUnavailable') }}
+            </span>
+            <button
+              v-else-if="photo.url"
+              type="button"
+              :data-testid="'task-photo-' + photo.id"
+              :aria-label="t('zoomPhoto') + ' ' + (index + 1)"
+              @click="preview = photo"
+            >
+              <img :src="photo.url" :alt="t('taskPhotos')" @error="photo.failed = true" />
+            </button>
+            <NSkeleton v-else height="96px" />
+          </template>
+        </div>
+      </section>
 
       <p v-if="selected.status === 'DONE'" class="task-notice is-done">{{ t('taskAlreadyDone') }}</p>
       <p v-else-if="selected.status === 'CANCELLED'" class="alert">{{ t('taskCancelled') }}</p>
@@ -907,7 +1023,9 @@ onMounted(refresh)
                 </NFormItem>
                 <NFormItem :label="t('quantity')">
                   <NInputNumber
-                    v-model:value="cost.quantity"
+                    :value="cost.quantity"
+                    :max="99999999.9999"
+                    @update:value="value => updateCost(cost, 'quantity', value)"
                     :show-button="false"
                     :min="0"
                     :step="0.0001"
@@ -926,7 +1044,9 @@ onMounted(refresh)
                 </NFormItem>
                 <NFormItem :label="t('taskUnitCost')">
                   <NInputNumber
-                    v-model:value="cost.unit_cost"
+                    :value="cost.unit_cost"
+                    :max="99999999.9999"
+                    @update:value="value => updateCost(cost, 'unit_cost', value)"
                     :show-button="false"
                     :min="0"
                     :step="0.0001"
@@ -970,28 +1090,64 @@ onMounted(refresh)
     </div>
 
     <template v-if="selected" #footer>
-      <NButton data-testid="task-detail-close-btn" :disabled="action.busy.value" @click="dialog = ''">
-        {{ t('close') }}
-      </NButton>
-      <NButton
-        v-if="selected.status === 'TODO' && canAct(selected)"
-        :loading="action.busy.value"
-        data-testid="task-detail-start-btn"
-        @click="startTask(selected)"
-      >
-        {{ t('taskStart') }}
-      </NButton>
-      <NButton
-        v-if="selected.status !== 'DONE' && selected.status !== 'CANCELLED' && canAct(selected)"
-        type="primary"
-        :loading="action.busy.value"
-        data-testid="task-complete-btn"
-        @click="complete"
-      >
-        {{ t('taskComplete') }}
-      </NButton>
+      <div class="task-detail-actions">
+        <NButton
+          v-if="canCancelTask(selected)"
+          type="error"
+          text
+          class="task-cancel"
+          data-testid="task-cancel-btn"
+          :disabled="action.busy.value"
+          @click="action.error.value = ''; showCancel = true"
+        >
+          {{ t('taskCancel') }}
+        </NButton>
+        <NButton data-testid="task-detail-close-btn" :disabled="action.busy.value" @click="dialog = ''">
+          {{ t('close') }}
+        </NButton>
+        <NButton
+          v-if="selected.status === 'TODO' && canAct(selected)"
+          :loading="action.busy.value"
+          data-testid="task-detail-start-btn"
+          @click="startTask(selected)"
+        >
+          {{ t('taskStart') }}
+        </NButton>
+        <NButton
+          v-if="selected.status !== 'DONE' && selected.status !== 'CANCELLED' && canAct(selected)"
+          type="primary"
+          :loading="action.busy.value"
+          data-testid="task-complete-btn"
+          :disabled="costsIncomplete"
+          @click="complete"
+        >
+          {{ t('taskComplete') }}
+        </NButton>
+      </div>
     </template>
   </MFormDrawer>
+
+  <MConfirmModal
+    v-model:show="showCancel"
+    :title="t('taskCancel')"
+    :subject="selected?.title"
+    :description="t('taskCancelConfirm')"
+    action="taskCancel"
+    danger
+    :busy="action.busy.value"
+    :error="action.error.value"
+    confirm-test-id="task-cancel-confirm-btn"
+    cancel-test-id="task-cancel-dismiss-btn"
+    @confirm="cancelTask"
+  />
+
+  <NModal :show="!!preview" @update:show="visible => { if (!visible) preview = undefined }">
+    <div class="task-photo-preview" data-testid="task-photo-preview">
+      <img v-if="preview && !preview.failed" :src="preview.url" :alt="t('taskPhotos')" @error="preview.failed = true" />
+      <span v-else>{{ t('taskPhotoUnavailable') }}</span>
+      <NButton data-testid="task-photo-close-btn" @click="preview = undefined">{{ t('close') }}</NButton>
+    </div>
+  </NModal>
 </template>
 
 <style scoped>
@@ -1218,6 +1374,60 @@ onMounted(refresh)
 .task-detail-body {
   display: grid;
   gap: 18px;
+}
+.task-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+}
+.task-cancel {
+  margin-right: auto;
+}
+.task-notes h3, .task-photos h3 {
+  font-size: 14.5px;
+  margin: 0 0 8px;
+}
+.task-notes p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.task-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 10px;
+}
+.task-photo-grid > button, .task-photo-grid > span {
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: var(--nav);
+  padding: 0;
+  overflow: hidden;
+  height: 96px;
+  font-size: 12px;
+}
+.task-photo-grid img {
+  width: 100%;
+  height: 96px;
+  object-fit: cover;
+  cursor: zoom-in;
+}
+.task-photo-preview {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: fit-content;
+  color: white;
+}
+.task-photo-preview img {
+  max-width: 94vw;
+  max-height: 82dvh;
+  border-radius: 8px;
 }
 .detail-kv-grid {
   display: grid;

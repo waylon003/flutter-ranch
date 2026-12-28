@@ -3252,6 +3252,7 @@ paths:
       tags: [任务]
       operationId: syncFarmTasks
       summary: task:operate 幂等同步本人任务，返回条目级结果
+      description: 状态可更新为 TODO、IN_PROGRESS 或 DONE。完工时同步记录完工时间并为每项费用生成待审核支出，重复完工返回已有任务。取消须使用独立的取消接口。
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskSyncBatch'}}}}
       responses:
         '200': {description: 批次结果, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskSyncResult'}}}}
@@ -3266,6 +3267,18 @@ paths:
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskComplete'}}}}
       responses:
         '200': {description: 已完工, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/ranches/{ranchId}/tasks/{taskId}/cancel:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {$ref: '#/components/parameters/TaskId'}]
+    post:
+      tags: [任务]
+      operationId: cancelFarmTask
+      summary: task:admin 取消待执行或进行中的任务并递增版本
+      description: 已完工或已取消时返回 HTTP 409，错误码分别为 TASK_ALREADY_DONE 和 TASK_CANCELLED。
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false}}}}
+      responses:
+        '200': {description: 已取消, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTask'}}}}
         default: {$ref: '#/components/responses/Error'}
   /api/v1/ranches/{ranchId}/tasks/{taskId}/apply-camera-count:
     servers: [{url: https://api.moxton.invalid}]
@@ -3599,19 +3612,20 @@ components:
         notes: {type: string}
     FarmTaskPatch:
       type: object
+      description: 省略字段保留原值，可空字段传 null 清空。移除目标时同时设置 target_type 为 NONE。
       additionalProperties: false
       required: [version]
       properties:
         version: {type: integer, minimum: 1}
         title: {type: string, minLength: 1, maxLength: 120}
-        enterprise_id: {$ref: '#/components/schemas/UUID'}
+        enterprise_id: {type: [string, 'null'], format: uuid}
         task_category: {type: string, enum: [LIVESTOCK, PADDOCK, MAINTENANCE, GENERAL]}
         activity_code: {type: string, maxLength: 40}
         target_type: {type: string, enum: [ZONE, FLOCK, FIXED_ASSET, DEVICE, NONE]}
-        target_id: {$ref: '#/components/schemas/UUID'}
-        assignee_user_id: {$ref: '#/components/schemas/UUID'}
-        planned_date: {type: string, format: date}
-        planned_qty: {type: number, minimum: 0}
+        target_id: {type: [string, 'null'], format: uuid}
+        assignee_user_id: {type: [string, 'null'], format: uuid}
+        planned_date: {type: [string, 'null'], format: date}
+        planned_qty: {type: [number, 'null'], minimum: 0}
         qty_unit: {type: string, maxLength: 16}
         weather_sensitive: {type: boolean}
         photos: {type: array, items: {type: string}}
@@ -3643,7 +3657,10 @@ components:
         ranch_id: {$ref: '#/components/schemas/UUID'}
         title: {type: string}
         target_type: {type: string}
-        status: {type: string}
+        status: {type: string, enum: [TODO, IN_PROGRESS, DONE, CANCELLED]}
+        completed_at: {type: [string, 'null'], format: date-time}
+        photos: {type: array, items: {type: string}}
+        notes: {type: string}
         version: {type: integer}
         actual_qty: {type: [number, 'null'], minimum: 0}
         camera_source_ref_id: {type: [string, 'null'], format: uuid}
