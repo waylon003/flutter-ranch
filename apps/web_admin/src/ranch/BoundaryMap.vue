@@ -6,6 +6,7 @@ import { formatDisplayDate } from './date'
 import IconGlyph from './IconGlyph.vue'
 import { boundaryIssue, distance, project, unproject } from './geometry'
 import { configured, geocode, loadMaps, observeFailure } from './maps'
+import { flockFrame, flockPoints, interpolate, sharedGate } from './map/replay'
 import type { MapTransferEdge, ZoneOverlayData } from './map/types'
 import { ZONE_PALETTE, hexAlpha, pointInPolygon, visualCenter, zoneColor } from './zoneColors'
 import type { Point, Zone } from './workspace'
@@ -28,6 +29,7 @@ const props = defineProps<{
   allZones?: Zone[]
   zoneOverlays?: Record<string, ZoneOverlayData>
   transfers?: MapTransferEdge[]
+  hoveredTransfer?: string | null
   canDragTransfer?: boolean
   rightInset?: number
   showDseLabels?: boolean
@@ -38,6 +40,7 @@ const emit = defineEmits<{
   choose: [zone: Zone]
   change: [points: Point[], continuing?: boolean]
   'drop-transfer': [payload: { fromZoneId: string; toZoneId: string }]
+  'hover-transfer': [id: string | null]
   'select-transfer': [transfer: MapTransferEdge]
 }>()
 
@@ -135,6 +138,69 @@ const selectedBadge = computed(() => {
   }
 })
 
+interface Playback {
+  edge: MapTransferEdge
+  gate: Point
+  shared: boolean
+  start: Point[]
+  end: Point[]
+  fromHead: number
+  toHead: number
+}
+
+const playback = ref<Playback | null>(null)
+const progress = ref(0)
+let frameId = 0
+function stopReplay() {
+  cancelAnimationFrame(frameId)
+  playback.value = null
+}
+function replay(edge: MapTransferEdge) {
+  stopReplay()
+  const ring = (id: string) => tacticalZones.value.find(z => z.id === id)?.boundary_geojson?.coordinates[0]
+  const from = ring(edge.fromZoneId)
+  const to = ring(edge.toZoneId)
+  if (!from || !to || !tacticalReadOnly.value) return
+  fitPoints([...from, ...to])
+  const shared = sharedGate(from, to)
+  const gate = shared ?? interpolate(edge.fromPoint, edge.toPoint, 0.5)
+  const count = Math.min(40, Math.max(1, edge.displayHeadcount ?? 12))
+  playback.value = {
+    edge, gate, shared: !!shared,
+    start: flockPoints(edge.fromPoint, gate, from, count),
+    end: flockPoints(edge.toPoint, gate, to, count),
+    fromHead: props.zoneOverlays?.[edge.fromZoneId]?.totalHead ?? 0,
+    toHead: props.zoneOverlays?.[edge.toZoneId]?.totalHead ?? 0,
+  }
+  emit('hover-transfer', null)
+  progress.value = 0
+  const start = performance.now()
+  function tick(now: number) {
+    progress.value = Math.min(1, Math.max(0, (now - start) / 2500))
+    if (progress.value === 1) stopReplay()
+    else frameId = requestAnimationFrame(tick)
+  }
+  frameId = requestAnimationFrame(tick)
+}
+
+watch(tacticalReadOnly, enabled => {
+  if (!enabled) stopReplay()
+})
+const focusEdge = computed(() => playback.value?.edge ?? props.transfers?.find(e => e.id === props.hoveredTransfer))
+const replayFrame = computed(() => {
+  const state = playback.value
+  if (!state) return null
+  const { dots, fraction } = flockFrame(state.start, state.end, state.gate, progress.value)
+  const size = state.edge.displayHeadcount
+  const counts: Record<string, number> = {}
+  if (size != null) {
+    const moved = Math.round(size * fraction)
+    counts[state.edge.fromZoneId] = state.fromHead + size - moved
+    counts[state.edge.toZoneId] = Math.max(0, state.toHead - size) + moved
+  }
+  return { counts, dots: dots.map(screen), gate: screen(state.gate), shared: state.shared }
+})
+
 const tacticalPolygons = computed(() => {
   if (!tacticalReadOnly.value) return []
   return tacticalZones.value.flatMap(z => {
@@ -143,7 +209,9 @@ const tacticalPolygons = computed(() => {
     const overlay = props.zoneOverlays?.[z.id]
     const at = screen(visualCenter(ring))
     const color = colorFor(z.id)
-    const isSelected = props.selectedZone?.id === z.id
+    const focused = focusEdge.value
+    const endpoint = focused?.fromZoneId === z.id || focused?.toZoneId === z.id
+    const isSelected = focused ? endpoint : props.selectedZone?.id === z.id
     const isDropTarget = dragState.active && dragState.moved && dragState.hoverZoneId === z.id
     const isDragSource = dragState.active && dragState.moved && dragState.fromZoneId === z.id
     const dimmed = !!overlay?.dimmed && !isSelected && !isDropTarget
@@ -156,6 +224,7 @@ const tacticalPolygons = computed(() => {
       color,
       overlay,
       isSelected,
+      endpoint,
       isDropTarget,
       isDragSource,
       dimmed,
@@ -169,12 +238,13 @@ interface RenderedTransfer {
   d: string
   midX: number
   midY: number
+  heading: number
   headText: string
   inView: boolean
 }
 
 const renderedTransfers = computed<RenderedTransfer[]>(() => {
-  if (!tacticalReadOnly.value || !props.transfers?.length) return []
+  if (playback.value || !tacticalReadOnly.value || !props.transfers?.length) return []
   const out: RenderedTransfer[] = []
   for (const edge of props.transfers) {
     const p0 = screen(edge.fromPoint)
@@ -186,8 +256,9 @@ const renderedTransfers = computed<RenderedTransfer[]>(() => {
 
     const ux = dx / len
     const uy = dy / len
-    const startTrim = Math.min(24, len * 0.18)
-    const endTrim = Math.min(28, len * 0.22)
+    const labelClearance = 36 + 24 * Math.abs(ux)
+    const startTrim = Math.min(labelClearance, len * 0.22)
+    const endTrim = Math.min(labelClearance, len * 0.22)
     const sx = p0[0] + ux * startTrim
     const sy = p0[1] + uy * startTrim
     const ex = p1[0] - ux * endTrim
@@ -197,8 +268,9 @@ const renderedTransfers = computed<RenderedTransfer[]>(() => {
     const nx = -uy
     const ny = ux
     const baseOffset = Math.min(58, Math.max(22, len * 0.2))
-    const fanOffset = (edge.curveIndex - (edge.curveTotal - 1) / 2) * 28
-    const curveOffset = baseOffset + fanOffset
+    const gap = Math.min(64, Math.max(18, height.value / Math.max(1, edge.curveTotal)))
+    const fanOffset = (edge.curveIndex - (edge.curveTotal - 1) / 2) * gap
+    const curveOffset = edge.curveTotal === 1 ? baseOffset : fanOffset
     const cx = (sx + ex) / 2 + nx * curveOffset
     const cy = (sy + ey) / 2 + ny * curveOffset
 
@@ -207,7 +279,7 @@ const renderedTransfers = computed<RenderedTransfer[]>(() => {
     const midY = 0.25 * sy + 0.5 * cy + 0.25 * ey
     const inView = midX >= -160 && midX <= width.value + 160 && midY >= -100 && midY <= height.value + 100
     const headText = edge.displayHeadcount != null
-      ? `${edge.displayHeadcount} ${t('headUnit')}`
+      ? t('mapTransferCount', { n: edge.displayHeadcount })
       : edge.transfer.flock_name
 
     out.push({
@@ -215,6 +287,7 @@ const renderedTransfers = computed<RenderedTransfer[]>(() => {
       d: `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`,
       midX,
       midY,
+      heading: Math.atan2(dy, dx),
       headText,
       inView,
     })
@@ -315,7 +388,7 @@ function hitTestZone(point: Point, excludeZoneId: string): Zone | null {
 
 function startBubbleDrag(e: PointerEvent, zone: Zone, at: Point, headText: string) {
   if (e.button !== 0 || !e.isPrimary) return
-  if (!tacticalReadOnly.value || !props.canDragTransfer) return
+  if (playback.value || !tacticalReadOnly.value || !props.canDragTransfer) return
   const rect = view.value?.getBoundingClientRect()
   if (!rect) return
   dragState.active = true
@@ -527,7 +600,7 @@ watch(
   { flush: 'post' },
 )
 
-defineExpose({ fit, fitZone, navigate })
+defineExpose({ fit, fitZone, navigate, replay })
 
 function fail(reason: MapFailure) {
   if (disposed || failure.value) return
@@ -595,6 +668,7 @@ onMounted(async () => {
 watch(grid, () => navigate(center.value, zoom.value))
 
 onUnmounted(() => {
+  stopReplay()
   window.removeEventListener('keydown', handleKeydown)
   disposed = true
   window.clearTimeout(timeout)
@@ -664,18 +738,25 @@ onUnmounted(() => {
             :key="item.z.id"
             :points="item.svgPoints"
             :data-testid="'map-zone-polygon-' + item.z.id"
-            :stroke="item.isDropTarget ? '#FFFFFF' : item.color"
-            :stroke-width="item.isDropTarget ? 3.5 : item.isSelected ? 3 : 2"
+            :stroke="item.isDropTarget || item.endpoint ? '#FFFFFF' : item.overlay?.pressureColor ?? item.color"
+            :stroke-width="item.endpoint ? 4 : item.isDropTarget || item.overlay?.pressureColor ? 3.5 : item.isSelected ? 3 : 2"
             :stroke-dasharray="item.dimmed ? '5 4' : item.isDropTarget ? '8 4' : undefined"
             :stroke-opacity="item.dimmed ? 0.36 : 0.96"
             :fill="item.isDropTarget ? hexAlpha(item.color, 0.42) : item.isSelected ? hexAlpha(item.color, 0.32) : item.dimmed ? hexAlpha(item.color, 0.06) : hexAlpha(item.color, 0.21)"
             class="pick tactical-polygon"
-            :class="{ 'drop-target': item.isDropTarget, 'drag-source': item.isDragSource }"
+            :class="{ 'drop-target': item.isDropTarget, 'drag-source': item.isDragSource, 'route-endpoint': item.endpoint, 'under-pressure': item.overlay?.pressureColor }"
             @click.stop="emit('choose', item.z)"
           />
 
           <!-- 72h recent transfers dashed flow arrows -->
-          <g v-for="rt in renderedTransfers" :key="'flow-' + rt.edge.id" class="transfer-flow-group">
+          <g
+            v-for="rt in renderedTransfers"
+            :key="'flow-' + rt.edge.id"
+            class="transfer-flow-group"
+            :class="{ 'route-muted': focusEdge && focusEdge.id !== rt.edge.id, 'route-active': focusEdge?.id === rt.edge.id }"
+            @mouseenter="emit('hover-transfer', rt.edge.id)"
+            @mouseleave="emit('hover-transfer', null)"
+          >
             <path
               :d="rt.d"
               fill="none"
@@ -699,7 +780,22 @@ onUnmounted(() => {
               stroke="transparent"
               stroke-width="18"
               class="transfer-flow-hit"
+              :data-testid="'map-transfer-line-' + rt.edge.id"
               @click.stop="emit('select-transfer', rt.edge)"
+            />
+          </g>
+
+          <g v-if="replayFrame" class="replay-flock" data-testid="map-replay-flock">
+            <circle v-if="replayFrame.shared" :cx="replayFrame.gate[0]" :cy="replayFrame.gate[1]" r="8" fill="#182329" stroke="#ffc969" stroke-width="2" />
+            <circle
+              v-for="(dot, i) in replayFrame.dots"
+              :key="i"
+              :cx="dot[0]"
+              :cy="dot[1]"
+              r="3.1"
+              fill="#fff9df"
+              stroke="#292524"
+              stroke-width="1.1"
             />
           </g>
 
@@ -834,11 +930,14 @@ onUnmounted(() => {
 
       <!-- Tactical HTML Overlays: Paddock labels, draggable flock bubbles, device badges & transfer midpoint badges -->
       <div v-if="tacticalReadOnly" class="map-overlays">
+        <span v-if="replayFrame" class="replay-caption" data-testid="map-replay-caption">
+          {{ t(replayFrame.shared ? 'mapReplayShared' : 'mapReplayIndirect') }}
+        </span>
         <template v-for="item in tacticalPolygons" :key="'ov-' + item.z.id">
           <div
             v-if="item.inView && !item.dimmed"
             class="paddock-overlay"
-            :class="{ 'is-selected': item.isSelected, 'is-drop-target': item.isDropTarget }"
+            :class="{ 'is-selected': item.isSelected, 'is-drop-target': item.isDropTarget, 'route-endpoint': item.endpoint, 'is-replaying': playback && item.endpoint }"
             :style="{ left: `${item.at[0]}px`, top: `${item.at[1]}px` }"
           >
             <button
@@ -852,17 +951,24 @@ onUnmounted(() => {
               <span v-if="item.overlay?.areaText" class="paddock-label__area">· {{ item.overlay.areaText }}</span>
             </button>
 
+            <span
+              v-if="item.overlay?.restDays != null && !(playback && item.endpoint)"
+              class="rest-chip"
+              :data-testid="'map-rest-' + item.z.id"
+            >
+              {{ t('mapRestDays', { n: item.overlay.restDays }) }}
+            </span>
             <span v-if="showDseLabels && item.overlay?.dseText" class="paddock-dse-chip">
               {{ item.overlay.dseText }}
             </span>
 
             <div
-              v-if="item.overlay && (item.overlay.flockCount > 0 || item.overlay.cameraDevices.length > 0 || item.overlay.woolDevices.length > 0 || item.overlay.otherDevices.length > 0)"
+              v-if="item.overlay && (replayFrame?.counts[item.z.id] != null || item.overlay.flockCount > 0 || item.overlay.cameraDevices.length > 0 || item.overlay.woolDevices.length > 0 || item.overlay.otherDevices.length > 0)"
               class="paddock-badges"
             >
               <!-- Dark rounded livestock headcount bubble (draggable to target paddock) -->
               <NTooltip
-                v-if="item.overlay.flockCount > 0"
+                v-if="item.overlay.flockCount > 0 || replayFrame?.counts[item.z.id] != null"
                 trigger="hover"
                 placement="bottom"
                 :keep-alive-on-hover="false"
@@ -892,7 +998,7 @@ onUnmounted(() => {
                     <svg class="flock-bubble__icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="M6 10Q2 10 3 6Q5 4 7 6C8 1 16 1 17 6Q20 4 21 6Q22 10 18 10L16 18Q12 23 8 18Z M9 11v1 M15 11v1 M11 16h2" />
                     </svg>
-                    <span class="flock-bubble__count">{{ item.overlay.totalHead }}</span>
+                    <span class="flock-bubble__count">{{ replayFrame?.counts[item.z.id] ?? item.overlay.totalHead }}</span>
                     <span v-if="item.overlay.flockCount > 1" class="flock-bubble__multi">×{{ item.overlay.flockCount }}</span>
                     <span
                       v-if="item.overlay.hasWithholding"
@@ -979,14 +1085,18 @@ onUnmounted(() => {
             v-if="rt.inView"
             type="button"
             class="transfer-pill"
-            :class="{ 'is-camera': rt.edge.isCamera }"
+            :class="{ 'is-camera': rt.edge.isCamera, 'route-muted': focusEdge && focusEdge.id !== rt.edge.id, 'route-active': focusEdge?.id === rt.edge.id }"
+            @mouseenter="emit('hover-transfer', rt.edge.id)"
+            @mouseleave="emit('hover-transfer', null)"
+            @focus="emit('hover-transfer', rt.edge.id)"
+            @blur="emit('hover-transfer', null)"
             :data-testid="'map-transfer-arrow-' + rt.edge.id"
             :style="{ left: `${rt.midX}px`, top: `${rt.midY}px` }"
             :title="`${rt.edge.fromZoneName} → ${rt.edge.toZoneName} · ${rt.edge.transfer.flock_name}`"
             @mousedown.stop
             @click.stop="emit('select-transfer', rt.edge)"
           >
-            <span class="transfer-pill__arrow"><IconGlyph name="arrowRight" :size="12" /></span>
+            <span class="transfer-pill__arrow" :style="{ transform: `rotate(${rt.heading}rad)` }"><IconGlyph name="arrowRight" :size="12" /></span>
             <span class="transfer-pill__head">{{ rt.headText }}</span>
             <span v-if="rt.edge.isCamera" class="transfer-pill__camera" :data-testid="'map-transfer-camera-badge-' + rt.edge.id">
               {{ t('mapCameraVerified') }}
@@ -1140,7 +1250,45 @@ onUnmounted(() => {
   transition: fill 0.14s ease, stroke-width 0.14s ease;
 }
 .transfer-flow-line {
-  animation: transferFlowDash 1.4s linear infinite;
+  animation: transferFlowDash 5s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .transfer-flow-line { animation: none; }
+}
+.under-pressure, .tactical-polygon.route-endpoint, .route-active .transfer-flow-line {
+  filter: drop-shadow(0 1px 1.5px #111827);
+}
+.route-active .transfer-flow-line { stroke-width: 3.6; }
+.transfer-flow-group { transition: opacity 150ms; }
+.route-muted { opacity: 0.15; }
+.route-muted .transfer-flow-line { animation-play-state: paused; }
+.transfer-pill.route-active, .paddock-overlay.route-endpoint {
+  z-index: 3;
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+  border-radius: 14px;
+}
+.paddock-overlay.is-replaying { transform: translate(-50%, -145%); pointer-events: none; }
+.paddock-overlay.is-replaying .flock-bubble { pointer-events: none; }
+.replay-flock { pointer-events: none; }
+.rest-chip, .replay-caption {
+  background: #132f31;
+  color: #b7f7df;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  border-radius: 20px;
+  padding: 3px 9px;
+  white-space: nowrap;
+}
+.replay-caption {
+  position: absolute;
+  bottom: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #201e1a;
+  color: #fff4d5;
+  padding: 6px 12px;
 }
 .transfer-flow-hit {
   pointer-events: stroke;

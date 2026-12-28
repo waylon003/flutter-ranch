@@ -45,6 +45,8 @@ const emit = defineEmits<{
   'update:show': [value: boolean]
   'edit-map': [zone: Zone]
   'fit-zone': [zone: Zone]
+  'hover-transfer': [id: string | null]
+  'select-transfer': [transfer: MapSummaryTransfer]
   'quick-transfer': [payload: { fromZoneId: string; flockId: string }]
   'mutated': []
   'task-created': []
@@ -140,6 +142,7 @@ const linkedTasks = computed<MapTaskItem[]>(() => {
 
 interface ActivityEntry {
   id: string
+  transfer?: MapSummaryTransfer
   kind: 'movement' | 'transfer' | 'task'
   sortKey: string
   dateText: string
@@ -156,6 +159,7 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
   if (!props.zone) return []
   const zId = props.zone.id
   const entries: ActivityEntry[] = []
+  const transfers = new Map(props.recentTransfers.map(tr => [tr.id, tr]))
   const seenMovementIds = new Set<string>()
 
   for (const m of movements.value) {
@@ -168,6 +172,7 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
     const subtitleParts = [m.flock_name, routeText, m.notes].filter(Boolean)
     entries.push({
       id: 'mov-' + m.id,
+      transfer: transfers.get(m.id),
       kind: 'movement',
       sortKey: `${m.event_date}T${m.created_at}`,
       dateText: formatDisplayDate(m.event_date, locale.value),
@@ -193,6 +198,7 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
     const routeText = `${tr.from_zone_id ? byId(props.zones, tr.from_zone_id) : t('unassigned')} → ${byId(props.zones, tr.to_zone_id)}`
     entries.push({
       id: 'tr-' + tr.id,
+      transfer: tr,
       kind: 'transfer',
       sortKey: `${tr.event_date}T${tr.created_at}`,
       dateText: formatDisplayDate(tr.event_date, locale.value),
@@ -709,14 +715,35 @@ defineExpose({ reloadMovements: loadMovements })
         </NTabPane>
 
         <!-- Tab 3: Recent Activity -->
-        <NTabPane name="activity" :tab="`${t('mapTabActivity')} (${activityTimeline.length})`">
+        <NTabPane name="activity">
+          <template #tab>
+            <span data-testid="zone-activity-tab">{{ t('mapTabActivity') }} ({{ activityTimeline.length }})</span>
+          </template>
           <div class="tab-content" data-testid="zone-tab-activity">
             <NSkeleton v-if="movementsLoading" :repeat="3" height="52px" :sharp="false" />
             <div v-else-if="activityTimeline.length" class="timeline-list">
-              <article v-for="entry in activityTimeline" :key="entry.id" class="timeline-row">
+              <article
+                v-for="entry in activityTimeline"
+                :key="entry.id"
+                class="timeline-row"
+                :data-testid="'zone-activity-' + entry.id"
+                @mouseenter="emit('hover-transfer', entry.transfer?.id ?? null)"
+                @mouseleave="emit('hover-transfer', null)"
+                @focusin="emit('hover-transfer', entry.transfer?.id ?? null)"
+                @focusout="emit('hover-transfer', null)"
+              >
                 <div class="timeline-row__head">
                   <div class="timeline-row__title">
-                    <strong>{{ entry.title }}</strong>
+                    <NButton
+                      v-if="entry.transfer"
+                      text
+                      type="primary"
+                      :data-testid="'zone-transfer-' + entry.transfer.id"
+                      @click="emit('select-transfer', entry.transfer)"
+                    >
+                      {{ entry.title }}
+                    </NButton>
+                    <strong v-else>{{ entry.title }}</strong>
                     <NTag v-if="entry.isCamera" size="tiny" round type="info" :bordered="false">
                       {{ t('mapCameraVerified') }}
                     </NTag>

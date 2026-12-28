@@ -77,7 +77,18 @@ class RanchWeatherSnapshot {
   final List<RanchWeatherDay> forecast;
 
   bool get hasDisplayData =>
-      available && (current != null || forecast.isNotEmpty);
+      available &&
+      (current?.temperatureC != null ||
+          current?.conditionCode.isNotEmpty == true ||
+          current?.description.trim().isNotEmpty == true ||
+          current?.windSpeedKph != null ||
+          forecast.any(
+            (day) =>
+                day.highC != null ||
+                day.lowC != null ||
+                day.precipitationProbability != null ||
+                day.rainWarning,
+          ));
 
   static RanchWeatherSnapshot? tryParse(Object? raw) {
     if (raw is! Map) return null;
@@ -281,11 +292,11 @@ final mlaMarketIndicatorsProvider = FutureProvider.autoDispose
       }
     });
 
-/// 日程页顶部的天气胶囊区块；不可用时静默隐藏（零占位、零报错）。
+/// 首页顶部的天气胶囊区块；不可用时静默隐藏（零占位、零报错）。
 class RanchWeatherPillSection extends ConsumerWidget {
   const RanchWeatherPillSection({
     required this.scope,
-    this.bottomSpacing = MoxtonSpacing.iconGap,
+    this.bottomSpacing = MoxtonSpacing.tight,
     super.key,
   });
 

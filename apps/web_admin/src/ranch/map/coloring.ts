@@ -1,7 +1,7 @@
 import { area } from '../geometry'
 import { ZONE_PALETTE, zoneColorMap } from '../zoneColors'
 import type { Enterprise, Zone } from '../workspace'
-import type { MapColorMode, MapSummaryZone } from './types'
+import type { MapColorMode, MapSummaryTransfer, MapSummaryZone } from './types'
 
 export interface ColorLegendItem {
   key: string
@@ -73,6 +73,26 @@ export function stockingTierTone(dsePerHa: number | null): 'neutral' | 'info' | 
   if (dsePerHa < 15) return 'success'
   if (dsePerHa < 22) return 'warning'
   return 'danger'
+}
+
+// event_date 是牧场业务日期，离线补传时不能用上传时间计算休牧天数。
+export function restDaysByZone(transfers: MapSummaryTransfer[], today: string) {
+  const latest = new Map<string, number>()
+  const now = Date.parse(today)
+  for (const tr of transfers) {
+    if (!tr.from_zone_id || tr.from_zone_id === tr.to_zone_id) continue
+    const day = Date.parse(tr.event_date.slice(0, 10))
+    if (!Number.isFinite(day) || day > now) continue
+    latest.set(tr.from_zone_id, Math.max(day, latest.get(tr.from_zone_id) ?? day))
+  }
+  const days = new Map<string, number>()
+  for (const [id, day] of latest) days.set(id, Math.floor((now - day) / 86400000))
+  return days
+}
+
+export function pressureColor(dse: number | null): string | null {
+  const tone = stockingTierTone(dse)
+  return tone === 'warning' || tone === 'danger' ? stockingHeatColor(dse) : null
 }
 
 export function enterpriseColorMap(enterprises: Enterprise[]): Record<string, string> {

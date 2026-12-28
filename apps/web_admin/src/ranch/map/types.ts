@@ -67,6 +67,8 @@ export interface ZoneOverlayData {
   totalDse: number
   dsePerHa: number | null
   dseText: string
+  restDays: number | null
+  pressureColor: string | null
   flockCount: number
   flocks: MapSummaryFlock[]
   hasWithholding: boolean

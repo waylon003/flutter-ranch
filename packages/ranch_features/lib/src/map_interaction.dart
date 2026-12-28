@@ -11,7 +11,7 @@ class RanchMapView {
   CameraPosition? camera;
   MapType type = MapType.satellite;
   RanchMapLayerMode layerMode = RanchMapLayerMode.zone;
-  bool showTransfers = true;
+  bool showTransfers = false;
   bool fittedZones = false;
   bool loadedNativeOnce = false;
 }

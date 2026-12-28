@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
+import 'external_data_widgets.dart';
 import 'identity_pages.dart';
 import 'system_pages.dart';
 import 'home_device_cards.dart';
@@ -20,6 +21,47 @@ export 'ranch_database_provider.dart';
 final ranchHomeEditingDevicesProvider = StateProvider<bool>((ref) => false);
 
 enum _HomeAddAction { add, scan }
+
+/// 小屏上天气和位置提示可能同时出现。为标题、设备数量及首行设备留出空间。
+class _HomeMapSection extends StatelessWidget {
+  const _HomeMapSection({
+    required this.availableHeight,
+    required this.children,
+    required this.filters,
+  });
+  final Widget filters;
+  final double availableHeight;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    const reserved = 3 * kMinInteractiveDimension + MoxtonSpacing.section;
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: math.max(
+          kMinInteractiveDimension,
+          availableHeight - reserved,
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
+              primary: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
+              ),
+            ),
+          ),
+          filters,
+        ],
+      ),
+    );
+  }
+}
 
 class RanchHomePage extends ConsumerStatefulWidget {
   const RanchHomePage({
@@ -126,6 +168,7 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       ref.invalidate(ranchInternetProvider);
+      ref.invalidate(ranchWeatherProvider(scope));
     }
   }
 
@@ -566,9 +609,42 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                           ? Duration.zero
                           : const Duration(milliseconds: 160),
                       opacity: editingDevices ? 0.42 : 1.0,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                      child: _HomeMapSection(
+                        availableHeight: constraints.maxHeight,
+                        filters: Padding(
+                          padding: MoxtonSpacing.pageSides,
+                          child: MoxtonExpandableFilterBar(
+                            allLabel: strings.text('uiAllZonesc6f34d'),
+                            selectedIds: activeZoneIds,
+                            onToggle: _toggleZoneFilter,
+                            onClearAll: _clearZoneFilters,
+                            items: [
+                              for (final zone in zones)
+                                MoxtonFilterChipItem(
+                                  id: zone.zoneId,
+                                  label: zone.name,
+                                  indicatorColor: zoneColors[zone.zoneId],
+                                  count: deviceCounts[zone.zoneId],
+                                ),
+                            ],
+                            trailing: IconButton(
+                              tooltip: strings.text('zoneManage'),
+                              onPressed: () =>
+                                  _openZoneManagement(selected?.zoneId),
+                              icon: const Icon(
+                                Icons.format_list_bulleted_rounded,
+                              ),
+                            ),
+                          ),
+                        ),
                         children: [
+                          if (!editingDevices &&
+                              ref.watch(ranchInternetProvider).valueOrNull ==
+                                  true)
+                            Padding(
+                              padding: MoxtonSpacing.pageSides,
+                              child: RanchWeatherPillSection(scope: scope),
+                            ),
                           Padding(
                             padding: MoxtonSpacing.pageSides,
                             child: AnimatedSize(
@@ -819,32 +895,6 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                           ],
                           if (_mapCollapsed)
                             const SizedBox(height: MoxtonSpacing.tight),
-                          Padding(
-                            padding: MoxtonSpacing.pageSides,
-                            child: MoxtonExpandableFilterBar(
-                              allLabel: strings.text('uiAllZonesc6f34d'),
-                              selectedIds: activeZoneIds,
-                              onToggle: _toggleZoneFilter,
-                              onClearAll: _clearZoneFilters,
-                              items: [
-                                for (final zone in zones)
-                                  MoxtonFilterChipItem(
-                                    id: zone.zoneId,
-                                    label: zone.name,
-                                    indicatorColor: zoneColors[zone.zoneId],
-                                    count: deviceCounts[zone.zoneId],
-                                  ),
-                              ],
-                              trailing: IconButton(
-                                tooltip: strings.text('zoneManage'),
-                                onPressed: () =>
-                                    _openZoneManagement(selected?.zoneId),
-                                icon: const Icon(
-                                  Icons.format_list_bulleted_rounded,
-                                ),
-                              ),
-                            ),
-                          ),
                         ],
                       ),
                     ),
@@ -986,6 +1036,7 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                                 await ref.read(
                                   ranchZoneListRefreshProvider(scope),
                                 )();
+                                ref.invalidate(ranchWeatherProvider(scope));
                                 ref.invalidate(ranchCachedZonesProvider(scope));
                                 ref.invalidate(
                                   ranchZoneMapSummaryProvider(scope),

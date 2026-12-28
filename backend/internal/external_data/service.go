@@ -20,6 +20,7 @@ import (
 
 const weatherTTL = 30 * time.Minute
 const marketTTL = 6 * time.Hour
+const defaultHTTPTimeout = 12 * time.Second
 
 type Service struct {
 	App                *p.App
@@ -83,7 +84,7 @@ type Indicator struct {
 }
 
 func New(app *p.App, weatherKey, weatherBase, mlaBase string) *Service {
-	return &Service{App: app, WeatherKey: weatherKey, WeatherBaseURL: strings.TrimRight(weatherBase, "/"), MLABaseURL: strings.TrimRight(mlaBase, "/"), Client: &http.Client{Timeout: 6 * time.Second}, Now: time.Now, weather: map[string]weatherEntry{}, lastWeatherRefresh: map[string]time.Time{}}
+	return &Service{App: app, WeatherKey: weatherKey, WeatherBaseURL: strings.TrimRight(weatherBase, "/"), MLABaseURL: strings.TrimRight(mlaBase, "/"), Client: &http.Client{Timeout: defaultHTTPTimeout}, Now: time.Now, weather: map[string]weatherEntry{}, lastWeatherRefresh: map[string]time.Time{}}
 }
 
 func (s *Service) Register(g *gin.RouterGroup) {
@@ -302,11 +303,15 @@ func (s *Service) fetchMarket(ctx context.Context) (MarketResponse, error) {
 	for _, item := range directory.Data {
 		byName[item.Name] = item.ID
 	}
-	items := make([]Indicator, 0, len(requested))
-	var firstErr error
-	toDate := s.Now().UTC()
+	// MLA 拒绝包含当天的日期范围。
+	toDate := s.Now().UTC().AddDate(0, 0, -1)
 	fromDate := toDate.AddDate(0, 0, -30)
-	for _, wanted := range requested {
+	reports := make([]struct {
+		Data []marketObservation `json:"data"`
+		err  error
+	}, len(requested))
+	var wg sync.WaitGroup
+	for i, wanted := range requested {
 		id, ok := byName[wanted.match]
 		if !ok {
 			continue
@@ -316,12 +321,19 @@ func (s *Service) fetchMarket(ctx context.Context) (MarketResponse, error) {
 		query.Set("fromDate", fromDate.Format("2006-01-02"))
 		query.Set("toDate", toDate.Format("2006-01-02"))
 		target := base + "/report/5?" + query.Encode()
-		var report struct {
-			Data []marketObservation `json:"data"`
-		}
-		if err := s.getJSON(ctx, target, &report); err != nil {
+		wg.Go(func() {
+			reports[i].err = s.getJSON(ctx, target, &reports[i])
+		})
+	}
+	wg.Wait()
+
+	// 按指标配置顺序处理结果，保留部分成功和首个错误的原有语义。
+	items := make([]Indicator, 0, len(requested))
+	var firstErr error
+	for i, report := range reports {
+		if report.err != nil {
 			if firstErr == nil {
-				firstErr = err
+				firstErr = report.err
 			}
 			continue
 		}
@@ -329,6 +341,7 @@ func (s *Service) fetchMarket(ctx context.Context) (MarketResponse, error) {
 		if latest == nil {
 			continue
 		}
+		wanted := requested[i]
 		item := Indicator{Code: wanted.code, Name: wanted.name, Species: wanted.species, PriceCentsPerKgCWT: latest.Value, Date: latest.Date}
 		if previous != nil && latest.Value != nil && previous.Value != nil {
 			change := *latest.Value - *previous.Value
@@ -376,7 +389,7 @@ func (s *Service) getJSON(ctx context.Context, target string, dst any) error {
 	}
 	client := s.Client
 	if client == nil {
-		client = &http.Client{Timeout: 6 * time.Second}
+		client = &http.Client{Timeout: defaultHTTPTimeout}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

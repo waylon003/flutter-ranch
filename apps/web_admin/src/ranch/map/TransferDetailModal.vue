@@ -9,6 +9,7 @@ import type { MapSummaryTransfer } from './types'
 
 const props = defineProps<{
   transfer: MapSummaryTransfer | null
+  canReplay: boolean
   zones: Zone[]
   flocks: Flock[]
   devices: Device[]
@@ -17,6 +18,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
+  replay: []
   'focus-zone': [zoneId: string]
 }>()
 
@@ -91,6 +93,7 @@ function openCameraSession() {
           <NButton
             size="small"
             quaternary
+            data-testid="transfer-detail-from-btn"
             :disabled="!transfer.from_zone_id"
             @click="transfer.from_zone_id && emit('focus-zone', transfer.from_zone_id)"
           >
@@ -105,6 +108,7 @@ function openCameraSession() {
           <NButton
             size="small"
             quaternary
+            data-testid="transfer-detail-to-btn"
             @click="emit('focus-zone', transfer.to_zone_id)"
           >
             <span class="zone-dot" :style="{ background: zoneColors[transfer.to_zone_id] ?? '#F39A50' }" />
@@ -146,6 +150,10 @@ function openCameraSession() {
       </div>
 
       <footer class="transfer-modal__foot">
+        <NButton v-if="canReplay" data-testid="transfer-detail-replay-btn" @click="emit('replay')">
+          <template #icon><IconGlyph name="arrowRight" :size="14" /></template>
+          {{ t('mapTransferReplay') }}
+        </NButton>
         <NButton data-testid="transfer-detail-done-btn" @click="emit('close')">
           {{ t('close') }}
         </NButton>
@@ -238,6 +246,7 @@ function openCameraSession() {
 }
 .transfer-modal__foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;

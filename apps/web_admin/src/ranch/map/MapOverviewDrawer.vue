@@ -26,6 +26,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   'focus-zone': [zone: Zone]
+  'hover-transfer': [id: string | null]
   'select-transfer': [transfer: MapSummaryTransfer]
 }>()
 
@@ -156,12 +157,16 @@ function focusTask(task: MapTaskItem) {
       </div>
       <div class="overview-transfers-strip__chips">
         <button
-          v-for="tr in recentTransfers.slice(0, 3)"
+          v-for="tr in recentTransfers"
           :key="tr.id"
           type="button"
           class="transfer-mini-chip"
           :class="{ 'is-camera': tr.source_ref_type === 'CAMERA_SESSION' }"
           :data-testid="'overview-transfer-' + tr.id"
+          @mouseenter="emit('hover-transfer', tr.id)"
+          @mouseleave="emit('hover-transfer', null)"
+          @focus="emit('hover-transfer', tr.id)"
+          @blur="emit('hover-transfer', null)"
           @click="emit('select-transfer', tr)"
         >
           <span>{{ tr.flock_name }}</span>
@@ -342,11 +347,14 @@ function focusTask(task: MapTaskItem) {
   color: var(--text-secondary);
 }
 .overview-transfers-strip__chips {
+  max-height: 108px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 .transfer-mini-chip {
+  flex-shrink: 0;
   border: 1px solid var(--border-hairline);
   background: var(--bg-surface);
   border-radius: 7px;

@@ -4,6 +4,62 @@ import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
+/// 单次转场反馈。只裁切数字区域，保留停药期、设备和分区名称。
+class ZoneHeadRoll {
+  const ZoneHeadRoll(this.before, this.delta, this.progress);
+  final int before, delta;
+  final double progress;
+  int get after => math.max(0, before + delta);
+  double get pulse => delta > 0 ? math.sin(math.pi * progress) : 0;
+
+  void paint(Canvas canvas, Rect slot, String unit, TextScaler scaler) {
+    final t = Curves.easeInOut.transform(
+      ((progress - .12) / .55).clamp(0.0, 1.0),
+    );
+    final distance = slot.height * (delta > 0 ? -1 : 1);
+    canvas.save();
+    canvas.clipRect(slot);
+    for (final (value, offset) in [(before, t), (after, t - 1)]) {
+      final text = TextPainter(
+        text: TextSpan(text: '$value$unit', style: MoxtonType.tooltip),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+      )..layout();
+      text.paint(
+        canvas,
+        Offset(slot.left, slot.center.dy - text.height / 2 + distance * offset),
+      );
+      text.dispose();
+    }
+    canvas.restore();
+  }
+
+  void paintDelta(Canvas canvas, Rect pill) {
+    final alpha = ((1 - progress) * 4).clamp(0.0, 1.0);
+    final text = TextPainter(
+      text: TextSpan(
+        text: delta > 0 ? '+$delta' : '$delta',
+        style: MoxtonType.tooltip.copyWith(
+          color: (delta > 0 ? MoxtonColors.success : MoxtonColors.warning)
+              .withValues(alpha: alpha),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final box = Rect.fromCenter(
+      center: Offset(pill.center.dx, pill.top - 14 - progress * 12),
+      width: text.width + MoxtonSpacing.tight,
+      height: text.height + MoxtonSpacing.inline,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(box, const Radius.circular(MoxtonRadius.control)),
+      Paint()..color = MoxtonColors.canvas.withValues(alpha: alpha),
+    );
+    text.paint(canvas, box.center - Offset(text.width / 2, text.height / 2));
+    text.dispose();
+  }
+}
+
 /// 小圆点与分区设备徽标均以至少 48dp 位图扩展触摸区域，统一 Moxton 深炭黑工业仪器视觉。
 class ZoneMapBitmaps {
   final Map<String, Future<BitmapDescriptor>> _cache = {};
@@ -318,9 +374,11 @@ class ZoneMapBitmaps {
     required TextScaler textScaler,
     String? zoneLabel,
     String headUnit = 'hd',
+    ZoneHeadRoll? roll,
   }) {
     final shortLabel = zoneLabel?.trim();
-    if (headcount <= 0 &&
+    if (roll == null &&
+        headcount <= 0 &&
         !hasWithholding &&
         deviceCount <= 0 &&
         shortLabel != null &&
@@ -334,17 +392,21 @@ class ZoneMapBitmaps {
       );
     }
     final devText = deviceCount > 99 ? '99+' : '$deviceCount';
-    final headText = headcount > 9999 ? '9999+' : '$headcount';
+    final headText = roll == null
+        ? '$headcount'
+        : '${math.max(roll.before, roll.after)}';
     final key =
         'zone-status-$headText-$headUnit-$hasWithholding-$devText-${zoneColor.toARGB32()}-$selected-${shortLabel ?? ''}-$ratio-${textScaler.scale(11)}';
-    return _cached(key, () async {
+    Future<BitmapDescriptor> render() async {
       final clampedScaler = textScaler.clamp(
         minScaleFactor: 1.0,
         maxScaleFactor: 1.25,
       );
 
       TextPainter? headPainter;
-      if (headcount > 0 || (deviceCount == 0 && !hasWithholding)) {
+      if (roll != null ||
+          headcount > 0 ||
+          (deviceCount == 0 && !hasWithholding)) {
         headPainter = TextPainter(
           text: TextSpan(
             children: [
@@ -435,7 +497,10 @@ class ZoneMapBitmaps {
           : math.max(18.0, devicePainter.height + 5);
 
       var contentWidth = dotSize;
-      if (headPainter != null) contentWidth += gap + headPainter.width;
+      final headWidth =
+          (headPainter?.width ?? 0) +
+          (roll == null ? 0 : MoxtonSpacing.iconGap);
+      if (headPainter != null) contentWidth += gap + headWidth;
       if (withholdingPainter != null) contentWidth += gap + wBadgeSize;
       if (devicePainter != null) contentWidth += gap + devChipWidth;
 
@@ -459,7 +524,8 @@ class ZoneMapBitmaps {
       );
       final totalContentHeight =
           pillHeight + (labelPainter == null ? 0 : labelBoxHeight + 4);
-      final canvasHeight = math.max(48.0, totalContentHeight + 10);
+      final canvasHeight =
+          math.max(48.0, totalContentHeight + 10) + (roll == null ? 0 : 72);
       final size = Size(canvasWidth, canvasHeight);
 
       final recorder = ui.PictureRecorder();
@@ -507,11 +573,21 @@ class ZoneMapBitmaps {
       // 2. 畜群总头数
       if (headPainter != null) {
         cursorX += gap;
-        headPainter.paint(
-          canvas,
-          Offset(cursorX, centerY - headPainter.height / 2),
-        );
-        cursorX += headPainter.width;
+        if (roll == null) {
+          headPainter.paint(
+            canvas,
+            Offset(cursorX, centerY - headPainter.height / 2),
+          );
+        } else {
+          roll.paint(
+            canvas,
+            Rect.fromLTWH(cursorX, pillRect.top + 2, headWidth, pillHeight - 4),
+            ' $headUnit',
+            clampedScaler,
+          );
+          roll.paintDelta(canvas, pillRect);
+        }
+        cursorX += headWidth;
         headPainter.dispose();
       }
 
@@ -602,7 +678,10 @@ class ZoneMapBitmaps {
       }
 
       return _bitmap(recorder, size, ratio);
-    });
+    }
+
+    // 临时帧不挤占静态标记缓存。
+    return roll == null ? _cached(key, render) : render();
   }
 
   Future<BitmapDescriptor> _cached(

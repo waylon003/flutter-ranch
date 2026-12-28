@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -24,6 +26,79 @@ import 'zone_map_bitmaps.dart';
 part 'ranch_map_workspace.dart';
 part 'ranch_map_search.dart';
 part 'zone_editor.dart';
+
+// 只投影本账号、本牧场待同步的整群转场。缓存已反映该移动时不重复扣减。
+typedef _PendingMove = ({String flock, String from, String to});
+final _pendingMoves = StreamProvider.autoDispose
+    .family<List<_PendingMove>, RanchScope>((ref, scope) {
+      final db = ref.watch(ranchDatabaseProvider);
+      return (db.select(db.offlineFieldQueue)..where(
+            (r) =>
+                r.accountId.equals(scope.userId) &
+                r.ranchId.equals(scope.ranchId) &
+                r.kind.equals('livestock_movement') &
+                r.status.equals('pending'),
+          ))
+          .watch()
+          .map((rows) {
+            rows.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+            final moves = <_PendingMove>[];
+            for (final row in rows) {
+              try {
+                if (jsonDecode(row.payloadJson) case {
+                  'event_type': 'TRANSFER',
+                  'from_zone_id': String from,
+                  'to_zone_id': String to,
+                } when from != to) {
+                  moves.add((flock: row.targetId, from: from, to: to));
+                }
+              } on FormatException {
+                // 损坏的历史记录由同步队列处理。
+              }
+            }
+            return moves;
+          });
+    });
+
+ZoneMapSummary? _withPendingMoves(
+  ZoneMapSummary? summary,
+  List<_PendingMove> moves,
+) {
+  if (summary == null || moves.isEmpty) return summary;
+  final zones = {for (final zone in summary.zones) zone.id: zone};
+  for (final move in moves) {
+    final source = zones[move.from], target = zones[move.to];
+    if (source == null || target == null) continue;
+    final flock = source.flocks.where((f) => f.id == move.flock).firstOrNull;
+    if (flock == null) continue;
+    for (final zone in [source, target]) {
+      final flocks = [...zone.flocks];
+      if (zone == source) {
+        flocks.remove(flock);
+      } else {
+        flocks.add(flock);
+      }
+      final dse = flocks.fold<double>(
+        0,
+        (sum, f) => sum + (f.quantity ?? 0) * (f.dsePerHead ?? 0),
+      );
+      zones[zone.id] = ZoneMapZoneSummary(
+        id: zone.id,
+        name: zone.name,
+        areaHa: zone.areaHa,
+        flocks: flocks,
+        totalHead: flocks.fold<int>(0, (sum, f) => sum + (f.quantity ?? 0)),
+        totalDse: dse,
+        dsePerHa: (zone.areaHa ?? 0) > 0 ? dse / zone.areaHa! : null,
+      );
+    }
+  }
+  return ZoneMapSummary(
+    zones: zones.values.toList(),
+    devices: summary.devices,
+    recentTransfers: summary.recentTransfers,
+  );
+}
 
 const _unassignedMapColor = Color(0xFF8C8984);
 const _withholdingBadgeRed = Color(0xFFD9382E);
@@ -171,7 +246,7 @@ List<LatLng> _transferArrowhead(List<LatLng> curve) {
   final totalDx = (curve.last.longitude - curve.first.longitude) * cosLat;
   final totalDy = curve.last.latitude - curve.first.latitude;
   final totalLen = math.sqrt(totalDx * totalDx + totalDy * totalDy);
-  final headLen = (totalLen * 0.14).clamp(0.0004, 0.0045);
+  final headLen = totalLen * 0.15;
   final ux = dx / segLen;
   final uy = dy / segLen;
   const wingAngle = 0.52; // ~30 deg
@@ -188,7 +263,7 @@ List<LatLng> _transferArrowhead(List<LatLng> curve) {
   ];
 }
 
-/// 将近 72h 畜群转场记录构造成虚线弧线与方向箭头 Polyline 集合。
+/// 将近 72h 畜群转场记录构造成静态分段箭头，留出两端头数标签的空间，深色衬线保证对比。
 Set<Polyline> buildTransferPolylines({
   required List<ZoneMapTransferSummary> transfers,
   required Map<String, List<ZoneVertex>> boundaries,
@@ -211,33 +286,43 @@ Set<Polyline> buildTransferPolylines({
       curveIndex,
     );
     final isCamera = transfer.sourceRefType == 'CAMERA_SESSION';
+    if (curve.length < 11) continue;
     final color = isCamera ? MoxtonColors.info : MoxtonColors.accentBright;
-    result.add(
-      Polyline(
-        polylineId: PolylineId('transfer-line-${transfer.id}'),
-        points: curve,
-        color: color,
-        width: 3,
-        patterns: [PatternItem.dash(18), PatternItem.gap(10)],
-        startCap: Cap.roundCap,
-        endCap: Cap.roundCap,
-        zIndex: 4,
-      ),
-    );
-    final head = _transferArrowhead(curve);
-    if (head.length == 3) {
+    final shaft = curve.sublist(2, 11);
+    final head = _transferArrowhead(shaft);
+    void segment(
+      String key,
+      List<LatLng> points,
+      Color shade,
+      int width,
+      int z,
+    ) {
+      if (points.isEmpty) return;
       result.add(
         Polyline(
-          polylineId: PolylineId('transfer-arrow-${transfer.id}'),
-          points: head,
-          color: color,
-          width: 3,
+          polylineId: PolylineId('transfer-$key-${transfer.id}'),
+          points: points,
+          color: shade,
+          width: width,
           startCap: Cap.roundCap,
           endCap: Cap.roundCap,
-          zIndex: 5,
+          zIndex: z,
         ),
       );
     }
+
+    segment('outline', shaft, MoxtonColors.canvas, 8, 3);
+    segment('wings', head, MoxtonColors.canvas, 9, 3);
+    segment('line', shaft.sublist(0, 4), MoxtonColors.textPrimary, 4, 4);
+    segment(
+      'middle',
+      shaft.sublist(3, 7),
+      Color.lerp(MoxtonColors.textPrimary, color, .55)!,
+      4,
+      4,
+    );
+    segment('end', shaft.sublist(6), color, 5, 4);
+    segment('arrow', head, color, 5, 5);
   }
   return result;
 }
@@ -352,13 +437,18 @@ Set<Polygon> _polygons(
   Map<String, List<ZoneVertex>> boundaries,
   Set<String> selectedIds, {
   Map<String, Color> zoneColors = const {},
+  Map<String, ZoneHeadRoll> rolls = const {},
   ValueChanged<String>? onSelected,
 }) => {
   for (final entry in boundaries.entries)
     Polygon(
       polygonId: PolygonId(entry.key),
       points: entry.value.map((p) => LatLng(p.latitude, p.longitude)).toList(),
-      strokeColor: zoneColors[entry.key] ?? MoxtonColors.accentBright,
+      strokeColor: Color.lerp(
+        zoneColors[entry.key] ?? MoxtonColors.accentBright,
+        MoxtonColors.textPrimary,
+        rolls[entry.key]?.pulse ?? 0,
+      )!,
       fillColor: (zoneColors[entry.key] ?? MoxtonColors.accentBright)
           .withValues(
             alpha: selectedIds.contains(entry.key)
@@ -367,7 +457,9 @@ Set<Polygon> _polygons(
                 ? .15
                 : .10,
           ),
-      strokeWidth: selectedIds.contains(entry.key) ? 3 : 2,
+      strokeWidth:
+          (selectedIds.contains(entry.key) ? 3 : 2) +
+          ((rolls[entry.key]?.pulse ?? 0) * 3).round(),
       consumeTapEvents: onSelected != null,
       onTap: onSelected == null ? null : () => onSelected(entry.key),
     ),
@@ -683,9 +775,10 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     final strings = RanchStrings.of(context), scope = widget.scope;
     final refresh = ref.watch(ranchHomeZoneRefreshProvider(scope));
     ref.watch(ranchZoneMapRefreshProvider(scope));
-    final mapSummary = ref
-        .watch(ranchZoneMapSummaryProvider(scope))
-        .valueOrNull;
+    final mapSummary = _withPendingMoves(
+      ref.watch(ranchZoneMapSummaryProvider(scope)).valueOrNull,
+      ref.watch(_pendingMoves(scope)).valueOrNull ?? const [],
+    );
     final mapContext = ref
         .watch(ranchZoneMapContextProvider(scope))
         .valueOrNull;
@@ -868,12 +961,16 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                 child: _MapAction(
                   icon: Icons.layers_outlined,
                   label: strings.text('mapLayers'),
-                  onPressed: () async {
-                    final type = await _chooseMapType(context, view.type);
-                    if (mounted && type != null) {
-                      setState(() => view.type = type);
-                    }
-                  },
+                  active:
+                      view.layerMode != RanchMapLayerMode.zone ||
+                      view.showTransfers,
+                  onPressed: () => _showMapLayers(
+                    context,
+                    view,
+                    native: true,
+                    count: mapSummary?.recentTransfers.length ?? 0,
+                    updateMap: setState,
+                  ),
                 ),
               ),
             Positioned(
@@ -977,6 +1074,7 @@ class RanchOfflineOutline extends StatefulWidget {
     this.zoneNames = const {},
     this.zoneSummaries = const {},
     this.transfers = const [],
+    this.rolls = const {},
     this.showTransfers = false,
     this.headUnit = 'hd',
     super.key,
@@ -991,6 +1089,7 @@ class RanchOfflineOutline extends StatefulWidget {
   final Map<String, String> zoneNames;
   final Map<String, ZoneMapZoneSummary> zoneSummaries;
   final List<ZoneMapTransferSummary> transfers;
+  final Map<String, ZoneHeadRoll> rolls;
   final bool showTransfers;
   final String headUnit;
 
@@ -1055,6 +1154,7 @@ class _RanchOfflineOutlineState extends State<RanchOfflineOutline> {
                       MediaQuery.textScalerOf(context),
                       zoneSummaries: widget.zoneSummaries,
                       transfers: widget.transfers,
+                      rolls: widget.rolls,
                       showTransfers: widget.showTransfers,
                       headUnit: widget.headUnit,
                       focusBlend: focusT,
@@ -1080,6 +1180,7 @@ class _BoundaryPainter extends CustomPainter {
     this.textScaler, {
     this.zoneSummaries = const {},
     this.transfers = const [],
+    this.rolls = const {},
     this.showTransfers = false,
     this.headUnit = 'hd',
     this.focusBlend = 0.0,
@@ -1093,6 +1194,7 @@ class _BoundaryPainter extends CustomPainter {
   final Map<String, String> zoneNames;
   final Map<String, ZoneMapZoneSummary> zoneSummaries;
   final List<ZoneMapTransferSummary> transfers;
+  final Map<String, ZoneHeadRoll> rolls;
   final bool showTransfers;
   final String headUnit;
   final TextScaler textScaler;
@@ -1160,6 +1262,7 @@ class _BoundaryPainter extends CustomPainter {
       extents[entry.key] = path.getBounds();
       final color = zoneColors[entry.key] ?? MoxtonColors.accentBright;
       final selected = selectedZoneIds.contains(entry.key);
+      final pulse = rolls[entry.key]?.pulse ?? 0;
       canvas.drawPath(
         path,
         Paint()
@@ -1174,68 +1277,39 @@ class _BoundaryPainter extends CustomPainter {
       canvas.drawPath(
         path,
         Paint()
-          ..color = color
+          ..color = Color.lerp(color, MoxtonColors.textPrimary, pulse)!
           ..style = PaintingStyle.stroke
-          ..strokeWidth = selected ? 3 : 2,
+          ..strokeWidth = (selected ? 3 : 2) + pulse * 2,
       );
     }
-    // 近 72h 转场虚线箭头（离线轮廓态同步展示）。
     if (showTransfers && transfers.isNotEmpty) {
-      final pairCounts = <String, int>{};
-      for (final transfer in transfers) {
-        final fromId = transfer.fromZoneId;
-        final toId = transfer.toZoneId;
-        if (fromId == null || fromId.isEmpty || fromId == toId) continue;
-        final fromPts = boundaries[fromId];
-        final toPts = boundaries[toId];
-        if (fromPts == null || toPts == null) continue;
-        final pairKey = '$fromId->$toId';
-        final curveIndex = pairCounts[pairKey] ?? 0;
-        pairCounts[pairKey] = curveIndex + 1;
-        final curve = _curvedTransferPoints(
-          _visualCenter(fromPts),
-          _visualCenter(toPts),
-          curveIndex,
-        );
-        final projected = [
-          for (final p in curve) project(p.longitude, p.latitude),
-        ];
-        final color = transfer.sourceRefType == 'CAMERA_SESSION'
-            ? MoxtonColors.info
-            : MoxtonColors.accentBright;
-        final stroke = Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.0
-          ..strokeCap = StrokeCap.round;
-        for (var i = 0; i + 1 < projected.length; i += 2) {
-          canvas.drawLine(projected[i], projected[i + 1], stroke);
-        }
-        if (projected.length >= 2) {
-          final tip = projected.last;
-          final prev = projected[projected.length - 2];
-          final dir = tip - prev;
-          final len = dir.distance;
-          if (len > 1e-3) {
-            final u = dir / len;
-            const headLen = 8.0;
-            const wing = 0.52;
-            final left = Offset(
-              -(u.dx * math.cos(wing) - u.dy * math.sin(wing)) * headLen,
-              -(u.dx * math.sin(wing) + u.dy * math.cos(wing)) * headLen,
-            );
-            final right = Offset(
-              -(u.dx * math.cos(wing) + u.dy * math.sin(wing)) * headLen,
-              -(-u.dx * math.sin(wing) + u.dy * math.cos(wing)) * headLen,
-            );
-            canvas.drawLine(tip + left, tip, stroke);
-            canvas.drawLine(tip + right, tip, stroke);
+      for (final line in buildTransferPolylines(
+        transfers: transfers,
+        boundaries: boundaries,
+      )) {
+        final path = Path();
+        for (final p in line.points) {
+          final point = project(p.longitude, p.latitude);
+          if (p == line.points.first) {
+            path.moveTo(point.dx, point.dy);
+          } else {
+            path.lineTo(point.dx, point.dy);
           }
         }
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = line.color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = line.width / 2
+            ..strokeJoin = StrokeJoin.round
+            ..strokeCap = StrokeCap.round,
+        );
       }
     }
 
     final placed = <Rect>[];
+    final deltas = <(ZoneHeadRoll, Rect)>[];
     for (final entry in boundaries.entries) {
       if (entry.value.isEmpty || size.width < 32 || usableHeight < 24) continue;
       final summary = zoneSummaries[entry.key];
@@ -1250,36 +1324,61 @@ class _BoundaryPainter extends CustomPainter {
       final color = zoneColors[entry.key] ?? MoxtonColors.accentBright;
       final geo = _visualCenter(entry.value);
       final center = project(geo.longitude, geo.latitude);
-      final label = TextPainter(
-        text: TextSpan(
-          style: MoxtonType.tooltip,
-          children: [
-            if (headcount > 0)
-              TextSpan(
-                text: '$headcount$headUnit ',
-                style: const TextStyle(
-                  color: MoxtonColors.textPrimary,
-                  fontWeight: FontWeight.w700,
-                ),
+      final roll = rolls[entry.key];
+      final rollSize = roll == null
+          ? null
+          : (TextPainter(
+              text: TextSpan(
+                text: '${math.max(roll.before, roll.after)}$headUnit ',
+                style: MoxtonType.tooltip,
               ),
-            if (count > 0)
-              TextSpan(
-                text:
-                    (count > 99 ? '99+' : '$count') +
-                    (name.isEmpty ? '' : '  '),
-                style: TextStyle(color: color),
-              ),
-            TextSpan(text: name),
-          ],
-        ),
-        textDirection: TextDirection.ltr,
-        maxLines: 1,
-        ellipsis: '…',
-        textScaler: textScaler,
-      )..layout(maxWidth: math.min(size.width - 24, 156));
+              textDirection: TextDirection.ltr,
+              textScaler: textScaler,
+            )..layout());
+      final rollWidth = rollSize?.width ?? 0;
       final wBadgeSpace = hasWithholding ? 18.0 : 0.0;
-      final width = label.width + 16 + wBadgeSpace,
-          height = math.min(usableHeight, label.height + 8);
+      final label =
+          TextPainter(
+            text: TextSpan(
+              style: MoxtonType.tooltip,
+              children: [
+                if (headcount > 0 && roll == null)
+                  TextSpan(
+                    text: '$headcount$headUnit ',
+                    style: const TextStyle(
+                      color: MoxtonColors.textPrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                if (count > 0)
+                  TextSpan(
+                    text:
+                        (count > 99 ? '99+' : '$count') +
+                        (name.isEmpty ? '' : '  '),
+                    style: TextStyle(color: color),
+                  ),
+                TextSpan(text: name),
+              ],
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+            ellipsis: '…',
+            textScaler: textScaler,
+          )..layout(
+            maxWidth: math.max(
+              0,
+              math.min(size.width - 24 - wBadgeSpace, 156) - rollWidth,
+            ),
+          );
+      final width = math.min(
+            size.width,
+            label.width + 16 + wBadgeSpace + rollWidth,
+          ),
+          height = math.min(
+            usableHeight,
+            math.max(label.height, rollSize?.height ?? 0) + 8,
+          );
+      rollSize?.dispose();
       // 小轮廓旁挂名称，避免首页的胶囊遮住整个地块。
       final bounds = extents[entry.key]!;
       final alignLeft = center.dx < size.width / 2;
@@ -1304,6 +1403,14 @@ class _BoundaryPainter extends CustomPainter {
           rect = candidate;
           break;
         }
+      }
+      if (placed.any((r) => r.overlaps(rect)) &&
+          headcount == 0 &&
+          !hasWithholding &&
+          roll == null &&
+          !selectedZoneIds.contains(entry.key)) {
+        label.dispose();
+        continue;
       }
       placed.add(rect);
       if (side) {
@@ -1350,11 +1457,34 @@ class _BoundaryPainter extends CustomPainter {
         wPainter.dispose();
         textStartX += wBadgeSpace;
       }
+      if (roll != null) {
+        roll.paint(
+          canvas,
+          Rect.fromLTWH(textStartX, rect.top, rollWidth, height),
+          headUnit,
+          textScaler,
+        );
+        textStartX += rollWidth;
+        deltas.add((roll, rect));
+      }
       label.paint(
         canvas,
         Offset(textStartX, rect.center.dy - label.height / 2),
       );
       label.dispose();
+    }
+    for (final (roll, rect) in deltas) {
+      final above = Rect.fromCenter(
+        center: rect.topCenter - const Offset(0, 20),
+        width: 72,
+        height: 40,
+      );
+      final below = above.shift(Offset(0, 40 + rect.height));
+      if (above.top >= 0 && !placed.any(above.overlaps)) {
+        roll.paintDelta(canvas, rect);
+      } else if (below.bottom < usableHeight && !placed.any(below.overlaps)) {
+        roll.paintDelta(canvas, rect.shift(Offset(0, 40 + rect.height)));
+      }
     }
   }
 
@@ -1365,6 +1495,7 @@ class _BoundaryPainter extends CustomPainter {
       oldDelegate.zoneColors != zoneColors ||
       oldDelegate.zoneNames != zoneNames ||
       oldDelegate.zoneSummaries != zoneSummaries ||
+      oldDelegate.rolls != rolls ||
       oldDelegate.transfers != transfers ||
       oldDelegate.showTransfers != showTransfers ||
       oldDelegate.headUnit != headUnit ||

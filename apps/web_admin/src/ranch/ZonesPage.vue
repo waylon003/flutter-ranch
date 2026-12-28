@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { cloneVNode, computed, h, nextTick, onMounted, onUnmounted, reactive, ref, type VNode } from 'vue'
+import { cloneVNode, computed, h, nextTick, onMounted, onUnmounted, reactive, ref, watch, type VNode } from 'vue'
 import {
   NButton,
   NCheckbox,
@@ -28,6 +28,8 @@ import {
   computeZoneColors,
   effectiveDsePerHa,
   effectiveZoneAreaHa,
+  pressureColor,
+  restDaysByZone,
 } from './map/coloring'
 import type {
   MapColorMode,
@@ -260,6 +262,8 @@ function renderColorModeOption({ node, option }: { node: VNode; option: { value?
 const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
   const out: Record<string, ZoneOverlayData> = {}
   const activeIds = filteredZoneIds.value
+  const rotation = colorMode.value === 'zone' || colorMode.value === 'stocking'
+  const resting = restDaysByZone(effectiveSummary.value.recent_transfers, localToday())
   for (const z of zones.value) {
     const summary = summaryByZone.value[z.id]
     const areaHaVal = effectiveZoneAreaHa(z, summary)
@@ -283,6 +287,8 @@ const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
       totalHead: Number(summary?.total_head ?? 0),
       totalDse: Number(summary?.total_dse ?? 0),
       dsePerHa: dseVal,
+      restDays: rotation && summary?.total_head === 0 && !summaryFlocks.length ? resting.get(z.id) ?? null : null,
+      pressureColor: rotation ? pressureColor(dseVal) : null,
       dseText: dseVal != null ? `${number(dseVal, 1)} DSE/ha` : '',
       flockCount: summaryFlocks.length,
       flocks: summaryFlocks,
@@ -313,7 +319,6 @@ const summaryFlockById = computed<Record<string, MapSummaryFlock>>(() => {
 })
 
 const transferEdges = computed<MapTransferEdge[]>(() => {
-  if (!filters.showTransfers) return []
   const centers = new Map<string, Point>()
   const names = new Map<string, string>()
   for (const z of zones.value) {
@@ -331,23 +336,21 @@ const transferEdges = computed<MapTransferEdge[]>(() => {
       centers.has(tr.from_zone_id) &&
       centers.has(tr.to_zone_id),
   )
-  // Group edges sharing the same unordered pair so parallel/bidirectional arrows curve apart
+  // 同一对分区共用一组偏移，双向路线也分开排列。
   const pairGroups = new Map<string, MapSummaryTransfer[]>()
   for (const tr of eligible) {
-    const key = `${tr.from_zone_id}->${tr.to_zone_id}`
+    const key = [tr.from_zone_id, tr.to_zone_id].sort().join('|')
     const list = pairGroups.get(key) ?? []
     list.push(tr)
     pairGroups.set(key, list)
   }
   const out: MapTransferEdge[] = []
   for (const tr of eligible) {
-    const key = `${tr.from_zone_id}->${tr.to_zone_id}`
+    const key = [tr.from_zone_id, tr.to_zone_id].sort().join('|')
     const group = pairGroups.get(key) ?? [tr]
     const curveIndex = group.indexOf(tr)
-    const flockQty =
-      summaryFlockById.value[tr.flock_id]?.quantity ??
-      flockById.value[tr.flock_id]?.quantity ??
-      (tr.headcount_delta !== 0 ? Math.abs(tr.headcount_delta) : null)
+    // headcount_delta 是羊群自身的数量修正，不能作为实际转移量。
+    const flockQty = summaryFlockById.value[tr.flock_id]?.quantity ?? flockById.value[tr.flock_id]?.quantity ?? null
     out.push({
       id: tr.id,
       transfer: tr,
@@ -359,12 +362,29 @@ const transferEdges = computed<MapTransferEdge[]>(() => {
       toZoneName: names.get(tr.to_zone_id) ?? tr.to_zone_id.slice(0, 8),
       displayHeadcount: flockQty,
       isCamera: tr.source_ref_type === 'CAMERA_SESSION',
-      curveIndex,
+      curveIndex: tr.from_zone_id! < tr.to_zone_id ? curveIndex : group.length - 1 - curveIndex,
       curveTotal: group.length,
     })
   }
   return out
 })
+
+const hoveredTransfer = ref<string | null>(null)
+const detailEdge = computed(() => transferEdges.value.find(edge => edge.id === activeTransferDetail.value?.id))
+
+watch([overviewOpen, detailOpen, activeTransferDetail, editMode, () => filters.showTransfers], () => {
+  hoveredTransfer.value = null
+})
+
+async function replayTransfer() {
+  const edge = detailEdge.value
+  if (!edge) return
+  activeTransferDetail.value = null
+  detailOpen.value = false
+  overviewOpen.value = false
+  await nextTick()
+  map.value?.replay(edge)
+}
 
 const searchMatches = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
@@ -848,7 +868,9 @@ onUnmounted(() => {
     :selected-zone="editMode ? editingZone : (selectedZone ?? undefined)"
     :zone-colors="zoneColors"
     :zone-overlays="zoneOverlays"
-    :transfers="transferEdges"
+    :transfers="filters.showTransfers ? transferEdges : []"
+    :hovered-transfer="hoveredTransfer"
+    @hover-transfer="hoveredTransfer = $event"
     :device-counts="deviceCounts"
     :points="editMode ? points : []"
     :others="editMode ? others : zones"
@@ -1077,6 +1099,7 @@ onUnmounted(() => {
         :can-read-tasks="canReadTasks"
         @close="overviewOpen = false"
         @focus-zone="focusAndOpenZone"
+        @hover-transfer="hoveredTransfer = $event"
         @select-transfer="tr => { activeTransferDetail = tr }"
       />
 
@@ -1294,6 +1317,8 @@ onUnmounted(() => {
     :members="members"
     :recent-transfers="effectiveSummary.recent_transfers"
     :zone-colors="zoneColors"
+    @hover-transfer="hoveredTransfer = $event"
+    @select-transfer="activeTransferDetail = $event"
     @update:show="detailOpen = $event"
     @edit-map="z => { void toggleEditMode(z) }"
     @fit-zone="z => { map?.fitZone(z) }"
@@ -1305,6 +1330,8 @@ onUnmounted(() => {
   <!-- 72h Transfer & Camera Session Detail Modal -->
   <TransferDetailModal
     :transfer="activeTransferDetail"
+    :can-replay="!!detailEdge"
+    @replay="replayTransfer"
     :zones="zones"
     :flocks="flocks"
     :devices="devices"

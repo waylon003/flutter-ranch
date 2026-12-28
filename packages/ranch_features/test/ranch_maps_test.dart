@@ -213,6 +213,46 @@ void main() {
       expect(parseRanchCoordinates(query), isNull);
     }
   });
+  testWidgets('原生标记在滚动时保留停药期红底，结束后复用静态位图', (tester) async {
+    await tester.runAsync(() async {
+      final renderer = ZoneMapBitmaps();
+      Future<BytesMapBitmap> render([ZoneHeadRoll? roll]) async =>
+          await renderer.zoneFieldStatusBadge(
+                headcount: 145,
+                hasWithholding: true,
+                deviceCount: 1,
+                zoneColor: MoxtonColors.accentBright,
+                selected: false,
+                ratio: 2,
+                textScaler: const TextScaler.linear(1.3),
+                zoneLabel: 'South',
+                roll: roll,
+              )
+              as BytesMapBitmap;
+
+      Future<int> redPixels(BytesMapBitmap badge) async {
+        final codec = await ui.instantiateImageCodec(badge.byteData);
+        final image = (await codec.getNextFrame()).image;
+        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        image.dispose();
+        codec.dispose();
+        var count = 0;
+        for (var i = 0; i < data!.lengthInBytes; i += 4) {
+          if (data.getUint32(i) == 0xD9382EFF) count++;
+        }
+        return count;
+      }
+
+      final stable = await render();
+      final frame = await render(const ZoneHeadRoll(0, 145, .5));
+      expect(frame.height, greaterThan(stable.height!));
+      final red = await redPixels(stable);
+      expect(red, greaterThan(100));
+      expect(await redPixels(frame), closeTo(red, 50));
+      expect(await render(), same(stable));
+    });
+  });
+
   testWidgets('零设备分区绘制独立名称，改名后刷新缓存', (tester) async {
     final bitmaps = ZoneMapBitmaps();
     Future<BitmapDescriptor> badge(String label) => bitmaps.zoneDeviceBadge(
@@ -284,6 +324,46 @@ void main() {
     expect(map.initialCameraPosition.target, const LatLng(-25.2744, 133.7751));
     expect(map.initialCameraPosition.zoom, 4);
   });
+  testWidgets('小屏首页在线展示本牧场天气，离线和空快照不占位', (tester) async {
+    final network = StreamController<bool>()..add(true);
+    addTearDown(network.close);
+    var weatherRequests = 0;
+    await mount(
+      tester,
+      RanchHomePage(scope: scope, onScan: () {}),
+      size: const Size(360, 520),
+      scale: 1.3,
+      connectivity: network.stream,
+      repositoryFactory: CachedZonesRepository.new,
+      transport: MockClient((request) async {
+        if (!request.url.path.endsWith('/weather')) {
+          return http.Response('[]', 200);
+        }
+        expect(request.url.path, '/api/v1/ranches/ranch-a/weather');
+        weatherRequests++;
+        return http.Response(
+          jsonEncode({
+            'available': true,
+            'current': weatherRequests == 1
+                ? {'temperature_c': 23, 'condition_code': 'CLEAR'}
+                : {},
+          }),
+          200,
+        );
+      }),
+    );
+    expect(find.byType(MoxtonWeatherPillBar), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    network.add(false);
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchWeatherPillSection), findsNothing);
+    network.add(true);
+    await tester.pumpAndSettle();
+    expect(weatherRequests, 2);
+    expect(find.byType(MoxtonWeatherPillBar), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('地图收起期间恢复联网仍刷新分区，展开和重复在线通知不重复请求', (tester) async {
     final network = StreamController<bool>()..add(false);
     addTearDown(network.close);
@@ -700,7 +780,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Shots 1465: 全屏地图围场详情抽屉收起后展示顶部概览胶囊并缩放回全览', (tester) async {
+  testWidgets('Shots 1465: 全屏地图详情收起后只保留分区计数并缩放回全览', (tester) async {
     await mount(
       tester,
       const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
@@ -725,8 +805,8 @@ void main() {
     await tester.tap(find.byTooltip('Close zone details'));
     await tester.pumpAndSettle();
     expect(find.textContaining('devices ·'), findsNothing);
-    expect(find.byType(MoxtonMapStatusToast), findsOneWidget);
-    expect(find.text('1 zones · 0 devices'), findsOneWidget);
+    expect(find.byType(MoxtonMapStatusToast), findsNothing);
+    expect(find.text('All zones (1)'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -807,7 +887,7 @@ void main() {
     expect(heatColors['zone-c'], const Color(0xFF8C8984));
   });
 
-  test('V2.1 72h 转场虚线箭头 Polyline 生成过滤无效起点，输出虚线弧与箭头', () {
+  test('72h 静态箭头过滤无效起点，分段加深并保留轮廓', () {
     final north = ZoneGeometry.read(boundary)!;
     final south = [
       const ZoneVertex(150.05, -30.05),
@@ -843,15 +923,15 @@ void main() {
       boundaries: {'zone-a': north, 'zone-b': south},
     );
 
-    expect(polylines, hasLength(2));
-    final dashed = polylines.firstWhere(
+    expect(polylines, hasLength(6));
+    final start = polylines.firstWhere(
       (p) => p.polylineId.value == 'transfer-line-tr-1',
     );
     final arrow = polylines.firstWhere(
       (p) => p.polylineId.value == 'transfer-arrow-tr-1',
     );
-    expect(dashed.patterns, isNotEmpty);
-    expect(dashed.points.length, greaterThan(4));
+    expect(polylines.every((line) => line.patterns.isEmpty), isTrue);
+    expect(start.color, isNot(arrow.color));
     expect(arrow.points, hasLength(3));
   });
 
@@ -928,7 +1008,7 @@ void main() {
     final container = await mount(
       tester,
       const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
-      online: true,
+      online: false,
       scale: 1.3,
       role: RanchRole.owner,
       repositoryFactory: (db, client) => CachedZonesRepository(
@@ -961,7 +1041,11 @@ void main() {
       },
     );
 
-    // 1. 顶部图层切换胶囊与 72h 转场开关可见并可平滑切换。
+    expect(find.byKey(const ValueKey('map-layer-zone')), findsNothing);
+    expect(find.byKey(const ValueKey('map-layers-active')), findsNothing);
+    expect(find.text('All zones (2)'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('map-layers-btn')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('map-layer-zone')), findsOneWidget);
     expect(find.byKey(const ValueKey('map-layer-enterprise')), findsOneWidget);
     expect(find.byKey(const ValueKey('map-layer-stocking')), findsOneWidget);
@@ -980,7 +1064,10 @@ void main() {
     await tester.ensureVisible(transfersPill);
     await tester.tap(transfersPill);
     await tester.pumpAndSettle();
-    expect(container.read(ranchMapViewProvider(scope)).showTransfers, false);
+    expect(container.read(ranchMapViewProvider(scope)).showTransfers, true);
+    Navigator.of(tester.element(transfersPill)).pop();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('map-layers-active')), findsOneWidget);
 
     // 2. 现场作业摘要抽屉展示面积、设备数、待办任务数、畜群头数与停药期到期日。
     expect(find.textContaining('18.50'), findsOneWidget);
@@ -1008,7 +1095,21 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('map-action-transfer-btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('map-transfer-confirm-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 200));
+    final outline = tester.widget<RanchOfflineOutline>(
+      find.byType(RanchOfflineOutline),
+    );
+    expect(outline.rolls['zone-a']?.delta, -145);
+    expect(outline.rolls['zone-b']?.delta, 145);
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('map-transfers-pending')), findsOneWidget);
+    final landed = tester.widget<RanchOfflineOutline>(
+      find.byType(RanchOfflineOutline),
+    );
+    expect(landed.zoneSummaries['zone-b']!.flocks.single.inWithholding, isTrue);
+    expect(landed.zoneSummaries['zone-a']!.totalHead, 0);
 
     final db = container.read(ranchDatabaseProvider);
     final history = await db.fieldMutationHistory(scope);
@@ -1017,7 +1118,13 @@ void main() {
     expect(payload['event_type'], 'TRANSFER');
     expect(payload['from_zone_id'], 'zone-a');
     expect(payload['to_zone_id'], 'zone-b');
-    expect(payload['headcount_delta'], 145);
+    expect(payload['headcount_delta'], 0);
+    expect(
+      tester
+          .widget<RanchOfflineOutline>(find.byType(RanchOfflineOutline))
+          .rolls,
+      isEmpty,
+    );
     expect(tester.takeException(), isNull);
   });
 

@@ -1,13 +1,30 @@
 part of 'ranch_maps.dart';
 
 class _MapAction extends StatelessWidget {
-  const _MapAction({required this.icon, required this.label, this.onPressed});
+  const _MapAction({
+    required this.icon,
+    required this.label,
+    this.onPressed,
+    this.active = false,
+    super.key,
+  });
+  final bool active;
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
   @override
   Widget build(BuildContext context) => MoxtonMapControl(
-    child: IconButton(tooltip: label, onPressed: onPressed, icon: Icon(icon)),
+    child: IconButton(
+      tooltip: label,
+      onPressed: onPressed,
+      icon: active
+          ? Badge(
+              key: const ValueKey('map-layers-active'),
+              backgroundColor: MoxtonColors.accentBright,
+              child: Icon(icon),
+            )
+          : Icon(icon),
+    ),
   );
 }
 
@@ -29,6 +46,85 @@ Future<MapType?> _chooseMapType(BuildContext context, MapType current) =>
       },
       label: (type) => RanchStrings.of(context).text(_mapLayerKey(type)),
     );
+
+Future<void> _showMapLayers(
+  BuildContext context,
+  RanchMapView view, {
+  required bool native,
+  required int count,
+  required StateSetter updateMap,
+}) {
+  final tr = RanchStrings.of(context).text;
+  return showMoxtonSheet<void>(
+    context,
+    title: tr('mapLayers'),
+    (_) => StatefulBuilder(
+      builder: (_, updateSheet) {
+        void change(VoidCallback apply) {
+          if (!context.mounted) return;
+          updateMap(apply);
+          updateSheet(() {});
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (native) ...[
+              Text(tr('mapBaseLayer')),
+              Wrap(
+                spacing: MoxtonSpacing.iconGap,
+                children: [
+                  for (final type in [
+                    MapType.satellite,
+                    MapType.hybrid,
+                    MapType.normal,
+                  ])
+                    MoxtonZoneTab(
+                      label: tr(_mapLayerKey(type)),
+                      selected: view.type == type,
+                      onTap: () => change(() => view.type = type),
+                    ),
+                ],
+              ),
+              const SizedBox(height: MoxtonSpacing.tight),
+            ],
+            Text(tr('mapZoneColour')),
+            Wrap(
+              spacing: MoxtonSpacing.iconGap,
+              children: [
+                for (final mode in RanchMapLayerMode.values)
+                  MoxtonZoneTab(
+                    key: ValueKey('map-layer-${mode.name}'),
+                    label: tr(switch (mode) {
+                      RanchMapLayerMode.zone => 'mapLayerZone',
+                      RanchMapLayerMode.enterprise => 'mapLayerEnterprise',
+                      RanchMapLayerMode.stocking => 'mapLayerStocking',
+                    }),
+                    selected: view.layerMode == mode,
+                    onTap: () => change(() => view.layerMode = mode),
+                  ),
+              ],
+            ),
+            const SizedBox(height: MoxtonSpacing.iconGap),
+            const Divider(),
+            SwitchListTile.adaptive(
+              key: const ValueKey('map-transfers-toggle'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                count > 0
+                    ? "${tr('mapTransfers72h')} ($count)"
+                    : tr('mapTransfers72h'),
+              ),
+              value: view.showTransfers,
+              onChanged: (enabled) =>
+                  change(() => view.showTransfers = enabled),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
 
 Future<void> _fitMap(
   GoogleMapController? map,
@@ -109,13 +205,50 @@ class RanchMapWorkspacePage extends ConsumerStatefulWidget {
   ConsumerState<RanchMapWorkspacePage> createState() => _MapWorkspaceState();
 }
 
-class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
+class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _landing;
+  Map<String, ZoneHeadRoll> _rolls = const {};
+  void _playLanding(
+    String from,
+    String to,
+    int head,
+    Map<String, ZoneMapZoneSummary> before,
+  ) {
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    // 限制原生标记位图生成频率，静止时没有定时器。
+    int lastFrame = -1;
+    void frame() {
+      final progress = _landing.value;
+      final current = (progress * 24).floor();
+      if (current == lastFrame) return;
+      lastFrame = current;
+      setState(
+        () => _rolls = progress == 1
+            ? const {}
+            : {
+                from: ZoneHeadRoll(
+                  before[from]?.totalHead ?? head,
+                  -head,
+                  progress,
+                ),
+                to: ZoneHeadRoll(before[to]?.totalHead ?? 0, head, progress),
+              },
+      );
+    }
+
+    _landing.stop();
+    _landing.addListener(frame);
+    _landing
+        .forward(from: 0)
+        .whenCompleteOrCancel(() => _landing.removeListener(frame));
+  }
+
   GoogleMapController? _map;
   String? _selected;
   bool _refreshing = false;
   String? _error;
   double _sheetHeight = 0.0;
-  bool _showOverviewToast = false;
   final _bitmaps = ZoneMapBitmaps();
   Set<Marker> _deviceMarkers = {};
   int _markerEpoch = 0;
@@ -124,12 +257,17 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
   @override
   void initState() {
     super.initState();
+    _landing = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    );
     _selected = widget.selectedZoneId;
     Future.microtask(_refresh);
   }
 
   @override
   void dispose() {
+    _landing.dispose();
     _markerEpoch++;
     super.dispose();
   }
@@ -146,6 +284,8 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
     final scaler = MediaQuery.textScalerOf(context);
     final parts = <String>[
       '$ratio',
+      for (final entry in _rolls.entries)
+        '${entry.key}:${entry.value.progress}',
       '${scaler.scale(11)}',
       headUnit,
       _selected ?? '',
@@ -221,6 +361,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
         for (final entry in entries)
           _bitmaps.zoneFieldStatusBadge(
             headcount: entry.headcount,
+            roll: _rolls[entry.zone.zoneId],
             hasWithholding: entry.hasWithholding,
             deviceCount: entry.deviceCount,
             zoneColor: colors[entry.zone.zoneId] ?? MoxtonColors.accentBright,
@@ -296,6 +437,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
     LocalZone sourceZone,
     List<ZoneMapFlockSummary> flocks,
     List<LocalZone> allZones,
+    Map<String, ZoneMapZoneSummary> before,
   ) async {
     final strings = RanchStrings.of(context);
     if (flocks.isEmpty) {
@@ -318,6 +460,8 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
       return;
     }
 
+    late String destination;
+    late int quantity;
     final transferred = await showMoxtonSheet<bool>(
       context,
       (sheet) => _ZoneTransferSheet(
@@ -341,13 +485,15 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                   'client_uuid': clientUuid,
                   'event_type': 'TRANSFER',
                   'event_date': isoDate,
-                  'headcount_delta': head,
+                  // 整群移区不改变羊群本身的头数。
+                  'headcount_delta': 0,
                   'from_zone_id': sourceZone.zoneId,
                   'to_zone_id': targetZoneId,
                   'source_ref_type': 'MANUAL',
                 },
               );
-          await ref.read(ranchFieldMutationSyncProvider).sync(widget.scope);
+          destination = targetZoneId;
+          quantity = head;
         },
       ),
       title: strings.text('mapTransferTitle'),
@@ -355,12 +501,25 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
     );
 
     if (transferred == true && mounted) {
+      setState(() => _selected = null);
+      final points = _boundaries(allZones);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      await _fitMap(_map, [
+        ...?points[sourceZone.zoneId],
+        ...?points[destination],
+      ], animate: false);
+      if (!mounted) return;
+      _playLanding(sourceZone.zoneId, destination, quantity, before);
       showMoxtonToast(
         context,
         strings.text('mapTransferQueued'),
         type: MoxtonToastType.success,
       );
-      await _refresh();
+      if (ref.read(ranchInternetProvider).valueOrNull == true) {
+        await ref.read(ranchFieldMutationSyncProvider).sync(widget.scope);
+        await _refresh();
+      }
     }
   }
 
@@ -386,7 +545,6 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
     final animate = !mounted || !MediaQuery.disableAnimationsOf(context);
     setState(() {
       _selected = zone.zoneId;
-      _showOverviewToast = false;
     });
     await _fitMap(
       _map,
@@ -398,7 +556,6 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
   void _dismissDetails(Map<String, List<ZoneVertex>> boundaries) {
     setState(() {
       _selected = null;
-      _showOverviewToast = true;
     });
     unawaited(_fitAllZones(boundaries));
   }
@@ -438,9 +595,11 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context), scope = widget.scope;
     ref.watch(ranchZoneMapRefreshProvider(scope));
-    final mapSummary = ref
-        .watch(ranchZoneMapSummaryProvider(scope))
-        .valueOrNull;
+    final pending = ref.watch(_pendingMoves(scope)).valueOrNull ?? const [];
+    final mapSummary = _withPendingMoves(
+      ref.watch(ranchZoneMapSummaryProvider(scope)).valueOrNull,
+      pending,
+    );
     final mapContext =
         ref.watch(ranchZoneMapContextProvider(scope)).valueOrNull ??
         const ZoneMapContext();
@@ -541,7 +700,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                   zoomControlsEnabled: false,
                   compassEnabled: false,
                   padding: MoxtonMapCameraMath.unoccludedMapPadding(
-                    topChrome: MediaQuery.paddingOf(context).top + 168,
+                    topChrome: MediaQuery.paddingOf(context).top + 132,
                     bottomPanelHeight: selected == null
                         ? 94
                         : (_sheetHeight > 0 ? _sheetHeight + 24 : 240),
@@ -565,6 +724,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                     boundaries,
                     {?_selected},
                     zoneColors: colors,
+                    rolls: _rolls,
                     onSelected: (id) {
                       final zone = zones
                           .where((z) => z.zoneId == id)
@@ -584,15 +744,12 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       final reservedHeight =
-                          176.0 +
-                          (_showOverviewToast && selected == null
-                              ? 56.0
-                              : 0.0) +
+                          120.0 +
                           (!(online && configured) ? 84.0 : 0.0) +
                           (_error != null ? 140.0 : 0.0) +
-                          48.0;
+                          128.0;
                       final drawerContentMaxHeight = math.max(
-                        140.0,
+                        kMinInteractiveDimension * 2,
                         constraints.maxHeight - reservedHeight,
                       );
                       return Column(
@@ -612,19 +769,19 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                               ),
                               const SizedBox(width: MoxtonSpacing.tight),
                               _MapAction(
+                                key: const ValueKey('map-layers-btn'),
+                                active:
+                                    view.layerMode != RanchMapLayerMode.zone ||
+                                    view.showTransfers,
                                 icon: Icons.layers_outlined,
                                 label: strings.text('mapLayers'),
-                                onPressed: showNative
-                                    ? () async {
-                                        final type = await _chooseMapType(
-                                          context,
-                                          view.type,
-                                        );
-                                        if (mounted && type != null) {
-                                          setState(() => view.type = type);
-                                        }
-                                      }
-                                    : null,
+                                onPressed: () => _showMapLayers(
+                                  context,
+                                  view,
+                                  native: showNative,
+                                  count: transfers.length,
+                                  updateMap: setState,
+                                ),
                               ),
                               const SizedBox(width: MoxtonSpacing.iconGap),
                               _MapSearchButton(
@@ -638,8 +795,21 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                             child: Row(
                               spacing: MoxtonSpacing.iconGap,
                               children: [
+                                if (pending.isNotEmpty)
+                                  Tooltip(
+                                    message: strings.text(
+                                      'mapPendingTransfers',
+                                    ),
+                                    child: const Icon(
+                                      Icons.cloud_upload_outlined,
+                                      key: ValueKey('map-transfers-pending'),
+                                      color: MoxtonColors.warning,
+                                    ),
+                                  ),
                                 MoxtonZoneTab(
-                                  label: strings.text('uiAllZonesc6f34d'),
+                                  label: strings.text('mapAllZonesCount', {
+                                    'count': zones.length,
+                                  }),
                                   selected: _selected == null,
                                   onTap: () => _dismissDetails(boundaries),
                                 ),
@@ -656,98 +826,6 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                             ),
                           ),
                           const SizedBox(height: MoxtonSpacing.iconGap),
-                          // V2.1 紧凑图层切换胶囊（默认分区色 / 业务线归属 / 放牧密度）+ 72h 转场虚线箭头开关
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              spacing: MoxtonSpacing.iconGap,
-                              children: [
-                                MoxtonFilterPill(
-                                  key: const ValueKey('map-layer-zone'),
-                                  label: strings.text('mapLayerZone'),
-                                  active:
-                                      view.layerMode == RanchMapLayerMode.zone,
-                                  leadingIcon: Icons.palette_outlined,
-                                  trailingIcon: null,
-                                  onTap: () {
-                                    MoxtonHaptics.selection();
-                                    setState(
-                                      () => view.layerMode =
-                                          RanchMapLayerMode.zone,
-                                    );
-                                  },
-                                ),
-                                MoxtonFilterPill(
-                                  key: const ValueKey('map-layer-enterprise'),
-                                  label: strings.text('mapLayerEnterprise'),
-                                  active:
-                                      view.layerMode ==
-                                      RanchMapLayerMode.enterprise,
-                                  leadingIcon: Icons.business_outlined,
-                                  trailingIcon: null,
-                                  onTap: () {
-                                    MoxtonHaptics.selection();
-                                    setState(
-                                      () => view.layerMode =
-                                          RanchMapLayerMode.enterprise,
-                                    );
-                                  },
-                                ),
-                                MoxtonFilterPill(
-                                  key: const ValueKey('map-layer-stocking'),
-                                  label: strings.text('mapLayerStocking'),
-                                  active:
-                                      view.layerMode ==
-                                      RanchMapLayerMode.stocking,
-                                  leadingIcon: Icons.grass_outlined,
-                                  trailingIcon: null,
-                                  onTap: () {
-                                    MoxtonHaptics.selection();
-                                    setState(
-                                      () => view.layerMode =
-                                          RanchMapLayerMode.stocking,
-                                    );
-                                  },
-                                ),
-                                MoxtonFilterPill(
-                                  key: const ValueKey('map-transfers-toggle'),
-                                  label: transfers.isNotEmpty
-                                      ? '${strings.text('mapTransfers72h')} (${transfers.length})'
-                                      : strings.text('mapTransfers72h'),
-                                  active: view.showTransfers,
-                                  leadingIcon: Icons.alt_route_rounded,
-                                  trailingIcon: null,
-                                  onTap: () {
-                                    MoxtonHaptics.selection();
-                                    setState(
-                                      () => view.showTransfers =
-                                          !view.showTransfers,
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (_showOverviewToast && selected == null)
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                top: MoxtonSpacing.iconGap,
-                              ),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: MoxtonMapStatusToast(
-                                  visible: true,
-                                  label: strings.text('mapOverviewStatus', {
-                                    'zones': zones.length,
-                                    'devices': devices.length,
-                                  }),
-                                  onTap: () {
-                                    setState(() => _showOverviewToast = false);
-                                    unawaited(_fitAllZones(boundaries));
-                                  },
-                                ),
-                              ),
-                            ),
                           if (!(online && configured))
                             Padding(
                               padding: const EdgeInsets.only(
@@ -779,14 +857,10 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                                       child: RanchOfflineOutline(
                                         boundaries: boundaries,
                                         selectedZoneId: _selected,
-                                        bottomOcclusion: selected == null
-                                            ? 0.0
-                                            : (_sheetHeight > 0
-                                                  ? _sheetHeight * 0.35
-                                                  : 72),
                                         zoneColors: colors,
                                         deviceCounts: deviceCounts,
                                         zoneSummaries: zoneSummaries,
+                                        rolls: _rolls,
                                         transfers: transfers,
                                         showTransfers: view.showTransfers,
                                         headUnit: headUnit,
@@ -796,18 +870,18 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                                         },
                                       ),
                                     ),
-                                  if (mapConstraints.maxHeight >=
-                                      kMinInteractiveDimension +
-                                          MoxtonSpacing.tight)
+                                  if (showNative &&
+                                      mapConstraints.maxHeight >=
+                                          kMinInteractiveDimension +
+                                              MoxtonSpacing.tight)
                                     Positioned(
                                       right: 0,
                                       bottom: MoxtonSpacing.tight,
                                       child: _MapAction(
                                         icon: Icons.center_focus_strong,
                                         label: strings.text('mapFitAll'),
-                                        onPressed: showNative
-                                            ? () => _dismissDetails(boundaries)
-                                            : null,
+                                        onPressed: () =>
+                                            _dismissDetails(boundaries),
                                       ),
                                     ),
                                 ],
@@ -1096,6 +1170,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage> {
                                                             selected,
                                                             selectedFlocks,
                                                             zones,
+                                                            zoneSummaries,
                                                           ),
                                                       icon: const Icon(
                                                         Icons
@@ -1268,7 +1343,8 @@ class _ZoneTransferSheet extends StatefulWidget {
 class _ZoneTransferSheetState extends State<_ZoneTransferSheet> {
   late String _selectedFlockId;
   late String? _targetZoneId;
-  late final TextEditingController _headcountController;
+  int? get _headcount =>
+      widget.flocks.firstWhere((f) => f.id == _selectedFlockId).quantity;
   String? _errorText;
   bool _submitting = false;
 
@@ -1277,21 +1353,12 @@ class _ZoneTransferSheetState extends State<_ZoneTransferSheet> {
     super.initState();
     _selectedFlockId = widget.flocks.first.id;
     _targetZoneId = widget.targets.first.zoneId;
-    _headcountController = TextEditingController(
-      text: '${widget.flocks.first.quantity ?? 1}',
-    );
-  }
-
-  @override
-  void dispose() {
-    _headcountController.dispose();
-    super.dispose();
   }
 
   Future<void> _confirm() async {
     if (_submitting || _targetZoneId == null) return;
     final strings = RanchStrings.of(context);
-    final head = int.tryParse(_headcountController.text.trim());
+    final head = _headcount;
     if (head == null || head <= 0) {
       setState(() => _errorText = strings.text('mapTransferInvalidHeadcount'));
       return;
@@ -1336,14 +1403,8 @@ class _ZoneTransferSheetState extends State<_ZoneTransferSheet> {
             },
             onChanged: (value) {
               if (value == null) return;
-              final f = widget.flocks
-                  .where((item) => item.id == value)
-                  .firstOrNull;
               setState(() {
                 _selectedFlockId = value;
-                if (f?.quantity != null) {
-                  _headcountController.text = '${f!.quantity}';
-                }
                 _errorText = null;
               });
             },
@@ -1363,20 +1424,15 @@ class _ZoneTransferSheetState extends State<_ZoneTransferSheet> {
           }),
         ),
         const SizedBox(height: MoxtonSpacing.tight),
-        TextField(
-          controller: _headcountController,
-          keyboardType: TextInputType.number,
-          style: Theme.of(
-            context,
-          ).textTheme.bodyLarge?.copyWith(fontFeatures: MoxtonType.figures),
+        InputDecorator(
           decoration: InputDecoration(
             labelText: strings.text('mapTransferHeadcount'),
-            suffixText: strings.text('mapHeadUnit'),
             errorText: _errorText,
           ),
-          onChanged: (_) {
-            if (_errorText != null) setState(() => _errorText = null);
-          },
+          child: MoxtonMeasurement(
+            '${_headcount ?? 0}',
+            unit: strings.text('mapHeadUnit'),
+          ),
         ),
         const SizedBox(height: MoxtonSpacing.regular),
         Row(

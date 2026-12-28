@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,25 +73,43 @@ func TestWeatherFetchUsesMockAndDegradesOnFailure(t *testing.T) {
 
 func TestMarketCacheTTLAndSpeciesFilter(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	calls := 0
+	var calls atomic.Int32
+	allReportsStarted := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+		n := calls.Add(1)
 		if r.URL.Path == "/indicator" {
 			_, _ = w.Write([]byte(`{"data":[{"indicator_id":7,"indicator_desc":"National Trade Lamb Indicator"},{"indicator_id":8,"indicator_desc":"National Heavy Lamb Indicator"},{"indicator_id":11,"indicator_desc":"National Mutton Indicator"},{"indicator_id":0,"indicator_desc":"Eastern Young Cattle Indicator"}]}`))
 			return
 		}
-		if r.URL.Query().Get("fromDate") != "2025-12-02" || r.URL.Query().Get("toDate") != "2026-01-01" {
+		if r.URL.Path != "/report/5" {
+			t.Errorf("unexpected MLA path %q", r.URL.Path)
+		}
+		if r.URL.Query().Get("fromDate") != "2025-12-01" || r.URL.Query().Get("toDate") != "2025-12-31" {
 			t.Errorf("unexpected report date range %q to %q", r.URL.Query().Get("fromDate"), r.URL.Query().Get("toDate"))
+		}
+		// 目录请求之后，四个报表必须全部到达才能开始响应。
+		if n == 5 {
+			close(allReportsStarted)
+		}
+		select {
+		case <-allReportsStarted:
+		case <-time.After(2 * time.Second):
+			t.Error("expected four concurrent MLA reports")
+			http.Error(w, "timeout", http.StatusGatewayTimeout)
+			return
 		}
 		value := 680.0
 		if r.URL.Query().Get("indicatorID") == "7" {
 			value = 820
 		}
-		_, _ = w.Write([]byte(`{"data":[{"calendar_date":"2026-01-22","indicator_value":` + fmt.Sprint(value-4) + `},{"calendar_date":"2026-01-25","indicator_value":null},{"calendar_date":"2026-01-20","indicator_value":` + fmt.Sprint(value-8) + `}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"calendar_date":"2025-12-22","indicator_value":` + fmt.Sprint(value-4) + `},{"calendar_date":"2025-12-25","indicator_value":null},{"calendar_date":"2025-12-20","indicator_value":` + fmt.Sprint(value-8) + `}]}`))
 	}))
 	defer upstream.Close()
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 1, 2, 1, 0, 0, 0, time.FixedZone("AEDT", 11*60*60))
 	s := New(nil, "", "", upstream.URL)
+	if s.Client.Timeout != 12*time.Second {
+		t.Errorf("unexpected default HTTP timeout %v", s.Client.Timeout)
+	}
 	s.Now = func() time.Time { return now }
 	call := func(species string) MarketResponse {
 		recorder := httptest.NewRecorder()
@@ -114,7 +133,7 @@ func TestMarketCacheTTLAndSpeciesFilter(t *testing.T) {
 		return value
 	}
 	first := call("SHEEP")
-	if !first.Available || len(first.Indicators) != 3 || first.Indicators[0].Code != "TRADE_LAMB" || first.Indicators[0].Date != "2026-01-22" || first.Indicators[0].PriceCentsPerKgCWT == nil || *first.Indicators[0].PriceCentsPerKgCWT != 816 || first.Indicators[0].ChangeCentsPerKgCWT == nil || *first.Indicators[0].ChangeCentsPerKgCWT != 4 {
+	if !first.Available || len(first.Indicators) != 3 || first.Indicators[0].Code != "TRADE_LAMB" || first.Indicators[0].Date != "2025-12-22" || first.Indicators[0].PriceCentsPerKgCWT == nil || *first.Indicators[0].PriceCentsPerKgCWT != 816 || first.Indicators[0].ChangeCentsPerKgCWT == nil || *first.Indicators[0].ChangeCentsPerKgCWT != 4 {
 		t.Fatalf("species filter or daily change: %#v", first)
 	}
 	second := call("CATTLE")
@@ -124,8 +143,17 @@ func TestMarketCacheTTLAndSpeciesFilter(t *testing.T) {
 	if now.Sub(s.market.fetched) >= marketTTL {
 		t.Fatal("cache unexpectedly expired")
 	}
-	if calls != 5 {
-		t.Fatalf("upstream called %d times", calls)
+	all := call("ALL")
+	if len(all.Indicators) != 4 {
+		t.Fatalf("unexpected indicators: %#v", all.Indicators)
+	}
+	for i, code := range []string{"TRADE_LAMB", "HEAVY_LAMB", "MUTTON", "EYCI"} {
+		if all.Indicators[i].Code != code {
+			t.Fatalf("indicator %d: got %q, want %q", i, all.Indicators[i].Code, code)
+		}
+	}
+	if got := calls.Load(); got != 5 {
+		t.Fatalf("upstream called %d times", got)
 	}
 }
 
