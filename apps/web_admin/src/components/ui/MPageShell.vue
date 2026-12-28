@@ -115,11 +115,11 @@ const { t } = useI18n()
 
 <style scoped>
 .m-page-shell {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
-  min-height: calc(100dvh - 184px);
 }
 .m-page-shell__header,
 .m-page-shell__lead,
@@ -223,9 +223,9 @@ const { t } = useI18n()
 }
 
 .m-surface-card {
+  flex: 1;
   display: flex;
   flex-direction: column;
-  flex: 1 0 auto;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
@@ -237,6 +237,10 @@ const { t } = useI18n()
 .m-surface-card > .m-page-shell__toolbar,
 .m-surface-card > .m-page-shell__footer {
   flex: none;
+}
+.m-surface-card > :deep(.pager) {
+  margin-top: auto;
+  padding-top: 16px;
 }
 .m-surface-card > :deep(.m-data-table) {
   flex: 1 0 auto;
@@ -255,10 +259,23 @@ const { t } = useI18n()
   gap: 10px;
 }
 .m-page-shell__body.is-frameless {
-  display: grid;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
   gap: 16px;
-  align-content: start;
   min-width: 0;
+}
+.m-page-shell__body.is-frameless > :deep(:is(.tx-root, .budget-root, .bva-root, .acc-root, .recon-root)) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.m-page-shell__body.is-frameless > :deep(:is(.tx-root, .budget-root, .bva-root, .recon-root) > section.m-surface-card:last-of-type),
+.m-page-shell__body.is-frameless > :deep(section.m-surface-card:last-of-type) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 .m-page-shell__tabs {
   margin-bottom: 16px;
@@ -307,11 +324,6 @@ const { t } = useI18n()
 @media (max-width: 960px) {
   .m-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 767px) {
-  .m-page-shell {
-    min-height: calc(100dvh - 164px);
   }
 }
 @media (max-width: 640px) {
