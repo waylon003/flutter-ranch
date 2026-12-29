@@ -6,6 +6,7 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
 import 'calendar_repository.dart';
+import 'farm_tasks_page.dart';
 
 enum RanchCalendarType { task, movement, note, leave, rainfall }
 
@@ -32,6 +33,9 @@ bool canCreateRanchCalendarEntry(RanchMembership? member) =>
           'admin',
         }.contains((member.effectivePerms['asset'] as Map?)?['level']));
 
+String _isoDate(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
 String ranchCalendarDate(DateTime date, String languageCode) {
   final day = date.day.toString().padLeft(2, '0');
   final month = date.month.toString().padLeft(2, '0');
@@ -53,11 +57,13 @@ class RanchCalendarPage extends ConsumerStatefulWidget {
     required this.scope,
     this.embedded = false,
     this.addToken = 0,
+    this.onOpenTasks,
     super.key,
   });
   final RanchScope scope;
   final bool embedded;
   final int addToken;
+  final VoidCallback? onOpenTasks;
   @override
   ConsumerState<RanchCalendarPage> createState() => _RanchCalendarPageState();
 }
@@ -82,24 +88,23 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
   void didUpdateWidget(covariant RanchCalendarPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scope != widget.scope) {
+      _events = [];
       Future.microtask(_load);
     }
     if (oldWidget.addToken != widget.addToken) {
       final member = ref.read(activeRanchMembershipProvider);
       if (member != null && canCreateRanchCalendarEntry(member)) {
-        Future.microtask(() => _add(member));
+        Future.microtask(_editLog);
       }
     }
   }
-
-  String _isoDate(DateTime date) =>
-      '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
   GlobalKey _keyForDay(String iso) =>
       _dayBlockKeys.putIfAbsent(iso, () => GlobalKey(debugLabel: 'day-$iso'));
 
   Future<void> _load() async {
     if (!mounted) return;
+    final scope = widget.scope;
     setState(() {
       _loading = true;
       _error = false;
@@ -121,14 +126,14 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
               now.day,
             ).add(const Duration(days: 90)),
           );
-      if (mounted) {
+      if (mounted && widget.scope == scope) {
         setState(() {
           _events = rows;
           _loading = false;
         });
       }
     } on Object {
-      if (mounted) {
+      if (mounted && widget.scope == scope) {
         setState(() {
           _error = true;
           _loading = false;
@@ -137,22 +142,140 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
     }
   }
 
-  Future<void> _add(RanchMembership member) async {
+  Future<void> _editLog([_CalendarEvent? entry]) async {
+    if (!canCreateRanchCalendarEntry(ref.read(activeRanchMembershipProvider))) {
+      return;
+    }
+    final scope = widget.scope;
     final tr = RanchStrings.of(context).text;
-    if (!canCreateRanchCalendarEntry(member)) return;
-    final saved = await showMoxtonSheet<bool>(
+    final repository = ref.read(ranchCalendarRepositoryProvider);
+    await showMoxtonSheet<void>(
       context,
-      (context) => _CalendarEntryForm(
+      (sheet) => _CalendarEntryForm(
+        entry: entry,
         onSave: (body) async {
-          await ref
-              .read(ranchCalendarRepositoryProvider)
-              .add(widget.scope, body);
-          if (context.mounted) Navigator.of(context).pop(true);
+          if (!mounted ||
+              widget.scope != scope ||
+              !canCreateRanchCalendarEntry(
+                ref.read(activeRanchMembershipProvider),
+              )) {
+            return;
+          }
+          if (entry == null) {
+            await repository.add(scope, body);
+          } else {
+            await repository.update(scope, entry.id, body);
+          }
+          if (sheet.mounted) Navigator.of(sheet).pop();
+          if (mounted && widget.scope == scope) await _load();
         },
       ),
-      title: tr('calendarAdd'),
+      title: tr(entry == null ? 'calendarAdd' : 'calendarEdit'),
     );
-    if (saved == true) unawaited(_load());
+  }
+
+  Future<void> _showDetails(_CalendarEvent entry) async {
+    final scope = widget.scope;
+    final member = ref.read(activeRanchMembershipProvider);
+    final tr = entry.strings.text;
+    final edit =
+        entry.isLog &&
+        entry.id.isNotEmpty &&
+        canCreateRanchCalendarEntry(member);
+    final tasks =
+        entry.type == RanchCalendarType.task && member?.canReadTasks == true;
+    final action = await showMoxtonSheet<_CalendarAction>(
+      context,
+      (sheet) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MoxtonSheetTitle(entry.title),
+          const SizedBox(height: MoxtonSpacing.regular),
+          for (final field in entry.fields.entries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: Text(
+                      tr(field.key),
+                      style: Theme.of(sheet).textTheme.bodyMedium,
+                    ),
+                  ),
+                  const SizedBox(width: MoxtonSpacing.tight),
+                  Expanded(
+                    flex: 3,
+                    child: Text(
+                      field.value.isEmpty ? '—' : field.value,
+                      textAlign: TextAlign.end,
+                      style: Theme.of(sheet).textTheme.bodyLarge,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+      footer: tasks
+          ? (sheet) => FilledButton(
+              onPressed: () => Navigator.pop(sheet, _CalendarAction.tasks),
+              child: Text(tr('calendarOpenTasks')),
+            )
+          : edit
+          ? (sheet) => Row(
+              children: [
+                Expanded(
+                  child: TextButton.icon(
+                    onPressed: () =>
+                        Navigator.pop(sheet, _CalendarAction.delete),
+                    style: TextButton.styleFrom(
+                      foregroundColor: MoxtonColors.error,
+                    ),
+                    icon: const Icon(Icons.delete_outline),
+                    label: Text(tr('delete')),
+                  ),
+                ),
+                const SizedBox(width: MoxtonSpacing.tight),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () => Navigator.pop(sheet, _CalendarAction.edit),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: Text(tr('edit')),
+                  ),
+                ),
+              ],
+            )
+          : null,
+    );
+    if (!mounted || scope != widget.scope || action == null) return;
+    if (action == _CalendarAction.tasks) {
+      if (ref.read(activeRanchMembershipProvider)?.canReadTasks != true) return;
+      if (widget.onOpenTasks != null) {
+        widget.onOpenTasks!();
+      } else {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => FarmTasksPage(scope: scope)),
+        );
+        if (mounted) await _load();
+      }
+    } else if (action == _CalendarAction.edit) {
+      await _editLog(entry);
+    } else if (canCreateRanchCalendarEntry(
+      ref.read(activeRanchMembershipProvider),
+    )) {
+      final repository = ref.read(ranchCalendarRepositoryProvider);
+      final deleted = await showMoxtonConfirmDialog(
+        context,
+        title: tr('calendarDeleteConfirm'),
+        message: entry.title,
+        confirmLabel: tr('delete'),
+        destructive: true,
+        onConfirm: () => repository.delete(scope, entry.id),
+      );
+      if (deleted && mounted) await _load();
+    }
   }
 
   void _selectDayFromMonth(DateTime date) {
@@ -298,7 +421,7 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
                       highlighted: selectedIso == entry.key,
                       accentDots: dayMarkers[entry.key] ?? const [],
                       children: [
-                        for (final event in entry.value) _eventTile(event, tr),
+                        for (final event in entry.value) _eventTile(event),
                       ],
                     ),
                   ),
@@ -344,7 +467,7 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
                 if (canAdd)
                   IconButton(
                     tooltip: tr('calendarAdd'),
-                    onPressed: () => _add(member!),
+                    onPressed: _editLog,
                     icon: const Icon(Icons.add),
                   ),
               ],
@@ -417,75 +540,73 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
     ),
   );
 
-  Widget _eventTile(
-    Map<String, dynamic> event,
-    String Function(String, [Map<String, Object>]) tr,
-  ) {
+  Widget _eventTile(Map<String, dynamic> event) {
     final type = _parseType(event['type'] as String?);
-    final item = event['item'] as Map<String, dynamic>? ?? const {};
-    final title =
-        (item['title'] ??
-                item['name'] ??
-                item['event_type'] ??
-                tr(
-                  'calendar${type.name[0].toUpperCase()}${type.name.substring(1)}',
-                ))
-            .toString();
-    final details = (item['content'] ?? item['notes'])?.toString() ?? '';
-    return Container(
+    final entry = _CalendarEvent(
+      type,
+      event,
+      RanchStrings.of(context),
+      Localizations.localeOf(context).languageCode,
+    );
+    final text = Theme.of(context).textTheme;
+    final summary = entry.summary;
+    final description = entry.description;
+    final status = entry.status;
+    final title = Text(
+      entry.title,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: text.titleSmall?.copyWith(color: MoxtonColors.textPrimary),
+    );
+    return MoxtonCard(
+      onTap: () => _showDetails(entry),
       padding: const EdgeInsets.all(MoxtonSpacing.tight),
-      decoration: BoxDecoration(
-        color: MoxtonColors.surfaceRaised,
-        borderRadius: BorderRadius.circular(MoxtonRadius.control),
-        border: Border.all(color: MoxtonColors.border),
-      ),
+      backgroundColor: MoxtonColors.surfaceRaised,
+      borderRadius: MoxtonRadius.control,
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Icon(
-              _icon(type),
-              size: MoxtonIconSize.regular,
-              color: _color(type),
-            ),
-          ),
-          const SizedBox(width: MoxtonSpacing.tight),
+          Icon(_icon(type), size: MoxtonIconSize.regular, color: _color(type)),
+          const SizedBox(width: MoxtonSpacing.iconGap),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                if (type == RanchCalendarType.rainfall && entry.rain.isNotEmpty)
+                  MoxtonMeasurement(
+                    entry.rain,
+                    unit: entry.strings.text('calendarRainUnit'),
+                  )
+                else if (status.isNotEmpty)
+                  Row(
+                    children: [
+                      Expanded(child: title),
+                      const SizedBox(width: MoxtonSpacing.iconGap),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 116),
+                        child: MoxtonStatusBadge(
+                          label: status,
+                          color: entry.statusColor,
+                        ),
+                      ),
+                    ],
+                  )
+                else
                   title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: MoxtonColors.textPrimary,
-                  ),
-                ),
-                if (details.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    details,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-                if (type == RanchCalendarType.rainfall) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    '${item['rainfall_mm'] ?? 0} mm',
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: MoxtonColors.info,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: MoxtonType.figures,
+                for (final line in [summary, description])
+                  if (line.isNotEmpty) ...[
+                    const SizedBox(height: MoxtonSpacing.inline),
+                    Text(
+                      line,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.bodySmall,
                     ),
-                  ),
-                ],
+                  ],
               ],
             ),
           ),
+          const SizedBox(width: MoxtonSpacing.inline),
+          const Icon(Icons.chevron_right, color: MoxtonColors.textMuted),
         ],
       ),
     );
@@ -506,8 +627,148 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
   };
 }
 
+enum _CalendarAction { edit, delete, tasks }
+
+class _CalendarEvent {
+  _CalendarEvent(
+    this.type,
+    Map<String, dynamic> event,
+    this.strings,
+    String language,
+  ) : item = (event['item'] as Map).cast<String, dynamic>(),
+      date = DateTime.parse(event['date'] as String),
+      languageCode = language;
+
+  final RanchCalendarType type;
+  final RanchStrings strings;
+  final Map<String, dynamic> item;
+  final DateTime date;
+  final String languageCode;
+
+  String value(String key) => item[key]?.toString().trim() ?? '';
+  String get id => value('id');
+  bool get isLog => const {
+    RanchCalendarType.note,
+    RanchCalendarType.leave,
+    RanchCalendarType.rainfall,
+  }.contains(type);
+  String get label => strings.text(
+    'calendar${type.name[0].toUpperCase()}${type.name.substring(1)}',
+  );
+  String get rain => value('rainfall_mm');
+  String get description => value(isLog ? 'content' : 'notes');
+  String get movement => switch (value('event_type')) {
+    'RECLASS' => strings.text('calendarReclass'),
+    'TRANSFER' ||
+    'BIRTH' ||
+    'PURCHASE' ||
+    'SALE' ||
+    'DEATH' ||
+    'COUNT_ADJUST' => strings.text('movement_${value('event_type')}'),
+    _ => label,
+  };
+
+  String get status {
+    if (type != RanchCalendarType.task) return '';
+    return switch (value('status')) {
+      'TODO' => strings.text('calendarTodo'),
+      'DONE' => strings.text('calendarDone'),
+      'IN_PROGRESS' ||
+      'CANCELLED' => strings.text('taskStatus_${value('status')}'),
+      _ => '',
+    };
+  }
+
+  Color get statusColor => switch (value('status')) {
+    'DONE' => MoxtonColors.success,
+    'IN_PROGRESS' => MoxtonColors.info,
+    'TODO' => MoxtonColors.warning,
+    _ => MoxtonColors.textSecondary,
+  };
+
+  String _join(List<String> parts) =>
+      parts.where((v) => v.isNotEmpty).join(' · ');
+
+  String get title {
+    if (type == RanchCalendarType.movement) {
+      return _join([movement, value('flock_name')]);
+    }
+    if (value('title').isNotEmpty) return value('title');
+    return value('name').isEmpty ? label : value('name');
+  }
+
+  String get route {
+    final from = value('from_zone_name');
+    final to = value('to_zone_name');
+    if (from.isEmpty && to.isEmpty) return '';
+    final missing = strings.text('unassigned');
+    return '${from.isEmpty ? missing : from} → ${to.isEmpty ? missing : to}';
+  }
+
+  String _heads(String count) =>
+      count.isEmpty ? '' : strings.text('calendarHeadcount', {'count': count});
+  String get transferred => _heads(value('transfer_headcount'));
+  String get delta {
+    final n = int.tryParse(value('headcount_delta'));
+    if (n == null) return '';
+    return _heads(n > 0 ? '+$n' : '$n');
+  }
+
+  String get summary => switch (type) {
+    RanchCalendarType.task => _join([
+      value('target_name'),
+      value('assignee_name'),
+    ]),
+    RanchCalendarType.movement => _join([
+      route,
+      transferred,
+      if (value('event_type') != 'TRANSFER' || value('headcount_delta') != '0')
+        delta,
+    ]),
+    RanchCalendarType.leave => value('related_user_name'),
+    RanchCalendarType.rainfall => rain.isEmpty ? '' : value('title'),
+    RanchCalendarType.note => '',
+  };
+
+  Map<String, String> get fields {
+    final task = type == RanchCalendarType.task;
+    return {
+      (task ? 'calendarPlannedDate' : 'calendarDate'): ranchCalendarDate(
+        date,
+        languageCode,
+      ),
+      if (type == RanchCalendarType.movement) ...{
+        'movementType': movement,
+        'flockName': value('flock_name'),
+        if (route.isNotEmpty) 'calendarRoute': route,
+        if (transferred.isNotEmpty) 'mapTransferHeadcount': transferred,
+        'headcountDelta': delta,
+      } else if (task) ...{
+        'status': status,
+        'calendarTarget': value('target_name'),
+        'calendarAssignee': value('assignee_name'),
+        'taskWeatherSensitive': switch (item['weather_sensitive']) {
+          true => strings.text('calendarYes'),
+          false => strings.text('calendarNo'),
+          _ => '',
+        },
+      } else ...{
+        'calendarType': label,
+        if (type == RanchCalendarType.rainfall)
+          'calendarRainfall': rain.isEmpty
+              ? ''
+              : '$rain ${strings.text('calendarRainUnit')}',
+        'calendarCreator': value('created_by_name'),
+        'calendarRelatedUser': value('related_user_name'),
+      },
+      (isLog ? 'calendarContent' : 'movementNotes'): description,
+    };
+  }
+}
+
 class _CalendarEntryForm extends StatefulWidget {
-  const _CalendarEntryForm({required this.onSave});
+  const _CalendarEntryForm({required this.onSave, this.entry});
+  final _CalendarEvent? entry;
   final Future<void> Function(Map<String, dynamic>) onSave;
   @override
   State<_CalendarEntryForm> createState() => _CalendarEntryFormState();
@@ -520,6 +781,47 @@ class _CalendarEntryFormState extends State<_CalendarEntryForm> {
   final _content = TextEditingController();
   final _rain = TextEditingController();
   bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final entry = widget.entry;
+    if (entry == null) return;
+    _type = entry.type;
+    _date = entry.date;
+    _title.text = entry.value('title');
+    _content.text = entry.description;
+    _rain.text = entry.rain;
+  }
+
+  Future<void> _save() async {
+    final tr = RanchStrings.of(context).text;
+    final mm = double.tryParse(_rain.text);
+    if (_type == RanchCalendarType.rainfall &&
+        (mm == null || !mm.isFinite || mm < 0 || mm > 99999.9)) {
+      setState(() => _error = tr('calendarInvalidRain'));
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onSave({
+        'note_date': _isoDate(_date),
+        'note_type': _type.name.toUpperCase(),
+        'title': _title.text.trim(),
+        'content': _content.text.trim(),
+        'rainfall_mm': _type == RanchCalendarType.rainfall ? mm : null,
+      });
+    } on Object {
+      if (mounted) setState(() => _error = tr('calendarSaveError'));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   void dispose() {
     _title.dispose();
@@ -542,9 +844,15 @@ class _CalendarEntryFormState extends State<_CalendarEntryForm> {
             RanchCalendarType.leave,
             RanchCalendarType.rainfall,
           ],
+          itemDetail: (t) => tr(
+            'calendar${t.name[0].toUpperCase()}${t.name.substring(1)}Hint',
+          ),
           itemLabel: (t) =>
               tr('calendar${t.name[0].toUpperCase()}${t.name.substring(1)}'),
-          onChanged: (v) => setState(() => _type = v ?? _type),
+          onChanged: (v) => setState(() {
+            _type = v ?? _type;
+            _error = null;
+          }),
         ),
         const SizedBox(height: MoxtonSpacing.tight),
         OutlinedButton.icon(
@@ -566,56 +874,30 @@ class _CalendarEntryFormState extends State<_CalendarEntryForm> {
           ),
         ),
         const SizedBox(height: MoxtonSpacing.tight),
-        if (_type != RanchCalendarType.rainfall) ...[
-          TextField(
-            controller: _title,
-            decoration: InputDecoration(labelText: tr('calendarTitleField')),
-            maxLength: 120,
-          ),
-          const SizedBox(height: MoxtonSpacing.tight),
-          TextField(
-            controller: _content,
-            decoration: InputDecoration(labelText: tr('calendarContent')),
-            maxLength: 500,
-            maxLines: 3,
-          ),
-        ] else
+        if (_type == RanchCalendarType.rainfall) ...[
           TextField(
             controller: _rain,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(labelText: tr('calendarRainMm')),
           ),
+          const SizedBox(height: MoxtonSpacing.tight),
+        ],
+        TextField(
+          controller: _title,
+          decoration: InputDecoration(labelText: tr('calendarTitleField')),
+          maxLength: 120,
+        ),
         const SizedBox(height: MoxtonSpacing.tight),
+        TextField(
+          controller: _content,
+          decoration: InputDecoration(labelText: tr('calendarContent')),
+          maxLength: 500,
+          maxLines: 3,
+        ),
+        const SizedBox(height: MoxtonSpacing.tight),
+        if (_error != null) MoxtonInlineAlert(message: _error),
         FilledButton(
-          onPressed: _saving
-              ? null
-              : () async {
-                  final mm = double.tryParse(_rain.text);
-                  if (_type == RanchCalendarType.rainfall &&
-                      (mm == null || mm < 0)) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(tr('calendarInvalidRain'))),
-                    );
-                    return;
-                  }
-                  setState(() => _saving = true);
-                  try {
-                    await widget.onSave({
-                      'note_date':
-                          '${_date.year.toString().padLeft(4, '0')}-${_date.month.toString().padLeft(2, '0')}-${_date.day.toString().padLeft(2, '0')}',
-                      'note_type': _type.name.toUpperCase(),
-                      'title': _type == RanchCalendarType.rainfall
-                          ? ''
-                          : _title.text.trim(),
-                      'content': _content.text.trim(),
-                      'rainfall_mm': _type == RanchCalendarType.rainfall
-                          ? mm
-                          : null,
-                    });
-                  } finally {
-                    if (mounted) setState(() => _saving = false);
-                  }
-                },
+          onPressed: _saving ? null : _save,
           child: Text(tr('calendarSave')),
         ),
       ],

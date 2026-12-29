@@ -57,7 +57,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get calendarRainfall => '降雨';
 
   @override
-  String get calendarAdd => '添加记录';
+  String get calendarAdd => '新增牧场日志';
 
   @override
   String get calendarEmpty => '暂无日程记录';
@@ -81,7 +81,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get calendarSave => '保存';
 
   @override
-  String get calendarInvalidRain => '请输入大于等于零的降雨量';
+  String get calendarInvalidRain => '请输入 0 至 99999.9 毫米的降雨量';
 
   @override
   String get calendarSynced => '记录已保存';
@@ -152,7 +152,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get calendarRainfall => '降雨';
 
   @override
-  String get calendarAdd => '添加记录';
+  String get calendarAdd => '新增牧场日志';
 
   @override
   String get calendarEmpty => '暂无日程记录';
@@ -176,7 +176,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get calendarSave => '保存';
 
   @override
-  String get calendarInvalidRain => '请输入大于等于零的降雨量';
+  String get calendarInvalidRain => '请输入 0 至 99999.9 毫米的降雨量';
 
   @override
   String get calendarSynced => '记录已保存';

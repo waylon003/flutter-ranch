@@ -730,6 +730,8 @@ const labels: Record<string, [string, string]> = {
   calendarRecordDeleted: ["日历记录已删除","Calendar record deleted"],
   calendarQuickAddOnDay: ["在此日新增记录","Add record on this day"],
   calendarMovementSource: ["异动来源","Source"],
+  calendarTransferCount: ["转场头数","Head transferred"],
+  calendarCreator: ["创建人","Created by"],
   calendarMovementRoute: ["草场变迁","Paddock move"],
   calendarDefaultNoteTitle: ["场务备忘","Farm note"],
   calendarDefaultLeaveTitle: ["成员休假","Staff leave"],

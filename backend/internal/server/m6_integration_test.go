@@ -49,16 +49,18 @@ func TestM6NotesCalendarSnapshotAndReconciliation(t *testing.T) {
 	calendar := base + "/calendar"
 	h.call("GET", calendar+"?from=2026-07-02&to=2026-07-01", owner.token, nil, 400)
 	h.call("GET", calendar+"?from=not-a-date&to=2026-07-01", owner.token, nil, 400)
-	validNote := h.call("POST", notePath, owner.token, gin.H{"note_date": "2026-07-01", "note_type": "LEAVE", "related_user_id": owner.id}, 201)
-	_ = validNote
+	if _, err := h.pool.Exec(t.Context(), "UPDATE users SET display_name=CASE WHEN id=$1 THEN 'Alex' ELSE 'Sam' END WHERE id IN ($1,$2)", owner.id, viewer.id); err != nil {
+		t.Fatal(err)
+	}
+	h.call("POST", notePath, viewer.token, gin.H{"note_date": "2026-07-01", "note_type": "LEAVE", "related_user_id": owner.id}, 201)
 	zoneBefore := h.call("POST", root(ranch)+"/zones", owner.token, gin.H{"name": "M6 Before"}, 201)
 	zoneAfter := h.call("POST", root(ranch)+"/zones", owner.token, gin.H{"name": "M6 After"}, 201)
 	flockBody := flockInput("M6", 1000)
 	flockBody["zone_id"] = zoneBefore["id"]
 	flockBody["dse_per_head"] = json.Number("2")
 	flock := h.call("POST", root(ranch)+"/flocks", owner.token, flockBody, 201)
-	ownerTask := h.call("POST", taskRoot(ranch), owner.token, gin.H{"title": "Owner task", "assignee_user_id": owner.id, "planned_date": "2026-07-02"}, 201)
-	viewerTask := h.call("POST", taskRoot(ranch), owner.token, gin.H{"title": "Viewer task", "assignee_user_id": viewer.id, "planned_date": "2026-07-03"}, 201)
+	ownerTask := h.call("POST", taskRoot(ranch), owner.token, gin.H{"title": "Owner task", "target_type": "ZONE", "target_id": zoneBefore["id"], "assignee_user_id": owner.id, "planned_date": "2026-07-02"}, 201)
+	viewerTask := h.call("POST", taskRoot(ranch), owner.token, gin.H{"title": "Viewer task", "target_type": "FLOCK", "target_id": flock["id"], "assignee_user_id": viewer.id, "planned_date": "2026-07-03"}, 201)
 	allViewerTask := h.call("POST", taskRoot(ranch), owner.token, gin.H{"title": "All-scope viewer task", "assignee_user_id": allViewer.id, "planned_date": "2026-07-04"}, 201)
 	flockID := p.S(flock, "id")
 	movePath := assetRoot(ranch) + "/flocks/" + flockID + "/movements"
@@ -77,6 +79,10 @@ func TestM6NotesCalendarSnapshotAndReconciliation(t *testing.T) {
 	if len(ownerEvents) != 1 || ownerEvents[0].(map[string]any)["type"] != "LEAVE" {
 		t.Fatalf("calendar filters returned %#v", ownerEvents)
 	}
+	leave := ownerEvents[0].(map[string]any)["item"].(map[string]any)
+	if leave["related_user_name"] != "Alex" || leave["created_by_name"] != "Sam" {
+		t.Fatalf("missing leave names: %#v", leave)
+	}
 	ownerTaskEvents := h.array(calendar+"?from=2026-07-01&to=2026-07-10&types=TASK", owner.token, "CalendarEvent")
 	ownerFilteredTaskEvents := h.array(calendar+"?from=2026-07-01&to=2026-07-10&types=TASK&user_id="+owner.id, owner.token, "CalendarEvent")
 	for label, rows := range map[string][]any{"owner without user_id": ownerTaskEvents, "owner with user_id": ownerFilteredTaskEvents} {
@@ -87,6 +93,19 @@ func TestM6NotesCalendarSnapshotAndReconciliation(t *testing.T) {
 		}
 		if len(rows) != want || !foundOwnerTask {
 			t.Fatalf("%s returned wrong tasks %#v", label, rows)
+		}
+	}
+	for _, raw := range ownerTaskEvents {
+		item := raw.(map[string]any)["item"].(map[string]any)
+		switch item["id"] {
+		case ownerTask["id"]:
+			if item["assignee_name"] != "Alex" || item["target_name"] != zoneBefore["name"] {
+				t.Fatalf("missing task zone or assignee: %#v", item)
+			}
+		case viewerTask["id"]:
+			if item["assignee_name"] != "Sam" || item["target_name"] != flock["name"] {
+				t.Fatalf("missing task flock or assignee: %#v", item)
+			}
 		}
 	}
 	viewerAllTaskEvents := h.array(calendar+"?from=2026-07-01&to=2026-07-10&types=TASK", allViewer.token, "CalendarEvent")
@@ -131,10 +150,22 @@ func TestM6NotesCalendarSnapshotAndReconciliation(t *testing.T) {
 		t.Fatalf("user_id did not filter tasks %#v", userTasks)
 	}
 	readerEvents := h.array(calendar+"?from=2026-07-01&to=2026-07-10&types=TASK,MOVEMENT", reader.token, "CalendarEvent")
+	foundTransfer := false
 	for _, raw := range readerEvents {
+		item := raw.(map[string]any)["item"].(map[string]any)
+		if item["event_type"] == "TRANSFER" {
+			foundTransfer = true
+			if item["flock_name"] != flock["name"] || item["from_zone_name"] != zoneBefore["name"] || item["to_zone_name"] != zoneAfter["name"] || p.I(item, "transfer_headcount") != 985 {
+				t.Fatalf("incorrect transfer: %#v", item)
+			}
+		}
 		if raw.(map[string]any)["type"] == "TASK" {
 			t.Fatalf("task:none leaked task %#v", raw)
 		}
+	}
+
+	if !foundTransfer || len(readerEvents) != 7 {
+		t.Fatalf("missing movements with or without zones: %#v", readerEvents)
 	}
 
 	snapshot := h.array(base+"/flocks?as_of=2026-07-04", owner.token, "Flock")

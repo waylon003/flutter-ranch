@@ -156,6 +156,8 @@ class _RanchOperationsPageState extends ConsumerState<RanchOperationsPage> {
                     scope: widget.scope,
                     embedded: true,
                     addToken: _calendarAddToken,
+                    onOpenTasks: () =>
+                        _selectSegment(RanchOperationsSegment.tasks),
                   )
                 else
                   const SizedBox.shrink(),

@@ -109,7 +109,15 @@ func (s *Service) calendar(r *p.Request) (any, error) {
 	userID := r.C.Query("user_id")
 	events := []map[string]any{}
 	if r.Perms.Task.Level != "none" && filter("TASK") {
-		q := `SELECT jsonb_build_object('type','TASK','date',t.planned_date,'item',` + `to_jsonb(t)-'deleted_at') FROM farm_tasks t WHERE ranch_id=$1 AND deleted_at IS NULL AND planned_date BETWEEN $2::date AND $3::date`
+		q := `SELECT jsonb_build_object('type','TASK','date',t.planned_date,'item',
+			(to_jsonb(t)-'deleted_at') || jsonb_build_object(
+				'assignee_name',u.display_name,'target_name',coalesce(z.name,f.name,a.name)))
+			FROM farm_tasks t
+			LEFT JOIN users u ON u.id=t.assignee_user_id
+			LEFT JOIN zones z ON t.target_type='ZONE' AND z.ranch_id=t.ranch_id AND z.id=t.target_id
+			LEFT JOIN flocks f ON t.target_type='FLOCK' AND f.ranch_id=t.ranch_id AND f.id=t.target_id
+			LEFT JOIN fixed_assets a ON t.target_type='FIXED_ASSET' AND a.ranch_id=t.ranch_id AND a.id=t.target_id
+			WHERE t.ranch_id=$1 AND t.deleted_at IS NULL AND t.planned_date BETWEEN $2::date AND $3::date`
 		args := []any{r.RanchID, a, b}
 		if r.Perms.Task.Scope == "assigned_only" {
 			args = append(args, r.Identity.UserID)
@@ -128,7 +136,20 @@ func (s *Service) calendar(r *p.Request) (any, error) {
 		events = append(events, rows...)
 	}
 	if r.Perms.Asset.Level != "none" && filter("MOVEMENT") {
-		q := `SELECT jsonb_build_object('type','MOVEMENT','date',event_date,'item',to_jsonb(m)-'camera_device_id') FROM livestock_movements m WHERE ranch_id=$1 AND event_date BETWEEN $2::date AND $3::date`
+		q := `SELECT jsonb_build_object('type','MOVEMENT','date',m.event_date,'item',
+			(to_jsonb(m)-'camera_device_id') || jsonb_build_object(
+				'flock_name',f.name,'from_zone_name',src.name,'to_zone_name',dst.name,
+				-- 整群转场的净变化通常为零。按业务日期和同日入账顺序还原转场后的存栏。
+				'transfer_headcount',CASE WHEN m.event_type='TRANSFER' THEN f.quantity-coalesce((
+					SELECT sum(later.headcount_delta) FROM livestock_movements later
+					WHERE later.ranch_id=m.ranch_id AND later.flock_id=m.flock_id
+					AND (later.event_date,later.created_at,later.id)>(m.event_date,m.created_at,m.id)
+				),0) END))
+			FROM livestock_movements m
+			LEFT JOIN flocks f ON f.ranch_id=m.ranch_id AND f.id=m.flock_id
+			LEFT JOIN zones src ON src.ranch_id=m.ranch_id AND src.id=m.from_zone_id
+			LEFT JOIN zones dst ON dst.ranch_id=m.ranch_id AND dst.id=m.to_zone_id
+			WHERE m.ranch_id=$1 AND m.event_date BETWEEN $2::date AND $3::date`
 		args := []any{r.RanchID, a, b}
 		rows, err := p.Many(r.Context(), r.DB, q, args...)
 		if err != nil {
@@ -140,7 +161,13 @@ func (s *Service) calendar(r *p.Request) (any, error) {
 		if !filter(kind) {
 			continue
 		}
-		q := `SELECT jsonb_build_object('type',note_type,'date',note_date,'item',to_jsonb(n)-'deleted_at') FROM farm_notes n WHERE ranch_id=$1 AND deleted_at IS NULL AND note_date BETWEEN $2::date AND $3::date`
+		q := `SELECT jsonb_build_object('type',n.note_type,'date',n.note_date,'item',
+			(to_jsonb(n)-'deleted_at') || jsonb_build_object(
+				'related_user_name',member.display_name,'created_by_name',creator.display_name))
+			FROM farm_notes n
+			LEFT JOIN users member ON member.id=n.related_user_id
+			LEFT JOIN users creator ON creator.id=n.created_by
+			WHERE n.ranch_id=$1 AND n.deleted_at IS NULL AND n.note_date BETWEEN $2::date AND $3::date`
 		args := []any{r.RanchID, a, b}
 		args = append(args, kind)
 		q += fmt.Sprintf(" AND note_type=$%d", len(args))

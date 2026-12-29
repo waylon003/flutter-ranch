@@ -57,7 +57,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get calendarRainfall => 'Rainfall';
 
   @override
-  String get calendarAdd => 'Add entry';
+  String get calendarAdd => 'New ranch log entry';
 
   @override
   String get calendarEmpty => 'No calendar entries';
@@ -81,7 +81,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get calendarSave => 'Save';
 
   @override
-  String get calendarInvalidRain => 'Enter a rainfall amount of zero or more';
+  String get calendarInvalidRain => 'Enter rainfall from 0 to 99999.9 mm';
 
   @override
   String get calendarSynced => 'Entry saved';
@@ -152,7 +152,7 @@ class AppLocalizationsEnAu extends AppLocalizationsEn {
   String get calendarRainfall => 'Rainfall';
 
   @override
-  String get calendarAdd => 'Add entry';
+  String get calendarAdd => 'New ranch log entry';
 
   @override
   String get calendarEmpty => 'No calendar entries';
@@ -176,7 +176,7 @@ class AppLocalizationsEnAu extends AppLocalizationsEn {
   String get calendarSave => 'Save';
 
   @override
-  String get calendarInvalidRain => 'Enter a rainfall amount of zero or more';
+  String get calendarInvalidRain => 'Enter rainfall from 0 to 99999.9 mm';
 
   @override
   String get calendarSynced => 'Entry saved';

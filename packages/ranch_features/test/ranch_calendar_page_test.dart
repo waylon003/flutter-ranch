@@ -194,50 +194,11 @@ void main() {
   testWidgets('牧场日程新建记录在日期按钮与标题/降雨量输入框、标题与内容输入框之间保持 MoxtonSpacing.tight 间距', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    const scope = RanchScope(userId: 'user-cal', ranchId: 'ranch-cal');
-    final db = RanchDatabase.memory();
-    addTearDown(db.close);
-    final client = CloudHttpClient(
-      Uri.parse('https://api.example.test'),
-      credentials: const CloudCredential('token'),
-      transport: MockClient((_) async => http.Response('[]', 200)),
-    );
-    addTearDown(client.close);
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          ranchDatabaseProvider.overrideWithValue(db),
-          cloudHttpClientProvider.overrideWithValue(client),
-          activeRanchMembershipProvider.overrideWithValue(
-            const RanchMembership(
-              ranch: {'id': 'ranch-cal', 'name': 'Cal Ranch'},
-              role: RanchRole.owner,
-              effectivePerms: {
-                'task': {'level': 'operate', 'scope': 'all'},
-              },
-            ),
-          ),
-        ],
-        child: MaterialApp(
-          theme: moxtonTheme(),
-          locale: const Locale('zh', 'CN'),
-          supportedLocales: ranchSupportedLocales,
-          localizationsDelegates: ranchLocalizationsDelegates,
-          home: const RanchCalendarPage(scope: scope),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
+    await pumpCalendar(tester, (_) async => http.Response('[]', 200));
     await tester.tap(find.byIcon(Icons.add));
     await tester.pumpAndSettle();
 
+    expect(find.text('新增牧场日志'), findsOneWidget);
     final dateBtn = find.byIcon(Icons.calendar_today);
     final dateButtonWidget = find.ancestor(
       of: dateBtn,
@@ -257,6 +218,9 @@ void main() {
     // 切换到降雨类型，验证日期按钮与降雨量输入框间距同样为 MoxtonSpacing.tight。
     await tester.tap(find.byType(MoxtonSelectField<RanchCalendarType>));
     await tester.pumpAndSettle();
+    expect(find.text('牧场事项与提醒'), findsOneWidget);
+    expect(find.text('成员排休与不在场安排'), findsOneWidget);
+    expect(find.text('登记雨量计实测毫米数 (mm)'), findsOneWidget);
     await tester.tap(find.text('降雨').last);
     await tester.pumpAndSettle();
 
@@ -266,4 +230,231 @@ void main() {
     expect(rainTop - rainDateBottom, closeTo(MoxtonSpacing.tight, 0.5));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('七类异动显示中文，转场详情区分转场头数与净变化', (tester) async {
+    const names = {
+      'TRANSFER': '转场',
+      'BIRTH': '出生',
+      'PURCHASE': '购入',
+      'SALE': '出售',
+      'DEATH': '死亡',
+      'COUNT_ADJUST': '盘点调整',
+      'RECLASS': '分类调整',
+    };
+    await pumpCalendar(
+      tester,
+      (_) async => calendarResponse([
+        for (final kind in names.keys)
+          event('MOVEMENT', {
+            'event_type': kind,
+            'flock_name': '示范美利奴母羊群',
+            'headcount_delta': switch (kind) {
+              'TRANSFER' => 0,
+              'BIRTH' => 15,
+              'DEATH' => -3,
+              _ => 1,
+            },
+            if (kind == 'TRANSFER') ...{
+              'from_zone_name': '北坡草场',
+              'to_zone_name': '溪谷饮水区',
+              'transfer_headcount': 120,
+              'notes': '关好围栏',
+            },
+          }),
+      ]),
+    );
+    for (final name in names.values) {
+      expect(find.text('$name · 示范美利奴母羊群'), findsOneWidget);
+    }
+    expect(find.textContaining('TRANSFER'), findsNothing);
+    expect(find.text('+15 只'), findsOneWidget);
+    expect(find.text('-3 只'), findsOneWidget);
+    expect(find.text('北坡草场 → 溪谷饮水区 · 120 只'), findsOneWidget);
+    await tester.tap(find.text('转场 · 示范美利奴母羊群'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoxtonSheetTitle), findsOneWidget);
+    for (final value in ['转场', '示范美利奴母羊群', '北坡草场 → 溪谷饮水区', '120 只', '0 只']) {
+      expect(find.text(value), findsOneWidget);
+    }
+    expect(find.text('关好围栏'), findsNWidgets(2));
+    expect(find.text('编辑'), findsNothing);
+  });
+
+  testWidgets('任务显示状态和负责人，点开详情可前往任务中心', (tester) async {
+    var opened = false;
+    await pumpCalendar(
+      tester,
+      (_) async => calendarResponse([
+        event('TASK', {
+          'title': '修围栏',
+          'status': 'IN_PROGRESS',
+          'target_name': '北坡',
+          'assignee_name': 'Sam',
+          'weather_sensitive': true,
+          'notes': '留意雷雨',
+        }),
+      ]),
+      onOpenTasks: () => opened = true,
+    );
+    expect(find.widgetWithText(MoxtonStatusBadge, '进行中'), findsOneWidget);
+    expect(find.text('北坡 · Sam'), findsOneWidget);
+    await tester.tap(find.text('修围栏'));
+    await tester.pumpAndSettle();
+    for (final value in ['计划日期', '北坡', 'Sam', '天气敏感', '是', '留意雷雨']) {
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text(value),
+        ),
+        findsOneWidget,
+      );
+    }
+    await tester.tap(find.text('前往任务中心'));
+    await tester.pumpAndSettle();
+    expect(opened, isTrue);
+  });
+
+  testWidgets('只读成员可打开降雨详情，不能修改或删除', (tester) async {
+    await pumpCalendar(
+      tester,
+      (_) async => calendarResponse([
+        event('RAINFALL', {
+          'id': 'rain',
+          'rainfall_mm': 0,
+          'content': '未降雨',
+          'created_by_name': 'Sam',
+        }),
+      ]),
+      writable: false,
+    );
+    await tester.tap(find.text('0 mm'));
+    await tester.pumpAndSettle();
+    expect(find.text('未降雨'), findsNWidgets(2));
+    expect(find.text('Sam'), findsOneWidget);
+    expect(find.text('编辑'), findsNothing);
+    expect(find.text('删除'), findsNothing);
+    expect(find.byIcon(Icons.add), findsNothing);
+  });
+
+  testWidgets('休假编辑保留关联成员，删除需二次确认，两次操作均刷新日历', (tester) async {
+    final note = <String, dynamic>{
+      'id': 'leave',
+      'title': '轮休',
+      'content': '由 Sam 代班',
+      'created_by_name': 'Alex',
+      'related_user_name': 'Lee',
+      'related_user_id': 'lee',
+    };
+    final requests = <http.Request>[];
+    var deleted = false;
+    await pumpCalendar(tester, (req) async {
+      requests.add(req);
+      if (req.method == 'PATCH') {
+        note.addAll(
+          jsonDecode(utf8.decode(req.bodyBytes)) as Map<String, dynamic>,
+        );
+        return calendarResponse(note);
+      }
+      if (req.method == 'DELETE') {
+        deleted = true;
+        return http.Response('', 204);
+      }
+      return calendarResponse([if (!deleted) event('LEAVE', note)]);
+    });
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('轮休');
+    expect(find.text('Alex'), findsOneWidget);
+    expect(find.text('Lee'), findsNWidgets(2));
+    await tap('编辑');
+    expect(find.widgetWithText(TextField, '由 Sam 代班'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, '轮休'), '年假');
+    await tap('保存');
+    expect(requests.map((r) => r.method), ['GET', 'PATCH', 'GET']);
+    expect(requests[1].url.path, '/api/v1/ranches/ranch-cal/notes/leave');
+    expect(note['related_user_id'], 'lee');
+    expect(note['note_type'], 'LEAVE');
+    expect(note['note_date'], '2026-03-04');
+    await tap('年假');
+    await tap('删除');
+    expect(deleted, isFalse);
+    await tap('取消');
+    expect(requests, hasLength(3));
+    await tap('年假');
+    await tap('删除');
+    await tap('删除');
+    expect(requests.map((r) => r.method), [
+      'GET',
+      'PATCH',
+      'GET',
+      'DELETE',
+      'GET',
+    ]);
+    expect(requests[3].url.path, requests[1].url.path);
+    expect(find.text('年假'), findsNothing);
+    expect(find.text('暂无日程记录'), findsOneWidget);
+  });
+}
+
+Map<String, dynamic> event(String type, Map<String, dynamic> item) => {
+  'type': type,
+  'date': '2026-03-04',
+  'item': item,
+};
+
+http.Response calendarResponse(Object body) => http.Response.bytes(
+  utf8.encode(jsonEncode(body)),
+  200,
+  headers: {'content-type': 'application/json; charset=utf-8'},
+);
+
+Future<void> pumpCalendar(
+  WidgetTester tester,
+  Future<http.Response> Function(http.Request) handler, {
+  bool writable = true,
+  VoidCallback? onOpenTasks,
+}) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
+  const scope = RanchScope(userId: 'user-cal', ranchId: 'ranch-cal');
+  final db = RanchDatabase.memory();
+  addTearDown(db.close);
+  final client = CloudHttpClient(
+    Uri.parse('https://api.example.test'),
+    credentials: const CloudCredential('token'),
+    transport: MockClient(handler),
+  );
+  addTearDown(client.close);
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        ranchDatabaseProvider.overrideWithValue(db),
+        cloudHttpClientProvider.overrideWithValue(client),
+        activeRanchMembershipProvider.overrideWithValue(
+          RanchMembership(
+            ranch: {'id': 'ranch-cal', 'name': 'Cal Ranch'},
+            role: RanchRole.owner,
+            effectivePerms: {
+              'task': {'level': writable ? 'operate' : 'read', 'scope': 'all'},
+            },
+          ),
+        ),
+      ],
+      child: MaterialApp(
+        theme: moxtonTheme(),
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: ranchSupportedLocales,
+        localizationsDelegates: ranchLocalizationsDelegates,
+        home: RanchCalendarPage(scope: scope, onOpenTasks: onOpenTasks),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }

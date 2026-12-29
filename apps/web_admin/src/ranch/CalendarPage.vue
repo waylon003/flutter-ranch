@@ -173,17 +173,39 @@ function eventColorClass(type: CalendarEventType): string {
   return 'is-note'
 }
 
+function movementLabel(type: string) {
+  if (type === 'TRANSFER') return t('mapTransferFlock')
+  return type ? t('movement_' + type) : t('calendarType_MOVEMENT')
+}
+
+function movementFlock(item: CalendarEvent['item']) {
+  return strField(item, 'flock_name') || byId(flocks.value, strField(item, 'flock_id') || null)
+}
+
+function movementRoute(item: CalendarEvent['item']) {
+  const zone = (side: 'from' | 'to') => {
+    const id = strField(item, side + '_zone_id')
+    return strField(item, side + '_zone_name') || (id ? byId(zones.value, id) : '')
+  }
+  const from = zone('from')
+  const to = zone('to')
+  if (!from && !to) return ''
+  return [from || t('unassigned'), to || t('unassigned')].join(' → ')
+}
+
 function eventTitle(ev: CalendarEvent): string {
   if (ev.type === 'TASK') {
     return strField(ev.item, 'title') || t('calendarType_TASK')
   }
   if (ev.type === 'MOVEMENT') {
     const moveType = strField(ev.item, 'event_type')
-    const flockId = strField(ev.item, 'flock_id')
-    const flockName = byId(flocks.value, flockId || null)
+    const flockName = movementFlock(ev.item)
     const delta = numField(ev.item, 'headcount_delta') ?? 0
-    const typeLabel = moveType ? t('movement_' + moveType) : t('calendarType_MOVEMENT')
-    if (moveType === 'TRANSFER') return `${typeLabel} · ${flockName}`
+    const typeLabel = movementLabel(moveType)
+    if (moveType === 'TRANSFER') {
+      const count = numField(ev.item, 'transfer_headcount')
+      return [typeLabel, flockName, count === null ? '' : `${count} ${t('headUnit')}`].filter(Boolean).join(' · ')
+    }
     const signed = delta > 0 ? `+${delta}` : String(delta)
     return `${typeLabel} ${signed} · ${flockName}`
   }
@@ -197,7 +219,8 @@ function eventTitle(ev: CalendarEvent): string {
     const title = strField(ev.item, 'title')
     const userId = strField(ev.item, 'related_user_id')
     if (title) return title
-    return userId ? `${t('calendarDefaultLeaveTitle')} · ${memberLabel(userId)}` : t('calendarDefaultLeaveTitle')
+    const name = strField(ev.item, 'related_user_name') || (userId ? memberLabel(userId) : '')
+    return [t('calendarDefaultLeaveTitle'), name].filter(Boolean).join(' · ')
   }
   return strField(ev.item, 'title') || strField(ev.item, 'content') || t('calendarDefaultNoteTitle')
 }
@@ -206,21 +229,20 @@ function eventSubtitle(ev: CalendarEvent): string {
   if (ev.type === 'TASK') {
     const status = strField(ev.item, 'status')
     const assignee = strField(ev.item, 'assignee_user_id')
-    return [status ? t('taskStatus_' + status) : '', assignee ? memberLabel(assignee) : ''].filter(Boolean).join(' · ')
+    return [
+      status ? t('taskStatus_' + status) : '',
+      strField(ev.item, 'target_name'),
+      strField(ev.item, 'assignee_name') || (assignee ? memberLabel(assignee) : ''),
+    ].filter(Boolean).join(' · ')
   }
   if (ev.type === 'MOVEMENT') {
-    const notes = strField(ev.item, 'notes')
-    const fromZone = strField(ev.item, 'from_zone_id')
-    const toZone = strField(ev.item, 'to_zone_id')
-    if (fromZone && toZone) return `${byId(zones.value, fromZone)} → ${byId(zones.value, toZone)}`
-    if (toZone) return `${t('unassigned')} → ${byId(zones.value, toZone)}`
-    return notes
+    return movementRoute(ev.item) || strField(ev.item, 'notes')
   }
   if (ev.type === 'RAINFALL') {
     return strField(ev.item, 'content')
   }
   const userId = strField(ev.item, 'related_user_id')
-  return userId ? memberLabel(userId) : strField(ev.item, 'content')
+  return strField(ev.item, 'related_user_name') || (userId ? memberLabel(userId) : strField(ev.item, 'content'))
 }
 
 const eventsByDate = computed(() => {
@@ -712,6 +734,7 @@ onMounted(() => {
               :key="ev.type + '-' + eventId(ev)"
               type="button"
               class="cal-event-chip"
+              :title="[eventTitle(ev), eventSubtitle(ev)].filter(Boolean).join(' · ')"
               :class="eventColorClass(ev.type)"
               :data-testid="'calendar-event-' + ev.type + '-' + eventId(ev)"
               :data-event-type="ev.type"
@@ -719,7 +742,10 @@ onMounted(() => {
               @click="openEventDetail(ev)"
             >
               <span class="cal-event-chip__dot" aria-hidden="true" />
-              <span class="cal-event-chip__text">{{ eventTitle(ev) }}</span>
+              <span class="cal-event-chip__text">
+                {{ eventTitle(ev) }}
+                <small v-if="ev.type === 'MOVEMENT' && movementRoute(ev.item)">{{ movementRoute(ev.item) }}</small>
+              </span>
             </button>
 
             <button
@@ -875,7 +901,11 @@ onMounted(() => {
           </div>
           <div>
             <span>{{ t('taskAssignee') }}</span>
-            <b>{{ memberLabel(strField(selectedEvent.item, 'assignee_user_id') || null) }}</b>
+            <b>{{ strField(selectedEvent.item, 'assignee_name') || memberLabel(strField(selectedEvent.item, 'assignee_user_id') || null) }}</b>
+          </div>
+          <div v-if="strField(selectedEvent.item, 'target_name')">
+            <span>{{ t('taskTarget') }}</span>
+            <b>{{ strField(selectedEvent.item, 'target_name') }}</b>
           </div>
           <div>
             <span>{{ t('plannedQuantity') }}</span>
@@ -905,11 +935,11 @@ onMounted(() => {
           </div>
           <div>
             <span>{{ t('movementType') }}</span>
-            <b>{{ t('movement_' + (strField(selectedEvent.item, 'event_type') || 'COUNT_ADJUST')) }}</b>
+            <b>{{ movementLabel(strField(selectedEvent.item, 'event_type')) }}</b>
           </div>
           <div>
             <span>{{ t('flockName') }}</span>
-            <b>{{ byId(flocks, strField(selectedEvent.item, 'flock_id') || null) }}</b>
+            <b>{{ movementFlock(selectedEvent.item) }}</b>
           </div>
           <div>
             <span>{{ t('headcountDelta') }}</span>
@@ -930,13 +960,13 @@ onMounted(() => {
               }}
             </b>
           </div>
-          <div v-if="strField(selectedEvent.item, 'from_zone_id') || strField(selectedEvent.item, 'to_zone_id')" class="span-all">
+          <div v-if="numField(selectedEvent.item, 'transfer_headcount') !== null">
+            <span>{{ t('calendarTransferCount') }}</span>
+            <b>{{ numField(selectedEvent.item, 'transfer_headcount') }} {{ t('headUnit') }}</b>
+          </div>
+          <div v-if="movementRoute(selectedEvent.item)" class="span-all">
             <span>{{ t('calendarMovementRoute') }}</span>
-            <b>
-              {{ byId(zones, strField(selectedEvent.item, 'from_zone_id') || null) }}
-              →
-              {{ byId(zones, strField(selectedEvent.item, 'to_zone_id') || null) }}
-            </b>
+            <b>{{ movementRoute(selectedEvent.item) }}</b>
           </div>
           <div v-if="numField(selectedEvent.item, 'total_amount') !== null">
             <span>{{ t('totalAmount') }}</span>
@@ -970,7 +1000,11 @@ onMounted(() => {
           </div>
           <div>
             <span>{{ t('calendarRelatedMember') }}</span>
-            <b>{{ memberLabel(strField(selectedEvent.item, 'related_user_id') || null) }}</b>
+            <b>{{ strField(selectedEvent.item, 'related_user_name') || memberLabel(strField(selectedEvent.item, 'related_user_id') || null) }}</b>
+          </div>
+          <div v-if="strField(selectedEvent.item, 'created_by_name')">
+            <span>{{ t('calendarCreator') }}</span>
+            <b>{{ strField(selectedEvent.item, 'created_by_name') }}</b>
           </div>
         </div>
         <div v-if="strField(selectedEvent.item, 'content')" class="detail-note-box">
@@ -1426,6 +1460,16 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.is-movement .cal-event-chip__text,
+.is-movement .cal-week-card__sub {
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.cal-event-chip__text small {
+  display: block;
+  margin-top: 2px;
 }
 .cal-more-btn {
   border: 0;

@@ -199,7 +199,7 @@ abstract class AppLocalizations {
   /// No description provided for @calendarAdd.
   ///
   /// In en_AU, this message translates to:
-  /// **'Add entry'**
+  /// **'New ranch log entry'**
   String get calendarAdd;
 
   /// No description provided for @calendarEmpty.
@@ -247,7 +247,7 @@ abstract class AppLocalizations {
   /// No description provided for @calendarInvalidRain.
   ///
   /// In en_AU, this message translates to:
-  /// **'Enter a rainfall amount of zero or more'**
+  /// **'Enter rainfall from 0 to 99999.9 mm'**
   String get calendarInvalidRain;
 
   /// No description provided for @calendarSynced.

@@ -3739,7 +3739,21 @@ components:
       properties:
         type: {type: string, enum: [TASK, MOVEMENT, NOTE, LEAVE, RAINFALL]}
         date: {type: string, format: date}
-        item: {type: object}
+        item:
+          type: object
+          description: 保留各事件的原始字段，关联名称可缺省或为空。
+          additionalProperties: true
+          properties:
+            flock_name: {type: [string, 'null']}
+            from_zone_name: {type: [string, 'null']}
+            to_zone_name: {type: [string, 'null']}
+            transfer_headcount:
+              type: [integer, 'null']
+              description: 按业务日期及同日入账顺序还原的转场后存栏，区别于净变化 headcount_delta。
+            assignee_name: {type: [string, 'null']}
+            target_name: {type: [string, 'null']}
+            related_user_name: {type: [string, 'null']}
+            created_by_name: {type: [string, 'null']}
     HistoricalFlock:
       allOf:
         - {$ref: '#/components/schemas/Flock'}
