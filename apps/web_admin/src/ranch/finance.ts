@@ -135,13 +135,6 @@ export interface OperatingBvaReport {
   operating_net?: number | string
 }
 
-export interface ReceiptSignature {
-  object_key: string
-  method: string
-  expires_at: string
-  signature: string
-}
-
 export const ALL_SECTIONS: readonly FinanceSection[] = ['INCOME', 'DIRECT_COST', 'LABOUR', 'OVERHEAD']
 export const NON_SENSITIVE_SECTIONS: readonly FinanceSection[] = ['INCOME', 'DIRECT_COST', 'OVERHEAD']
 

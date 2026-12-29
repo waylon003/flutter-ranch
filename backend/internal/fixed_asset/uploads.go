@@ -56,12 +56,18 @@ func (s *Service) completePhotoUpload(r *p.Request) (any, error) {
 		return nil, err
 	}
 	for _, existing := range keys {
-		if existing == key {
+		if existing == key && s.App.Storage != nil {
+			// 老版本允许直接写入 photos，只有真实存在的私有对象才可以幂等确认。
+			body, _, err := s.App.Storage.Open(r.Context(), key)
+			if err != nil {
+				break
+			}
+			_ = body.Close()
 			return map[string]any{"photo_id": ticket.UploadID, "object_key": key}, nil
 		}
 	}
 	if s.App.Storage == nil {
-		return nil, p.Conflict("OBJECT_STORAGE_UNAVAILABLE")
+		return nil, apierror.New(503, "OBJECT_STORAGE_UNAVAILABLE", "对象存储未配置。")
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
@@ -72,4 +78,28 @@ func (s *Service) completePhotoUpload(r *p.Request) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"photo_id": ticket.UploadID, "object_key": key}, nil
+}
+
+func assetPhotoKey(r *p.Request) string {
+	return "verified/fixed-assets/" + r.C.Param("assetId") + "/" + r.C.Param("photoId")
+}
+
+func (s *Service) downloadPhoto(r *p.Request) (any, error) {
+	key := assetPhotoKey(r)
+	var attached bool
+	if err := r.DB.QueryRow(r.Context(), "SELECT photos ? $3 FROM fixed_assets WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL", r.RanchID, r.C.Param("assetId"), key).Scan(&attached); err != nil {
+		return nil, err
+	}
+	if !attached {
+		return nil, p.NotFound()
+	}
+	return s.App.SignPhotoDownload(r, key)
+}
+
+func (s *Service) deletePhoto(r *p.Request) (any, error) {
+	// 仅移除指定关联，保留其他成员刚上传的照片及报修历史。
+	return p.One(r.Context(), r.DB, `UPDATE fixed_assets AS a SET photos=photos-$3::text,
+        version=version+1,updated_at=clock_timestamp()
+        WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL AND photos ? $3
+        RETURNING `+assetJSON(r), r.RanchID, r.C.Param("assetId"), assetPhotoKey(r))
 }

@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -214,6 +216,50 @@ func TestM1FixedAssetLifecyclePermissionsAndRedaction(t *testing.T) {
 	if h.call("DELETE", root(empty), owner.token, nil, 409)["code"] != "RANCH_NOT_EMPTY" {
 		t.Fatal("软删台账应保留")
 	}
+}
+
+func TestFixedAssetPrivatePhotos(t *testing.T) {
+	h := newHarness(t)
+	owner, worker, viewer := h.login("owner-photos@example.com"), h.login("worker-photos@example.com"), h.login("viewer-photos@example.com")
+	ranch, other := h.ranch(owner), h.ranch(owner)
+	h.join(owner, worker, ranch, "operator")
+	member := h.join(owner, viewer, ranch, "viewer")
+	base := assetRoot(ranch) + "/fixed-assets"
+	asset := h.call("POST", base, owner.token, gin.H{"name": "Tractor", "asset_group": "PLANT", "photos": []string{"old.jpg"}}, 201)
+	path := base + "/" + p.S(asset, "id")
+	data := []byte("asset field photo")
+	up := h.call("POST", path+"/photo-uploads", worker.token, gin.H{"content_type": "image/jpeg", "byte_size": len(data), "sha256": p.Digest(string(data))}, 201)
+	id := p.S(up, "upload_id")
+	photo := "/photos/" + id
+	download := photo + "/download"
+	h.call("GET", path+download, viewer.token, nil, 404)
+	h.put(up, data)
+	h.call("POST", path+"/photo-uploads/"+id+"/complete", worker.token, gin.H{"completion_token": up["completion_token"]}, 200)
+	signed := h.call("GET", path+download, viewer.token, nil, 200)
+	resp, err := http.Get(p.S(signed, "download_url"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil || string(raw) != string(data) || signed["expires_at"] == nil {
+		t.Fatal("签名照片内容或有效期错误", err)
+	}
+	foreign := assetRoot(other) + "/fixed-assets/" + p.S(asset, "id")
+	h.call("GET", foreign+download, owner.token, nil, 404)
+	h.call("DELETE", foreign+photo, owner.token, nil, 404)
+	h.call("DELETE", path+photo, worker.token, nil, 403)
+	h.call("PATCH", root(ranch)+"/members/"+member, owner.token, gin.H{"module_perms": gin.H{"asset": gin.H{"level": "none"}}}, 200)
+	h.call("GET", path+download, viewer.token, nil, 403)
+	removed := h.call("DELETE", path+photo, owner.token, nil, 200)
+	if string(p.JSON(removed["photos"])) != `["old.jpg"]` || p.I(removed, "version") != 2 {
+		t.Fatal(removed)
+	}
+	h.call("GET", path+download, owner.token, nil, 404)
+	h.call("DELETE", path+photo, owner.token, nil, 404)
+	fake := p.ID()
+	h.call("PATCH", path, owner.token, gin.H{"version": 2, "photos": []string{"verified/fixed-assets/" + p.S(asset, "id") + "/" + fake}}, 200)
+	h.call("GET", path+"/photos/"+fake+"/download", owner.token, nil, 404)
 }
 
 func TestM1MovementLedgerAndReversal(t *testing.T) {

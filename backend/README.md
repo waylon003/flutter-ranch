@@ -29,6 +29,12 @@ FROM devices GROUP BY upper(device_sn) HAVING count(*) > 1;
 
 有碰撞时迁移会回滚，需根据实际设备归属核对重复数据。停用仍占用 SN。售后解绑须填写原因，解绑和审计同事务提交，原牧场保留历史。直绑只验证台账和占用关系，不提供硬件签名持有证明。
 
+## Web 图片直传
+
+在私有 OSS 桶的跨域设置中允许来源 `https://ranchadmin.moxton.ai`、方法 `PUT` 和 `GET`、请求头 `Content-Type` 和 `X-Amz-Checksum-Sha256`。浏览器自动设置 `Content-Length`。桶需响应 `OPTIONS` 预检。API 的 `CORS_ALLOWED_ORIGINS` 仅控制 API 服务，不能替代桶的规则。保持桶私有，业务令牌只发给 API。
+
+在 `apps/web_admin` 目录配置独立测试库 `TEST_DATABASE_URL` 后运行 `pnpm build` 和 `node e2e/run.mjs --photos --dist`，可用临时私有桶验证固定资产、报修、流水凭证和任务照片。生产验收还需从站点发起上传，确认桶的预检和直传均返回 2xx，随后确认接口成功且签名预览可显示。
+
 ## Resend 直连
 
 在 Resend 的 Domains 验证 `service.moxton.ai`，按控制台配置 SPF、DKIM 并检查 DMARC。发信无需添加 Webhooks 回调。生产使用部署平台的密钥管理。邮件配置测试运行 `pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\test_resend.ps1`，只需 API Key 和一个测试收件地址，无需数据库。

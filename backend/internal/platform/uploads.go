@@ -221,3 +221,20 @@ func (s *UploadService) SubmitFeedback(r *Request) (any, error) {
 	}
 	return gin.H{"feedback_id": id}, nil
 }
+
+// SignPhotoDownload 仅接受业务层按当前资源构造并核对过归属的私有对象键。
+func (a *App) SignPhotoDownload(r *Request, key string) (any, error) {
+	if a.Storage == nil {
+		return nil, apierror.New(503, "OBJECT_STORAGE_UNAVAILABLE", "对象存储未配置。")
+	}
+	body, _, err := a.Storage.Open(r.Context(), key)
+	if err != nil {
+		return nil, NotFound()
+	}
+	_ = body.Close()
+	url, err := a.Storage.PresignGet(r.Context(), key, 5*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	return gin.H{"download_url": url, "expires_at": a.Now().Add(5 * time.Minute).UTC()}, nil
+}

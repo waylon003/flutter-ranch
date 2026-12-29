@@ -105,18 +105,5 @@ func (s *Service) downloadPhoto(r *p.Request) (any, error) {
 	if !attached {
 		return nil, p.NotFound()
 	}
-	if s.App.Storage == nil {
-		return nil, apierror.New(503, "OBJECT_STORAGE_UNAVAILABLE", "对象存储未配置。")
-	}
-	// photos 可通过原有任务接口写入。只为私有目录中实际存在的对象签名。
-	body, _, err := s.App.Storage.Open(r.Context(), key)
-	if err != nil {
-		return nil, p.NotFound()
-	}
-	_ = body.Close()
-	url, err := s.App.Storage.PresignGet(r.Context(), key, 5*time.Minute)
-	if err != nil {
-		return nil, err
-	}
-	return gin.H{"download_url": url, "expires_at": s.App.Now().Add(5 * time.Minute).UTC()}, nil
+	return s.App.SignPhotoDownload(r, key)
 }

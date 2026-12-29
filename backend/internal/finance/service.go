@@ -402,17 +402,5 @@ func (s *Service) downloadReceipt(r *p.Request) (any, error) {
 	if err := r.DB.QueryRow(r.Context(), "SELECT t.receipt_photos ? $3,coalesce(a.section,'') FROM finance_transactions t LEFT JOIN finance_accounts a ON a.ranch_id=t.ranch_id AND a.id=t.account_id WHERE t.ranch_id=$1 AND t.id=$2 AND t.deleted_at IS NULL", r.RanchID, txID, key).Scan(&attached, &section); err != nil || !attached || (section == "LABOUR" && !r.Perms.CanSeeFinanceSensitive()) {
 		return nil, p.NotFound()
 	}
-	if s.App.Storage == nil {
-		return nil, apierror.New(503, "OBJECT_STORAGE_UNAVAILABLE", "对象存储未配置。")
-	}
-	body, _, err := s.App.Storage.Open(r.Context(), key)
-	if err != nil {
-		return nil, p.NotFound()
-	}
-	_ = body.Close()
-	url, err := s.App.Storage.PresignGet(r.Context(), key, 5*time.Minute)
-	if err != nil {
-		return nil, err
-	}
-	return gin.H{"download_url": url, "expires_at": s.App.Now().Add(5 * time.Minute).UTC()}, nil
+	return s.App.SignPhotoDownload(r, key)
 }

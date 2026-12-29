@@ -1311,7 +1311,7 @@ paths:
     post:
       tags: [固定资产]
       operationId: signFixedAssetPhotoUpload
-      summary: asset:operate 为现场报修图片签发短时直传凭据
+      summary: asset:operate 为资产或现场报修图片签发短时直传凭据
       requestBody:
         required: true
         content:
@@ -1366,6 +1366,45 @@ paths:
                 properties:
                   photo_id: {$ref: '#/components/schemas/UUID'}
                   object_key: {type: string, minLength: 1, maxLength: 1024}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/ranches/{ranchId}/fixed-assets/{assetId}/photos/{photoId}/download:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/AssetId'}
+      - {in: path, name: photoId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      tags: [固定资产]
+      operationId: signFixedAssetPhotoDownload
+      summary: asset:read 为资产已关联且存在的私有照片签发 5 分钟下载链接
+      responses:
+        '200':
+          description: 短时下载地址
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [download_url, expires_at]
+                properties:
+                  download_url: {type: string, format: uri}
+                  expires_at: {type: string, format: date-time}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/ranches/{ranchId}/fixed-assets/{assetId}/photos/{photoId}:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {$ref: '#/components/parameters/AssetId'}
+      - {in: path, name: photoId, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    delete:
+      tags: [固定资产]
+      operationId: deleteFixedAssetPhoto
+      summary: asset:admin 从资产移除指定照片，递增版本并保留历史记录
+      responses:
+        '200':
+          description: 更新后的资产
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FixedAsset'}
         default: {$ref: '#/components/responses/Error'}
   /api/v1/ranches/{ranchId}/zones/map-summary:
     servers: [{url: https://api.moxton.invalid}]
@@ -3632,10 +3671,12 @@ components:
         account_id: {type: [string, 'null'], format: uuid}
         enterprise_id: {type: [string, 'null'], format: uuid}
         is_cash: {type: boolean}
+        receipt_photos: {$ref: '#/components/schemas/AssetPhotos'}
     FinanceTransaction:
       type: object
       required: [amount, tax_code, tax_inclusive, gst_amount, net_amount, exported_at, export_batch_id]
       properties:
+        receipt_photos: {$ref: '#/components/schemas/AssetPhotos'}
         amount: {type: number, description: 含税总额}
         tax_code: {$ref: '#/components/schemas/FinanceTaxCode'}
         tax_inclusive: {type: boolean}

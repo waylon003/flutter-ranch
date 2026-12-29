@@ -24,6 +24,8 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.PATCH(item, a.HandlePerm("updateFixedAsset", 200, admin, s.update))
 	g.DELETE(item, a.HandlePerm("", 204, admin, s.remove))
 	g.POST(item+"/report-issue", a.HandlePerm("reportFixedAssetIssue", 200, operate, s.reportIssue))
+	g.GET(item+"/photos/:photoId/download", a.HandlePerm("", 200, read, s.downloadPhoto))
+	g.DELETE(item+"/photos/:photoId", a.HandlePerm("", 200, admin, s.deletePhoto))
 	g.POST(item+"/photo-uploads", a.HandlePerm("signFixedAssetPhotoUpload", 201, operate, s.signPhoto))
 	g.POST(item+"/photo-uploads/:uploadId/complete", a.HandlePerm("completeFixedAssetPhotoUpload", 200, operate, s.completePhoto))
 }

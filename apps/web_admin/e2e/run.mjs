@@ -12,10 +12,12 @@ import { checkM3Finance } from './m3-finance.mjs'
 import { checkM6CalendarReports } from './m6-calendar-reports.mjs'
 import { checkM7InventoryWhp } from './m7-inventory-whp.mjs'
 
+import { checkPhotos } from './photos.mjs'
 import { checkOperations } from './operations.mjs'
 
 const admin = process.argv.includes('--admin')
-const dist = admin && process.argv.includes('--dist')
+const photos = process.argv.includes('--photos')
+const dist = (admin || photos) && process.argv.includes('--dist')
 const m1Only = process.env.MOXTON_E2E_M1_ONLY === '1'
 const m2Only = process.env.MOXTON_E2E_M2_ONLY === '1'
 const m3Only = process.env.MOXTON_E2E_M3_ONLY === '1'
@@ -36,14 +38,14 @@ async function waitForFile(filename) {
 }
 try {
   if (!process.env.TEST_DATABASE_URL) throw new Error('请设置独立测试库 TEST_DATABASE_URL')
-  if (!m1Only && !m2Only && !m3Only && !m6Only && !m7Only) {
+  if (!photos && !m1Only && !m2Only && !m3Only && !m6Only && !m7Only) {
     const encoders = execFileSync('ffmpeg', ['-hide_banner', '-encoders'], {encoding:'utf8',windowsHide:true})
     const encoder = encoders.includes('libx264 ') ? 'libx264' : 'h264_mf'
     execFileSync('ffmpeg', ['-loglevel','error','-f','lavfi','-i','testsrc2=size=480x270:rate=15',
       '-t','3','-an','-c:v',encoder,'-pix_fmt','yuv420p','-movflags','+faststart',join(dir,'fixture.mp4')], {windowsHide:true})
   }
   backend = spawn('go', ['test','-tags','web_e2e','-count=1','-timeout=45m','-v','-run','^TestWebWorkspace$','./internal/server'], {
-    cwd:resolve('../../backend'), stdio:'inherit',windowsHide:true,env:{...process.env,MOXTON_WEB_FIXTURE_DIR:dir,MOXTON_WEB_SUITE:admin?'admin':(m1Only||m2Only||m3Only||m6Only||m7Only)?'m1':'ranch'},
+    cwd:resolve('../../backend'), stdio:'inherit',windowsHide:true,env:{...process.env,MOXTON_WEB_FIXTURE_DIR:dir,MOXTON_WEB_SUITE:admin?'admin':(photos||m1Only||m2Only||m3Only||m6Only||m7Only)?'m1':'ranch'},
   })
   finished = new Promise(resolve => {
     backend.once('error', () => resolve(1))
@@ -58,8 +60,10 @@ try {
     await vite.listen()
   }
   process.env.MOXTON_WEB_ORIGIN = `http://localhost:${vite.httpServer.address().port}`
+  await writeFile(join(dir, 'web.origin'), process.env.MOXTON_WEB_ORIGIN)
   browser = await chromium.launch({channel:'chrome'})
   if (admin) await checkOperations({browser,output,dir,dist,waitForFile})
+  else if (photos) await checkPhotos({ browser, output })
   else if (m2Only) await checkM2Tasks({browser,output})
   else if (m3Only) await checkM3Finance({browser,output})
   else if (m6Only) await checkM6CalendarReports({browser,output})

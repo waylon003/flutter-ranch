@@ -76,5 +76,12 @@ func TestFinanceReceiptUploadCompleteReplayAndPrivateDownload(t *testing.T) {
 	if err != nil || !bytes.Equal(got, photo) {
 		t.Fatalf("private receipt differs: %q %v", got, err)
 	}
+	txPath := base + "/transactions/" + p.S(tx, "id")
+	h.call("PATCH", txPath, viewer.token, gin.H{"receipt_photos": []string{}}, 403)
+	h.call("PATCH", txPath, operator.token, gin.H{"receipt_photos": []string{}}, 200)
+	h.call("GET", downPath, viewer.token, nil, 404)
+	h.call("PATCH", txPath, operator.token, gin.H{"receipt_photos": txBody["receipt_photos"]}, 200)
+	h.call("PATCH", txPath, operator.token, gin.H{"description": "保留凭证"}, 200)
+	h.call("GET", downPath, viewer.token, nil, 200)
 	h.call("POST", completePath, owner.token, gin.H{"completion_token": up["completion_token"]}, 404)
 }

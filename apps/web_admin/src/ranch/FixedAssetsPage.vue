@@ -11,6 +11,9 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import PhotoImage from './PhotoImage.vue'
+import PhotoField from './PhotoField.vue'
+import { createPhotoStore, photoKeys } from './ossPhoto'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import RowActions from '../RowActions.vue'
@@ -60,12 +63,12 @@ interface AssetInput {
   purchase_cost: number | null
   meter_type: string
   meter_reading: number | null
-  photos: unknown[]
+  photos: string[]
   extra_json: Record<string, unknown>
 }
 
 const { t, locale } = useI18n()
-const { api, canAdminAssets, canOperateAssets, canReadAssets, effectivePerms } = useRanch()
+const { api, ranch, canAdminAssets, canOperateAssets, canReadAssets, effectivePerms } = useRanch()
 const canSeeCost = computed(() => effectivePerms?.finance?.sensitive === true)
 const { busy, error, run } = useAction()
 
@@ -77,7 +80,10 @@ const statusFilter = ref('')
 const viewMode = ref<'cards' | 'table'>('cards')
 const modal = ref('')
 const selected = ref<FixedAsset>()
-const brokenThumbIds = ref<Record<string, boolean>>({})
+const store = createPhotoStore(api, 'fixed-assets', ranch.id)
+const assetField = ref<InstanceType<typeof PhotoField>>()
+const issueField = ref<InstanceType<typeof PhotoField>>()
+const savedWithPending = ref(false)
 
 const zoneColors = computed(() => zoneColorMap(zones.value))
 const hasFilters = computed(() => !!(q.value.trim() || groupFilter.value || statusFilter.value))
@@ -127,6 +133,7 @@ function openDetail(asset: FixedAsset) {
 }
 
 function edit(asset?: FixedAsset) {
+  savedWithPending.value = false
   selected.value = asset
   form.value = asset
     ? {
@@ -140,7 +147,7 @@ function edit(asset?: FixedAsset) {
         purchase_cost: asset.purchase_cost ?? null,
         meter_type: asset.meter_type,
         meter_reading: asset.meter_reading,
-        photos: asset.photos,
+        photos: photoKeys(asset.photos),
         extra_json: asset.extra_json,
       }
     : { ...blank() }
@@ -149,18 +156,43 @@ function edit(asset?: FixedAsset) {
 }
 
 async function save() {
+  const { photos, ...fields } = form.value
   const payload = {
-    ...form.value,
+    ...fields,
     name: form.value.name.trim(),
     sub_type: form.value.sub_type.trim(),
     identifier: form.value.identifier.trim(),
     ...(canSeeCost.value ? {} : { purchase_cost: undefined }),
   }
   await run(async () => {
-    if (selected.value && modal.value === 'edit') {
-      await api('/fixed-assets/' + selected.value.id, 'PATCH', { ...payload, version: selected.value.version })
-    } else {
-      await api('/fixed-assets', 'POST', { ...payload, client_uuid: crypto.randomUUID() })
+    const current = selected.value
+    const removed = current ? photoKeys(current.photos).filter(key => !photos.includes(key)) : []
+    const legacy = current && removed.some(key => !store.photoId(current.id, key))
+    const asset = current
+      ? await api<FixedAsset>('/fixed-assets/' + current.id, 'PATCH', {
+          ...payload, version: current.version, ...(legacy ? { photos } : {}),
+        })
+      : await api<FixedAsset>('/fixed-assets', 'POST', { ...payload, client_uuid: crypto.randomUUID() })
+    selected.value = asset
+    modal.value = 'edit'
+    if (current) assets.value = assets.value.map(a => a.id === asset.id ? asset : a)
+    else assets.value.unshift(asset)
+    if (!legacy) {
+      for (const key of removed) {
+        const id = store.photoId(asset.id, key)
+        const updated = await api<FixedAsset>('/fixed-assets/' + asset.id + '/photos/' + id, 'DELETE')
+        Object.assign(selected.value, updated)
+      }
+    }
+    form.value.photos = photoKeys(asset.photos)
+    try {
+      await assetField.value?.upload(asset.id, key => {
+        selected.value!.photos.push(key)
+        form.value.photos.push(key)
+      })
+    } catch (err) {
+      savedWithPending.value = true
+      throw err
     }
     modal.value = ''
     await loadData()
@@ -191,6 +223,10 @@ function report(asset: FixedAsset) {
 
 async function submitIssue() {
   await run(async () => {
+    await issueField.value?.upload(selected.value!.id, key => {
+      issue.value.photos.push(key)
+      selected.value!.photos.push(key)
+    })
     await api('/fixed-assets/' + selected.value!.id + '/report-issue', 'POST', {
       version: selected.value!.version,
       notes: issue.value.notes,
@@ -270,22 +306,11 @@ function formatMeter(asset: FixedAsset) {
   return asset.meter_type === 'NONE' ? val : `${val} ${asset.meter_type}`
 }
 
-function assetThumbUrl(asset: FixedAsset): string | null {
-  if (brokenThumbIds.value[asset.id] || !Array.isArray(asset.photos) || !asset.photos.length) return null
-  const first = asset.photos[0]
-  if (typeof first === 'string' && /^(https?:\/\/|\/|data:image\/)/.test(first)) return first
-  if (first && typeof first === 'object') {
-    const record = first as Record<string, unknown>
-    const candidate = record.preview_url ?? record.url
-    if (typeof candidate === 'string' && /^(https?:\/\/|\/|data:image\/)/.test(candidate)) return candidate
-  }
-  return null
-}
-
 function latestIssueNote(asset: FixedAsset): string {
   const extra = asset.extra_json
   if (!extra) return ''
-  const raw = extra.last_issue_notes ?? extra.issue_notes ?? extra.notes
+  const latest = extra.last_issue as { notes?: string } | undefined
+  const raw = latest?.notes ?? extra.last_issue_notes ?? extra.issue_notes ?? extra.notes
   return typeof raw === 'string' ? raw.trim() : ''
 }
 
@@ -480,18 +505,14 @@ onMounted(refresh)
           class="asset-card"
           :data-testid="'asset-card-' + asset.id"
         >
-          <div class="asset-card__media" role="button" tabindex="0" @click="openDetail(asset)" @keydown.enter.prevent="openDetail(asset)">
-            <img
-              v-if="assetThumbUrl(asset)"
-              :src="assetThumbUrl(asset)!"
-              :alt="asset.name"
-              loading="lazy"
-              @error="brokenThumbIds[asset.id] = true"
-            >
-            <div v-else class="asset-placeholder" aria-hidden="true">
-              <IconGlyph :name="asset.asset_group" :size="38" :stroke-width="1.35" />
-              <span>{{ t('assetGroup_' + asset.asset_group) }}</span>
-            </div>
+          <div class="asset-card__media" :data-testid="'asset-media-' + asset.id" role="button" tabindex="0" @click="openDetail(asset)" @keydown.enter.prevent="openDetail(asset)">
+            <PhotoImage :store="store" :owner="asset.id" :object-key="photoKeys(asset.photos)[0] || ''"
+              :alt="asset.name" :data-testid="'asset-thumb-' + asset.id">
+              <div class="asset-placeholder" aria-hidden="true">
+                <IconGlyph :name="asset.asset_group" :size="38" :stroke-width="1.35" />
+                <span>{{ t('assetGroup_' + asset.asset_group) }}</span>
+              </div>
+            </PhotoImage>
             <div class="asset-card__badge">
               <MStatusTag :status="asset.status" domain="asset" dot />
             </div>
@@ -541,7 +562,7 @@ onMounted(refresh)
           </div>
 
           <footer class="asset-card__foot">
-            <button type="button" class="text-btn" @click="openDetail(asset)">{{ t('viewDetail') }}</button>
+            <button type="button" class="text-btn" :data-testid="'asset-footer-detail-' + asset.id" @click="openDetail(asset)">{{ t('viewDetail') }}</button>
             <div class="asset-card__foot-right">
               <button
                 v-if="canOperateAssets && asset.status !== 'DISPOSED'"
@@ -606,17 +627,15 @@ onMounted(refresh)
 
     <div v-if="selected" class="asset-detail-body">
       <div class="asset-detail-hero">
-        <img
-          v-if="assetThumbUrl(selected)"
-          :src="assetThumbUrl(selected)!"
-          :alt="selected.name"
-          @error="brokenThumbIds[selected.id] = true"
-        >
-        <div v-else class="asset-placeholder asset-placeholder--lg" aria-hidden="true">
-          <IconGlyph :name="selected.asset_group" :size="44" :stroke-width="1.35" />
-          <span>{{ t('noAssetPhoto') }}</span>
-        </div>
+        <PhotoImage :store="store" :owner="selected.id" :object-key="photoKeys(selected.photos)[0] || ''" :alt="selected.name">
+          <div class="asset-placeholder asset-placeholder--lg" aria-hidden="true">
+            <IconGlyph :name="selected.asset_group" :size="44" :stroke-width="1.35" />
+            <span>{{ t('noAssetPhoto') }}</span>
+          </div>
+        </PhotoImage>
       </div>
+      <PhotoField v-if="selected.photos.length" readonly prefix="asset-detail-photo" :label="t('assetPhotos')"
+        :owner="selected.id" :store="store" :photos="photoKeys(selected.photos)" />
 
       <section class="detail-group">
         <h3>{{ t('basicInfo') }}</h3>
@@ -654,14 +673,14 @@ onMounted(refresh)
     <template v-if="selected" #footer>
       <NButton
         v-if="canOperateAssets && selected.status !== 'DISPOSED'"
-        @click="report(selected)"
+        data-testid="asset-detail-report-btn" @click="report(selected)"
       >
         {{ t('reportIssue') }}
       </NButton>
       <NButton
         v-if="canAdminAssets"
         type="primary"
-        @click="edit(selected)"
+        data-testid="asset-detail-edit-btn" @click="edit(selected)"
       >
         {{ t('edit') }}
       </NButton>
@@ -756,6 +775,11 @@ onMounted(refresh)
           :input-props="inputTestAttrs('asset-meter-reading-input', { 'aria-label': t('meterReading') })"
         />
       </NFormItem>
+      <NFormItem :label="t('assetPhotos')" class="span-all">
+        <PhotoField ref="assetField" prefix="asset-photo" :store="store" :owner="selected?.id" :busy="busy"
+          :label="t('assetPhotos')" :photos="form.photos" removable @remove="form.photos.splice($event, 1)" />
+      </NFormItem>
+      <p v-if="savedWithPending" class="span-all" role="status">{{ t('assetPhotoRetry') }}</p>
     </NForm>
   </MFormDrawer>
 
@@ -785,7 +809,10 @@ onMounted(refresh)
           :input-props="inputTestAttrs('asset-issue-notes-input', { required: true, 'aria-label': t('issueNotes') })"
         />
       </NFormItem>
-      <p class="hint">{{ t('issuePhotoWebHint') }}</p>
+      <NFormItem :label="t('issuePhotos')">
+        <PhotoField ref="issueField" prefix="issue-photo" :store="store" :owner="selected?.id"
+          :busy="busy" :label="t('issuePhotos')" :photos="issue.photos" />
+      </NFormItem>
     </NForm>
   </MFormDrawer>
 

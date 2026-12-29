@@ -13,6 +13,8 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import PhotoField from '../PhotoField.vue'
+import { createPhotoStore, photoKeys } from '../ossPhoto'
 import Choice from '../../Choice.vue'
 import FinanceExportDrawer from './FinanceExportDrawer.vue'
 import {
@@ -32,7 +34,6 @@ import {
   toNumber,
   type FinanceAccount,
   type FinanceTransaction,
-  type ReceiptSignature,
   type TxDirection,
   type TxStatus,
 } from '../finance'
@@ -52,10 +53,12 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
-const { api } = useRanch()
+const { api, ranch } = useRanch()
+const store = createPhotoStore(api, 'finance', ranch.id)
+const receiptField = ref<InstanceType<typeof PhotoField>>()
+const receipts = ref<string[]>([])
 const toast = useMessage()
 const saveAction = useAction()
-const receiptAction = useAction()
 
 const statusFilter = ref<TxStatus | ''>('')
 const directionFilter = ref<TxDirection | ''>('')
@@ -142,6 +145,7 @@ function inheritTax() {
 }
 
 function openCreate() {
+  receipts.value = []
   editing.value = null
   createForm.tax_code = 'BAS_EXCLUDED'
   createForm.tax_inclusive = true
@@ -161,6 +165,7 @@ function openCreate() {
 function openEdit(tx: FinanceTransaction) {
   reviewOpen.value = false
   saveAction.error.value = ''
+  receipts.value = photoKeys(tx.receipt_photos)
   editing.value = tx
   Object.assign(createForm, {
     tx_date: tx.tx_date.slice(0, 10),
@@ -181,7 +186,9 @@ function openEdit(tx: FinanceTransaction) {
 function submitCreate() {
   if (createForm.amount === null || createForm.amount < 0 || !createForm.tx_date) return
   void saveAction.run(async () => {
+    const uploaded = await receiptField.value!.upload(editing.value?.id ?? '')
     const body: Record<string, unknown> = {
+      receipt_photos: [...receipts.value, ...uploaded],
       tax_code: createForm.tax_code,
       tax_inclusive: createForm.tax_inclusive,
       gst_amount: originalGst.value,
@@ -198,7 +205,7 @@ function submitCreate() {
     if (editing.value) {
       await api('/finance/transactions/' + editing.value.id, 'PATCH', body)
     } else {
-      await api('/finance/transactions', 'POST', { ...body, client_uuid: crypto.randomUUID(), receipt_photos: [] })
+      await api('/finance/transactions', 'POST', { ...body, client_uuid: crypto.randomUUID() })
     }
     createOpen.value = false
     toast.success(t('saved'))
@@ -212,7 +219,6 @@ const activeTx = ref<FinanceTransaction | null>(null)
 const reviewAccountId = ref<string | null>(null)
 const reviewEnterpriseId = ref<string | null>(null)
 const reviewError = ref('')
-const signedReceipts = ref<Record<string, ReceiptSignature>>({})
 
 const canReview = computed(() => props.canOperate && activeTx.value?.status === 'PENDING_REVIEW' && !activeTx.value.exported_at)
 const reviewTax = computed(() => {
@@ -231,33 +237,7 @@ function openReview(tx: FinanceTransaction) {
   reviewEnterpriseId.value = tx.enterprise_id
   reviewError.value = ''
   saveAction.error.value = ''
-  receiptAction.error.value = ''
-  signedReceipts.value = {}
   reviewOpen.value = true
-}
-
-function receiptKeys(tx: FinanceTransaction): string[] {
-  if (!Array.isArray(tx.receipt_photos)) return []
-  return tx.receipt_photos
-    .map(item => {
-      if (typeof item === 'string') return item
-      if (item && typeof item === 'object') {
-        const rec = item as Record<string, unknown>
-        if (typeof rec.object_key === 'string') return rec.object_key
-        if (typeof rec.url === 'string') return rec.url
-      }
-      return ''
-    })
-    .filter(Boolean)
-}
-
-async function signReceipt(objectKey: string) {
-  await receiptAction.run(async () => {
-    const res = await api<ReceiptSignature>('/finance/receipts/sign-download', 'POST', {
-      object_key: objectKey,
-    })
-    signedReceipts.value = { ...signedReceipts.value, [objectKey]: res }
-  })
 }
 
 function submitReview(nextStatus: 'CONFIRMED' | 'VOID') {
@@ -583,6 +563,11 @@ defineExpose({ openCreate, openExport: () => exportDrawer.value?.open(enterprise
           </NFormItem>
         </div>
 
+        <NFormItem :label="t('financeReceiptSection')">
+          <PhotoField ref="receiptField" prefix="finance-photo" :store="store" :owner="editing?.id"
+            :label="t('financeReceiptSection')" :busy="saveAction.busy.value" :photos="receipts"
+            removable @remove="receipts.splice($event, 1)" />
+        </NFormItem>
         <div class="check-card">
           <NSwitch v-model:value="createForm.is_cash" data-testid="finance-tx-cash-checkbox" />
           <span>{{ t('financeCashItem') }}</span>
@@ -670,25 +655,9 @@ defineExpose({ openCreate, openExport: () => exportDrawer.value?.open(enterprise
         <!-- Receipts section -->
         <section class="review-box" data-testid="finance-review-receipts">
           <h3>{{ t('financeReceiptSection') }}</h3>
-          <p v-if="receiptAction.error.value" class="alert" role="alert">{{ t(receiptAction.error.value) }}</p>
-          <div v-if="receiptKeys(activeTx).length" class="receipt-list">
-            <div v-for="key in receiptKeys(activeTx)" :key="key" class="receipt-row">
-              <div class="m-cell-stack">
-                <span class="mono receipt-key">{{ key }}</span>
-                <span v-if="signedReceipts[key]" class="m-cell-secondary">
-                  {{ t('financeReceiptSignedHint') }}
-                </span>
-              </div>
-              <NButton
-                size="tiny"
-                :loading="receiptAction.busy.value"
-                :data-testid="'finance-receipt-sign-' + key"
-                @click="signReceipt(key)"
-              >
-                {{ t('financeSignDownload') }}
-              </NButton>
-            </div>
-          </div>
+          <PhotoField v-if="photoKeys(activeTx.receipt_photos).length" prefix="finance-review-photo"
+            :store="store" :owner="activeTx.id" :label="t('financeReceiptSection')"
+            :photos="photoKeys(activeTx.receipt_photos)" readonly />
           <p v-else class="muted">{{ t('financeNoReceipts') }}</p>
         </section>
       </div>
@@ -895,24 +864,6 @@ defineExpose({ openCreate, openExport: () => exportDrawer.value?.open(enterprise
   font-size: 14px;
   font-weight: 650;
   color: var(--ink);
-}
-.receipt-list {
-  display: grid;
-  gap: 8px;
-}
-.receipt-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--nav);
-}
-.receipt-key {
-  font-size: 12.5px;
-  color: var(--ink);
-  overflow-wrap: anywhere;
 }
 .check-card {
   display: flex;

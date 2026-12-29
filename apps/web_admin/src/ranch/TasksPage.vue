@@ -16,6 +16,8 @@ import {
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
+import PhotoField from './PhotoField.vue'
+import { createPhotoStore } from './ossPhoto'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import {
@@ -104,7 +106,11 @@ interface Asset {
 
 const { t, locale } = useI18n()
 const route = useRoute()
-const { api, effectivePerms } = useRanch()
+const { api, effectivePerms, ranch } = useRanch()
+const store = createPhotoStore(api, 'tasks', ranch.id)
+const editField = ref<InstanceType<typeof PhotoField>>()
+const completeField = ref<InstanceType<typeof PhotoField>>()
+const savedWithPending = ref(false)
 const session = useSession()
 
 const level = (effectivePerms?.task?.level ?? 'none') as ModuleLevel
@@ -330,6 +336,7 @@ async function refresh() {
 }
 
 function openEdit(item?: FarmTask) {
+  savedWithPending.value = false
   action.error.value = ''
   selected.value = item
   Object.assign(
@@ -365,17 +372,13 @@ function openDetail(item: FarmTask) {
 
 function loadPhotos(task: FarmTask) {
   preview.value = undefined
-  const prefix = 'verified/tasks/' + task.id + '/'
-  photos.value = [...new Set(task.photos ?? [])].map(key => {
-    const id = typeof key === 'string' && key.startsWith(prefix) ? key.slice(prefix.length) : ''
-    return { id, failed: !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id) }
-  })
-  for (const photo of photos.value) {
-    if (photo.failed) continue
-    void api<{ download_url: string }>(`/tasks/${task.id}/photos/${photo.id}/download`)
-      .then(({ download_url }) => {
-        photo.url = download_url
-        photo.failed = !download_url
+  const keys = [...new Set(task.photos ?? [])]
+  photos.value = keys.map((key, index) => ({ id: store.photoId(task.id, key) || String(index), failed: false }))
+  for (const [index, photo] of photos.value.entries()) {
+    void store.resolve(task.id, keys[index])
+      .then(url => {
+        photo.url = url
+        photo.failed = !url
       })
       .catch(() => { photo.failed = true })
   }
@@ -398,8 +401,20 @@ function save() {
       if (selected.value) body[key] = null
       else delete body[key]
     }
-    if (selected.value) await api('/tasks/' + selected.value.id, 'PATCH', { ...body, version: selected.value.version })
-    else await api('/tasks', 'POST', { ...body, client_uuid: crypto.randomUUID() })
+    const task = selected.value
+      ? await api<FarmTask>('/tasks/' + selected.value.id, 'PATCH', { ...body, version: selected.value.version })
+      : await api<FarmTask>('/tasks', 'POST', { ...body, client_uuid: crypto.randomUUID() })
+    selected.value = task
+    try {
+      await editField.value?.upload(task.id, key => {
+        if (!selected.value!.photos.includes(key)) selected.value!.photos.push(key)
+      })
+    } catch (error) {
+      // 照片确认会递增任务版本号，重新读取以便重试时使用最新版本。
+      savedWithPending.value = true
+      await refresh()
+      throw error
+    }
     dialog.value = ''
     await refresh()
   })
@@ -427,11 +442,19 @@ function complete() {
       unit_cost,
       total_cost,
     }))
+    await completeField.value?.upload(selected.value!.id, key => {
+      const task = selected.value!
+      if (!task.photos.includes(key)) {
+        task.photos.push(key)
+        loadPhotos(task)
+      }
+    })
     const completed = await api<FarmTask>('/tasks/' + selected.value!.id + '/complete', 'POST', {
       actual_qty: actualQty.value ?? undefined,
       cost_items,
     })
     selected.value = completed
+    loadPhotos(completed)
     actualQty.value = completed.actual_qty
     costs.value = completed.cost_items
     await refresh()
@@ -912,6 +935,11 @@ onMounted(refresh)
           :input-props="inputTestAttrs('task-notes-input', { 'aria-label': t('notes') })"
         />
       </NFormItem>
+      <NFormItem v-if="!selected || canCancelTask(selected)" class="span-all" :label="t('taskPhotos')">
+        <PhotoField ref="editField" prefix="task-edit-photo" :store="store" :owner="selected?.id"
+          :photos="selected?.photos" :busy="action.busy.value" :label="t('taskPhotos')" />
+      </NFormItem>
+      <p v-if="savedWithPending" class="span-all" role="status">{{ t('taskPhotoRetry') }}</p>
       <div class="span-all check-card">
         <NCheckbox v-model:checked="form.weather_sensitive" data-testid="task-weather-sensitive-checkbox">
           {{ t('taskWeatherSensitive') }}
@@ -982,6 +1010,11 @@ onMounted(refresh)
         </div>
       </section>
 
+      <section v-if="canAct(selected) && ['TODO', 'IN_PROGRESS'].includes(selected.status)" class="task-photos">
+        <h3 v-if="!photos.length">{{ t('taskPhotos') }}</h3>
+        <PhotoField ref="completeField" prefix="task-complete-photo" :store="store" :owner="selected.id"
+          :busy="action.busy.value" :label="t('taskPhotos')" />
+      </section>
       <p v-if="selected.status === 'DONE'" class="task-notice is-done">{{ t('taskAlreadyDone') }}</p>
       <p v-else-if="selected.status === 'CANCELLED'" class="alert">{{ t('taskCancelled') }}</p>
 

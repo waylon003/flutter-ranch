@@ -217,6 +217,7 @@ func savePending(r *p.Request, status string) (any, error) {
         tx_date=coalesce(($4::jsonb->>'tx_date')::date,tx_date), direction=coalesce($4::jsonb->>'direction',direction),
         is_cash=coalesce(($4::jsonb->>'is_cash')::boolean,is_cash),description=coalesce($4::jsonb->>'description',description),
         counterparty=coalesce($4::jsonb->>'counterparty',counterparty),invoice_no=coalesce($4::jsonb->>'invoice_no',invoice_no),
+        receipt_photos=coalesce($4::jsonb->'receipt_photos',receipt_photos),
         amount=$5::numeric,tax_code=$6,tax_inclusive=$7,gst_amount=$8::numeric,status=$9,
         reviewed_by=CASE WHEN $9<>'PENDING_REVIEW' THEN $10::uuid END,
         reviewed_at=CASE WHEN $9<>'PENDING_REVIEW' THEN clock_timestamp() END,updated_at=clock_timestamp()

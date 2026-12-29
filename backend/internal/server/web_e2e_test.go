@@ -48,7 +48,8 @@ func TestWebWorkspace(t *testing.T) {
 	}
 	bucket := gofakes3.New(s3mem.New(), gofakes3.WithAutoBucket(true)).Server()
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if p.CORS(w, r, []string{"http://localhost:5173"}, true) {
+		origin, _ := os.ReadFile(filepath.Join(dir, "web.origin"))
+		if p.CORS(w, r, []string{string(origin)}, true) {
 			return
 		}
 		bucket.ServeHTTP(w, r)
@@ -219,7 +220,7 @@ func TestWebWorkspace(t *testing.T) {
 		}
 		// 只传递本次隔离测试账号的开发验证码给本机脚本。
 		for _, name := range []string{"onboarding", "invited"} {
-			if code := h.sender.code(name+"@example.test"); code != "" && code != delivered[name] {
+			if code := h.sender.code(name + "@example.test"); code != "" && code != delivered[name] {
 				if err := os.WriteFile(filepath.Join(dir, name+".code"), []byte(code), 0600); err != nil {
 					t.Fatal(err)
 				}
