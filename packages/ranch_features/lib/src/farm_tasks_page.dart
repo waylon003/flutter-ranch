@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
@@ -22,6 +23,62 @@ final _changesProvider = StreamProvider.autoDispose
       (ref, scope) => ref.watch(ranchDatabaseProvider).watchTaskChanges(scope),
     );
 
+final _flockNames = StreamProvider.autoDispose
+    .family<Map<String, String>, RanchScope>((ref, scope) {
+      final db = ref.watch(ranchDatabaseProvider);
+      return (db.select(db.localFlocks)..where(
+            (f) =>
+                f.accountId.equals(scope.userId) &
+                f.ranchId.equals(scope.ranchId),
+          ))
+          .watch()
+          .map((rows) => {for (final f in rows) f.flockId: f.name});
+    });
+
+// 设备任务保存的是云端 ID，本地设备表以序列号为键。只订阅目标相关的缓存。
+final _targetCache = StreamProvider.autoDispose
+    .family<Map<(String, String), String>, RanchScope>((ref, scope) {
+      final db = ref.watch(ranchDatabaseProvider);
+      return (db.select(db.contractCache)..where(
+            (r) =>
+                r.accountId.equals(scope.userId) &
+                r.ranchId.equals(scope.ranchId) &
+                r.cacheKey.isIn(const [
+                  'cloud:devices',
+                  'cloud:flocks',
+                  'cloud:fixed-assets',
+                  'cloud:fixed_assets',
+                ]),
+          ))
+          .watch()
+          .map((rows) {
+            final values = <(String, String), String>{};
+            for (final row in rows) {
+              final type = switch (row.cacheKey) {
+                'cloud:devices' => 'DEVICE',
+                'cloud:flocks' => 'FLOCK',
+                _ => 'FIXED_ASSET',
+              };
+              final items = jsonDecode(row.json);
+              if (items is! List) continue;
+              for (final item in items.whereType<Map>()) {
+                final id = item['id'];
+                final value = item[type == 'DEVICE' ? 'device_sn' : 'name'];
+                if (id is String &&
+                    value is String &&
+                    value.trim().isNotEmpty) {
+                  values[(type, id)] = value.trim();
+                }
+              }
+            }
+            return values;
+          });
+    });
+
+DateTime? _historyDate(Map<String, dynamic> task) =>
+    DateTime.tryParse(task['completed_at'] as String? ?? '') ??
+    DateTime.tryParse(task['planned_date'] as String? ?? '');
+
 class FarmTasksPage extends ConsumerStatefulWidget {
   const FarmTasksPage({
     required this.scope,
@@ -39,6 +96,7 @@ class FarmTasksPage extends ConsumerStatefulWidget {
 class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
   RanchScope get scope => widget.scope;
   bool _loading = false;
+  bool _closed = false;
   String? _notice;
   final _starting = <String>{};
   final _topToast = MoxtonTopToastController();
@@ -52,6 +110,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
   @override
   void didUpdateWidget(covariant FarmTasksPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != widget.scope) _closed = false;
     if (oldWidget.scope != widget.scope ||
         oldWidget.refreshToken != widget.refreshToken) {
       Future.microtask(_refresh);
@@ -94,6 +153,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
   }
 
   Future<void> _quickSwipeCommit(Map<String, dynamic> task, bool start) async {
+    if (!start) return;
     final id = task['id'] as String;
     final member = ref.read(activeRanchMembershipProvider);
     if (member == null ||
@@ -111,14 +171,11 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
             scope,
             taskId: id,
             clientUuid: newFieldUuid(),
-            status: start ? 'IN_PROGRESS' : 'DONE',
+            status: 'IN_PROGRESS',
           );
       if (mounted) {
         final tr = RanchStrings.of(context).text;
-        _topToast.show(
-          tr(start ? 'taskSwipedStarted' : 'taskSwipedCompleted'),
-          type: start ? MoxtonToastType.info : MoxtonToastType.success,
-        );
+        _topToast.show(tr('taskSwipedStarted'), type: MoxtonToastType.info);
       }
     } on Object {
       if (mounted) {
@@ -135,6 +192,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
   }
 
   Future<void> _advance(Map<String, dynamic> task, bool start) async {
+    if (start) return _quickSwipeCommit(task, true);
     final member = ref.read(activeRanchMembershipProvider);
     if (member == null ||
         !member.canOperateTasks ||
@@ -142,22 +200,17 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         ref.read(activeRanchScopeProvider) != scope) {
       return;
     }
-    if (start) {
-      await _quickSwipeCommit(task, true);
-      return;
-    } else {
-      final saved = await showMoxtonSheet<bool>(
-        context,
-        (_) => _TaskCompletion(scope: scope, task: task),
-        title: RanchStrings.of(context).text('taskFinish'),
+    final saved = await showMoxtonSheet<bool>(
+      context,
+      (_) => _TaskCompletion(scope: scope, task: task),
+      title: RanchStrings.of(context).text('taskFinish'),
+    );
+    if (saved != true) return;
+    if (mounted) {
+      _topToast.show(
+        RanchStrings.of(context).text('taskSwipedCompleted'),
+        type: MoxtonToastType.success,
       );
-      if (saved != true) return;
-      if (mounted) {
-        _topToast.show(
-          RanchStrings.of(context).text('taskSwipedCompleted'),
-          type: MoxtonToastType.success,
-        );
-      }
     }
     if (mounted) unawaited(_refresh());
   }
@@ -181,98 +234,171 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         changes[row.targetId] = row;
       }
     }
-    final visible = (tasks.valueOrNull ?? [])
-        .where(
-          (t) =>
-              member.canSeeTask(scope, t) &&
-              (const {'TODO', 'IN_PROGRESS'}.contains(t['status']) ||
-                  changes.containsKey(t['id'])),
-        )
+    final allowed = (tasks.valueOrNull ?? [])
+        .where((t) => member.canSeeTask(scope, t))
         .toList();
-    final hidden = changes.keys
-        .where((id) => !visible.any((task) => task['id'] == id))
-        .length;
+    final visible = allowed.where((task) {
+      // 未同步完工和冲突留在待处理，直到收到服务端回执。
+      if (changes.containsKey(task['id'])) return !_closed;
+      return _closed
+          ? const {'DONE', 'CANCELLED'}.contains(task['status'])
+          : const {'TODO', 'IN_PROGRESS'}.contains(task['status']);
+    }).toList();
+    if (_closed) {
+      visible.sort((a, b) {
+        final left = _historyDate(a), right = _historyDate(b);
+        if (left == null) return right == null ? 0 : 1;
+        return right == null ? -1 : right.compareTo(left);
+      });
+    }
+    final hidden = _closed
+        ? 0
+        : changes.keys.toSet().difference({
+            for (final t in allowed) t['id'] as String,
+          }).length;
+    final types = visible.map((t) => t['target_type']).toSet();
+    final zones = <String, String>{
+      if (types.contains('ZONE'))
+        for (final z
+            in ref.watch(ranchCachedZonesProvider(scope)).valueOrNull ??
+                const <LocalZone>[])
+          z.zoneId: z.name,
+    };
+    final devices = <String, String>{
+      if (types.contains('DEVICE'))
+        for (final d
+            in ref.watch(ranchCachedDevicesProvider(scope)).valueOrNull ??
+                const <LocalDevice>[])
+          d.deviceSn: d.name,
+    };
+    final flocks = types.contains('FLOCK')
+        ? ref.watch(_flockNames(scope)).valueOrNull
+        : null;
+    final cache = types.any(const {'DEVICE', 'FLOCK', 'FIXED_ASSET'}.contains)
+        ? ref.watch(_targetCache(scope)).valueOrNull
+        : null;
+    String? targetName(Map<String, dynamic> task) {
+      final type = task['target_type'] as String? ?? 'NONE';
+      final id = task['target_id'] as String? ?? '';
+      final cached = cache?[(type, id)];
+      final name = switch (type) {
+        'ZONE' => zones[id],
+        'FLOCK' => flocks?[id] ?? cached,
+        'DEVICE' => devices[cached ?? id],
+        'FIXED_ASSET' => cached ?? tr('taskFixedAsset'),
+        _ => null,
+      };
+      return name == null || name.trim().isEmpty || name == id ? null : name;
+    }
+
     final bottomInset = math.max(
       96.0,
       MediaQuery.paddingOf(context).bottom + 84.0,
     );
     final listPadding = EdgeInsets.fromLTRB(
       MoxtonSpacing.page,
-      widget.embedded ? MoxtonSpacing.inline : MoxtonSpacing.tight,
+      MoxtonSpacing.tight,
       MoxtonSpacing.page,
       bottomInset,
     );
-    final content = MoxtonTopToastHost(
-      controller: _topToast,
-      child: tasks.hasError || mutations.hasError
-          ? RanchStateView(
-              state: RanchViewState.error,
-              title: tr('failureGeneric'),
-              actionLabel: tr('retry'),
-              onAction: _refresh,
-            )
-          : _notice == 'permissionDenied'
-          ? RanchStateView(
-              state: RanchViewState.error,
-              title: tr('permissionDenied'),
-              actionLabel: tr('retry'),
-              onAction: _refresh,
-            )
-          : (!tasks.hasValue || !mutations.hasValue)
-          ? Padding(
+    final list = tasks.hasError || mutations.hasError
+        ? RanchStateView(
+            state: RanchViewState.error,
+            title: tr('failureGeneric'),
+            actionLabel: tr('retry'),
+            onAction: _refresh,
+          )
+        : _notice == 'permissionDenied'
+        ? RanchStateView(
+            state: RanchViewState.error,
+            title: tr('permissionDenied'),
+            actionLabel: tr('retry'),
+            onAction: _refresh,
+          )
+        : (!tasks.hasValue || !mutations.hasValue)
+        ? Padding(
+            padding: listPadding,
+            child: const MoxtonSkeletonList(count: 3),
+          )
+        : RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: listPadding,
-              child: const MoxtonSkeletonList(count: 3),
-            )
-          : RefreshIndicator(
-              onRefresh: _refresh,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: listPadding,
-                children: [
-                  if (_notice != null && visible.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: MoxtonSpacing.tight,
-                      ),
-                      child: Text(
-                        tr(_notice!),
-                        style: const TextStyle(color: MoxtonColors.offline),
+              children: [
+                if (_notice != null && visible.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+                    child: Text(
+                      tr(_notice!),
+                      style: const TextStyle(color: MoxtonColors.offline),
+                    ),
+                  ),
+                if (!_closed && member.canOperateTasks && visible.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+                    child: Text(
+                      tr('taskQuickCompleteHint'),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                if (hidden > 0)
+                  MoxtonCard(child: Text(tr('taskBlocked', {'count': hidden}))),
+                if (visible.isEmpty && !_loading && hidden == 0)
+                  MoxtonCard(
+                    child: Text(
+                      tr(
+                        _notice != null && allowed.isEmpty
+                            ? 'taskNoCache'
+                            : _closed
+                            ? 'taskClosedEmpty'
+                            : 'taskEmpty',
                       ),
                     ),
-                  if (member.canOperateTasks && visible.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: MoxtonSpacing.tight,
-                      ),
-                      child: Text(
-                        tr('taskQuickCompleteHint'),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
+                  ),
+                for (final task in visible)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+                    child: _card(
+                      task,
+                      changes[task['id']],
+                      !_closed && member.canOperateTasks,
+                      targetName(task),
+                      task['target_type'] == 'ZONE' &&
+                              zones.containsKey(task['target_id'])
+                          ? MoxtonColors.zoneColor(
+                              task['target_id'] as String,
+                              zones.keys,
+                            )
+                          : null,
                     ),
-                  if (hidden > 0)
-                    MoxtonCard(
-                      child: Text(tr('taskBlocked', {'count': hidden})),
-                    ),
-                  if (visible.isEmpty && !_loading && hidden == 0)
-                    MoxtonCard(
-                      child: Text(
-                        tr(_notice == null ? 'taskEmpty' : 'taskNoCache'),
-                      ),
-                    ),
-                  for (final task in visible)
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: MoxtonSpacing.tight,
-                      ),
-                      child: _card(
-                        task,
-                        changes[task['id']],
-                        member.canOperateTasks,
-                      ),
-                    ),
-                ],
-              ),
+                  ),
+              ],
             ),
+          );
+    final content = Column(
+      children: [
+        if (!tasks.hasError &&
+            !mutations.hasError &&
+            _notice != 'permissionDenied')
+          Padding(
+            padding: MoxtonSpacing.pageSides,
+            child: SegmentedButton<bool>(
+              key: const ValueKey('task-status-segment'),
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(value: false, label: Text(tr('taskOpenTab'))),
+                ButtonSegment(value: true, label: Text(tr('taskClosedTab'))),
+              ],
+              selected: {_closed},
+              onSelectionChanged: (values) =>
+                  setState(() => _closed = values.single),
+            ),
+          ),
+        Expanded(
+          child: MoxtonTopToastHost(controller: _topToast, child: list),
+        ),
+      ],
     );
     if (widget.embedded) return content;
     return Scaffold(
@@ -294,6 +420,8 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     Map<String, dynamic> task,
     OfflineFieldQueueData? row,
     bool operate,
+    String? target,
+    Color? zoneColor,
   ) {
     final tr = RanchStrings.of(context).text;
     final pending = row?.status == 'pending';
@@ -308,6 +436,16 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         !failed &&
         const {'TODO', 'IN_PROGRESS'}.contains(status) &&
         !_starting.contains(task['id']);
+    final costItems = task['cost_items'] as List?;
+    final result = [
+      if (task['actual_qty'] != null)
+        tr('taskActualSummary', {
+          'qty': task['actual_qty'],
+          'unit': task['qty_unit'] ?? '',
+        }).trim(),
+      if (costItems != null && costItems.isNotEmpty)
+        tr('taskCostCount', {'count': costItems.length}),
+    ].join(' · ');
     final plan = [
       if (task['planned_date'] != null) task['planned_date'],
       if (task['planned_qty'] != null)
@@ -318,6 +456,8 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     ].join(' · ');
     final badgeColor = done
         ? MoxtonColors.success
+        : status == 'CANCELLED'
+        ? MoxtonColors.textMuted
         : start
         ? MoxtonColors.textSecondary
         : MoxtonColors.info;
@@ -329,9 +469,11 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         start ? 'taskSwipeReleaseStart' : 'taskSwipeReleaseComplete',
       ),
       actionColor: start ? MoxtonColors.info : MoxtonColors.success,
-      actionIcon: start ? Icons.play_arrow_rounded : Icons.check_rounded,
-      completedVisual: done,
-      onCommit: () => unawaited(_quickSwipeCommit(task, start)),
+      actionIcon: start ? Icons.play_arrow_rounded : Icons.edit_note_rounded,
+      completedVisual: done && !_closed,
+      onCommit: () => unawaited(
+        start ? _quickSwipeCommit(task, true) : _advance(task, false),
+      ),
       child: MoxtonCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -340,7 +482,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
               title: Text(
                 task['title'] as String,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  decoration: done
+                  decoration: done && !_closed
                       ? TextDecoration.lineThrough
                       : TextDecoration.none,
                   decorationColor: MoxtonColors.textMuted,
@@ -351,11 +493,61 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
                 color: badgeColor,
               ),
             ),
+            if (target != null || task['weather_sensitive'] == true) ...[
+              const SizedBox(height: MoxtonSpacing.iconGap),
+              Wrap(
+                spacing: MoxtonSpacing.iconGap,
+                runSpacing: MoxtonSpacing.inline,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (target != null)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          switch (task['target_type']) {
+                            'ZONE' => Icons.circle,
+                            'FLOCK' => Icons.pets_outlined,
+                            'DEVICE' => Icons.sensors_outlined,
+                            _ => Icons.inventory_2_outlined,
+                          },
+                          color: zoneColor ?? MoxtonColors.textSecondary,
+                          size: zoneColor == null
+                              ? MoxtonIconSize.small
+                              : MoxtonSpacing.iconGap,
+                        ),
+                        const SizedBox(width: MoxtonSpacing.iconGap),
+                        Flexible(
+                          child: Text(
+                            target,
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (task['weather_sensitive'] == true)
+                    MoxtonStatusBadge(
+                      label: tr('taskWeatherSensitive'),
+                      color: MoxtonColors.warning,
+                      icon: Icons.cloud_outlined,
+                    ),
+                ],
+              ),
+            ],
             if (plan.isNotEmpty) ...[
               const SizedBox(height: MoxtonSpacing.iconGap),
               Text(
                 plan,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontFeatures: MoxtonType.figures,
+                ),
+              ),
+            ],
+            if (_closed && result.isNotEmpty) ...[
+              const SizedBox(height: MoxtonSpacing.iconGap),
+              Text(
+                result,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
                   fontFeatures: MoxtonType.figures,
                 ),
               ),

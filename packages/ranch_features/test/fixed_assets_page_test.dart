@@ -213,7 +213,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('共 0 项资产'), findsOneWidget);
 
-    // 财务页顶栏口径胶囊按钮：默认「全口径」，点击切为「仅现金」。
+    // 财务页顶栏口径胶囊按钮：默认「全部口径」，点击切为「仅现金」。
     await tester.pumpWidget(
       buildPage(
         client: client,
@@ -223,7 +223,7 @@ void main() {
     await tester.pumpAndSettle();
     final pill = find.byKey(const ValueKey('finance-cash-basis-pill'));
     expect(pill, findsOneWidget);
-    expect(find.text('全口径'), findsOneWidget);
+    expect(find.text('全部口径'), findsOneWidget);
     await tester.tap(pill);
     await tester.pumpAndSettle();
     expect(find.text('仅现金'), findsOneWidget);

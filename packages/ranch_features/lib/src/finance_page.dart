@@ -67,6 +67,8 @@ class _FinancePageState extends ConsumerState<FinancePage> {
   String? _planId;
   int _selectedMonthIndex = 0;
   bool _cashOnly = false, _loading = true;
+  bool? _pendingBasis;
+  int _requestId = 0;
   String? _error;
 
   Map<String, dynamic> get _finance =>
@@ -123,32 +125,82 @@ class _FinancePageState extends ConsumerState<FinancePage> {
     return months.length - 1;
   }
 
+  Future<Map<String, dynamic>> _fetchReport(
+    String planId,
+    bool cashOnly,
+  ) async {
+    final query = Uri(
+      queryParameters: {'plan_id': planId, 'cash_only': '$cashOnly'},
+    ).query;
+    final result = await ref
+        .read(cloudHttpClientProvider)
+        .request(
+          'GET',
+          '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/reports/operating-bva?$query',
+          scope: scope,
+        );
+    return jsonDecode(result.body) as Map<String, dynamic>;
+  }
+
+  Future<void> _toggleBasis() async {
+    final planId = _planId;
+    if (planId == null || !_canRead) return;
+    MoxtonHaptics.selection();
+    final request = ++_requestId;
+    final next = !(_pendingBasis ?? _cashOnly);
+    setState(() => _pendingBasis = next);
+    try {
+      final report = await _fetchReport(planId, next);
+      if (!mounted || request != _requestId) return;
+      final redacted = redactFinanceReport(report, sensitive: _sensitive);
+      final months = _sortedMonths(redacted);
+      setState(() {
+        _report = redacted;
+        _cashOnly = next;
+        _pendingBasis = null;
+        _selectedMonthIndex = months.isEmpty
+            ? 0
+            : _selectedMonthIndex.clamp(0, months.length - 1);
+        _error = null;
+      });
+      showMoxtonToast(
+        context,
+        tr(next ? 'financeCashApplied' : 'financeAllApplied'),
+      );
+    } on Object {
+      if (!mounted || request != _requestId) return;
+      setState(() => _pendingBasis = null);
+      showMoxtonToast(
+        context,
+        tr('financeBasisFailed'),
+        type: MoxtonToastType.error,
+      );
+    }
+  }
+
   Future<void> _load() async {
     if (!_canRead) return;
+    final request = ++_requestId;
+    if (_pendingBasis != null) setState(() => _pendingBasis = null);
     ref.invalidate(mlaMarketIndicatorsProvider(scope));
     try {
       final plans = await _list('/finance/plans');
+      if (!mounted || request != _requestId) return;
       final accounts = _canWrite
           ? await _list('/finance/accounts')
           : <Map<String, dynamic>>[];
+      if (!mounted || request != _requestId) return;
       final enterprises = _canWrite
           ? await _list('/enterprises')
           : <Map<String, dynamic>>[];
+      if (!mounted || request != _requestId) return;
       final plan =
           plans.where((item) => item['id'] == _planId).firstOrNull ??
           plans.firstOrNull;
-      Map<String, dynamic> report = {};
-      if (plan != null) {
-        final result = await ref
-            .read(cloudHttpClientProvider)
-            .request(
-              'GET',
-              '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/reports/operating-bva?${Uri(queryParameters: {'plan_id': plan['id'].toString(), 'cash_only': '$_cashOnly'}).query}',
-              scope: scope,
-            );
-        report = (jsonDecode(result.body) as Map).cast<String, dynamic>();
-      }
-      if (!mounted) return;
+      final report = plan == null
+          ? <String, dynamic>{}
+          : await _fetchReport(plan['id'] as String, _cashOnly);
+      if (!mounted || request != _requestId) return;
       final redacted = redactFinanceReport(report, sensitive: _sensitive);
       final months = _sortedMonths(redacted);
       setState(() {
@@ -164,9 +216,9 @@ class _FinancePageState extends ConsumerState<FinancePage> {
         _error = null;
       });
     } on RanchFailure catch (failure) {
-      if (mounted) {
+      if (mounted && request == _requestId) {
         setState(() {
-          _error = failure.code;
+          _error = failure.code ?? 'loadError';
           _loading = false;
         });
       }
@@ -174,7 +226,15 @@ class _FinancePageState extends ConsumerState<FinancePage> {
   }
 
   Future<void> _addTransaction() async {
-    if (!_canWrite || _accounts.isEmpty) return;
+    if (!_canWrite) return;
+    if (_accounts.isEmpty) {
+      showMoxtonToast(
+        context,
+        tr('financeConfigureAccounts'),
+        type: MoxtonToastType.warning,
+      );
+      return;
+    }
     final submission = await Navigator.of(context, rootNavigator: true)
         .push<Map<String, dynamic>>(
           MaterialPageRoute<Map<String, dynamic>>(
@@ -243,8 +303,16 @@ class _FinancePageState extends ConsumerState<FinancePage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(tr('financeTitle')),
+        bottom: _pendingBasis == null
+            ? null
+            : const PreferredSize(
+                preferredSize: Size.fromHeight(MoxtonSpacing.inline),
+                child: LinearProgressIndicator(
+                  key: ValueKey('finance-basis-loading'),
+                ),
+              ),
         actions: [
-          if (_canRead && _plans.isNotEmpty)
+          if (!_loading && _plans.isNotEmpty)
             Padding(
               padding: const EdgeInsetsDirectional.only(
                 end: MoxtonSpacing.tight,
@@ -259,11 +327,7 @@ class _FinancePageState extends ConsumerState<FinancePage> {
                       ? Icons.payments_outlined
                       : Icons.account_balance_outlined,
                   trailingIcon: null,
-                  onTap: () {
-                    MoxtonHaptics.selection();
-                    setState(() => _cashOnly = !_cashOnly);
-                    _load();
-                  },
+                  onTap: _toggleBasis,
                 ),
               ),
             ),

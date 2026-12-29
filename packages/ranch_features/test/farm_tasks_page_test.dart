@@ -61,6 +61,8 @@ void main() {
     String level = 'operate',
     bool offline = false,
     bool empty = false,
+    List<Map<String, dynamic>>? tasks,
+    Future<void> Function(RanchDatabase)? seed,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 800);
@@ -68,15 +70,18 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     capture = GlobalKey();
     db = RanchDatabase.memory();
+    final records =
+        tasks ?? (empty ? <Map<String, dynamic>>[] : [mine, another]);
+    if (offline) await db.saveTasks(scope, records);
+    await seed?.call(db);
     final client = CloudHttpClient(
       Uri.parse('https://cloud.invalid'),
       credentials: const CloudCredential('token'),
       transport: MockClient((request) async {
         if (offline) throw http.ClientException('offline');
-        return http.Response(jsonEncode(empty ? [] : [mine, another]), 200);
+        return http.Response(jsonEncode(records), 200);
       }),
     );
-    if (offline) await db.saveTasks(scope, [mine, another]);
     final container = ProviderContainer(
       overrides: [
         ranchDatabaseProvider.overrideWithValue(db),
@@ -180,6 +185,191 @@ void main() {
     await mount(tester, empty: true);
     expect(find.text('No open tasks'), findsOneWidget);
     await checkView(tester, 'empty');
+    await tester.tap(find.text('Closed'));
+    await tester.pumpAndSettle();
+    expect(find.text('No closed tasks'), findsOneWidget);
+  });
+
+  testWidgets('按账号和牧场解析分区色点、天气标记与畜群名称', (tester) async {
+    await mount(
+      tester,
+      offline: true,
+      tasks: [
+        {
+          ...mine,
+          'title': 'Seed',
+          'target_type': 'ZONE',
+          'target_id': 'z',
+          'weather_sensitive': true,
+        },
+        {
+          ...mine,
+          'id': 't2',
+          'title': 'Count',
+          'target_type': 'FLOCK',
+          'target_id': 'f',
+        },
+      ],
+      seed: (db) async {
+        await db
+            .into(db.localZones)
+            .insert(
+              LocalZone(
+                accountId: 'a',
+                ranchId: 'r',
+                zoneId: 'z',
+                name: 'West hill',
+                version: 1,
+                updatedAt: DateTime.utc(2026),
+              ),
+            );
+        for (final user in ['a', 'other']) {
+          await db
+              .into(db.localFlocks)
+              .insert(
+                LocalFlock(
+                  accountId: user,
+                  ranchId: 'r',
+                  flockId: 'f',
+                  number: '17',
+                  name: user == 'a' ? 'Merino' : 'Other flock',
+                  status: 'active',
+                  version: 1,
+                ),
+              );
+        }
+      },
+    );
+    expect(find.text('West hill'), findsOneWidget);
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.circle)).color,
+      MoxtonColors.zonePalette.first,
+    );
+    expect(find.text('Weather sensitive'), findsOneWidget);
+    expect(find.text('Merino'), findsOneWidget);
+    expect(find.text('Other flock'), findsNothing);
+    await checkView(tester, 'targets');
+  });
+
+  testWidgets('云端设备 ID 映射本机序列号，资产缓存更新后替换类型标签', (tester) async {
+    await mount(
+      tester,
+      tasks: [
+        {
+          ...mine,
+          'title': 'Clean',
+          'target_type': 'DEVICE',
+          'target_id': 'device-id',
+        },
+        {
+          ...mine,
+          'id': 't2',
+          'title': 'Repair',
+          'target_type': 'FIXED_ASSET',
+          'target_id': 'asset-id',
+        },
+      ],
+      seed: (db) async {
+        await db.cacheDevices(scope, [
+          {
+            'id': 'device-id',
+            'device_sn': 'SN-7',
+            'product_type': 'wool_analyzer',
+            'name': 'Shed scale',
+            'status': 'active',
+          },
+        ]);
+        await db.putCloudCache(
+          const RanchScope(userId: 'a', ranchId: 'other'),
+          'cloud:fixed-assets',
+          [
+            {'id': 'asset-id', 'name': 'Other pump'},
+          ],
+        );
+      },
+    );
+    expect(find.text('Shed scale'), findsOneWidget);
+    expect(find.text('Fixed asset'), findsOneWidget);
+    expect(find.textContaining('asset-id'), findsNothing);
+    expect(find.text('Other pump'), findsNothing);
+    await db.putCloudCache(scope, 'cloud:fixed-assets', [
+      {'id': 'asset-id', 'name': 'Wind pump'},
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('Wind pump'), findsOneWidget);
+  });
+
+  testWidgets('未命中缓存及无目标时不暴露目标 ID', (tester) async {
+    const missing = '4c5c104a-ce97-490b-8f16-e8778de31de2';
+    await mount(
+      tester,
+      level: 'read',
+      tasks: [
+        for (final type in ['ZONE', 'DEVICE', 'FLOCK', 'NONE'])
+          {
+            ...mine,
+            'id': type,
+            'title': type,
+            'target_type': type,
+            'target_id': missing,
+          },
+      ],
+    );
+    expect(find.text('NONE'), findsOneWidget);
+    expect(find.textContaining(missing), findsNothing);
+    expect(find.text('Weather sensitive'), findsNothing);
+  });
+
+  testWidgets('已结束按完成时间或计划日倒序，只展示有权限的历史与实际量费用', (tester) async {
+    await mount(
+      tester,
+      tasks: [
+        mine,
+        {
+          ...mine,
+          'id': 'a',
+          'title': 'Fence',
+          'status': 'DONE',
+          'planned_date': '2026-12-30',
+          'completed_at': '2026-12-03T08:00:00Z',
+          'actual_qty': 2.5,
+          'cost_items': [
+            {'id': '1'},
+            {'id': '2'},
+          ],
+        },
+        {
+          ...mine,
+          'id': 'b',
+          'title': 'Shear',
+          'status': 'CANCELLED',
+          'planned_date': '2026-12-12',
+        },
+        {...another, 'status': 'DONE'},
+      ],
+    );
+    expect(find.text('Start task'), findsOneWidget);
+    expect(find.text('Fence'), findsNothing);
+    await tester.tap(find.text('Closed'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hidden task'), findsNothing);
+    expect(find.text('Start task'), findsNothing);
+    expect(find.text('Complete task'), findsNothing);
+    expect(find.text('Cancelled'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Shear')).dy,
+      lessThan(tester.getTopLeft(find.text('Fence')).dy),
+    );
+    expect(find.textContaining('Actual 2.5 m'), findsOneWidget);
+    expect(find.textContaining('Cost items: 2'), findsOneWidget);
+    await tester.drag(find.text('Fence'), const Offset(190, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoxtonSheetStackSurface), findsNothing);
+    expect(await db.pendingFieldMutations(scope), isEmpty);
+    await checkView(tester, 'closed');
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start task'), findsOneWidget);
   });
 
   for (final level in ['read', 'none']) {
@@ -235,6 +425,11 @@ void main() {
     });
     expect(find.text('Completed'), findsOneWidget);
     expect(find.text('Pending sync'), findsOneWidget);
+    await tester.tap(find.text('Closed'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pending sync'), findsNothing);
+    expect(find.text('No closed tasks'), findsOneWidget);
+    expect(find.textContaining('unsynced entries'), findsNothing);
   });
 
   testWidgets('Shots 1288: 任务完工弹窗内拉起单位二级选择器时底层缩退，保留输入值与校验报错可见', (tester) async {
@@ -278,9 +473,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Shots 0381: 短拖取消不提交，快滑右扫快速打卡与完工并弹顶部 Toast，常规按钮保留', (
-    tester,
-  ) async {
+  testWidgets('短拖取消，右滑开始，再滑只打开填报抽屉，取消后可重新填报', (tester) async {
     await mount(tester, offline: true);
     final cardTitle = find.text(mine['title'] as String);
 
@@ -300,8 +493,17 @@ void main() {
     expect(completeBtn, findsOneWidget);
     expect(tester.getSize(completeBtn).height, greaterThanOrEqualTo(48));
 
-    // 再次右滑快速完工，弹出顶部完工 Toast 并入队 DONE。
     await tester.drag(cardTitle, const Offset(190, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoxtonSheetStackSurface), findsOneWidget);
+    expect(await db.pendingFieldMutations(scope), hasLength(1));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(await db.pendingFieldMutations(scope), hasLength(1));
+    await tester.drag(cardTitle, const Offset(190, 0));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).first, '4');
+    await tester.tap(find.widgetWithText(FilledButton, 'Complete task'));
     await tester.pumpAndSettle();
     expect(find.text('Task completed · queued for sync'), findsOneWidget);
 
@@ -311,6 +513,12 @@ void main() {
         .map((r) => jsonDecode(r.payloadJson)['status'])
         .toSet();
     expect(statuses, {'IN_PROGRESS', 'DONE'});
+    expect(
+      queued
+          .map((r) => jsonDecode(r.payloadJson))
+          .singleWhere((p) => p['status'] == 'DONE')['actual_qty'],
+      4,
+    );
     expect(tester.takeException(), isNull);
   });
 
