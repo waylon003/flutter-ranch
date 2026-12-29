@@ -293,7 +293,7 @@ function draw(time: number) {
     camera.lookAt(controls.target)
     labelsDirty = true
   }
-  world.animate(time, width, height)
+  world.animate(time, width, height, camera.position.distanceTo(controls.target))
   renderer.render(world.scene, camera)
   if (moved || labelsDirty) {
     projectLabels()

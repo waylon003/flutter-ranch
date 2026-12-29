@@ -35,7 +35,7 @@ import type { MapTransferEdge, ZoneOverlayData } from '../map/types'
 import type { Point, Zone } from '../workspace'
 import { pointInPolygon } from '../zoneColors'
 import { cachedRunner, loadModel, type ModelName, type ModelPart } from './assets'
-import { planGates, tripMs, type Gap } from './farmGates'
+import { gateClearance, planGates, tripMs, type Gap } from './farmGates'
 import type { createProjection } from './projection'
 import { makeTerrain, type Survey, type Terrain } from './terrain'
 
@@ -131,7 +131,7 @@ function sharedGate(from: Point[], to: Point[], tolerance: number) {
       gate = [x + dx * mid, z + dz * mid]
     }
   }
-  return gate
+  return gate && { center: gate, width: best }
 }
 
 function trail(
@@ -172,7 +172,7 @@ function trail(
     z = v
   }
   if (gate) {
-    lineTo(gate[0], gate[1])
+    lineTo(gate.center[0], gate.center[1])
     lineTo(end.x, end.z)
   } else {
     for (let i = 1; i <= 32; i++) {
@@ -194,11 +194,13 @@ function trail(
     }
     return out.lerpVectors(points[lo], points[hi], (at - lengths[lo]) / (lengths[hi] - lengths[lo]))
   }
-  return { points, lengths, distance, sample }
+  return { points, lengths, distance, sample, gateWidth: gate?.width ?? Infinity }
 }
 
 function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean, cuts?: Gap[][]) {
   const { step, sampleTerrainHeight: h } = terrain
+  // 保留原来的桩数和警示带范围，实体围栏最高 1.5 米。
+  const postScale = Math.min(scale, 100)
   const points: Vector3[] = []
   const stakes: Vector3[] = []
   const offsets: Point[] = []
@@ -221,7 +223,7 @@ function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean,
     function vertex(t: number) {
       const px = x + dx * t,
         pz = z + dz * t
-      points.push(new Vector3(px, h(px, pz) + scale * 0.0014, pz))
+      points.push(new Vector3(px, h(px, pz) + postScale * 0.0014, pz))
       offsets.push([-dz / distance, dx / distance])
     }
     for (let j = 1; j < knots.length; j++) {
@@ -248,14 +250,14 @@ function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean,
     new LineBasicMaterial({ toneMapped: false }),
   )
   const posts = new InstancedMesh(
-    new CylinderGeometry(0.00145 * scale, 0.0021 * scale, 0.015 * scale, 5),
+    new CylinderGeometry(0.00145 * postScale, 0.0021 * postScale, 0.015 * postScale, 5),
     new MeshStandardMaterial({ color: '#493626' }),
     stakes.length,
   )
   const dummy = new Object3D()
   stakes.forEach((point, i) => {
     dummy.position.copy(point)
-    dummy.position.y += 0.006 * scale
+    dummy.position.y += 0.006 * postScale
     dummy.updateMatrix()
     posts.setMatrixAt(i, dummy.matrix)
   })
@@ -264,7 +266,7 @@ function fence(ring: Point[], terrain: Terrain, scale: number, warning: boolean,
   const wire = new LineBasicMaterial({ color: '#bdc4c5', transparent: true, opacity: 0.62 })
   for (const level of [0.42, 0.82]) {
     const strand = new LineSegments(line.geometry, wire)
-    strand.position.y = (0.015 * level - 0.0014) * scale
+    strand.position.y = (0.015 * level - 0.0014) * postScale
     line.add(strand)
   }
 
@@ -427,6 +429,10 @@ function transferSpecies(edge: MapTransferEdge, overlays: Record<string, ZoneOve
   return flock && isCattle(flock) ? 'niu' : 'yang'
 }
 
+// 资产最长水平边已归一化为 1，草场和转场共用米制体长。
+const bodyLength = { yang: 1.5, niu: 2.6 }
+const maxOverviewScale = 1.8
+
 // 以身长为单位的前后间距和侧向偏移。领头先进入，队尾离开后整队才进入下一轮。
 const formation = [
   [0, 0],
@@ -442,14 +448,15 @@ function transferTeam(
   path: ReturnType<typeof trail>,
   name: 'yang' | 'niu',
   terrain: Terrain,
-  radius: number,
   index: number,
   total: number,
 ) {
   const group = new Group()
   const cow = name === 'niu'
-  const length = Math.min(radius * (cow ? 0.041 : 0.033), path.distance * 0.043)
+  const limit = Math.min(path.distance * 0.043, path.gateWidth / (2 * gateClearance))
+  const length = Math.min(bodyLength[name], limit)
   const tail = formation[formation.length - 1][0] * length
+  const gateRanges: Gap[] = []
   const { contact, shadow, shade } = contactShadows(formation.length, terrain)
   contact.frustumCulled = false
   group.add(contact)
@@ -501,15 +508,26 @@ function transferTeam(
     opacity = dim ? 0.28 : 1
     contact.material.opacity = opacity
   }
-  function animate(time: number) {
+  function animate(time: number, overviewScale: number) {
     const t = elapsed(time)
     group.visible = t < tripMs
     if (!group.visible) return
     const progress = (t / tripMs) * (path.distance + tail)
+    // 门前收回远景放大，队尾离门后再展开。里程、门宽和开关时刻只使用真实体长。
+    let spacing = length
+    if (overviewScale > 1 && length < limit) {
+      let room = path.distance + tail - progress
+      for (let i = 0; i < gateRanges.length; i++) {
+        const range = gateRanges[i]
+        room = Math.min(room, Math.max(range[0] - progress, progress - range[1]))
+      }
+      const expanded = Math.min(limit, length * overviewScale)
+      spacing = MathUtils.lerp(length, expanded, MathUtils.smoothstep(room, 0, 3 * tail))
+    }
     for (let i = 0; i < members.length; i++) {
       const member = members[i]
       const body = member.body
-      const at = MathUtils.clamp(progress - formation[i][0] * length, 0, path.distance)
+      const at = MathUtils.clamp(progress - formation[i][0] * spacing, 0, path.distance)
       const fade = MathUtils.smoothstep(Math.min(at, path.distance - at), 0, path.distance * 0.1)
       path.sample(at, centre)
       path.sample(Math.max(0, at - length * 0.4), before)
@@ -517,7 +535,7 @@ function transferTeam(
       const yaw = Math.atan2(after.x - before.x, after.z - before.z)
       const stride = time * 0.014 + i * 2.4
       const sway = Math.sin(stride)
-      const size = length * fade
+      const size = spacing * fade
       // 领头始终走在中心线上，确保经过共用围栏的门中点。
       const lateral = i === 0 ? 0 : (formation[i][1] + 0.035 * sway) * size
       const x = centre.x + Math.cos(yaw) * lateral,
@@ -539,6 +557,7 @@ function transferTeam(
     edge,
     points: path.points,
     lengths: path.lengths,
+    gateRanges,
     length,
     tail,
     elapsed,
@@ -554,7 +573,6 @@ function transferTeam(
 function flock(
   ring: Point[],
   center: Point,
-  size: number,
   data: ZoneOverlayData,
   terrain: Terrain,
   obstacles: Footprint[],
@@ -576,19 +594,21 @@ function flock(
         : 0
   const random = randomSource()
   const space = clearance(center, ring)
-  const unit = Math.min(size, space / 16)
+  // 简模以 2.12 个局部单位近似一身长，分布范围与模型大小分开计算。
+  const localLength = 2.12
+  const spread = Math.min(18, space * 0.6)
   let placed = 0
   const batches: Record<'yang' | 'niu', Animal[]> = { yang: [], niu: [] }
   for (let attempt = 0; attempt < count * 60 && placed < count; attempt++) {
     const i = placed
     const cow = Math.round(((i + 1) * cows) / count) > Math.round((i * cows) / count)
-    const u = unit * (cow ? 1.38 : 1)
+    const u = Math.min(bodyLength[cow ? 'niu' : 'yang'] / localLength, space / 16)
     const stride = u * (0.32 + random() * 0.38)
     // 包含转身、低头后的完整包围圆，以及漫步半径。
-    const radius = 1.55 * u + stride
+    const radius = 1.55 * u * maxOverviewScale + stride
     const cluster = ((attempt % 3) - 1) * 0.45
-    const x = center[0] + cluster * space + (random() + random() - 1) * unit * 10
-    const z = center[1] + space * (0.32 - Math.abs(cluster)) + (random() + random() - 1) * unit * 10
+    const x = center[0] + cluster * space + (random() + random() - 1) * spread
+    const z = center[1] + space * (0.32 - Math.abs(cluster)) + (random() + random() - 1) * spread
     if (!pointInPolygon([x, z], ring) || clearance([x, z], ring) < radius) continue
     if (obstacles.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.radius + radius) ** 2)) continue
     const animal = { x, z, radius, unit: u, stride, angle: random() * Math.PI * 2, phase: i * 2.4 }
@@ -598,7 +618,7 @@ function flock(
   }
 
   const root = new Group()
-  const updates: Array<(time: number) => void> = []
+  const updates: Array<(time: number, overviewScale: number) => void> = []
   const materials: MeshStandardMaterial[] = []
   let night = false
   function light(dark: boolean) {
@@ -622,7 +642,7 @@ function flock(
       light(night)
       const dummy = new Object3D()
       const h = terrain.sampleTerrainHeight
-      function move(time: number) {
+      function move(time: number, overviewScale: number) {
         const t = time * 0.001
         for (let i = 0; i < animals.length; i++) {
           const a = animals[i]
@@ -638,30 +658,31 @@ function flock(
             Math.atan2(dx, 2 * a.unit),
             'ZXY',
           )
-          dummy.scale.setScalar(a.unit * 2.12)
+          dummy.scale.setScalar(a.unit * localLength * overviewScale)
           dummy.updateMatrix()
           mesh.setMatrixAt(i, dummy.matrix)
           part.morphTargetInfluences![0] = 0.5 + 0.5 * Math.sin(t * 0.73 + a.phase)
           mesh.setMorphAt(i, part)
-          shadow(i, x, z, a.unit)
+          shadow(i, x, z, a.unit * overviewScale)
         }
         mesh.instanceMatrix.needsUpdate = true
         mesh.morphTexture!.needsUpdate = true
         shade.needsUpdate = true
       }
-      move(performance.now())
+      move(performance.now(), maxOverviewScale)
+      const driftMargin = animals[0].unit * 2
       mesh.computeBoundingSphere()
-      mesh.boundingSphere!.radius += unit * 2
+      mesh.boundingSphere!.radius += driftMargin
       shadows.computeBoundingSphere()
-      shadows.boundingSphere!.radius += unit * 2
+      shadows.boundingSphere!.radius += driftMargin
       updates.push(move)
       root.remove(fallback)
       disposeTree(fallback)
       root.add(mesh)
     })
   }
-  function animate(time: number) {
-    if (root.visible) for (let i = 0; i < updates.length; i++) updates[i](time)
+  function animate(time: number, overviewScale: number) {
+    if (root.visible) for (let i = 0; i < updates.length; i++) updates[i](time, overviewScale)
   }
   return { root, animate, light }
 }
@@ -686,7 +707,7 @@ function disposeTree(root: Object3D, disposeTextures = true) {
 // 屋脊沿东西向，基础下沿埋入坡面，双坡铁皮屋顶、檐口和卷帘门以本地坐标建模。
 function shearingShed(ring: Point[], origin: Point, scale: number, terrain: Terrain, upgrade: Upgrade) {
   const group = new Group()
-  const unit = Math.min(clearance(origin, ring) * 0.56, scale * 0.085)
+  const unit = Math.min(clearance(origin, ring) * 0.56, scale * 0.085, 12)
   const [x, z] = origin
   const h = terrain.sampleTerrainHeight
   const base = h(x, z)
@@ -921,7 +942,8 @@ function buildPlot(
   let edge: Point = [0, 0],
     margin = Infinity
   for (let i = 0; i < 16; i++) {
-    const angle = (i * Math.PI) / 8
+    // 错开半个采样步，给矩形草场中央通往围栏中点的转场路线留出空间。
+    const angle = ((i + 0.5) * Math.PI) / 8
     const point: Point = [
       center[0] + space * 0.83 * Math.cos(angle),
       center[1] + space * 0.83 * Math.sin(angle),
@@ -932,9 +954,9 @@ function buildPlot(
       margin = gap
     }
   }
-  if (zone.land_use === 'PASTURE') place(group, waterStation(), ...edge, unit)
+  if (zone.land_use === 'PASTURE') place(group, waterStation(), ...edge, Math.min(unit, 3.6))
   if (zone.land_use === 'YARD' || zone.land_use === 'FODDER') {
-    const size = unit * 0.54
+    const size = Math.min(unit * 0.54, 1.6)
     const angle = Math.atan2(edge[0] - center[0], edge[1] - center[1])
     for (let i = -1; i <= 1; i++) {
       const bale = hayRoll()
@@ -956,10 +978,7 @@ function buildPlot(
       unit,
     )
   })
-  const cluster =
-    data.flockCount && space > 0
-      ? flock(ring, center, scale * 0.0085, data, terrain, obstacles, upgrade)
-      : null
+  const cluster = data.flockCount && space > 0 ? flock(ring, center, data, terrain, obstacles, upgrade) : null
   if (cluster) group.add(cluster.root)
 
   return {
@@ -1062,7 +1081,7 @@ export function buildScene(
     paths.length = 0
     for (const [index, { edge, start, end, name }] of visible.entries()) {
       const path = trail(edge, start, end, terrain, projection)
-      const team = transferTeam(edge, path, name, terrain, radius, index, visible.length)
+      const team = transferTeam(edge, path, name, terrain, index, visible.length)
       team.light(night)
       paths.push(team)
       routes.add(team.group)
@@ -1210,8 +1229,11 @@ export function buildScene(
   }
   let lastShadow = 0
   const hasFlocks = plots.some((plot) => plot.cluster)
-  function animate(time: number, width: number, height: number) {
+  // 最大放大距离为半径的 0.12 倍，近景始终保持原尺寸。
+  const near = Math.max(100, radius * 0.5)
+  function animate(time: number, width: number, height: number, distance: number) {
     viewport.set(width, height)
+    const overviewScale = MathUtils.lerp(1, maxOverviewScale, MathUtils.smoothstep(distance, near, near * 3))
     // 软阴影逐帧跟随，较昂贵的太阳投影仅随缓慢位移间歇刷新。
     if (hasFlocks && time - lastShadow > 1500) {
       sun.shadow.needsUpdate = true
@@ -1219,10 +1241,10 @@ export function buildScene(
     }
     for (let i = 0; i < plots.length; i++) {
       const plot = plots[i]
-      plot.cluster?.animate(time)
+      plot.cluster?.animate(time, overviewScale)
       if (plot.boundary.wall) plot.boundary.wall.material.opacity = 0.82 + 0.17 * Math.sin(time * 0.0027)
     }
-    for (let i = 0; i < paths.length; i++) paths[i].animate(time)
+    for (let i = 0; i < paths.length; i++) paths[i].animate(time, overviewScale)
     for (let i = 0; i < gates.length; i++) gates[i].animate(time)
   }
   function dispose() {

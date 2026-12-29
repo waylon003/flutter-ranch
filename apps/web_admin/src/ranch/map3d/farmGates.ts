@@ -12,12 +12,15 @@ import type { Point } from '../workspace'
 import type { Terrain } from './terrain'
 
 export const tripMs = 8500
+// 半门宽覆盖编队最外侧的横移、摆动、半个身长和门柱余量。
+export const gateClearance = 1.38
 
 type Passage = {
   points: Vector3[]
   lengths: number[]
   length: number
   tail: number
+  gateRanges: Gap[]
   period: number
   elapsed: (time: number) => number
 }
@@ -68,7 +71,7 @@ function fenceAxes(rings: Map<string, Point[]>, tolerance: number) {
 function crossings(axis: FenceAxis, team: Passage, openings: Opening[]) {
   const { points, lengths, length, tail } = team
   const { x, z, dx, dz } = axis
-  const clearance = length * 1.38
+  const clearance = length * gateClearance
   const ms = tripMs / (lengths[lengths.length - 1] + tail)
   let first = Infinity,
     last = 0,
@@ -99,7 +102,10 @@ function crossings(axis: FenceAxis, team: Passage, openings: Opening[]) {
       )
     }
     if (Math.abs(d1) <= clearance && i + 1 < points.length) continue
-    if (crosses) openings.push({ low, high, visits: [{ team, enter: first * ms, exit: (last + tail) * ms }] })
+    if (crosses) {
+      team.gateRanges.push([first, last + tail])
+      openings.push({ low, high, visits: [{ team, enter: first * ms, exit: (last + tail) * ms }] })
+    }
     first = low = Infinity
     high = -Infinity
     crosses = false
@@ -123,7 +129,7 @@ function slidingGate(axis: FenceAxis, opening: Opening, span: Gap, terrain: Terr
     high = Math.min(span[1], opening.high)
   const mid = (low + high) / 2,
     half = (high - low) / 2
-  const height = Math.min(radius * 0.023, half * 0.52)
+  const height = Math.min(1.45, radius * 0.023, half * 0.6)
   const root = new Group()
   root.position.set(axis.x + mid * axis.dx, 0, axis.z + mid * axis.dz)
   root.rotation.y = -Math.atan2(axis.dz, axis.dx)
@@ -281,7 +287,7 @@ export function planGates(rings: Map<string, Point[]>, teams: Passage[], terrain
     for (let i = 0; i < openings.length; i++) {
       const gate = openings[i]
       // 重叠门洞只建一扇门，所有经过这里的小队都离开后才允许关闭。
-      while (i + 1 < openings.length && openings[i + 1].low <= gate.high + radius * 0.008) {
+      while (i + 1 < openings.length && openings[i + 1].low <= gate.high + Math.min(0.8, radius * 0.008)) {
         const next = openings[++i]
         gate.high = Math.max(gate.high, next.high)
         gate.visits.push(...next.visits)
