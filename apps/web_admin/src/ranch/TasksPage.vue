@@ -8,7 +8,6 @@ import {
   NFormItem,
   NInput,
   NInputNumber,
-  NModal,
   NSelect,
   NSkeleton,
   NTag,
@@ -57,12 +56,6 @@ interface CostItem {
   unit: string
   unit_cost: number | null
   total_cost: number | null
-}
-
-interface TaskPhoto {
-  id: string
-  url?: string
-  failed: boolean
 }
 
 interface FarmTask {
@@ -144,8 +137,8 @@ const viewMode = ref<'kanban' | 'table'>('kanban')
 const dialog = ref<'edit' | 'detail' | ''>('')
 const selected = ref<FarmTask>()
 const showCancel = ref(false)
-const photos = ref<TaskPhoto[]>([])
-const preview = ref<TaskPhoto>()
+const canUploadPhotos = computed(() => !!selected.value && canAct(selected.value)
+  && ['TODO', 'IN_PROGRESS'].includes(selected.value.status))
 const categories = ['LIVESTOCK', 'PADDOCK', 'MAINTENANCE', 'GENERAL']
 const targetTypes: TargetType[] = ['ZONE', 'FLOCK', 'FIXED_ASSET', 'DEVICE', 'NONE']
 
@@ -366,22 +359,7 @@ function openDetail(item: FarmTask) {
   selected.value = item
   actualQty.value = item.actual_qty
   costs.value = item.cost_items.map(cost => ({ ...cost }))
-  loadPhotos(item)
   dialog.value = 'detail'
-}
-
-function loadPhotos(task: FarmTask) {
-  preview.value = undefined
-  const keys = [...new Set(task.photos ?? [])]
-  photos.value = keys.map((key, index) => ({ id: store.photoId(task.id, key) || String(index), failed: false }))
-  for (const [index, photo] of photos.value.entries()) {
-    void store.resolve(task.id, keys[index])
-      .then(url => {
-        photo.url = url
-        photo.failed = !url
-      })
-      .catch(() => { photo.failed = true })
-  }
 }
 
 function changeTargetType() {
@@ -444,17 +422,13 @@ function complete() {
     }))
     await completeField.value?.upload(selected.value!.id, key => {
       const task = selected.value!
-      if (!task.photos.includes(key)) {
-        task.photos.push(key)
-        loadPhotos(task)
-      }
+      if (!task.photos.includes(key)) task.photos.push(key)
     })
     const completed = await api<FarmTask>('/tasks/' + selected.value!.id + '/complete', 'POST', {
       actual_qty: actualQty.value ?? undefined,
       cost_items,
     })
     selected.value = completed
-    loadPhotos(completed)
     actualQty.value = completed.actual_qty
     costs.value = completed.cost_items
     await refresh()
@@ -954,7 +928,7 @@ onMounted(refresh)
     :title="titleText"
     :subtitle="selected?.title"
     wide
-    :close-on-esc="!showCancel && !preview"
+    :close-on-esc="!showCancel"
     :busy="action.busy.value"
     :error="showCancel ? '' : action.error.value"
     @cancel="dialog = ''"
@@ -989,31 +963,10 @@ onMounted(refresh)
         <h3>{{ t('notes') }}</h3>
         <p>{{ selected.notes }}</p>
       </section>
-      <section v-if="photos.length" class="task-photos" data-testid="task-detail-photos">
+      <section v-if="selected.photos?.length || canUploadPhotos" class="task-photos" data-testid="task-detail-photos">
         <h3>{{ t('taskPhotos') }}</h3>
-        <div class="task-photo-grid">
-          <template v-for="(photo, index) in photos" :key="index">
-            <span v-if="photo.failed" class="muted" :data-testid="'task-photo-unavailable-' + index">
-              {{ t('taskPhotoUnavailable') }}
-            </span>
-            <button
-              v-else-if="photo.url"
-              type="button"
-              :data-testid="'task-photo-' + photo.id"
-              :aria-label="t('zoomPhoto') + ' ' + (index + 1)"
-              @click="preview = photo"
-            >
-              <img :src="photo.url" :alt="t('taskPhotos')" @error="photo.failed = true" />
-            </button>
-            <NSkeleton v-else height="96px" />
-          </template>
-        </div>
-      </section>
-
-      <section v-if="canAct(selected) && ['TODO', 'IN_PROGRESS'].includes(selected.status)" class="task-photos">
-        <h3 v-if="!photos.length">{{ t('taskPhotos') }}</h3>
         <PhotoField ref="completeField" prefix="task-complete-photo" :store="store" :owner="selected.id"
-          :busy="action.busy.value" :label="t('taskPhotos')" />
+          :photos="selected.photos" :readonly="!canUploadPhotos" :busy="action.busy.value" :label="t('taskPhotos')" />
       </section>
       <p v-if="selected.status === 'DONE'" class="task-notice is-done">{{ t('taskAlreadyDone') }}</p>
       <p v-else-if="selected.status === 'CANCELLED'" class="alert">{{ t('taskCancelled') }}</p>
@@ -1173,14 +1126,6 @@ onMounted(refresh)
     cancel-test-id="task-cancel-dismiss-btn"
     @confirm="cancelTask"
   />
-
-  <NModal :show="!!preview" @update:show="visible => { if (!visible) preview = undefined }">
-    <div class="task-photo-preview" data-testid="task-photo-preview">
-      <img v-if="preview && !preview.failed" :src="preview.url" :alt="t('taskPhotos')" @error="preview.failed = true" />
-      <span v-else>{{ t('taskPhotoUnavailable') }}</span>
-      <NButton data-testid="task-photo-close-btn" @click="preview = undefined">{{ t('close') }}</NButton>
-    </div>
-  </NModal>
 </template>
 
 <style scoped>
@@ -1427,40 +1372,6 @@ onMounted(refresh)
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.task-photo-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 10px;
-}
-.task-photo-grid > button, .task-photo-grid > span {
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 8px;
-  background: var(--nav);
-  padding: 0;
-  overflow: hidden;
-  height: 96px;
-  font-size: 12px;
-}
-.task-photo-grid img {
-  width: 100%;
-  height: 96px;
-  object-fit: cover;
-  cursor: zoom-in;
-}
-.task-photo-preview {
-  display: grid;
-  justify-items: center;
-  gap: 12px;
-  width: fit-content;
-  color: white;
-}
-.task-photo-preview img {
-  max-width: 94vw;
-  max-height: 82dvh;
-  border-radius: 8px;
 }
 .detail-kv-grid {
   display: grid;
