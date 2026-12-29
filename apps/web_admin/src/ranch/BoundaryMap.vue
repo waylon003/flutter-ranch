@@ -6,7 +6,6 @@ import { formatDisplayDate } from './date'
 import IconGlyph from './IconGlyph.vue'
 import { area, boundaryIssue, distance, project, unproject } from './geometry'
 import { configured, geocode, loadMaps, observeFailure } from './maps'
-import { flockFrame, flockPoints, interpolate, sharedGate } from './map/replay'
 import type { MapSummaryTransfer, MapTransferEdge, ZoneOverlayData } from './map/types'
 import { ZONE_PALETTE, hexAlpha, pointInPolygon, visualCenter, zoneColor } from './zoneColors'
 import type { Point, Zone } from './workspace'
@@ -48,7 +47,6 @@ const emit = defineEmits<{
   'hover-transfer': [id: string | null]
   'select-transfer': [transfer: MapTransferEdge]
   'open-transfer-detail': [transfer: MapSummaryTransfer]
-  'replay-transfer': [transfer: MapTransferEdge]
   'clear-transfer-lock': []
   'blank-click': []
   'update:show-devices': [value: boolean]
@@ -217,68 +215,7 @@ const selectedBadge = computed(() => {
   }
 })
 
-interface Playback {
-  edge: MapTransferEdge
-  gate: Point
-  shared: boolean
-  start: Point[]
-  end: Point[]
-  fromHead: number
-  toHead: number
-}
-
-const playback = ref<Playback | null>(null)
-const progress = ref(0)
-let frameId = 0
-function stopReplay() {
-  cancelAnimationFrame(frameId)
-  playback.value = null
-}
-function replay(edge: MapTransferEdge) {
-  stopReplay()
-  const ring = (id: string) => tacticalZones.value.find(z => z.id === id)?.boundary_geojson?.coordinates[0]
-  const from = ring(edge.fromZoneId)
-  const to = ring(edge.toZoneId)
-  if (!from || !to || !tacticalReadOnly.value) return
-  fitPoints([...from, ...to])
-  const shared = sharedGate(from, to)
-  const gate = shared ?? interpolate(edge.fromPoint, edge.toPoint, 0.5)
-  const count = Math.min(40, Math.max(1, edge.displayHeadcount ?? 12))
-  playback.value = {
-    edge, gate, shared: !!shared,
-    start: flockPoints(edge.fromPoint, gate, from, count),
-    end: flockPoints(edge.toPoint, gate, to, count),
-    fromHead: props.zoneOverlays?.[edge.fromZoneId]?.totalHead ?? 0,
-    toHead: props.zoneOverlays?.[edge.toZoneId]?.totalHead ?? 0,
-  }
-  emit('hover-transfer', null)
-  progress.value = 0
-  const start = performance.now()
-  function tick(now: number) {
-    progress.value = Math.min(1, Math.max(0, (now - start) / 2500))
-    if (progress.value === 1) stopReplay()
-    else frameId = requestAnimationFrame(tick)
-  }
-  frameId = requestAnimationFrame(tick)
-}
-
-watch(tacticalReadOnly, enabled => {
-  if (!enabled) stopReplay()
-})
-const focusEdge = computed(() => playback.value?.edge ?? props.transfers?.find(e => e.id === (props.lockedTransferId ?? props.hoveredTransfer)))
-const replayFrame = computed(() => {
-  const state = playback.value
-  if (!state) return null
-  const { dots, fraction } = flockFrame(state.start, state.end, state.gate, progress.value)
-  const size = state.edge.displayHeadcount
-  const counts: Record<string, number> = {}
-  if (size != null) {
-    const moved = Math.round(size * fraction)
-    counts[state.edge.fromZoneId] = state.fromHead + size - moved
-    counts[state.edge.toZoneId] = Math.max(0, state.toHead - size) + moved
-  }
-  return { counts, dots: dots.map(screen), gate: screen(state.gate), shared: state.shared }
-})
+const focusEdge = computed(() => props.transfers?.find(e => e.id === (props.lockedTransferId ?? props.hoveredTransfer)))
 
 const tacticalPolygons = computed(() => {
   if (!tacticalReadOnly.value) return []
@@ -305,7 +242,7 @@ const tacticalPolygons = computed(() => {
       overlay,
       isSelected,
       isHovered,
-      hasStock: !!overlay && (overlay.totalHead > 0 || overlay.hasWithholding || replayFrame.value?.counts[z.id] != null),
+      hasStock: !!overlay && (overlay.totalHead > 0 || overlay.hasWithholding),
       expandDevices: deviceLayer.value && !focused,
       endpoint,
       isDropTarget,
@@ -327,7 +264,7 @@ interface RenderedTransfer {
 }
 
 const renderedTransfers = computed<RenderedTransfer[]>(() => {
-  if (playback.value || !tacticalReadOnly.value || !props.transfers?.length) return []
+  if (!tacticalReadOnly.value || !props.transfers?.length) return []
   const out: RenderedTransfer[] = []
   for (const edge of props.transfers) {
     const p0 = screen(edge.fromPoint)
@@ -535,7 +472,7 @@ function hitTestZoneAll(point: Point): Zone | null {
 
 function startBubbleDrag(e: PointerEvent, zone: Zone, at: Point, headText: string) {
   if (e.button !== 0 || !e.isPrimary) return
-  if (playback.value || !tacticalReadOnly.value || !props.canDragTransfer) return
+  if (!tacticalReadOnly.value || !props.canDragTransfer) return
   const rect = view.value?.getBoundingClientRect()
   if (!rect) return
   dragState.active = true
@@ -823,7 +760,6 @@ defineExpose({
   fitZone,
   fitTransfer,
   navigate,
-  replay,
   isLayerOpen: () => layerOpen.value,
   closeLayer: () => {
     layerOpen.value = false
@@ -925,7 +861,6 @@ onMounted(async () => {
 watch(grid, () => navigate(center.value, zoom.value))
 
 onUnmounted(() => {
-  stopReplay()
   window.removeEventListener('keydown', handleKeydown)
   disposed = true
   window.clearTimeout(timeout)
@@ -1062,20 +997,6 @@ onUnmounted(() => {
               class="transfer-flow-hit"
               :data-testid="'map-transfer-line-' + rt.edge.id"
               @click.stop="emit('select-transfer', rt.edge)"
-            />
-          </g>
-
-          <g v-if="replayFrame" class="replay-flock" data-testid="map-replay-flock">
-            <circle v-if="replayFrame.shared" :cx="replayFrame.gate[0]" :cy="replayFrame.gate[1]" r="8" fill="#182329" stroke="#ffc969" stroke-width="2" />
-            <circle
-              v-for="(dot, i) in replayFrame.dots"
-              :key="i"
-              :cx="dot[0]"
-              :cy="dot[1]"
-              r="3.1"
-              fill="#fff9df"
-              stroke="#292524"
-              stroke-width="1.1"
             />
           </g>
 
@@ -1295,9 +1216,6 @@ onUnmounted(() => {
 
       <!-- Tactical HTML Overlays: Ground-stroked paddock names, standalone prominent flock badges, optional device pins & transfer badges -->
       <div v-if="tacticalReadOnly" class="map-overlays">
-        <span v-if="replayFrame" class="replay-caption" data-testid="map-replay-caption">
-          {{ t(replayFrame.shared ? 'mapReplayShared' : 'mapReplayIndirect') }}
-        </span>
         <template v-for="item in tacticalPolygons" :key="'ov-' + item.z.id">
           <div
             v-if="item.inView && !item.dimmed"
@@ -1306,7 +1224,6 @@ onUnmounted(() => {
               'is-selected': item.isSelected,
               'is-drop-target': item.isDropTarget,
               'route-endpoint': item.endpoint,
-              'is-replaying': playback && item.endpoint,
             }"
             :style="{ left: `${item.at[0]}px`, top: `${item.at[1]}px` }"
           >
@@ -1339,7 +1256,7 @@ onUnmounted(() => {
                   @pointercancel="cancelBubbleDrag"
                 >
                   <IconGlyph name="sheep" :size="16" class="flock-badge__icon" />
-                  <span class="flock-badge__count">{{ replayFrame?.counts[item.z.id] ?? item.overlay.totalHead }}</span>
+                  <span class="flock-badge__count">{{ item.overlay.totalHead }}</span>
                   <span
                     v-if="item.overlay.hasWithholding"
                     class="flock-badge__whp"
@@ -1457,14 +1374,6 @@ onUnmounted(() => {
                 @click="emit('open-transfer-detail', rt.edge.transfer)"
               >
                 {{ t('viewDetail') }}
-              </button>
-              <button
-                type="button"
-                class="transfer-inline-btn is-replay"
-                data-testid="map-transfer-replay-btn"
-                @click="emit('replay-transfer', rt.edge)"
-              >
-                {{ t('mapTransferReplay') }}
               </button>
               <button
                 type="button"
@@ -1674,24 +1583,6 @@ onUnmounted(() => {
   outline: 2px solid #fff;
   outline-offset: 2px;
   border-radius: 14px;
-}
-.paddock-overlay.is-replaying { transform: translate(-50%, -145%); pointer-events: none; }
-.paddock-overlay.is-replaying .flock-badge,
-.paddock-overlay.is-replaying .zone-ground-label { pointer-events: none; }
-.replay-flock { pointer-events: none; }
-.replay-caption {
-  position: absolute;
-  bottom: 42px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: #201e1a;
-  color: #fff4d5;
-  font-size: 12px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  border-radius: 20px;
-  padding: 6px 12px;
-  white-space: nowrap;
 }
 .transfer-flow-hit {
   pointer-events: stroke;
@@ -2168,14 +2059,6 @@ g:has(> .insert:hover) > .midpoint-handle {
 }
 .transfer-inline-btn:hover {
   background: rgba(255, 255, 255, 0.24);
-}
-.transfer-inline-btn.is-replay {
-  background: rgba(243, 154, 80, 0.24);
-  color: #fed7aa;
-}
-.transfer-inline-btn.is-replay:hover {
-  background: rgba(243, 154, 80, 0.4);
-  color: #ffffff;
 }
 .transfer-inline-btn.is-close {
   min-width: 40px;

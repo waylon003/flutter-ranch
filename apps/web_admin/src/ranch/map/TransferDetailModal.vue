@@ -9,7 +9,6 @@ import type { MapSummaryTransfer } from './types'
 
 const props = defineProps<{
   transfer: MapSummaryTransfer | null
-  canReplay: boolean
   zones: Zone[]
   flocks: Flock[]
   devices: Device[]
@@ -18,7 +17,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  replay: []
   'focus-zone': [zoneId: string]
 }>()
 
@@ -150,10 +148,6 @@ function openCameraSession() {
       </div>
 
       <footer class="transfer-modal__foot">
-        <NButton v-if="canReplay" data-testid="transfer-detail-replay-btn" @click="emit('replay')">
-          <template #icon><IconGlyph name="arrowRight" :size="14" /></template>
-          {{ t('mapTransferReplay') }}
-        </NButton>
         <NButton data-testid="transfer-detail-done-btn" @click="emit('close')">
           {{ t('close') }}
         </NButton>

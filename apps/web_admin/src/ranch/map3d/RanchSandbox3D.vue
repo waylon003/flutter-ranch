@@ -57,12 +57,48 @@ const transferCard = computed(() => props.transfers?.find((edge) => edge.id === 
 const card = computed(() => (hover.value ? props.zoneOverlays[hover.value] : null))
 const cardPosition = ref({ left: '0px', top: '0px' })
 const projection = computed(() => createProjection(props.zones, props.home))
+const visibleTransfers = computed(() =>
+  (props.transfers ?? []).filter(
+    (edge) =>
+      projection.value.rings.has(edge.fromZoneId) &&
+      projection.value.rings.has(edge.toZoneId) &&
+      props.filteredZoneIds.has(edge.fromZoneId) &&
+      props.filteredZoneIds.has(edge.toZoneId),
+  ),
+)
 const labels = new Map<string, HTMLElement>()
+const transferLabels = new Map<string, HTMLElement>()
 let labelsDirty = true
 function bindLabel(id: string, el: unknown) {
   labelsDirty = true
   if (el instanceof HTMLElement) labels.set(id, el)
   else labels.delete(id)
+}
+function bindTransferLabel(id: string, el: unknown) {
+  labelsDirty = true
+  if (el instanceof HTMLElement) transferLabels.set(id, el)
+  else transferLabels.delete(id)
+}
+function isTransferDimmed(edge: MapTransferEdge) {
+  if (hoveredRoute.value) return hoveredRoute.value !== edge.id
+  if (props.selectedZoneId)
+    return edge.fromZoneId !== props.selectedZoneId && edge.toZoneId !== props.selectedZoneId
+  return false
+}
+function enterTransferBadge(id: string, e: MouseEvent) {
+  if (flight) return
+  hover.value = null
+  hoveredRoute.value = id
+  const sandboxRect = canvas.value?.getBoundingClientRect()
+  if (sandboxRect) {
+    cardPosition.value = {
+      left: Math.max(4, Math.min(width - 220, e.clientX - sandboxRect.left + 14)) + 'px',
+      top: Math.max(4, Math.min(height - 134, e.clientY - sandboxRect.top + 14)) + 'px',
+    }
+  }
+}
+function leaveTransferBadge(id: string) {
+  if (hoveredRoute.value === id) hoveredRoute.value = null
 }
 const camera = new PerspectiveCamera(fieldOfView)
 const ray = new Raycaster()
@@ -143,6 +179,7 @@ function updateRoutes() {
     hoveredRoute.value = null
   }
   world?.showTransfers(props.transfers ?? [], props.filteredZoneIds)
+  labelsDirty = true
   stylePlots()
   focusRoutes()
 }
@@ -160,6 +197,7 @@ function build() {
     props.zoneOverlays,
     survey,
     Math.min(16, renderer.capabilities.getMaxAnisotropy()),
+    props.transfers ?? [],
   )
   world?.dispose()
   world = next
@@ -201,10 +239,11 @@ async function loadTerrain() {
 // 仅当实体发生变化时重建，轮询、筛选和着色不会反复分配几何体。
 const entities = computed(() =>
   JSON.stringify(
-    props.zones.map(({ id }) => {
+    props.zones.map(({ id, land_use }) => {
       const data = props.zoneOverlays[id]
       return [
         id,
+        land_use ?? 'PASTURE',
         data.totalHead,
         data.flockCount,
         data.hasWithholding,
@@ -241,9 +280,20 @@ watch(
 )
 
 const projected = new Vector3()
+const projectedAhead = new Vector3()
+const transferOffsets: ReadonlyArray<readonly [number, number]> = [
+  [0, -28],
+  [0, 26],
+  [0, -50],
+  [52, -24],
+  [-52, -24],
+  [0, 48],
+  [56, 24],
+  [-56, 24],
+]
 function projectLabels() {
   if (!world) return
-  const occupied: { x: number; y: number; w: number }[] = []
+  const occupied: { x: number; y: number; w: number; h: number }[] = []
   const ordered = world.plots
     .slice()
     .sort(
@@ -267,9 +317,50 @@ function projectLabels() {
       occupied.some((rect) => Math.abs(x - rect.x) < w + rect.w + 5 && Math.abs(y - rect.y) < 45)
     el.style.visibility = hidden ? 'hidden' : 'visible'
     if (!hidden) {
-      occupied.push({ x, y, w })
+      occupied.push({ x, y, w, h: 20 })
       el.style.transform = 'translate3d(' + Math.round(x - w) + 'px,' + Math.round(y - 20) + 'px,0)'
     }
+  }
+  const orderedTransfers = world.transferAnchors
+    .slice()
+    .sort((a, b) => Number(b.edge.id === hoveredRoute.value) - Number(a.edge.id === hoveredRoute.value))
+  for (const { edge, anchor, ahead } of orderedTransfers) {
+    const el = transferLabels.get(edge.id)
+    if (!el) continue
+    projected.copy(anchor).project(camera)
+    projectedAhead.copy(ahead).project(camera)
+    const ax = ((projected.x + 1) * width) / 2,
+      ay = ((1 - projected.y) * height) / 2
+    const bx = ((projectedAhead.x + 1) * width) / 2,
+      by = ((1 - projectedAhead.y) * height) / 2
+    const w = Math.max(44, el.offsetWidth / 2)
+    const h = 15
+    if (Math.abs(projected.z) > 1) {
+      el.style.visibility = 'hidden'
+      continue
+    }
+    let placed: [number, number] | null = null
+    for (const [ox, oy] of transferOffsets) {
+      const cx = ax + ox,
+        cy = ay + oy
+      if (cx < w + 8 || cx > width - w - 8 || cy < 22 || cy > height - 64) continue
+      const collides = occupied.some(
+        (rect) => Math.abs(cx - rect.x) < w + rect.w + 6 && Math.abs(cy - rect.y) < h + rect.h + 4,
+      )
+      if (!collides) {
+        placed = [cx, cy]
+        break
+      }
+    }
+    if (!placed) {
+      el.style.visibility = 'hidden'
+      continue
+    }
+    occupied.push({ x: placed[0], y: placed[1], w, h })
+    const heading = Math.atan2(by - ay, bx - ax)
+    el.style.visibility = 'visible'
+    el.style.setProperty('--heading', heading.toFixed(3) + 'rad')
+    el.style.transform = 'translate3d(' + Math.round(placed[0] - w) + 'px,' + Math.round(placed[1] - h) + 'px,0)'
   }
 }
 
@@ -373,6 +464,7 @@ function dispose() {
   if (renderer && !renderer.getContext().isContextLost()) renderer.forceContextLoss()
   renderer = world = controls = undefined
   labels.clear()
+  transferLabels.clear()
 }
 function fallback() {
   failed.value = true
@@ -461,9 +553,47 @@ onUnmounted(dispose)
           </button>
         </div>
       </template>
+      <template v-for="edge in visibleTransfers" :key="'tr-' + edge.id">
+        <button
+          :ref="(el) => bindTransferLabel(edge.id, el)"
+          type="button"
+          class="transfer-tag"
+          :class="{
+            'is-camera': edge.isCamera,
+            'is-active': hoveredRoute === edge.id,
+            'is-dimmed': isTransferDimmed(edge),
+          }"
+          :data-testid="'map3d-transfer-label-' + edge.id"
+          :title="
+            t('map3dTransferTitle', {
+              flock: edge.transfer.flock_name,
+              from: edge.fromZoneName,
+              to: edge.toZoneName,
+            })
+          "
+          @mouseenter="enterTransferBadge(edge.id, $event)"
+          @mouseleave="leaveTransferBadge(edge.id)"
+          @focus="hoveredRoute = edge.id"
+          @blur="leaveTransferBadge(edge.id)"
+          @click.stop="emit('open-transfer', edge.id)"
+        >
+          <span class="transfer-dot" aria-hidden="true" />
+          <span class="transfer-arrow" aria-hidden="true"><IconGlyph name="arrowRight" :size="11" /></span>
+          <span class="transfer-text">{{
+            edge.displayHeadcount != null
+              ? t('map3dTransferBadge', { n: edge.displayHeadcount })
+              : t('map3dTransferBadgeNoCount')
+          }}</span>
+        </button>
+      </template>
       <aside v-if="transferCard" class="tip float-panel" :style="cardPosition" data-testid="map3d-transfer-hover">
         <strong>{{ transferCard.transfer.flock_name }}</strong>
         <span>{{ transferCard.fromZoneName }} → {{ transferCard.toZoneName }}</span>
+        <span class="tip-meta">
+          <template v-if="transferCard.displayHeadcount != null"
+            >{{ t('mapTransferCount', { n: transferCard.displayHeadcount }) }} · </template
+          >{{ t(transferCard.isCamera ? 'mapCameraVerified' : 'mapManualTransfer') }}
+        </span>
       </aside>
       <aside v-else-if="card" class="tip float-panel" :style="cardPosition" data-testid="map3d-hover">
         <strong>{{ card.name }}</strong>
@@ -666,8 +796,95 @@ b {
   gap: 4px;
   pointer-events: none;
   padding: 11px 14px;
-  max-width: 200px;
+  max-width: 215px;
   overflow-wrap: anywhere;
+  z-index: 4;
+}
+.tip-meta {
+  font-size: 11px;
+  opacity: 0.78;
+}
+.transfer-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  min-width: 0;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 9px;
+  gap: 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  color: #fef3c7;
+  background: rgba(32, 22, 9, 0.86);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(251, 191, 36, 0.78);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.34);
+  transition: opacity 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  z-index: 2;
+}
+.transfer-tag:hover,
+.transfer-tag.is-active {
+  background: rgba(45, 30, 11, 0.94);
+  border-color: #fde68a;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.35), 0 4px 12px rgba(0, 0, 0, 0.42);
+  z-index: 3;
+}
+.transfer-tag.is-camera {
+  color: #d1fae5;
+  background: rgba(11, 32, 26, 0.88);
+  border-color: rgba(52, 211, 153, 0.8);
+}
+.transfer-tag.is-camera:hover,
+.transfer-tag.is-camera.is-active {
+  background: rgba(13, 44, 35, 0.95);
+  border-color: #a7f3d0;
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.32), 0 4px 12px rgba(0, 0, 0, 0.42);
+}
+.transfer-tag.is-dimmed {
+  opacity: 0.3;
+}
+.transfer-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #fbbf24;
+  box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.7);
+  animation: transfer-pulse 1.8s ease-out infinite;
+  flex-shrink: 0;
+}
+.transfer-tag.is-camera .transfer-dot {
+  background: #34d399;
+  box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7);
+}
+.transfer-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: rotate(var(--heading, 0rad));
+  color: #fcd34d;
+  flex-shrink: 0;
+}
+.transfer-tag.is-camera .transfer-arrow {
+  color: #6ee7b7;
+}
+.transfer-text {
+  font-variant-numeric: tabular-nums;
+}
+@keyframes transfer-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.75);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(251, 191, 36, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0);
+  }
 }
 .unavailable {
   top: 50%;

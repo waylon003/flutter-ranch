@@ -651,25 +651,21 @@ async function run() {
     await gridBg.click({ position: { x: 24, y: 120 } })
     await page.getByTestId('zone-detail-drawer').waitFor({ state: 'hidden' })
 
-    // 5. 72h Transfer Pill In-Place Actions (no bottom locked-route bar)
+    // 5. 72h Transfer Pill In-Place Actions (no bottom locked-route bar, no 2D replay; keep camera session video link)
     await page.getByTestId('map-transfer-arrow-tr-west-1').click()
     assert.equal(await page.getByTestId('map-locked-route').count(), 0, 'Bottom locked-route bar must be removed')
     await page.getByTestId('map-transfer-inline-actions').waitFor()
+    assert.equal(await page.getByTestId('map-transfer-replay-btn').count(), 0, '2D map transfer replay button must be removed')
     await page.screenshot({ path: resolve(output, 'ux-01-transfer-inline-pill.png') })
 
     await page.getByTestId('map-transfer-details-btn').click()
     await page.getByTestId('map-transfer-detail-modal').waitFor()
+    assert.equal(await page.getByTestId('transfer-detail-replay-btn').count(), 0, 'Modal transfer replay button must be removed')
+    await page.getByTestId('transfer-detail-camera-link').waitFor()
     await page.keyboard.press('Escape')
     await page.getByTestId('map-transfer-detail-modal').waitFor({ state: 'hidden' })
 
-    // Direct inline replay from locked pill
-    await page.getByTestId('map-transfer-replay-btn').click()
-    await page.getByTestId('map-replay-flock').waitFor()
-    await page.getByTestId('map-replay-flock').waitFor({ state: 'hidden' })
-
-    // Lock again and unlock via inline close button
-    await page.getByTestId('map-transfer-arrow-tr-west-1').click()
-    await page.getByTestId('map-transfer-inline-actions').waitFor()
+    // Unlock via inline close button
     await page.getByTestId('map-transfer-unlock-btn').click()
     await page.getByTestId('map-transfer-inline-actions').waitFor({ state: 'hidden' })
 

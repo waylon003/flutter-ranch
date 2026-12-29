@@ -417,7 +417,6 @@ const transferEdges = computed<MapTransferEdge[]>(() => {
 
 const hoveredTransfer = ref<string | null>(null)
 const lockedTransferId = ref<string | null>(null)
-const detailEdge = computed(() => transferEdges.value.find(edge => edge.id === activeTransferDetail.value?.id))
 
 const lockedEdge = computed(() => transferEdges.value.find(edge => edge.id === lockedTransferId.value))
 
@@ -444,19 +443,6 @@ async function toggleTransferLock(id: string, fit = true) {
   await nextTick()
   lockedTransferId.value = id
   if (fit) map.value?.fitTransfer(edge)
-}
-
-async function replayTransfer(targetEdge?: MapTransferEdge) {
-  const edge = targetEdge ?? detailEdge.value
-  if (!edge) return
-  if (viewMode.value === '3d') switchView('2d')
-  activeTransferDetail.value = null
-  detailOpen.value = false
-  overviewOpen.value = false
-  flocksModalOpen.value = false
-  await nextTick()
-  clearTransferLock()
-  map.value?.replay(edge)
 }
 
 type RanchSearchMatch = {
@@ -1296,7 +1282,6 @@ onUnmounted(() => {
     @drop-transfer="handleDropTransfer"
     @select-transfer="toggleTransferLock($event.id, false)"
     @open-transfer-detail="tr => { activeTransferDetail = tr }"
-    @replay-transfer="edge => { void replayTransfer(edge) }"
     @blank-click="handleBlankMapClick"
   >
     <template v-if="viewMode === '3d'" #sandbox="{ screenAction, toggleFullscreen }">
@@ -1777,8 +1762,6 @@ onUnmounted(() => {
   <!-- 72h Transfer & Camera Session Detail Modal -->
   <TransferDetailModal
     :transfer="activeTransferDetail"
-    :can-replay="!!detailEdge"
-    @replay="() => { void replayTransfer() }"
     :zones="zones"
     :flocks="flocks"
     :devices="devices"
