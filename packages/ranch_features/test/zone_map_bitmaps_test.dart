@@ -94,7 +94,7 @@ void main() {
     });
   });
 
-  testWidgets('V2.1 分区中心现场状态气泡展示头数、红底 W 停药期角标与设备数小标，满足 48dp 并按状态缓存', (
+  testWidgets('V2.1 分区中心现场状态气泡展示头数与红底 W 停药期角标（不混入设备数），满足 48dp 并按状态缓存', (
     tester,
   ) async {
     await tester.runAsync(() async {
@@ -103,7 +103,6 @@ void main() {
           await renderer.zoneFieldStatusBadge(
                 headcount: 180,
                 hasWithholding: true,
-                deviceCount: 2,
                 zoneColor: MoxtonColors.zonePalette[0],
                 selected: true,
                 zoneLabel: 'North paddock',
@@ -116,7 +115,6 @@ void main() {
           await renderer.zoneFieldStatusBadge(
                 headcount: 180,
                 hasWithholding: true,
-                deviceCount: 2,
                 zoneColor: MoxtonColors.zonePalette[0],
                 selected: true,
                 zoneLabel: 'North paddock',
@@ -129,7 +127,6 @@ void main() {
           await renderer.zoneFieldStatusBadge(
                 headcount: 180,
                 hasWithholding: false,
-                deviceCount: 2,
                 zoneColor: MoxtonColors.zonePalette[0],
                 selected: true,
                 zoneLabel: 'North paddock',
@@ -142,7 +139,6 @@ void main() {
           await renderer.zoneFieldStatusBadge(
                 headcount: 180,
                 hasWithholding: true,
-                deviceCount: 2,
                 zoneColor: MoxtonColors.zonePalette[0],
                 selected: true,
                 headUnit: '头',
@@ -154,7 +150,6 @@ void main() {
           await renderer.zoneFieldStatusBadge(
                 headcount: 180,
                 hasWithholding: false,
-                deviceCount: 2,
                 zoneColor: MoxtonColors.zonePalette[0],
                 selected: true,
                 headUnit: '头',
@@ -166,11 +161,19 @@ void main() {
           await renderer.zoneFieldStatusBadge(
                 headcount: 0,
                 hasWithholding: false,
-                deviceCount: 0,
                 zoneColor: MoxtonColors.zonePalette[1],
                 selected: false,
                 zoneLabel: 'Resting paddock',
                 headUnit: 'hd',
+                ratio: 2,
+                textScaler: TextScaler.noScaling,
+              )
+              as BytesMapBitmap;
+      final pureNameBadge =
+          await renderer.zoneNameBadge(
+                name: 'Resting paddock',
+                zoneColor: MoxtonColors.zonePalette[1],
+                selected: false,
                 ratio: 2,
                 textScaler: TextScaler.noScaling,
               )
@@ -183,6 +186,8 @@ void main() {
       expect(withWhpCompact.width!, greaterThan(withoutWhpCompact.width!));
       expect(emptyFallback.width, greaterThanOrEqualTo(48));
       expect(emptyFallback.height, greaterThanOrEqualTo(48));
+      // 无畜群且无停药期警告时，直接复用简洁分区名称胶囊。
+      expect(emptyFallback, same(pureNameBadge));
 
       // 验证停药期红底 W 像素确实绘制在位图中。
       final codec = await ui.instantiateImageCodec(withWhp.byteData);
@@ -205,7 +210,7 @@ void main() {
     });
   });
 
-  testWidgets('畜群状态气泡在有头数时绘制牲畜矢量图标，无畜群仅设备时不留空图标，转场滚轮不裁切且图标位置恒定', (
+  testWidgets('畜群状态气泡在有头数时绘制牲畜矢量图标，无畜群时直接回退名称胶囊，转场滚轮不裁切且图标位置恒定', (
     tester,
   ) async {
     await tester.runAsync(() async {
@@ -253,12 +258,11 @@ void main() {
         return count;
       }
 
-      // 1. 有畜群 + 设备 vs 0 头数仅设备：无畜群时更紧凑，不保留空图标占位。
+      // 1. 有畜群 vs 无畜群（直接回退纯名称胶囊）及文字缩放校验。
       final withFlock =
           await renderer.zoneFieldStatusBadge(
                 headcount: 120,
                 hasWithholding: false,
-                deviceCount: 2,
                 zoneColor: zoneColor,
                 selected: false,
                 headUnit: 'hd',
@@ -266,14 +270,23 @@ void main() {
                 textScaler: const TextScaler.linear(1.3),
               )
               as BytesMapBitmap;
-      final deviceOnly =
+      final emptyWithName =
           await renderer.zoneFieldStatusBadge(
                 headcount: 0,
                 hasWithholding: false,
-                deviceCount: 2,
                 zoneColor: zoneColor,
                 selected: false,
-                headUnit: 'hd',
+                zoneLabel: '北坡黑麦草场',
+                headUnit: '头',
+                ratio: 2,
+                textScaler: const TextScaler.linear(1.3),
+              )
+              as BytesMapBitmap;
+      final expectedNameOnly =
+          await renderer.zoneNameBadge(
+                name: '北坡黑麦草场',
+                zoneColor: zoneColor,
+                selected: false,
                 ratio: 2,
                 textScaler: const TextScaler.linear(1.3),
               )
@@ -282,7 +295,6 @@ void main() {
           await renderer.zoneFieldStatusBadge(
                 headcount: 120,
                 hasWithholding: false,
-                deviceCount: 2,
                 zoneColor: zoneColor,
                 selected: false,
                 headUnit: 'hd',
@@ -291,8 +303,8 @@ void main() {
               )
               as BytesMapBitmap;
 
-      expect(withFlock.width!, greaterThan(deviceOnly.width! + 24));
-      expect(withFlock, isNot(same(deviceOnly)));
+      expect(emptyWithName, same(expectedNameOnly));
+      expect(withFlock, isNot(same(emptyWithName)));
       expect(withFlock, isNot(same(scaledNormal)));
 
       // 校验左侧畜群图标区域存在清晰着色的矢量像素（显著多于旧版 7px 圆点）。
@@ -317,7 +329,6 @@ void main() {
           await renderer.zoneFieldStatusBadge(
                 headcount: 145,
                 hasWithholding: true,
-                deviceCount: 1,
                 zoneColor: zoneColor,
                 selected: false,
                 zoneLabel: 'North paddock',
@@ -331,7 +342,6 @@ void main() {
           await renderer.zoneFieldStatusBadge(
                 headcount: 145,
                 hasWithholding: true,
-                deviceCount: 1,
                 zoneColor: zoneColor,
                 selected: false,
                 zoneLabel: 'North paddock',
@@ -349,7 +359,7 @@ void main() {
       final rollIconBand = Rect.fromLTWH(
         startDecoded.image.width * 0.05,
         startDecoded.image.height * 0.34,
-        startDecoded.image.width * 0.24,
+        startDecoded.image.width * 0.28,
         startDecoded.image.height * 0.28,
       );
       final startIconPixels = countColorInRect(

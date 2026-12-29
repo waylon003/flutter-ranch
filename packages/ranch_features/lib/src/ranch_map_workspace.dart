@@ -281,7 +281,6 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
     List<LocalZone> zones,
     Map<String, List<ZoneVertex>> boundaries,
     Map<String, Color> colors,
-    Map<String, int> deviceCounts,
     Map<String, ZoneMapZoneSummary> zoneSummaries,
     String headUnit,
   ) {
@@ -300,7 +299,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
             final summary = zoneSummaries[zone.zoneId];
             final head = summary?.totalHead ?? 0;
             final whp = summary?.flocks.any((f) => f.inWithholding) ?? false;
-            return '${zone.zoneId}:${zone.name}:$head:$whp:${deviceCounts[zone.zoneId] ?? 0}:${colors[zone.zoneId]?.toARGB32()}:${zone.boundaryGeoJson}';
+            return '${zone.zoneId}:${zone.name}:$head:$whp:${colors[zone.zoneId]?.toARGB32()}:${zone.boundaryGeoJson}';
           }(),
     ];
     final sig = parts.join('|');
@@ -311,7 +310,6 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
         zones,
         boundaries,
         colors,
-        deviceCounts,
         zoneSummaries,
         headUnit,
         ratio,
@@ -324,7 +322,6 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
     List<LocalZone> zones,
     Map<String, List<ZoneVertex>> boundaries,
     Map<String, Color> colors,
-    Map<String, int> deviceCounts,
     Map<String, ZoneMapZoneSummary> zoneSummaries,
     String headUnit,
     double ratio,
@@ -338,7 +335,6 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
             List<ZoneVertex> points,
             int headcount,
             bool hasWithholding,
-            int deviceCount,
           })
         >[
           for (final zone in zones)
@@ -351,7 +347,6 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                   headcount: summary?.totalHead ?? 0,
                   hasWithholding:
                       summary?.flocks.any((f) => f.inWithholding) ?? false,
-                  deviceCount: deviceCounts[zone.zoneId] ?? 0,
                 );
               }(),
         ];
@@ -368,7 +363,6 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
             headcount: entry.headcount,
             roll: _rolls[entry.zone.zoneId],
             hasWithholding: entry.hasWithholding,
-            deviceCount: entry.deviceCount,
             zoneColor: colors[entry.zone.zoneId] ?? MoxtonColors.accentBright,
             selected: _selected == entry.zone.zoneId,
             zoneLabel: entry.zone.name,
@@ -781,14 +775,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
         ? buildTransferPolylines(transfers: transfers, boundaries: boundaries)
         : const <Polyline>{};
     if (showNative) {
-      _syncDeviceMarkers(
-        zones,
-        boundaries,
-        colors,
-        deviceCounts,
-        zoneSummaries,
-        headUnit,
-      );
+      _syncDeviceMarkers(zones, boundaries, colors, zoneSummaries, headUnit);
     }
     final selectedPoints = ZoneGeometry.read(selected?.boundaryGeoJson) ?? [];
     final selectedSummary = selected == null

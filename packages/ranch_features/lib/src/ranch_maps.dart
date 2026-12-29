@@ -550,7 +550,6 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     super.didChangeDependencies();
     _scheduleMarkerRefresh(
       colors: _resolvedColors,
-      deviceCounts: widget.deviceCounts,
       zoneSummaries: const {},
       headUnit: RanchStrings.of(context).text('mapHeadUnit'),
     );
@@ -603,7 +602,6 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
 
   void _scheduleMarkerRefresh({
     required Map<String, Color> colors,
-    required Map<String, int> deviceCounts,
     required Map<String, ZoneMapZoneSummary> zoneSummaries,
     required String headUnit,
   }) {
@@ -628,7 +626,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
             final summary = zoneSummaries[zone.zoneId];
             final head = summary?.totalHead ?? 0;
             final whp = summary?.flocks.any((f) => f.inWithholding) ?? false;
-            return '${zone.zoneId}:${zone.name}:$head:$whp:${deviceCounts[zone.zoneId] ?? 0}:${colors[zone.zoneId]?.toARGB32()}:${zone.boundaryGeoJson}';
+            return '${zone.zoneId}:${zone.name}:$head:$whp:${colors[zone.zoneId]?.toARGB32()}:${zone.boundaryGeoJson}';
           }(),
     ];
     final sig = parts.join('|');
@@ -640,7 +638,6 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
         visibleIds,
         colors,
         selectedIds,
-        deviceCounts,
         zoneSummaries,
         headUnit,
         ratio,
@@ -654,7 +651,6 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     Set<String> visibleIds,
     Map<String, Color> colors,
     Set<String> selectedIds,
-    Map<String, int> deviceCounts,
     Map<String, ZoneMapZoneSummary> zoneSummaries,
     String headUnit,
     double ratio,
@@ -668,7 +664,6 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
             List<ZoneVertex> points,
             int headcount,
             bool hasWithholding,
-            int deviceCount,
           })
         >[
           for (final zone in widget.zones)
@@ -682,7 +677,6 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                     headcount: summary?.totalHead ?? 0,
                     hasWithholding:
                         summary?.flocks.any((f) => f.inWithholding) ?? false,
-                    deviceCount: deviceCounts[zone.zoneId] ?? 0,
                   );
                 }(),
         ];
@@ -698,7 +692,6 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
           _bitmaps.zoneFieldStatusBadge(
             headcount: entry.headcount,
             hasWithholding: entry.hasWithholding,
-            deviceCount: entry.deviceCount,
             zoneLabel: entry.zone.name,
             headUnit: headUnit,
             zoneColor: colors[entry.zone.zoneId] ?? MoxtonColors.accentBright,
@@ -864,7 +857,6 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     if (showNative) {
       _scheduleMarkerRefresh(
         colors: colors,
-        deviceCounts: effectiveDeviceCounts,
         zoneSummaries: zoneSummaries,
         headUnit: headUnit,
       );
@@ -1385,9 +1377,8 @@ class _BoundaryPainter extends CustomPainter {
       final headcount = summary?.totalHead ?? 0;
       final hasWithholding =
           summary?.flocks.any((f) => f.inWithholding) ?? false;
-      final count = deviceCounts[entry.key] ?? 0;
       final name = zoneNames[entry.key]?.trim() ?? '';
-      if (name.isEmpty && count <= 0 && headcount <= 0 && !hasWithholding) {
+      if (name.isEmpty && headcount <= 0 && !hasWithholding) {
         continue;
       }
       final color = zoneColors[entry.key] ?? MoxtonColors.accentBright;
@@ -1415,18 +1406,11 @@ class _BoundaryPainter extends CustomPainter {
               children: [
                 if (headcount > 0 && roll == null)
                   TextSpan(
-                    text: '$headcount$headUnit ',
+                    text: '$headcount$headUnit${name.isEmpty ? '' : ' '}',
                     style: const TextStyle(
                       color: MoxtonColors.textPrimary,
                       fontWeight: FontWeight.w700,
                     ),
-                  ),
-                if (count > 0)
-                  TextSpan(
-                    text:
-                        (count > 99 ? '99+' : '$count') +
-                        (name.isEmpty ? '' : '  '),
-                    style: TextStyle(color: color),
                   ),
                 TextSpan(text: name),
               ],

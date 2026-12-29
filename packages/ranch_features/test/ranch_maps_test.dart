@@ -220,7 +220,6 @@ void main() {
           await renderer.zoneFieldStatusBadge(
                 headcount: 145,
                 hasWithholding: true,
-                deviceCount: 1,
                 zoneColor: MoxtonColors.accentBright,
                 selected: false,
                 ratio: 2,
