@@ -204,4 +204,170 @@ void main() {
       codec.dispose();
     });
   });
+
+  testWidgets('畜群状态气泡在有头数时绘制牲畜矢量图标，无畜群仅设备时不留空图标，转场滚轮不裁切且图标位置恒定', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final renderer = ZoneMapBitmaps();
+      const zoneColor = Color(0xFF4DA6FF);
+
+      Future<({ui.Image image, List<int> rgba})> decode(
+        BytesMapBitmap bitmap,
+      ) async {
+        final codec = await ui.instantiateImageCodec(bitmap.byteData);
+        final image = (await codec.getNextFrame()).image;
+        final rgba = (await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!.buffer.asUint8List();
+        codec.dispose();
+        return (image: image, rgba: rgba);
+      }
+
+      int countColorInRect(
+        ui.Image image,
+        List<int> rgba,
+        Rect pxRect,
+        Color target,
+      ) {
+        final minX = pxRect.left.floor().clamp(0, image.width);
+        final maxX = pxRect.right.ceil().clamp(0, image.width);
+        final minY = pxRect.top.floor().clamp(0, image.height);
+        final maxY = pxRect.bottom.ceil().clamp(0, image.height);
+        final tr = (target.r * 255).round();
+        final tg = (target.g * 255).round();
+        final tb = (target.b * 255).round();
+        var count = 0;
+        for (var y = minY; y < maxY; y++) {
+          for (var x = minX; x < maxX; x++) {
+            final idx = (y * image.width + x) * 4;
+            final a = rgba[idx + 3];
+            if (a < 180) continue;
+            if ((rgba[idx] - tr).abs() <= 45 &&
+                (rgba[idx + 1] - tg).abs() <= 45 &&
+                (rgba[idx + 2] - tb).abs() <= 45) {
+              count++;
+            }
+          }
+        }
+        return count;
+      }
+
+      // 1. 有畜群 + 设备 vs 0 头数仅设备：无畜群时更紧凑，不保留空图标占位。
+      final withFlock =
+          await renderer.zoneFieldStatusBadge(
+                headcount: 120,
+                hasWithholding: false,
+                deviceCount: 2,
+                zoneColor: zoneColor,
+                selected: false,
+                headUnit: 'hd',
+                ratio: 2,
+                textScaler: const TextScaler.linear(1.3),
+              )
+              as BytesMapBitmap;
+      final deviceOnly =
+          await renderer.zoneFieldStatusBadge(
+                headcount: 0,
+                hasWithholding: false,
+                deviceCount: 2,
+                zoneColor: zoneColor,
+                selected: false,
+                headUnit: 'hd',
+                ratio: 2,
+                textScaler: const TextScaler.linear(1.3),
+              )
+              as BytesMapBitmap;
+      final scaledNormal =
+          await renderer.zoneFieldStatusBadge(
+                headcount: 120,
+                hasWithholding: false,
+                deviceCount: 2,
+                zoneColor: zoneColor,
+                selected: false,
+                headUnit: 'hd',
+                ratio: 2,
+                textScaler: TextScaler.noScaling,
+              )
+              as BytesMapBitmap;
+
+      expect(withFlock.width!, greaterThan(deviceOnly.width! + 24));
+      expect(withFlock, isNot(same(deviceOnly)));
+      expect(withFlock, isNot(same(scaledNormal)));
+
+      // 校验左侧畜群图标区域存在清晰着色的矢量像素（显著多于旧版 7px 圆点）。
+      final flockDecoded = await decode(withFlock);
+      final leftIconBand = Rect.fromLTWH(
+        flockDecoded.image.width * 0.08,
+        flockDecoded.image.height * 0.25,
+        flockDecoded.image.width * 0.28,
+        flockDecoded.image.height * 0.5,
+      );
+      final iconPixels = countColorInRect(
+        flockDecoded.image,
+        flockDecoded.rgba,
+        leftIconBand,
+        zoneColor,
+      );
+      expect(iconPixels, greaterThan(90));
+      flockDecoded.image.dispose();
+
+      // 2. 转场滚轮动画期间：头数滚动，但胶囊宽度与左侧畜群图标像素坐标保持完全一致。
+      final rollStart =
+          await renderer.zoneFieldStatusBadge(
+                headcount: 145,
+                hasWithholding: true,
+                deviceCount: 1,
+                zoneColor: zoneColor,
+                selected: false,
+                zoneLabel: 'North paddock',
+                headUnit: 'hd',
+                ratio: 2,
+                textScaler: const TextScaler.linear(1.3),
+                roll: const ZoneHeadRoll(0, 145, 0.15),
+              )
+              as BytesMapBitmap;
+      final rollMid =
+          await renderer.zoneFieldStatusBadge(
+                headcount: 145,
+                hasWithholding: true,
+                deviceCount: 1,
+                zoneColor: zoneColor,
+                selected: false,
+                zoneLabel: 'North paddock',
+                headUnit: 'hd',
+                ratio: 2,
+                textScaler: const TextScaler.linear(1.3),
+                roll: const ZoneHeadRoll(0, 145, 0.55),
+              )
+              as BytesMapBitmap;
+      expect(rollStart.width, rollMid.width);
+      expect(rollStart.height, rollMid.height);
+
+      final startDecoded = await decode(rollStart);
+      final midDecoded = await decode(rollMid);
+      final rollIconBand = Rect.fromLTWH(
+        startDecoded.image.width * 0.05,
+        startDecoded.image.height * 0.34,
+        startDecoded.image.width * 0.24,
+        startDecoded.image.height * 0.28,
+      );
+      final startIconPixels = countColorInRect(
+        startDecoded.image,
+        startDecoded.rgba,
+        rollIconBand,
+        zoneColor,
+      );
+      final midIconPixels = countColorInRect(
+        midDecoded.image,
+        midDecoded.rgba,
+        rollIconBand,
+        zoneColor,
+      );
+      expect(startIconPixels, greaterThan(90));
+      expect(midIconPixels, startIconPixels);
+      startDecoded.image.dispose();
+      midDecoded.image.dispose();
+    });
+  });
 }

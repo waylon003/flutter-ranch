@@ -465,6 +465,12 @@ Set<Polygon> _polygons(
     ),
 };
 
+IconData _mapLayerIcon(MapType type) => switch (type) {
+  MapType.satellite => Icons.satellite_alt_outlined,
+  MapType.hybrid => Icons.layers_outlined,
+  _ => Icons.map_outlined,
+};
+
 /// 原生地图仅在联网且平台确认配置密钥后构造；其余状态使用应用自绘轮廓。
 class RanchMapCard extends ConsumerStatefulWidget {
   const RanchMapCard({
@@ -584,6 +590,17 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     super.dispose();
   }
 
+  Set<String> _visibleMarkerZoneIds(
+    Map<String, List<ZoneVertex>> boundaries,
+    Set<String> selectedIds,
+  ) {
+    if (boundaries.length <= 1) return boundaries.keys.toSet();
+    if (selectedIds.length == 1 && boundaries.containsKey(selectedIds.single)) {
+      return selectedIds;
+    }
+    return const {};
+  }
+
   void _scheduleMarkerRefresh({
     required Map<String, Color> colors,
     required Map<String, int> deviceCounts,
@@ -592,16 +609,21 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   }) {
     final boundaries = _boundaries(widget.zones);
     final selectedIds = _selectedIds;
+    final visibleIds = _visibleMarkerZoneIds(boundaries, selectedIds);
     final ratio = MediaQuery.devicePixelRatioOf(context);
     final scaler = MediaQuery.textScalerOf(context);
     final sortedSelected = selectedIds.toList()..sort();
+    final sortedVisible = visibleIds.toList()..sort();
     final parts = <String>[
       '$ratio',
       '${scaler.scale(11)}',
+      '${scaler.scale(13)}',
       headUnit,
       sortedSelected.join(','),
+      sortedVisible.join(','),
       for (final zone in widget.zones)
-        if (boundaries.containsKey(zone.zoneId))
+        if (visibleIds.contains(zone.zoneId) &&
+            boundaries.containsKey(zone.zoneId))
           () {
             final summary = zoneSummaries[zone.zoneId];
             final head = summary?.totalHead ?? 0;
@@ -615,6 +637,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     unawaited(
       _rebuildDeviceMarkers(
         boundaries,
+        visibleIds,
         colors,
         selectedIds,
         deviceCounts,
@@ -628,6 +651,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
 
   Future<void> _rebuildDeviceMarkers(
     Map<String, List<ZoneVertex>> boundaries,
+    Set<String> visibleIds,
     Map<String, Color> colors,
     Set<String> selectedIds,
     Map<String, int> deviceCounts,
@@ -648,18 +672,19 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
           })
         >[
           for (final zone in widget.zones)
-            if (boundaries[zone.zoneId] case final points?)
-              () {
-                final summary = zoneSummaries[zone.zoneId];
-                return (
-                  zone: zone,
-                  points: points,
-                  headcount: summary?.totalHead ?? 0,
-                  hasWithholding:
-                      summary?.flocks.any((f) => f.inWithholding) ?? false,
-                  deviceCount: deviceCounts[zone.zoneId] ?? 0,
-                );
-              }(),
+            if (visibleIds.contains(zone.zoneId))
+              if (boundaries[zone.zoneId] case final points?)
+                () {
+                  final summary = zoneSummaries[zone.zoneId];
+                  return (
+                    zone: zone,
+                    points: points,
+                    headcount: summary?.totalHead ?? 0,
+                    hasWithholding:
+                        summary?.flocks.any((f) => f.inWithholding) ?? false,
+                    deviceCount: deviceCounts[zone.zoneId] ?? 0,
+                  );
+                }(),
         ];
     if (entries.isEmpty) {
       if (mounted && _deviceMarkers.isNotEmpty) {
@@ -710,7 +735,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     final allPoints = _boundaries(
       widget.zones,
     ).values.expand((p) => p).toList();
-    final pad = widget.height < 180 ? 20.0 : 32.0;
+    final pad = widget.height < 180 ? 12.0 : 18.0;
     if (_map != null && allPoints.isNotEmpty) {
       ref.read(ranchMapViewProvider(widget.scope)).fittedZones = true;
       await _fitMap(_map, allPoints, padding: pad, animate: animate);
@@ -742,7 +767,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     ];
     if (selectedPoints.isEmpty) return Future.value();
     final animate = !mounted || !MediaQuery.disableAnimationsOf(context);
-    final pad = widget.height < 180 ? 20.0 : 32.0;
+    final pad = widget.height < 180 ? 12.0 : 18.0;
     if (_map != null) {
       ref.read(ranchMapViewProvider(widget.scope)).fittedZones = true;
     }
@@ -845,9 +870,9 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
       );
     }
     final mapCameraPadding = MoxtonMapCameraMath.unoccludedMapPadding(
-      topChrome: compact ? 36 : 48,
-      bottomPanelHeight: compact ? 16 : 24,
-      horizontal: 12,
+      topChrome: compact ? 12 : 16,
+      bottomPanelHeight: compact ? 12 : 16,
+      horizontal: compact ? 44 : 52,
       extraBottom: 0,
     );
     return ClipRRect(
@@ -917,6 +942,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                               : null,
                           selectedZoneIds: selectedIds,
                           panelExpansion: widget.panelExpansion,
+                          compactLabels: true,
                           zoneColors: colors,
                           deviceCounts: effectiveDeviceCounts,
                           zoneSummaries: zoneSummaries,
@@ -934,47 +960,65 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
               top: MoxtonSpacing.tight,
               left: MoxtonSpacing.tight,
               right: showNative
-                  ? MoxtonSpacing.mapActionOffset * 2
-                  : MoxtonSpacing.mapActionOffset,
+                  ? MoxtonSpacing.mapActionOffset
+                  : MoxtonSpacing.tight,
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: MoxtonMapControl(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Padding(
-                          padding: EdgeInsetsDirectional.only(
-                            start: MoxtonSpacing.tight,
-                            end: widget.onCollapse == null
-                                ? MoxtonSpacing.tight
-                                : MoxtonSpacing.inline,
-                            top: MoxtonSpacing.iconGap,
-                            bottom: MoxtonSpacing.iconGap,
-                          ),
-                          child: Text(
-                            strings.text(
-                              online && configured
-                                  ? _mapLayerKey(view.type)
-                                  : showNative
-                                  ? 'mapOfflineCached'
-                                  : 'mapOffline',
+                child: online && configured
+                    ? widget.onCollapse != null
+                          ? _MapAction(
+                              key: const ValueKey('home-map-collapse-btn'),
+                              icon: Icons.expand_less,
+                              label: strings.text('homeCollapseMap'),
+                              onPressed: widget.onCollapse,
+                            )
+                          : _MapAction(
+                              key: const ValueKey('home-map-basemap-btn'),
+                              icon: _mapLayerIcon(view.type),
+                              label: strings.text(_mapLayerKey(view.type)),
+                              onPressed: () => _showMapLayers(
+                                context,
+                                view,
+                                native: true,
+                                count: mapSummary?.recentTransfers.length ?? 0,
+                                updateMap: setState,
+                              ),
+                            )
+                    : MoxtonMapControl(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Padding(
+                                padding: EdgeInsetsDirectional.only(
+                                  start: MoxtonSpacing.tight,
+                                  end: widget.onCollapse == null
+                                      ? MoxtonSpacing.tight
+                                      : MoxtonSpacing.inline,
+                                  top: MoxtonSpacing.iconGap,
+                                  bottom: MoxtonSpacing.iconGap,
+                                ),
+                                child: Text(
+                                  strings.text(
+                                    showNative
+                                        ? 'mapOfflineCached'
+                                        : 'mapOffline',
+                                  ),
+                                  style: Theme.of(context).textTheme.labelSmall,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ),
-                            style: Theme.of(context).textTheme.labelSmall,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                            if (widget.onCollapse != null)
+                              IconButton(
+                                tooltip: strings.text('homeCollapseMap'),
+                                onPressed: widget.onCollapse,
+                                icon: const Icon(Icons.expand_less),
+                              ),
+                          ],
                         ),
                       ),
-                      if (widget.onCollapse != null)
-                        IconButton(
-                          tooltip: strings.text('homeCollapseMap'),
-                          onPressed: widget.onCollapse,
-                          icon: const Icon(Icons.expand_less),
-                        ),
-                    ],
-                  ),
-                ),
               ),
             ),
             if (showNative)
@@ -982,6 +1026,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                 top: MoxtonSpacing.tight,
                 right: MoxtonSpacing.tight,
                 child: _MapAction(
+                  key: const ValueKey('home-map-layers-btn'),
                   icon: Icons.layers_outlined,
                   label: strings.text('mapLayers'),
                   active:
@@ -1043,22 +1088,6 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                         ),
                       ),
               ),
-            if (showNative)
-              Positioned(
-                top: MoxtonSpacing.tight,
-                right: MoxtonSpacing.mapActionOffset,
-                child: _MapAction(
-                  icon: Icons.refresh,
-                  label: strings.text('refresh'),
-                  loading:
-                      _manualRefreshing ||
-                      (refresh.isLoading &&
-                          widget.zones.isEmpty &&
-                          mapSummary == null &&
-                          online),
-                  onPressed: _manualRefreshing ? null : _refreshSummary,
-                ),
-              ),
             if (widget.statusToast != null && widget.statusToast!.isNotEmpty)
               Positioned(
                 bottom: MoxtonSpacing.tight,
@@ -1099,6 +1128,7 @@ class RanchOfflineOutline extends StatefulWidget {
     this.selectedZoneIds = const {},
     this.panelExpansion = 0.5,
     this.bottomOcclusion = 0.0,
+    this.compactLabels = false,
     this.zoneColors = const {},
     this.deviceCounts = const {},
     this.zoneNames = const {},
@@ -1114,6 +1144,7 @@ class RanchOfflineOutline extends StatefulWidget {
   final Set<String> selectedZoneIds;
   final double panelExpansion;
   final double bottomOcclusion;
+  final bool compactLabels;
   final Map<String, Color> zoneColors;
   final Map<String, int> deviceCounts;
   final Map<String, String> zoneNames;
@@ -1190,6 +1221,7 @@ class _RanchOfflineOutlineState extends State<RanchOfflineOutline> {
                       focusBlend: focusT,
                       zoomFactor: zoomT,
                       bottomOcclusion: occlusionT,
+                      compactLabels: widget.compactLabels,
                     ),
                     size: Size.infinite,
                   ),
@@ -1216,6 +1248,7 @@ class _BoundaryPainter extends CustomPainter {
     this.focusBlend = 0.0,
     this.zoomFactor = 1.0,
     this.bottomOcclusion = 0.0,
+    this.compactLabels = false,
   });
   final Map<String, List<ZoneVertex>> boundaries;
   final Set<String> selectedZoneIds;
@@ -1231,6 +1264,7 @@ class _BoundaryPainter extends CustomPainter {
   final double focusBlend;
   final double zoomFactor;
   final double bottomOcclusion;
+  final bool compactLabels;
   @override
   void paint(Canvas canvas, Size size) {
     final all = boundaries.values.expand((p) => p).toList();
@@ -1340,7 +1374,12 @@ class _BoundaryPainter extends CustomPainter {
 
     final placed = <Rect>[];
     final deltas = <(ZoneHeadRoll, Rect)>[];
+    final hideUnselected = compactLabels && boundaries.length > 1;
+    final onlySelectedId = hideUnselected && selectedZoneIds.length == 1
+        ? selectedZoneIds.single
+        : null;
     for (final entry in boundaries.entries) {
+      if (hideUnselected && entry.key != onlySelectedId) continue;
       if (entry.value.isEmpty || size.width < 32 || usableHeight < 24) continue;
       final summary = zoneSummaries[entry.key];
       final headcount = summary?.totalHead ?? 0;
@@ -1355,6 +1394,8 @@ class _BoundaryPainter extends CustomPainter {
       final geo = _visualCenter(entry.value);
       final center = project(geo.longitude, geo.latitude);
       final roll = rolls[entry.key];
+      final showLivestock = headcount > 0 || roll != null;
+      final livestockSpace = showLivestock ? 18.0 : 0.0;
       final rollSize = roll == null
           ? null
           : (TextPainter(
@@ -1397,12 +1438,13 @@ class _BoundaryPainter extends CustomPainter {
           )..layout(
             maxWidth: math.max(
               0,
-              math.min(size.width - 24 - wBadgeSpace, 156) - rollWidth,
+              math.min(size.width - 24 - wBadgeSpace - livestockSpace, 156) -
+                  rollWidth,
             ),
           );
       final width = math.min(
             size.width,
-            label.width + 16 + wBadgeSpace + rollWidth,
+            label.width + 16 + wBadgeSpace + livestockSpace + rollWidth,
           ),
           height = math.min(
             usableHeight,
@@ -1487,6 +1529,15 @@ class _BoundaryPainter extends CustomPainter {
         wPainter.dispose();
         textStartX += wBadgeSpace;
       }
+      if (showLivestock) {
+        paintLivestockBadgeIcon(
+          canvas,
+          Offset(textStartX + 7, rect.center.dy),
+          13.5,
+          color,
+        );
+        textStartX += livestockSpace;
+      }
       if (roll != null) {
         roll.paint(
           canvas,
@@ -1533,7 +1584,8 @@ class _BoundaryPainter extends CustomPainter {
       oldDelegate.deviceCounts != deviceCounts ||
       (oldDelegate.focusBlend - focusBlend).abs() > 0.001 ||
       (oldDelegate.zoomFactor - zoomFactor).abs() > 0.001 ||
-      (oldDelegate.bottomOcclusion - bottomOcclusion).abs() > 0.5;
+      (oldDelegate.bottomOcclusion - bottomOcclusion).abs() > 0.5 ||
+      oldDelegate.compactLabels != compactLabels;
 }
 
 enum _ZoneAction { rename, boundary, delete }

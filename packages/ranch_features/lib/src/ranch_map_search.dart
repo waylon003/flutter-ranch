@@ -20,54 +20,592 @@ LatLng? _validLocation(num? lat, num? lng) {
   return LatLng(lat.toDouble(), lng.toDouble());
 }
 
-class _MapSearchButton extends StatelessWidget {
-  const _MapSearchButton({
-    required this.map,
-    this.enabled = true,
-    this.zones,
-    this.scope,
-    this.summary,
-    this.devices = const [],
-    this.onSelectZone,
+final _activeLocalFlocks = StreamProvider.autoDispose
+    .family<List<LocalFlock>, RanchScope>((ref, scope) {
+      final db = ref.watch(ranchDatabaseProvider);
+      return (db.select(db.localFlocks)..where(
+            (f) =>
+                f.accountId.equals(scope.userId) &
+                f.ranchId.equals(scope.ranchId) &
+                f.status.equals('active'),
+          ))
+          .watch();
+    });
+
+class _ZoneDeviceItem {
+  const _ZoneDeviceItem({
+    required this.key,
+    required this.name,
+    required this.zoneId,
+    required this.productType,
+    required this.online,
+    this.deviceSn,
   });
-  final GoogleMapController? Function() map;
-  final bool enabled;
-  final List<LocalZone>? zones;
-  final RanchScope? scope;
-  final ZoneMapSummary? summary;
-  final List<LocalDevice> devices;
-  final ValueChanged<LocalZone>? onSelectZone;
-  Future<void> _open(BuildContext context) async {
-    if (zones != null && zones!.isNotEmpty && onSelectZone != null) {
-      final target = scope!;
-      final db = ProviderScope.containerOf(
-        context,
-        listen: false,
-      ).read(ranchDatabaseProvider);
-      final local =
-          await (db.select(db.localFlocks)..where(
-                (f) =>
-                    f.accountId.equals(target.userId) &
-                    f.ranchId.equals(target.ranchId) &
-                    f.status.equals('active'),
-              ))
-              .get();
-      if (!context.mounted) return;
-      await showMoxtonSheet<void>(
-        context,
-        (_) => _RanchQuickSearchSheet(
-          zones: zones!,
-          local: local,
-          summary: summary,
-          devices: devices,
-          onSelectZone: onSelectZone!,
+
+  final String key;
+  final String name;
+  final String zoneId;
+  final String productType;
+  final bool online;
+  final String? deviceSn;
+}
+
+IconData _mapDeviceIcon(String productType) => switch (productType) {
+  'ai_camera' => Icons.videocam_outlined,
+  'wool_analyzer' => Icons.sensors_outlined,
+  'ear_tag_printer' => Icons.print_outlined,
+  _ => Icons.memory_outlined,
+};
+
+List<_ZoneDeviceItem> _resolveZoneDevices(
+  ZoneMapSummary? summary,
+  List<LocalDevice> localDevices,
+) {
+  if (summary != null && summary.devices.isNotEmpty) {
+    final usedSn = <String>{};
+    final result = <_ZoneDeviceItem>[];
+    for (final device in summary.devices) {
+      final zoneId = device.zoneId;
+      if (zoneId == null || zoneId.isEmpty) continue;
+      final localMatch = localDevices.where((local) {
+        if (usedSn.contains(local.deviceSn)) return false;
+        return local.zoneId == zoneId &&
+            local.name == device.name &&
+            local.productType == device.productType;
+      }).firstOrNull;
+      if (localMatch != null) usedSn.add(localMatch.deviceSn);
+      result.add(
+        _ZoneDeviceItem(
+          key: device.id,
+          name: device.name,
+          zoneId: zoneId,
+          productType: device.productType,
+          online: device.online,
+          deviceSn: localMatch?.deviceSn,
         ),
-        title: RanchStrings.of(context).text('mapSearch'),
       );
+    }
+    return result;
+  }
+  return [
+    for (final device in localDevices)
+      if (device.zoneId != null && device.zoneId!.isNotEmpty)
+        _ZoneDeviceItem(
+          key: device.deviceSn,
+          name: device.name,
+          zoneId: device.zoneId!,
+          productType: device.productType,
+          online: device.status == 'active',
+          deviceSn: device.deviceSn,
+        ),
+  ];
+}
+
+enum _RanchSearchMatchKind { zone, flock, device }
+
+class _RanchSearchMatch {
+  const _RanchSearchMatch({
+    required this.kind,
+    required this.zone,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.iconColor,
+    this.flockId,
+    this.deviceKey,
+  });
+
+  final _RanchSearchMatchKind kind;
+  final LocalZone zone;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color? iconColor;
+  final String? flockId;
+  final String? deviceKey;
+
+  ValueKey<String> get itemKey => switch (kind) {
+    _RanchSearchMatchKind.zone => ValueKey('map-search-zone-${zone.zoneId}'),
+    _RanchSearchMatchKind.flock => ValueKey('map-search-flock-$flockId'),
+    _RanchSearchMatchKind.device => ValueKey('map-search-device-$deviceKey'),
+  };
+}
+
+class _InlineRanchSearchOverlay extends ConsumerStatefulWidget {
+  const _InlineRanchSearchOverlay({
+    required this.zones,
+    required this.localFlocks,
+    required this.summary,
+    required this.boundaries,
+    required this.zoneColors,
+    required this.devices,
+    required this.headUnit,
+    required this.maxListHeight,
+    required this.onClose,
+    required this.onSelectMatch,
+    required this.onSelectLatLng,
+  });
+
+  final List<LocalZone> zones;
+  final List<LocalFlock> localFlocks;
+  final ZoneMapSummary? summary;
+  final Map<String, List<ZoneVertex>> boundaries;
+  final Map<String, Color> zoneColors;
+  final List<_ZoneDeviceItem> devices;
+  final String headUnit;
+  final double maxListHeight;
+  final VoidCallback onClose;
+  final ValueChanged<_RanchSearchMatch> onSelectMatch;
+  final ValueChanged<LatLng> onSelectLatLng;
+
+  @override
+  ConsumerState<_InlineRanchSearchOverlay> createState() =>
+      _InlineRanchSearchOverlayState();
+}
+
+class _InlineRanchSearchOverlayState
+    extends ConsumerState<_InlineRanchSearchOverlay> {
+  final _token = newPlacesSessionToken();
+  final _controller = TextEditingController();
+  Timer? _timer;
+  var _revision = 0;
+  var _busy = false;
+  String? _error;
+  LatLng? _point;
+  List<Map<String, dynamic>> _options = [];
+
+  bool get _hasZones => widget.zones.isNotEmpty;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _clear() {
+    _timer?.cancel();
+    _revision++;
+    _controller.clear();
+    setState(() {
+      _busy = false;
+      _error = null;
+      _point = null;
+      _options = [];
+    });
+  }
+
+  List<_RanchSearchMatch> _buildRanchMatches(
+    BuildContext context,
+    String query,
+  ) {
+    final strings = RanchStrings.of(context);
+    final q = query.trim().toLowerCase();
+    final localById = {for (final f in widget.localFlocks) f.flockId: f};
+    final summaryByZone = {
+      for (final zone in widget.summary?.zones ?? const <ZoneMapZoneSummary>[])
+        zone.id: zone,
+    };
+    final zoneMatches = <_RanchSearchMatch>[];
+    final flockMatches = <_RanchSearchMatch>[];
+    final deviceMatches = <_RanchSearchMatch>[];
+
+    for (final zone in widget.zones) {
+      final zoneSummary = summaryByZone[zone.zoneId];
+      if (q.isEmpty || zone.name.toLowerCase().contains(q)) {
+        final areaHa = (zoneSummary?.areaHa != null && zoneSummary!.areaHa! > 0)
+            ? zoneSummary.areaHa!
+            : (widget.boundaries[zone.zoneId] != null
+                  ? ZoneDrawing(widget.boundaries[zone.zoneId]!).hectares
+                  : 0.0);
+        final subtitleParts = <String>[
+          strings.text('mapSearchZoneType'),
+          if (areaHa > 0)
+            strings.text('mapAreaValue', {'area': areaHa.toStringAsFixed(2)}),
+        ];
+        zoneMatches.add(
+          _RanchSearchMatch(
+            kind: _RanchSearchMatchKind.zone,
+            zone: zone,
+            icon: Icons.fence_outlined,
+            iconColor: widget.zoneColors[zone.zoneId],
+            title: zone.name,
+            subtitle: subtitleParts.join(' · '),
+          ),
+        );
+      }
+
+      if (zoneSummary != null) {
+        for (final flock in zoneSummary.flocks) {
+          final local = localById[flock.id];
+          final businessNumber = local?.number.trim() ?? '';
+          final headcount = flock.quantity ?? local?.quantity;
+          final matchesQuery =
+              q.isEmpty ||
+              flock.name.toLowerCase().contains(q) ||
+              (businessNumber.isNotEmpty &&
+                  businessNumber.toLowerCase().contains(q));
+          if (!matchesQuery) continue;
+          final title = businessNumber.isNotEmpty
+              ? '${flock.name} · $businessNumber'
+              : flock.name;
+          final subtitleParts = <String>[
+            strings.text('mapSearchFlockType'),
+            if (headcount != null) '$headcount ${widget.headUnit}',
+            zone.name,
+          ];
+          flockMatches.add(
+            _RanchSearchMatch(
+              kind: _RanchSearchMatchKind.flock,
+              zone: zone,
+              icon: Icons.pets_outlined,
+              title: title,
+              subtitle: subtitleParts.join(' · '),
+              flockId: flock.id,
+            ),
+          );
+        }
+      } else {
+        for (final local in widget.localFlocks.where(
+          (f) => f.zoneId == zone.zoneId,
+        )) {
+          final businessNumber = local.number.trim();
+          final matchesQuery =
+              q.isEmpty ||
+              local.name.toLowerCase().contains(q) ||
+              (businessNumber.isNotEmpty &&
+                  businessNumber.toLowerCase().contains(q));
+          if (!matchesQuery) continue;
+          final title = businessNumber.isNotEmpty
+              ? '${local.name} · $businessNumber'
+              : local.name;
+          final subtitleParts = <String>[
+            strings.text('mapSearchFlockType'),
+            if (local.quantity != null) '${local.quantity} ${widget.headUnit}',
+            zone.name,
+          ];
+          flockMatches.add(
+            _RanchSearchMatch(
+              kind: _RanchSearchMatchKind.flock,
+              zone: zone,
+              icon: Icons.pets_outlined,
+              title: title,
+              subtitle: subtitleParts.join(' · '),
+              flockId: local.flockId,
+            ),
+          );
+        }
+      }
+
+      for (final device in widget.devices.where(
+        (d) => d.zoneId == zone.zoneId,
+      )) {
+        final sn = device.deviceSn?.trim() ?? '';
+        final matchesQuery =
+            q.isEmpty ||
+            device.name.toLowerCase().contains(q) ||
+            (sn.isNotEmpty && sn.toLowerCase().contains(q));
+        if (!matchesQuery) continue;
+        final title = sn.isNotEmpty && sn != device.name
+            ? '${device.name} · $sn'
+            : device.name;
+        deviceMatches.add(
+          _RanchSearchMatch(
+            kind: _RanchSearchMatchKind.device,
+            zone: zone,
+            icon: _mapDeviceIcon(device.productType),
+            title: title,
+            subtitle: '${strings.text('mapSearchDeviceType')} · ${zone.name}',
+            deviceKey: device.key,
+          ),
+        );
+      }
+    }
+
+    final all = [...zoneMatches, ...flockMatches, ...deviceMatches];
+    return q.isEmpty ? all.take(24).toList(growable: false) : all;
+  }
+
+  void _onChanged(String raw, {bool submit = false}) {
+    _timer?.cancel();
+    final q = raw.trim();
+    final point = parseRanchCoordinates(q);
+    if (_hasZones) {
+      setState(() {
+        _point = point;
+        _error = null;
+      });
+      if (submit) {
+        if (point != null) {
+          widget.onSelectLatLng(point);
+          return;
+        }
+        final matches = _buildRanchMatches(context, q);
+        if (matches.isNotEmpty) {
+          widget.onSelectMatch(matches.first);
+        }
+      }
       return;
     }
-    await _openAddressSearch(context);
+
+    final revision = ++_revision;
+    setState(() {
+      _busy = false;
+      _options = [];
+      _error = null;
+      _point = point;
+    });
+    if (q.isEmpty) return;
+    if (point != null) {
+      if (submit) widget.onSelectLatLng(point);
+      return;
+    }
+    if (RegExp(r'^[+\-\d\s.，,]+$').hasMatch(q) && q.contains(RegExp('[,， ]'))) {
+      if (submit) setState(() => _error = 'mapSearchInvalid');
+      return;
+    }
+    if (q.length < 2 && !submit) return;
+    _timer = Timer(
+      submit ? Duration.zero : const Duration(milliseconds: 320),
+      () async {
+        if (!mounted || revision != _revision) return;
+        setState(() => _busy = true);
+        try {
+          final response = await ref
+              .read(ranchIdentityControllerProvider)
+              .addressAutocomplete(
+                q,
+                language: identityLocale(context),
+                sessionToken: _token,
+              );
+          if (!mounted || revision != _revision) return;
+          setState(() {
+            _options = response.configured
+                ? response.suggestions
+                      .where(
+                        (s) =>
+                            s['place_id'] is String &&
+                            s['description'] is String,
+                      )
+                      .take(6)
+                      .toList()
+                : [];
+            if (_options.isEmpty) {
+              _error = response.configured
+                  ? 'pickerEmpty'
+                  : 'mapSearchDisabled';
+            }
+          });
+        } catch (_) {
+          if (mounted && revision == _revision) {
+            setState(() => _error = 'mapSearchDisabled');
+          }
+        } finally {
+          if (mounted && revision == _revision) setState(() => _busy = false);
+        }
+      },
+    );
   }
+
+  Future<void> _selectPlace(String id) async {
+    if (_busy) return;
+    final revision = ++_revision;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final details = await ref
+          .read(ranchIdentityControllerProvider)
+          .addressDetails(
+            id,
+            language: identityLocale(context),
+            sessionToken: _token,
+          );
+      if (!mounted || revision != _revision) return;
+      final point = _validLocation(
+        details['latitude'] as num?,
+        details['longitude'] as num?,
+      );
+      if (point == null) throw const FormatException();
+      MoxtonHaptics.selection();
+      widget.onSelectLatLng(point);
+    } catch (_) {
+      if (mounted && revision == _revision) {
+        setState(() {
+          _error = 'mapSearchDisabled';
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = RanchStrings.of(context);
+    final q = _controller.text.trim();
+    final matches = _hasZones
+        ? _buildRanchMatches(context, q)
+        : const <_RanchSearchMatch>[];
+    final showDropdown = _hasZones
+        ? (matches.isNotEmpty || _point != null || q.isNotEmpty)
+        : (_error != null || _point != null || _options.isNotEmpty);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Material(
+          key: const ValueKey('map-inline-search-bar'),
+          color: MoxtonColors.surfaceRaised,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(MoxtonRadius.control),
+            side: const BorderSide(
+              color: MoxtonColors.accentBright,
+              width: 1.5,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: kMinInteractiveDimension,
+            ),
+            child: Row(
+              children: [
+                IconButton(
+                  key: const ValueKey('map-search-collapse-btn'),
+                  tooltip: strings.text('mapBack'),
+                  onPressed: widget.onClose,
+                  icon: const Icon(Icons.arrow_back),
+                ),
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('map-search-input'),
+                    controller: _controller,
+                    autofocus: true,
+                    textInputAction: TextInputAction.search,
+                    onChanged: _onChanged,
+                    onSubmitted: (v) => _onChanged(v, submit: true),
+                    decoration: InputDecoration(
+                      hintText: strings.text(
+                        _hasZones ? 'mapSearchRanchHint' : 'mapSearchHint',
+                      ),
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      errorBorder: InputBorder.none,
+                      focusedErrorBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(
+                        vertical: MoxtonSpacing.tight,
+                      ),
+                    ),
+                  ),
+                ),
+                if (_busy)
+                  const Padding(
+                    padding: EdgeInsets.all(MoxtonSpacing.iconGap),
+                    child: MoxtonSpinner(size: 14),
+                  ),
+                if (_controller.text.isNotEmpty)
+                  IconButton(
+                    key: const ValueKey('map-search-clear-btn'),
+                    tooltip: strings.text('clearField'),
+                    onPressed: _clear,
+                    icon: const Icon(Icons.close),
+                  )
+                else
+                  const SizedBox(width: MoxtonSpacing.tight),
+              ],
+            ),
+          ),
+        ),
+        if (showDropdown) ...[
+          const SizedBox(height: MoxtonSpacing.iconGap),
+          Material(
+            key: const ValueKey('map-search-suggestions'),
+            color: MoxtonColors.surfaceRaised,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(MoxtonRadius.control),
+              side: const BorderSide(color: MoxtonColors.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: widget.maxListHeight),
+              child: ListView(
+                padding: EdgeInsets.zero,
+                shrinkWrap: true,
+                children: [
+                  if (!_hasZones && _error != null)
+                    Padding(
+                      padding: const EdgeInsets.all(MoxtonSpacing.iconGap),
+                      child: MoxtonInlineAlert(
+                        message: strings.text(_error!),
+                        type: MoxtonAlertType.warning,
+                      ),
+                    ),
+                  if (_point != null)
+                    ListTile(
+                      leading: const Icon(Icons.my_location),
+                      title: Text(strings.text('mapGo')),
+                      onTap: () => widget.onSelectLatLng(_point!),
+                    ),
+                  if (_hasZones) ...[
+                    if (matches.isEmpty && _point == null && q.isNotEmpty)
+                      Padding(
+                        padding: MoxtonSpacing.controlPadding,
+                        child: Text(
+                          strings.text('pickerEmpty'),
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                    for (final row in matches)
+                      ListTile(
+                        key: row.itemKey,
+                        leading: Icon(
+                          row.icon,
+                          color: row.iconColor ?? MoxtonColors.textSecondary,
+                        ),
+                        title: Text(
+                          row.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          row.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () => widget.onSelectMatch(row),
+                      ),
+                  ] else ...[
+                    for (final item in _options)
+                      ListTile(
+                        leading: const Icon(Icons.place_outlined),
+                        title: Text(
+                          item['description'] as String,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: _busy
+                            ? null
+                            : () => _selectPlace(item['place_id'] as String),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _MapSearchButton extends StatelessWidget {
+  const _MapSearchButton({required this.map, this.enabled = true});
+  final GoogleMapController? Function() map;
+  final bool enabled;
 
   Future<void> _openAddressSearch(BuildContext context) async {
     final strings = RanchStrings.of(context);
@@ -111,139 +649,9 @@ class _MapSearchButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _MapAction(
     icon: Icons.search,
-    label: RanchStrings.of(
-      context,
-    ).text(zones?.isNotEmpty == true ? 'mapSearchRanchHint' : 'mapSearch'),
-    onPressed: enabled ? () => _open(context) : null,
+    label: RanchStrings.of(context).text('mapSearch'),
+    onPressed: enabled ? () => _openAddressSearch(context) : null,
   );
-}
-
-class _RanchQuickSearchSheet extends StatefulWidget {
-  const _RanchQuickSearchSheet({
-    required this.zones,
-    required this.local,
-    required this.summary,
-    required this.devices,
-    required this.onSelectZone,
-  });
-  final List<LocalZone> zones;
-  final List<LocalFlock> local;
-  final ZoneMapSummary? summary;
-  final List<LocalDevice> devices;
-  final ValueChanged<LocalZone> onSelectZone;
-
-  @override
-  State<_RanchQuickSearchSheet> createState() => _RanchQuickSearchSheetState();
-}
-
-class _RanchQuickSearchSheetState extends State<_RanchQuickSearchSheet> {
-  final _query = TextEditingController();
-
-  @override
-  void dispose() {
-    _query.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final q = _query.text.trim().toLowerCase();
-    final numbers = {for (final f in widget.local) f.flockId: f.number};
-    final summaryByZone = {
-      for (final zone in widget.summary?.zones ?? const <ZoneMapZoneSummary>[])
-        zone.id: zone,
-    };
-    final rows =
-        <({LocalZone zone, IconData icon, String label, String name})>[];
-    for (final zone in widget.zones) {
-      if (q.isEmpty || zone.name.toLowerCase().contains(q)) {
-        rows.add((
-          zone: zone,
-          icon: Icons.fence_outlined,
-          label: RanchStrings.of(context).text('mapSearchZoneType'),
-          name: zone.name,
-        ));
-      }
-      final summary = summaryByZone[zone.zoneId];
-      final names = {
-        if (widget.summary == null)
-          for (final f in widget.local)
-            if (f.zoneId == zone.zoneId) f.flockId: f.name,
-        for (final f in summary?.flocks ?? const <ZoneMapFlockSummary>[])
-          f.id: f.name,
-      };
-      for (final entry in names.entries) {
-        final number = numbers[entry.key] ?? entry.key;
-        final name = '${entry.value} · $number';
-        if (name.toLowerCase().contains(q) ||
-            entry.key.toLowerCase().contains(q)) {
-          rows.add((
-            zone: zone,
-            icon: Icons.pets_outlined,
-            label: RanchStrings.of(context).text('mapSearchFlockType'),
-            name: name,
-          ));
-        }
-      }
-      for (final device in widget.devices.where(
-        (item) => item.zoneId == zone.zoneId,
-      )) {
-        if (q.isEmpty ||
-            '${device.name} ${device.deviceSn}'.toLowerCase().contains(q)) {
-          rows.add((
-            zone: zone,
-            icon: Icons.sensors_outlined,
-            label: RanchStrings.of(context).text('mapSearchDeviceType'),
-            name: '${device.name} · ${device.deviceSn}',
-          ));
-        }
-      }
-    }
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        TextField(
-          controller: _query,
-          autofocus: true,
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            hintText: RanchStrings.of(context).text('mapSearchRanchHint'),
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: _query.text.isEmpty
-                ? null
-                : IconButton(
-                    onPressed: () {
-                      _query.clear();
-                      setState(() {});
-                    },
-                    icon: const Icon(Icons.close),
-                  ),
-          ),
-        ),
-        const SizedBox(height: MoxtonSpacing.tight),
-        if (rows.isEmpty && q.isNotEmpty)
-          Padding(
-            padding: MoxtonSpacing.controlPadding,
-            child: Text(RanchStrings.of(context).text('pickerEmpty')),
-          ),
-        for (final row in q.isEmpty ? rows.take(12) : rows)
-          ListTile(
-            leading: Icon(row.icon, color: MoxtonColors.textSecondary),
-            title: Text(row.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text(
-              '${row.label} · ${row.zone.name}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            onTap: () {
-              widget.onSelectZone(row.zone);
-              Navigator.pop(context);
-            },
-          ),
-      ],
-    );
-  }
 }
 
 class _MapSearchPanel extends ConsumerStatefulWidget {

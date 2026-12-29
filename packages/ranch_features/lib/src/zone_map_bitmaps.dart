@@ -60,7 +60,56 @@ class ZoneHeadRoll {
   }
 }
 
-/// 小圆点与分区设备徽标均以至少 48dp 位图扩展触摸区域，统一 Moxton 深炭黑工业仪器视觉。
+/// 绘制对齐 Web 后台 2D 地图风格的简洁羊头矢量图标，确保无外部字体依赖且在小尺寸下清晰锐利。
+void paintLivestockBadgeIcon(
+  Canvas canvas,
+  Offset center,
+  double size,
+  Color color,
+) {
+  canvas.save();
+  canvas.translate(center.dx, center.dy);
+  final scale = size / 20.5;
+  canvas.scale(scale);
+  canvas.translate(-12.0, -11.4);
+
+  final head = Path()
+    ..moveTo(6, 10)
+    ..quadraticBezierTo(2, 10, 3, 6)
+    ..quadraticBezierTo(5, 4, 7, 6)
+    ..cubicTo(8, 1, 16, 1, 17, 6)
+    ..quadraticBezierTo(20, 4, 21, 6)
+    ..quadraticBezierTo(22, 10, 18, 10)
+    ..lineTo(16, 18)
+    ..quadraticBezierTo(12, 23, 8, 18)
+    ..close();
+
+  canvas.drawPath(
+    head,
+    Paint()
+      ..color = color.withValues(alpha: 0.24)
+      ..style = PaintingStyle.fill,
+  );
+  final stroke = Paint()
+    ..color = color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.9
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  canvas.drawPath(head, stroke);
+
+  final eyePaint = Paint()..color = color;
+  canvas.drawCircle(const Offset(9.3, 11.5), 1.05, eyePaint);
+  canvas.drawCircle(const Offset(14.7, 11.5), 1.05, eyePaint);
+  canvas.drawLine(
+    const Offset(10.8, 15.8),
+    const Offset(13.2, 15.8),
+    stroke..strokeWidth = 1.7,
+  );
+  canvas.restore();
+}
+
+/// V2.1 分区中心紧凑现场状态气泡：畜群图标与总头数 + 红底 W 停药期角标 + 设备数小标 + 分区名称。
 class ZoneMapBitmaps {
   final Map<String, Future<BitmapDescriptor>> _cache = {};
 
@@ -363,7 +412,7 @@ class ZoneMapBitmaps {
     });
   }
 
-  /// V2.1 分区中心紧凑现场状态气泡：畜群总头数 + 红底 W 停药期角标 + 设备数小标 + 分区名称。
+  /// V2.1 分区中心紧凑现场状态气泡：畜群图标与总头数 + 红底 W 停药期角标 + 设备数小标 + 分区名称。
   Future<BitmapDescriptor> zoneFieldStatusBadge({
     required int headcount,
     required bool hasWithholding,
@@ -376,9 +425,10 @@ class ZoneMapBitmaps {
     String headUnit = 'hd',
     ZoneHeadRoll? roll,
   }) {
+    final safeHead = math.max(0, headcount);
     final shortLabel = zoneLabel?.trim();
     if (roll == null &&
-        headcount <= 0 &&
+        safeHead <= 0 &&
         !hasWithholding &&
         deviceCount <= 0 &&
         shortLabel != null &&
@@ -391,12 +441,13 @@ class ZoneMapBitmaps {
         textScaler: textScaler,
       );
     }
+    final showLivestock = roll != null || safeHead > 0;
     final devText = deviceCount > 99 ? '99+' : '$deviceCount';
     final headText = roll == null
-        ? '$headcount'
+        ? '$safeHead'
         : '${math.max(roll.before, roll.after)}';
     final key =
-        'zone-status-$headText-$headUnit-$hasWithholding-$devText-${zoneColor.toARGB32()}-$selected-${shortLabel ?? ''}-$ratio-${textScaler.scale(11)}';
+        'zone-status-v2-$headText-$headUnit-$showLivestock-$hasWithholding-$devText-${zoneColor.toARGB32()}-$selected-${shortLabel ?? ''}-$ratio-${textScaler.scale(11)}-${textScaler.scale(13)}';
     Future<BitmapDescriptor> render() async {
       final clampedScaler = textScaler.clamp(
         minScaleFactor: 1.0,
@@ -404,9 +455,7 @@ class ZoneMapBitmaps {
       );
 
       TextPainter? headPainter;
-      if (roll != null ||
-          headcount > 0 ||
-          (deviceCount == 0 && !hasWithholding)) {
+      if (showLivestock || (deviceCount == 0 && !hasWithholding)) {
         headPainter = TextPainter(
           text: TextSpan(
             children: [
@@ -435,6 +484,21 @@ class ZoneMapBitmaps {
           textDirection: TextDirection.ltr,
           textScaler: clampedScaler,
         )..layout();
+      }
+
+      final rollUnit = headUnit.isEmpty ? '' : ' $headUnit';
+      double rollTextWidth = 0;
+      double rollTextHeight = 0;
+      if (roll != null) {
+        final maxVal = math.max(roll.before, roll.after);
+        final measure = TextPainter(
+          text: TextSpan(text: '$maxVal$rollUnit', style: MoxtonType.tooltip),
+          textDirection: TextDirection.ltr,
+          textScaler: clampedScaler,
+        )..layout();
+        rollTextWidth = measure.width;
+        rollTextHeight = measure.height;
+        measure.dispose();
       }
 
       TextPainter? withholdingPainter;
@@ -483,7 +547,8 @@ class ZoneMapBitmaps {
         )..layout(maxWidth: 144);
       }
 
-      const dotSize = 7.0;
+      const livestockIconSize = 14.0;
+      const livestockIconGap = 4.5;
       const gap = 5.0;
       const hPad = 9.0;
       final wBadgeSize = withholdingPainter == null
@@ -496,20 +561,34 @@ class ZoneMapBitmaps {
           ? 0.0
           : math.max(18.0, devicePainter.height + 5);
 
-      var contentWidth = dotSize;
-      final headWidth =
-          (headPainter?.width ?? 0) +
-          (roll == null ? 0 : MoxtonSpacing.iconGap);
-      if (headPainter != null) contentWidth += gap + headWidth;
-      if (withholdingPainter != null) contentWidth += gap + wBadgeSize;
-      if (devicePainter != null) contentWidth += gap + devChipWidth;
+      final headWidth = roll == null
+          ? (headPainter?.width ?? 0)
+          : math.max(headPainter?.width ?? 0, rollTextWidth + 2);
+      final hasHeadSection = headPainter != null;
+      final headSectionWidth = hasHeadSection
+          ? (showLivestock ? livestockIconSize + livestockIconGap : 0.0) +
+                headWidth
+          : 0.0;
+
+      final segmentWidths = <double>[
+        if (hasHeadSection) headSectionWidth,
+        if (withholdingPainter != null) wBadgeSize,
+        if (devicePainter != null) devChipWidth,
+      ];
+      final contentWidth = segmentWidths.isEmpty
+          ? 0.0
+          : segmentWidths.reduce((a, b) => a + b) +
+                gap * (segmentWidths.length - 1);
 
       final pillWidth = contentWidth + hPad * 2;
       final pillHeight = math.max(
         26.0,
         math.max(
-          (headPainter?.height ?? 0) + 10,
-          math.max(wBadgeSize + 6, devChipHeight + 6),
+          showLivestock ? livestockIconSize + 10 : 0.0,
+          math.max(
+            math.max(headPainter?.height ?? 0, rollTextHeight) + 10,
+            math.max(wBadgeSize + 6, devChipHeight + 6),
+          ),
         ),
       );
       final labelBoxWidth = labelPainter == null
@@ -561,18 +640,25 @@ class ZoneMapBitmaps {
 
       var cursorX = pillRect.left + hPad;
       final centerY = pillRect.center.dy;
+      var hasPaintedSegment = false;
 
-      // 1. 分区色圆点
-      canvas.drawCircle(
-        Offset(cursorX + dotSize / 2, centerY),
-        dotSize / 2,
-        Paint()..color = zoneColor,
-      );
-      cursorX += dotSize;
+      void advanceSegmentGap() {
+        if (hasPaintedSegment) cursorX += gap;
+        hasPaintedSegment = true;
+      }
 
-      // 2. 畜群总头数
-      if (headPainter != null) {
-        cursorX += gap;
+      // 1. 畜群矢量图标 + 总头数（无畜群时不绘制空图标）
+      if (hasHeadSection) {
+        advanceSegmentGap();
+        if (showLivestock) {
+          paintLivestockBadgeIcon(
+            canvas,
+            Offset(cursorX + livestockIconSize / 2, centerY),
+            livestockIconSize,
+            zoneColor,
+          );
+          cursorX += livestockIconSize + livestockIconGap;
+        }
         if (roll == null) {
           headPainter.paint(
             canvas,
@@ -582,7 +668,7 @@ class ZoneMapBitmaps {
           roll.paint(
             canvas,
             Rect.fromLTWH(cursorX, pillRect.top + 2, headWidth, pillHeight - 4),
-            ' $headUnit',
+            rollUnit,
             clampedScaler,
           );
           roll.paintDelta(canvas, pillRect);
@@ -591,9 +677,9 @@ class ZoneMapBitmaps {
         headPainter.dispose();
       }
 
-      // 3. 红底 W 停药期角标
+      // 2. 红底 W 停药期角标
       if (withholdingPainter != null) {
-        cursorX += gap;
+        advanceSegmentGap();
         final wCenter = Offset(cursorX + wBadgeSize / 2, centerY);
         canvas.drawCircle(
           wCenter,
@@ -611,9 +697,9 @@ class ZoneMapBitmaps {
         cursorX += wBadgeSize;
       }
 
-      // 4. 设备数小标
+      // 3. 设备数小标
       if (devicePainter != null) {
-        cursorX += gap;
+        advanceSegmentGap();
         final devRect = Rect.fromLTWH(
           cursorX,
           centerY - devChipHeight / 2,
@@ -645,7 +731,7 @@ class ZoneMapBitmaps {
         devicePainter.dispose();
       }
 
-      // 5. 分区名称胶囊
+      // 4. 分区名称胶囊
       if (labelPainter != null) {
         final labelRect = Rect.fromCenter(
           center: Offset(

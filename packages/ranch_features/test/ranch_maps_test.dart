@@ -440,7 +440,9 @@ void main() {
     await tester.tap(find.byTooltip('Expand map'));
     await tester.pumpAndSettle();
     expect(find.byType(RanchMapWorkspacePage), findsOneWidget);
-    await tester.tap(find.text('North paddock'));
+    await tester.tap(find.byKey(const ValueKey('map-search-bar')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('map-search-zone-zone-a')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Devices: '), findsOneWidget);
     await tester.tap(find.text('Edit paddock'));
@@ -780,7 +782,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Shots 1465: 全屏地图详情收起后只保留分区计数并缩放回全览', (tester) async {
+  testWidgets('Shots 1465: 全屏地图精简顶栏，关闭详情仅收起抽屉不保留多余芯片栏', (tester) async {
     await mount(
       tester,
       const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
@@ -800,13 +802,17 @@ void main() {
         );
       },
     );
+    expect(find.byType(MoxtonMapTitle), findsNothing);
+    expect(find.byType(MoxtonZoneTab), findsNothing);
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    expect(find.byKey(const ValueKey('map-search-bar')), findsOneWidget);
     expect(find.byType(MoxtonLinkedMapSheet), findsOneWidget);
     expect(find.textContaining('Devices: '), findsOneWidget);
     await tester.tap(find.byTooltip('Close paddock details'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Devices: '), findsNothing);
     expect(find.byType(MoxtonMapStatusToast), findsNothing);
-    expect(find.text('All paddocks (1)'), findsOneWidget);
+    expect(find.text('All paddocks (1)'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -1043,7 +1049,8 @@ void main() {
 
     expect(find.byKey(const ValueKey('map-layer-zone')), findsNothing);
     expect(find.byKey(const ValueKey('map-layers-active')), findsNothing);
-    expect(find.text('All paddocks (2)'), findsOneWidget);
+    expect(find.byType(MoxtonZoneTab), findsNothing);
+    expect(find.byKey(const ValueKey('map-search-bar')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('map-layers-btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('map-layer-zone')), findsOneWidget);
@@ -1069,13 +1076,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('map-layers-active')), findsOneWidget);
 
-    // 2. 现场作业摘要抽屉展示面积、设备数、待办任务数、畜群头数与停药期到期日。
+    // 2. 现场作业摘要抽屉展示面积、设备数、待办任务数、畜群头数、停药期到期日与分区设备。
     expect(find.textContaining('18.50'), findsOneWidget);
     expect(find.textContaining('Devices: 1'), findsOneWidget);
     expect(find.text('3 open tasks'), findsOneWidget);
     expect(find.text('Merino Ewes'), findsOneWidget);
     expect(find.text('145 hd'), findsOneWidget);
     expect(find.textContaining('31/12/2026'), findsOneWidget);
+    expect(find.byKey(const ValueKey('map-zone-device-dev-1')), findsOneWidget);
+    expect(find.text('Counter A'), findsOneWidget);
+    expect(find.text('Online'), findsOneWidget);
 
     // 3. 高频一键动作按钮全部可见（管理员可见「编辑围栏」）。
     expect(
@@ -1088,12 +1098,17 @@ void main() {
       findsOneWidget,
     );
 
-    // 4. 点击「畜群转场」并确认提交，将 TRANSFER 异动写入离线队列。
+    // 4. 点击「畜群转场」，展示红色停药期提醒并确认提交，将 TRANSFER 异动写入离线队列。
     await tester.ensureVisible(
       find.byKey(const ValueKey('map-action-transfer-btn')),
     );
     await tester.tap(find.byKey(const ValueKey('map-action-transfer-btn')));
     await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('map-transfer-whp-warning')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('31/12/2026'), findsWidgets);
     await tester.tap(find.byKey(const ValueKey('map-transfer-confirm-btn')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -1155,6 +1170,18 @@ void main() {
       find.byKey(const ValueKey('map-action-transfer-btn')),
       findsOneWidget,
     );
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.byKey(const ValueKey('map-action-transfer-btn')),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(
+      find.byKey(const ValueKey('map-zone-pending-tasks-badge')),
+      findsNothing,
+    );
     expect(find.byKey(const ValueKey('map-action-apply-btn')), findsOneWidget);
     expect(
       find.byKey(const ValueKey('map-action-edit-zone-btn')),
@@ -1162,4 +1189,627 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('对齐 Web 地图交互：极简顶栏、topChrome 收缩、点击地图先收搜索再关卡片、全景聚焦清选中态', (
+    tester,
+  ) async {
+    await mount(
+      tester,
+      const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
+      online: true,
+      configured: true,
+      scale: 1.3,
+      repositoryFactory: CachedZonesRepository.new,
+      seed: (db) async {
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-a',
+            'North paddock',
+            jsonEncode(boundary),
+          ],
+        );
+      },
+    );
+
+    // 顶栏极简：无静态标题、无手动刷新按钮、无横向分区标签栏。
+    expect(find.byType(MoxtonMapTitle), findsNothing);
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    expect(find.byType(MoxtonZoneTab), findsNothing);
+    expect(find.byKey(const ValueKey('map-search-bar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('map-layers-btn')), findsOneWidget);
+
+    // GoogleMap.padding.top 降到约 72（不含已移除的第二行标签栏），并绑定 onTap。
+    final map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    expect(map.padding.top, closeTo(72, 1));
+    expect(map.onTap, isNotNull);
+
+    // 展开顶部原地搜索后，第一次点击地图仅收起搜索，保留底部详情卡片。
+    await tester.tap(find.byKey(const ValueKey('map-search-bar')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('map-inline-search-bar')), findsOneWidget);
+    expect(find.byType(MoxtonSheetStackSurface), findsNothing);
+
+    map.onTap!(const LatLng(-30.01, 150.01));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('map-inline-search-bar')), findsNothing);
+    expect(find.textContaining('Devices: '), findsOneWidget);
+
+    // 再次点击地图仅关闭底部详情卡片。
+    map.onTap!(const LatLng(-30.01, 150.01));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Devices: '), findsNothing);
+
+    // 通过原地搜索重新打开分区，再点右下角全景聚焦按钮清除选中态并回归全览。
+    await tester.tap(find.byKey(const ValueKey('map-search-bar')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('map-search-zone-zone-a')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Devices: '), findsOneWidget);
+
+    expect(find.byKey(const ValueKey('map-fit-all-btn')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('map-fit-all-btn')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Devices: '), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('顶部原地搜索：畜群无业务编号不泄露 UUID，按分区/畜群/设备类型区分跳转并高亮滚动', (tester) async {
+    final southBoundary = ZoneGeometry.polygon([
+      const ZoneVertex(150.04, -30.04),
+      const ZoneVertex(150.06, -30.04),
+      const ZoneVertex(150.06, -30.06),
+      const ZoneVertex(150.04, -30.06),
+    ]);
+    final summary = ZoneMapSummary(
+      zones: [
+        ZoneMapZoneSummary(
+          id: 'zone-a',
+          name: 'North paddock',
+          areaHa: 20.0,
+          totalHead: 320,
+          totalDse: 640,
+          dsePerHa: 32.0,
+          flocks: [
+            const ZoneMapFlockSummary(
+              id: 'uuid-no-number-1111',
+              name: 'Merino Ewes',
+              quantity: 120,
+              dsePerHead: 2.0,
+              inWithholding: false,
+            ),
+            const ZoneMapFlockSummary(
+              id: 'uuid-with-number-2222',
+              name: 'Dorper Rams',
+              quantity: 35,
+              dsePerHead: 2.0,
+              inWithholding: false,
+            ),
+            const ZoneMapFlockSummary(
+              id: 'uuid-filler-3333',
+              name: 'Autumn Weaners',
+              quantity: 45,
+              dsePerHead: 1.5,
+              inWithholding: false,
+            ),
+            const ZoneMapFlockSummary(
+              id: 'uuid-filler-4444',
+              name: 'Spring Hoggets',
+              quantity: 40,
+              dsePerHead: 1.5,
+              inWithholding: false,
+            ),
+            const ZoneMapFlockSummary(
+              id: 'uuid-target-scroll-5555',
+              name: 'Target Lambs',
+              quantity: 80,
+              dsePerHead: 1.2,
+              inWithholding: false,
+            ),
+          ],
+        ),
+        const ZoneMapZoneSummary(
+          id: 'zone-b',
+          name: 'South paddock',
+          areaHa: 12.0,
+          totalHead: 0,
+          totalDse: 0,
+          dsePerHa: 0,
+          flocks: [],
+        ),
+      ],
+      devices: const [
+        ZoneMapDeviceSummary(
+          id: 'dev-online',
+          name: 'Counter A',
+          productType: 'ai_camera',
+          status: 'active',
+          zoneId: 'zone-a',
+          online: true,
+        ),
+        ZoneMapDeviceSummary(
+          id: 'dev-offline',
+          name: 'Analyzer B',
+          productType: 'wool_analyzer',
+          status: 'active',
+          zoneId: 'zone-a',
+          online: false,
+        ),
+      ],
+      recentTransfers: const [],
+    );
+
+    await mount(
+      tester,
+      const RanchMapWorkspacePage(scope: scope),
+      online: false,
+      scale: 1.3,
+      repositoryFactory: (db, client) =>
+          CachedZonesRepository(db, client, summary: summary),
+      seed: (db) async {
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-a',
+            'North paddock',
+            jsonEncode(boundary),
+          ],
+        );
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-b',
+            'South paddock',
+            jsonEncode(southBoundary),
+          ],
+        );
+        await db.customStatement(
+          'INSERT INTO local_flocks (account_id,ranch_id,flock_id,number,name,zone_id,quantity,status,version) VALUES (?,?,?,?,?,?,?, ?,1)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'uuid-no-number-1111',
+            '',
+            'Merino Ewes',
+            'zone-a',
+            120,
+            'active',
+          ],
+        );
+        await db.customStatement(
+          'INSERT INTO local_flocks (account_id,ranch_id,flock_id,number,name,zone_id,quantity,status,version) VALUES (?,?,?,?,?,?,?, ?,1)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'uuid-with-number-2222',
+            'FL-02',
+            'Dorper Rams',
+            'zone-a',
+            35,
+            'active',
+          ],
+        );
+      },
+    );
+
+    // 1. 展开顶部原地搜索，验证无 showMoxtonSheet 且畜群无业务编号时不泄露 UUID。
+    await tester.tap(find.byKey(const ValueKey('map-search-bar')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('map-inline-search-bar')), findsOneWidget);
+    expect(find.byType(MoxtonSheetStackSurface), findsNothing);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('map-search-input')),
+      'Merino',
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('map-search-flock-uuid-no-number-1111')),
+      findsOneWidget,
+    );
+    expect(find.text('Merino Ewes'), findsOneWidget);
+    expect(find.text('Mob · 120 hd · North paddock'), findsOneWidget);
+    expect(find.textContaining('uuid-no-number-1111'), findsNothing);
+
+    // 搜索 UUID 字符串不匹配任何畜群，且点右侧清空按钮可清空。
+    await tester.enterText(
+      find.byKey(const ValueKey('map-search-input')),
+      'uuid-no-number',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('No matches'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('map-search-clear-btn')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('map-search-input')))
+          .controller
+          ?.text,
+      isEmpty,
+    );
+
+    // 有业务编号的畜群支持按编号搜索与展示。
+    await tester.enterText(
+      find.byKey(const ValueKey('map-search-input')),
+      'FL-02',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Dorper Rams · FL-02'), findsOneWidget);
+
+    // 2. 点击畜群条目：收起搜索、打开所属分区卡片并高亮/滚动到对应畜群。
+    await tester.enterText(
+      find.byKey(const ValueKey('map-search-input')),
+      'Target Lambs',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('map-search-flock-uuid-target-scroll-5555')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('map-inline-search-bar')), findsNothing);
+    final highlightedFlock = tester.widget<Container>(
+      find.byKey(const ValueKey('map-zone-flock-uuid-target-scroll-5555')),
+    );
+    final flockDeco = highlightedFlock.decoration! as BoxDecoration;
+    expect(flockDeco.color, MoxtonColors.surfaceSelected);
+    expect(flockDeco.border!.top.color, MoxtonColors.accentBright);
+
+    // 3. 点击设备条目：收起搜索、打开所属分区卡片并高亮对应设备且显示在线/离线状态点。
+    await tester.tap(find.byKey(const ValueKey('map-search-bar')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('map-search-input')),
+      'Analyzer B',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('map-search-device-dev-offline')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('map-inline-search-bar')), findsNothing);
+
+    final highlightedDevice = tester.widget<Container>(
+      find.byKey(const ValueKey('map-zone-device-dev-offline')),
+    );
+    final deviceDeco = highlightedDevice.decoration! as BoxDecoration;
+    expect(deviceDeco.color, MoxtonColors.surfaceSelected);
+    expect(deviceDeco.border!.top.color, MoxtonColors.accentBright);
+
+    final onlineDot =
+        tester
+                .widget<Container>(
+                  find.byKey(
+                    const ValueKey('map-zone-device-status-dev-online'),
+                  ),
+                )
+                .decoration!
+            as BoxDecoration;
+    final offlineDot =
+        tester
+                .widget<Container>(
+                  find.byKey(
+                    const ValueKey('map-zone-device-status-dev-offline'),
+                  ),
+                )
+                .decoration!
+            as BoxDecoration;
+    expect(onlineDot.color, MoxtonColors.success);
+    expect(offlineDot.color, MoxtonColors.textMuted);
+    expect(find.text('Online'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
+
+    // 4. 点击空分区条目：收起搜索、禁用转场按钮、不渲染 0 项待办徽章与设备列表。
+    await tester.tap(find.byKey(const ValueKey('map-search-bar')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('map-search-zone-zone-b')));
+    await tester.pumpAndSettle();
+    expect(find.text('South paddock'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('map-zone-pending-tasks-badge')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('map-zone-device-dev-online')),
+      findsNothing,
+    );
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.byKey(const ValueKey('map-action-transfer-btn')),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('转场弹窗按所选畜群动态显隐红色停药期提醒，拉取失败报错条支持重试', (tester) async {
+    final southBoundary = ZoneGeometry.polygon([
+      const ZoneVertex(150.04, -30.04),
+      const ZoneVertex(150.06, -30.04),
+      const ZoneVertex(150.06, -30.06),
+      const ZoneVertex(150.04, -30.06),
+    ]);
+    final summary = ZoneMapSummary(
+      zones: [
+        ZoneMapZoneSummary(
+          id: 'zone-a',
+          name: 'North paddock',
+          areaHa: 15.0,
+          totalHead: 200,
+          totalDse: 400,
+          dsePerHa: 26.7,
+          flocks: [
+            ZoneMapFlockSummary(
+              id: 'flock-whp',
+              name: 'Treated Ewes',
+              quantity: 110,
+              dsePerHead: 2.0,
+              inWithholding: true,
+              withholdingUntil: DateTime.utc(2026, 12, 31),
+            ),
+            const ZoneMapFlockSummary(
+              id: 'flock-clean',
+              name: 'Clean Wethers',
+              quantity: 90,
+              dsePerHead: 2.0,
+              inWithholding: false,
+            ),
+          ],
+        ),
+        const ZoneMapZoneSummary(
+          id: 'zone-b',
+          name: 'South paddock',
+          areaHa: 10.0,
+          totalHead: 0,
+          totalDse: 0,
+          dsePerHa: 0,
+          flocks: [],
+        ),
+      ],
+      devices: const [],
+      recentTransfers: const [],
+    );
+
+    var failFirst = true;
+    await mount(
+      tester,
+      const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
+      online: false,
+      scale: 1.3,
+      size: const Size(360, 800),
+      repositoryFactory: (db, client) => _FailOnceMapRepo(
+        db,
+        client,
+        summary: summary,
+        shouldFail: () {
+          if (failFirst) {
+            failFirst = false;
+            return true;
+          }
+          return false;
+        },
+      ),
+      seed: (db) async {
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-a',
+            'North paddock',
+            jsonEncode(boundary),
+          ],
+        );
+        await db.customStatement(
+          'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
+          [
+            scope.userId,
+            scope.ranchId,
+            'zone-b',
+            'South paddock',
+            jsonEncode(southBoundary),
+          ],
+        );
+      },
+    );
+
+    // 首次拉取失败时展示报错条及「重试」按钮，点击重试恢复正常。
+    expect(find.text('Retry'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Retry'), findsNothing);
+
+    // 打开转场弹窗：默认选中处于停药期的畜群，展示醒目红色停药期提醒及截止日期。
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('map-action-transfer-btn')),
+    );
+    await tester.tap(find.byKey(const ValueKey('map-action-transfer-btn')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('map-transfer-whp-warning')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('31/12/2026'), findsWidgets);
+
+    // 切换到非停药期畜群后，红色提醒条立即消失。
+    await tester.tap(find.text('Treated Ewes (110 hd)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clean Wethers (90 hd)'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('map-transfer-whp-warning')),
+      findsNothing,
+    );
+
+    // 切回停药期畜群后，红色提醒条重新显示。
+    await tester.tap(find.text('Clean Wethers (90 hd)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Treated Ewes (110 hd)'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('map-transfer-whp-warning')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('首页缩略地图移除刷新按钮和卫星地图文字，多分区概览防标签堆叠并保留边界与进全屏入口', (tester) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+          if (call.method == 'create') return Completer<int>().future;
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform_views, null),
+    );
+
+    final zones = [
+      for (var i = 0; i < 6; i++)
+        LocalZone(
+          accountId: scope.userId,
+          ranchId: scope.ranchId,
+          zoneId: 'zone-$i',
+          name: 'Paddock ${i + 1}',
+          boundaryGeoJson: jsonEncode(
+            ZoneGeometry.polygon([
+              ZoneVertex(150.0 + (i % 3) * 0.02, -30.0 - (i ~/ 3) * 0.02),
+              ZoneVertex(150.018 + (i % 3) * 0.02, -30.0 - (i ~/ 3) * 0.02),
+              ZoneVertex(150.018 + (i % 3) * 0.02, -30.018 - (i ~/ 3) * 0.02),
+              ZoneVertex(150.0 + (i % 3) * 0.02, -30.018 - (i ~/ 3) * 0.02),
+            ]),
+          ),
+          version: 1,
+          updatedAt: DateTime.utc(2026),
+        ),
+    ];
+
+    final selectedZone = ValueNotifier<String?>(null);
+    addTearDown(selectedZone.dispose);
+    var collapsed = false;
+    await mount(
+      tester,
+      Scaffold(
+        body: Padding(
+          padding: const EdgeInsets.all(20),
+          child: ValueListenableBuilder<String?>(
+            valueListenable: selectedZone,
+            builder: (context, selectedId, _) => RanchMapCard(
+              scope: scope,
+              zones: zones,
+              selectedZoneId: selectedId,
+              height: 192,
+              onCollapse: () => collapsed = true,
+            ),
+          ),
+        ),
+      ),
+      online: true,
+      configured: true,
+      scale: 1.3,
+      repositoryFactory: CachedZonesRepository.new,
+    );
+
+    // 1. 顶部无刷新按钮、无「Satellite map」文字标签，仅保留紧凑收起图标按钮（>= 48dp）。
+    final strings = await RanchStrings.loadLocale('en');
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    expect(find.text(strings.text('mapSatellite')), findsNothing);
+    expect(find.text('卫星地图'), findsNothing);
+    final collapseBtn = find.byKey(const ValueKey('home-map-collapse-btn'));
+    expect(collapseBtn, findsOneWidget);
+    expect(tester.getSize(collapseBtn).width, greaterThanOrEqualTo(48));
+    expect(tester.getSize(collapseBtn).height, greaterThanOrEqualTo(48));
+    expect(find.byIcon(Icons.expand_less), findsOneWidget);
+    expect(find.byTooltip(strings.text('homeCollapseMap')), findsOneWidget);
+
+    // 保留图层、居中与全屏按钮。
+    expect(find.byIcon(Icons.layers_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.center_focus_strong), findsOneWidget);
+    expect(find.byIcon(Icons.fullscreen), findsOneWidget);
+
+    // 2. 6 个分区全部绘制色块边界，但缩略图概览态收起大文字胶囊避免中央堆叠。
+    final map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    expect(map.polygons, hasLength(6));
+    expect(map.markers, isEmpty);
+
+    await tester.tap(collapseBtn);
+    await tester.pumpAndSettle();
+    expect(collapsed, isTrue);
+
+    // 3. 选中单个分区时，仅显示该分区的 1 枚聚焦徽标，避免堆叠。
+    selectedZone.value = 'zone-0';
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+    final selectedMap = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    expect(selectedMap.polygons, hasLength(6));
+    expect(selectedMap.markers, hasLength(1));
+    expect(selectedMap.markers.single.infoWindow.title, 'Paddock 1');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('独立缩略图无 onCollapse 时左上角仅显示纯底图图标且无卫星地图文字', (tester) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+          if (call.method == 'create') return Completer<int>().future;
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform_views, null),
+    );
+
+    await mount(
+      tester,
+      Scaffold(
+        body: Padding(
+          padding: const EdgeInsets.all(20),
+          child: RanchMapCard(scope: scope, zones: [cachedZone()], height: 192),
+        ),
+      ),
+      online: true,
+      configured: true,
+      scale: 1.3,
+      repositoryFactory: CachedZonesRepository.new,
+    );
+    final strings = await RanchStrings.loadLocale('en');
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    expect(find.text(strings.text('mapSatellite')), findsNothing);
+    expect(find.text('卫星地图'), findsNothing);
+    final basemapBtn = find.byKey(const ValueKey('home-map-basemap-btn'));
+    expect(basemapBtn, findsOneWidget);
+    expect(tester.getSize(basemapBtn).width, greaterThanOrEqualTo(48));
+    expect(tester.getSize(basemapBtn).height, greaterThanOrEqualTo(48));
+    expect(find.byIcon(Icons.satellite_alt_outlined), findsOneWidget);
+    expect(find.byTooltip(strings.text('mapSatellite')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _FailOnceMapRepo extends CachedZonesRepository {
+  _FailOnceMapRepo(
+    super.db,
+    super.client, {
+    required super.summary,
+    required this.shouldFail,
+  });
+
+  final bool Function() shouldFail;
+
+  @override
+  Future<void> refresh(RanchScope scope) async {
+    if (shouldFail()) {
+      throw StateError('transient map failure');
+    }
+    await super.refresh(scope);
+  }
 }
