@@ -212,18 +212,21 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Manage zones'));
+    await tester.tap(find.byTooltip('Manage paddocks'));
     await tester.pumpAndSettle();
     expect(find.byType(RanchZoneManagementPage), findsOneWidget);
 
-    await tester.tap(find.text('New zone'));
+    await tester.tap(find.text('New paddock'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'north paddock');
-    await tester.tap(find.text('Create zone'));
+    await tester.tap(find.text('Create paddock'));
     await tester.pumpAndSettle();
-    expect(find.text('A zone with this name already exists'), findsOneWidget);
+    expect(
+      find.text('A paddock with this name already exists'),
+      findsOneWidget,
+    );
     await tester.enterText(find.byType(TextField), 'East paddock');
-    await tester.tap(find.text('Create zone'));
+    await tester.tap(find.text('Create paddock'));
     await tester.pumpAndSettle();
     expect(find.text('East paddock'), findsOneWidget);
 
@@ -239,18 +242,18 @@ void main() {
 
     await tester.tap(find.byTooltip('Manage North Ridge'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete zone'));
+    await tester.tap(find.text('Delete paddock'));
     await tester.pumpAndSettle();
-    expect(find.text('Cannot delete zone'), findsOneWidget);
+    expect(find.text('Cannot delete paddock'), findsOneWidget);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('Manage Nursery'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete zone'));
+    await tester.tap(find.text('Delete paddock'));
     await tester.pumpAndSettle();
     expect(find.text('Delete "Nursery"?'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete zone'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete paddock'));
     await tester.pumpAndSettle();
     expect(find.text('Nursery'), findsNothing);
 
@@ -404,17 +407,17 @@ void main() {
     // 已认领设备移动分区：仅发送 zone_id，避免覆盖设备名和启停状态。
     await tester.tap(find.byTooltip('Card options for Analyzer 01'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Move to zone'));
+    await tester.tap(find.text('Move to paddock'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('South paddock').last);
     await tester.pumpAndSettle();
     expect(capturedPatch, {'zone_id': 'z2'});
-    expect(find.text('Device zone updated'), findsOneWidget);
+    expect(find.text('Device paddock updated'), findsOneWidget);
 
     // 未认领设备移动分区：提示认领并跳转设备管理页。
     await tester.tap(find.byTooltip('Card options for Unclaimed 02'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Move to zone'));
+    await tester.tap(find.text('Move to paddock'));
     await tester.pumpAndSettle();
     expect(find.text('Confirm cloud ownership'), findsOneWidget);
     await tester.tap(find.text('Confirm cloud ownership'));

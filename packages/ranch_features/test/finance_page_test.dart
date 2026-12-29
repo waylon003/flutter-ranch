@@ -156,7 +156,7 @@ void main() {
     expect(find.text('口径切换失败，请重试'), findsOneWidget);
     await tester.tap(pill);
     await tester.pumpAndSettle();
-    expect(find.text('仅现金'), findsOneWidget);
+    expect(find.text('现金口径'), findsOneWidget);
   });
 
   testWidgets('缺少科目时记账按钮提示配置，不进入空表单', (tester) async {

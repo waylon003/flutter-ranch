@@ -128,13 +128,14 @@ class MlaMarketIndicator {
   final double? changeCentsPerKgCwt;
   final String date;
 
-  String get displayLabel => switch (code.toUpperCase()) {
-    'TRADE_LAMB' => 'Trade Lamb',
-    'HEAVY_LAMB' => 'Heavy Lamb',
-    'MUTTON' => 'Mutton',
-    'EYCI' => 'EYCI',
-    _ => name.isNotEmpty ? name : code,
-  };
+  String displayLabel(String Function(String) tr) =>
+      switch (code.toUpperCase()) {
+        'TRADE_LAMB' => tr('mlaTradeLamb'),
+        'HEAVY_LAMB' => tr('mlaHeavyLamb'),
+        'MUTTON' => tr('mlaMutton'),
+        'EYCI' => 'EYCI',
+        _ => name.isNotEmpty ? name : code,
+      };
 
   static MlaMarketIndicator? tryParse(Object? raw) {
     if (raw is! Map) return null;
@@ -431,7 +432,7 @@ class MlaMarketSection extends ConsumerWidget {
       for (final item in snapshot.indicators)
         MoxtonMarketQuoteItem(
           code: item.code,
-          label: item.displayLabel,
+          label: item.displayLabel(tr),
           priceText: item.priceCentsPerKgCwt.toStringAsFixed(1),
           deltaText: _formatDelta(item.changeCentsPerKgCwt),
           deltaSign: _deltaSign(item.changeCentsPerKgCwt),

@@ -28,11 +28,12 @@ export function adminApi(): Get {
   return (path,method,body,signal) => session.api('admin',path,method,body,signal)
 }
 export function useAdmin() {
-  const { locale } = useI18n()
+  const { locale, t } = useI18n()
+  const languageName = (code: string) => code === 'zh-CN' ? t('zhDoc') : code === 'en-AU' ? t('enDoc') : code
   const staff = inject(staffKey)!
   const can = (op: string) => staff().permissions.includes(op)
   const date = (value?: string|number|null) => value ? new Date(value).toLocaleString(locale.value, {dateStyle:'medium',timeStyle:'short'}) : '—'
-  return { staff, can, date, api: adminApi() }
+  return { staff, can, date, languageName, api: adminApi() }
 }
 export function useList<T>(path: string, filters: () => Record<string,string> = () => ({}), size = 20, auto = true) {
   const api = adminApi()

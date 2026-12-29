@@ -147,7 +147,7 @@ onMounted(() => refresh())
         <button class="icon-btn inbox" :aria-label="t('inbox')" :title="t('inbox')" :disabled="busy" @click="inbox">
           <IconGlyph name="mail" /><b v-if="invitations.length">{{ invitations.length }}</b>
         </button>
-        <button class="link" data-testid="locale-toggle-btn" @click="locale = locale === 'zh-CN' ? 'en-AU' : 'zh-CN'">{{ locale === 'zh-CN' ? 'English' : '中文' }}</button>
+        <button class="link" data-testid="locale-toggle-btn" @click="locale = locale === 'zh-CN' ? 'en-AU' : 'zh-CN'">{{ t('switchLanguage') }}</button>
         <AccountMenu v-if="profile" :user="profile" @updated="profile=$event" @logout="emit('logout')"/>
       </div>
     </header>

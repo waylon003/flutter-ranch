@@ -59,7 +59,7 @@ const emit = defineEmits<{
   'task-created': []
 }>()
 
-const { t, locale } = useI18n()
+const { t, te, locale } = useI18n()
 const { api, maintain, ranch, canReadAssets, canOperateAssets, canReadTasks, canCreateTasks } = useRanch()
 const toast = useMessage()
 
@@ -713,7 +713,7 @@ defineExpose({
                   :bordered="false"
                   :type="device.product_type === 'ai_camera' ? 'info' : device.product_type === 'wool_analyzer' ? 'warning' : 'default'"
                 >
-                  {{ device.product_type === 'ai_camera' ? t('mapCameraDevice') : device.product_type === 'wool_analyzer' ? t('mapWoolDevice') : t(device.product_type) }}
+                  {{ device.product_type === 'ai_camera' ? t('mapCameraDevice') : device.product_type === 'wool_analyzer' ? t('mapWoolDevice') : te(device.product_type) ? t(device.product_type) : t('unknownDevice') }}
                 </NTag>
               </article>
             </div>

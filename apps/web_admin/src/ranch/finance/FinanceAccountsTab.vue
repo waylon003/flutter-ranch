@@ -186,7 +186,7 @@ const columns = computed<DataTableColumns<FinanceAccount>>(() => {
     },
     {
       key: 'cash',
-      title: t('financeCashOnly'),
+      title: t('financeCashTag'),
       width: 110,
       render: a =>
         h(

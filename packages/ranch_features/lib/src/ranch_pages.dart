@@ -1440,7 +1440,11 @@ class RanchProfilePage extends ConsumerWidget {
                   key: const ValueKey('profile-language-row'),
                   icon: Icons.translate,
                   label: strings.text('uiLanguage3572fe'),
-                  trailingText: languageCode == 'zh' ? '简体中文' : 'English',
+                  trailingText: strings.text(
+                    languageCode == 'zh'
+                        ? 'languageChinese'
+                        : 'languageEnglish',
+                  ),
                   onTap: () async {
                     final current = languageCode == 'zh' ? 'zh' : 'en';
                     final picked = await showMoxtonPickerSheet<String>(
@@ -1448,7 +1452,9 @@ class RanchProfilePage extends ConsumerWidget {
                       title: strings.text('uiLanguage3572fe'),
                       items: const ['zh', 'en'],
                       selected: current,
-                      label: (code) => code == 'zh' ? '简体中文' : 'English',
+                      label: (code) => strings.text(
+                        code == 'zh' ? 'languageChinese' : 'languageEnglish',
+                      ),
                     );
                     if (picked != null && picked != current) {
                       onLocaleChanged(

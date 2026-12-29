@@ -464,11 +464,10 @@ class _MetricRow extends StatelessWidget {
                   ),
                   const SizedBox(width: MoxtonSpacing.iconGap),
                   Flexible(
+                    flex: 2,
                     child: Text(
                       '${metric.actualText} / ${metric.budgetText}',
                       textAlign: TextAlign.end,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: MoxtonType.tooltip.copyWith(
                         color: metric.isOverBudget
                             ? MoxtonColors.error

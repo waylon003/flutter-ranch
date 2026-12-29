@@ -328,7 +328,7 @@ defineExpose({ reload })
 <template>
   <div class="recon-root" data-testid="livestock-reconciliation-panel">
     <!-- Top Summary Strip -->
-    <section class="recon-kpi-strip" aria-label="Reconciliation summary">
+    <section class="recon-kpi-strip" :aria-label="t('reconciliationSummary')">
       <div class="recon-kpi" data-testid="reconciliation-kpi-opening">
         <span>{{ t('reconciliationOpeningTotal') }}</span>
         <strong>{{ formatInt(totals.opening_head) }}</strong>

@@ -21,7 +21,7 @@ interface Audit {
 const operations=['bootstrap','adminLogin','adminRefresh','adminLogout','createAdmin','updateAdmin','importRegistry',
   'updateRegistry','unbindDevice','maintainCustomer','adminWoolDownload','adminVideoDownload','adminAttachmentDownload',
   'updateFeedback','signApk','createRelease','activateRelease','createLegal','activateLegal']
-const {t}=useI18n()
+const {t,te}=useI18n()
 const {can,date}=useAdmin()
 const route=useRoute(),toast=useMessage(),range=ref<WallRange>(null),zone=Intl.DateTimeFormat().resolvedOptions().timeZone
 const admins=useList<Staff>('/admins',()=>({}),100,can('listAdmins'))
@@ -42,7 +42,7 @@ function apply(){
  if(!interval(range.value,zone)){toast.warning(t('invalidClock'));return}
  void search()
 }
-const label=(op:string)=>operations.includes(op)?t('action_'+op):op
+const label=(op:string)=>te('action_'+op)?t('action_'+op):t('unknownOperation')
 </script>
 <template>
   <PageActions v-if="tab==='audit'" :busy="busy" @refresh="change()"></PageActions>
@@ -68,7 +68,7 @@ const label=(op:string)=>operations.includes(op)?t('action_'+op):op
           <tbody><tr v-for="entry in list.items" :key="entry.id">
             <td>{{ date(entry.created_at) }}</td>
             <td class="mono" :title="entry.admin_id">{{entry.admin_display_name||idHint(entry.admin_id)}}<div>{{entry.admin_email}}</div></td>
-            <td><b>{{ label(entry.action) }}</b></td><td>{{targets.includes(entry.target_type)?t('target_'+entry.target_type):entry.target_type}}</td><td class="mono"><CopyValue :value="entry.target_id" :short="!!entry.target_id?.match(/^[0-9a-f-]{36}$/i)"/></td>
+            <td><b>{{ label(entry.action) }}</b></td><td>{{targets.includes(entry.target_type)?t('target_'+entry.target_type):t('unknownTarget')}}</td><td class="mono"><CopyValue :value="entry.target_id" :short="!!entry.target_id?.match(/^[0-9a-f-]{36}$/i)"/></td>
             <td><button class="text-btn" @click="selected=entry">{{ t('details') }}</button></td>
           </tr></tbody>
         </table>
@@ -78,7 +78,7 @@ const label=(op:string)=>operations.includes(op)?t('action_'+op):op
           <dt>{{t('local')}}</dt><dd>{{date(selected.created_at)}} · {{zone}}</dd><dt>UTC</dt><dd>{{ new Date(selected.created_at).toISOString() }}</dd>
           <dt>{{ t('actor') }}</dt><dd>{{selected.admin_display_name}} · {{selected.admin_email}} <CopyValue short :value="selected.admin_id"/></dd>
           <dt>{{ t('auditAction') }}</dt><dd>{{ label(selected.action) }} · {{ selected.action }}</dd>
-          <dt>{{ t('targetType') }}</dt><dd>{{ selected.target_type }}</dd>
+          <dt>{{ t('targetType') }}</dt><dd>{{ targets.includes(selected.target_type) ? t('target_'+selected.target_type) : t('unknownTarget') }} · {{ selected.target_type }}</dd>
           <dt>{{ t('targetId') }}</dt><dd><CopyValue :value="selected.target_id"/></dd>
           <dt>{{ t('requestId') }}</dt><dd><CopyValue :value="selected.request_id"/></dd>
           <dt>IP</dt><dd>{{ selected.ip || '—' }}</dd>

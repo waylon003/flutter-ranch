@@ -303,7 +303,7 @@ function formatCost(cost: number | null | undefined) {
 function formatMeter(asset: FixedAsset) {
   if (asset.meter_reading == null) return '—'
   const val = asset.meter_reading.toLocaleString(locale.value, { maximumFractionDigits: 2 })
-  return asset.meter_type === 'NONE' ? val : `${val} ${asset.meter_type}`
+  return asset.meter_type === 'NONE' ? val : `${val} ${asset.meter_type === 'KM' ? 'km' : 'h'}`
 }
 
 function latestIssueNote(asset: FixedAsset): string {
@@ -333,7 +333,7 @@ const columns = computed<DataTableColumns<FixedAsset>>(() => {
     },
     {
       key: 'zone',
-      title: t('zones'),
+      title: t('paddockLabel'),
       minWidth: 136,
       render: asset => {
         return h(ZoneBadge, { zoneId: asset.zone_id, label: zoneName(asset.zone_id), color: asset.zone_id ? zoneColors.value[asset.zone_id] : undefined })
@@ -545,7 +545,7 @@ onMounted(refresh)
 
             <dl class="asset-meta">
               <div>
-                <dt>{{ t('zones') }}</dt>
+                <dt>{{ t('paddockLabel') }}</dt>
                 <dd>
                   <ZoneBadge :zone-id="asset.zone_id" :label="zoneName(asset.zone_id)" :color="asset.zone_id ? zoneColors[asset.zone_id] : undefined" />
                 </dd>
@@ -643,14 +643,14 @@ onMounted(refresh)
           <div><span>{{ t('assetGroup') }}</span><b><IconGlyph :name="selected.asset_group" :size="16" /> {{ t('assetGroup_' + selected.asset_group) }}</b></div>
           <div><span>{{ t('assetSubType') }}</span><b>{{ selected.sub_type || '—' }}</b></div>
           <div><span>{{ t('identifier') }}</span><b class="mono">{{ selected.identifier || '—' }}</b></div>
-          <div><span>{{ t('zones') }}</span><b><ZoneBadge :zone-id="selected.zone_id" :label="zoneName(selected.zone_id)" :color="selected.zone_id ? zoneColors[selected.zone_id] : undefined" /></b></div>
+          <div><span>{{ t('paddockLabel') }}</span><b><ZoneBadge :zone-id="selected.zone_id" :label="zoneName(selected.zone_id)" :color="selected.zone_id ? zoneColors[selected.zone_id] : undefined" /></b></div>
         </div>
       </section>
 
       <section class="detail-group">
         <h3>{{ t('operationInfo') }}</h3>
         <div class="detail-kv-grid">
-          <div><span>{{ t('meterType') }}</span><b>{{ selected.meter_type }}</b></div>
+          <div><span>{{ t('meterType') }}</span><b>{{ t('meterType_' + selected.meter_type) }}</b></div>
           <div><span>{{ t('meterReading') }}</span><b class="m-cell-num">{{ formatMeter(selected) }}</b></div>
           <div><span>{{ t('purchaseDate') }}</span><b class="m-cell-num">{{ formatDisplayDate(selected.purchase_date, locale) }}</b></div>
           <div v-if="canSeeCost">
@@ -732,7 +732,7 @@ onMounted(refresh)
           :input-props="inputTestAttrs('asset-identifier-input', { 'aria-label': t('identifier') })"
         />
       </NFormItem>
-      <NFormItem :label="t('zones')">
+      <NFormItem :label="t('paddockLabel')">
         <Choice v-model="form.zone_id" data-testid="asset-zone-select" :items="zones" empty="unassigned" nullable />
       </NFormItem>
       <NFormItem :label="t('status')">
@@ -764,7 +764,7 @@ onMounted(refresh)
         />
       </NFormItem>
       <NFormItem :label="t('meterType')">
-        <Choice v-model="form.meter_type" data-testid="asset-meter-type-select" :items="['NONE', 'KM', 'HOURS']" raw />
+        <Choice v-model="form.meter_type" data-testid="asset-meter-type-select" :items="['NONE', 'KM', 'HOURS']" prefix="meterType_" />
       </NFormItem>
       <NFormItem :label="t('meterReading')">
         <NInputNumber

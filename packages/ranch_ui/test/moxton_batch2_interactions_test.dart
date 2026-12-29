@@ -572,7 +572,7 @@ void main() {
                             actions: const [
                               MoxtonQuickActionItem(
                                 value: 'TRANSFER',
-                                label: 'Transfer flock',
+                                label: 'Transfer mob',
                                 subtitle: 'Move to paddock B',
                                 icon: Icons.swap_horiz_rounded,
                               ),
@@ -612,7 +612,7 @@ void main() {
             );
 
             // 展开态展示 4 个动作块和底部品牌橙主按钮。
-            expect(find.text('Transfer flock'), findsOneWidget);
+            expect(find.text('Transfer mob'), findsOneWidget);
             expect(find.text('Reconcile count'), findsOneWidget);
             expect(find.text('Buy or sell'), findsOneWidget);
             expect(find.text('Update task'), findsOneWidget);

@@ -109,7 +109,7 @@ abstract class AppLocalizations {
   /// No description provided for @pasture.
   ///
   /// In en_AU, this message translates to:
-  /// **'Ranch'**
+  /// **'Farm'**
   String get pasture;
 
   /// No description provided for @reports.
@@ -127,7 +127,7 @@ abstract class AppLocalizations {
   /// No description provided for @pastureHome.
   ///
   /// In en_AU, this message translates to:
-  /// **'Ranch home'**
+  /// **'Farm home'**
   String get pastureHome;
 
   /// No description provided for @reportHome.
@@ -151,19 +151,19 @@ abstract class AppLocalizations {
   /// No description provided for @ranchRequired.
   ///
   /// In en_AU, this message translates to:
-  /// **'Select a ranch to continue'**
+  /// **'Select a farm to continue'**
   String get ranchRequired;
 
   /// No description provided for @deviceReconnect.
   ///
   /// In en_AU, this message translates to:
-  /// **'Scan the analyzer to reconnect'**
+  /// **'Scan the analyser to reconnect'**
   String get deviceReconnect;
 
   /// No description provided for @calendarTitle.
   ///
   /// In en_AU, this message translates to:
-  /// **'Ranch calendar'**
+  /// **'Farm calendar'**
   String get calendarTitle;
 
   /// No description provided for @calendarTask.
@@ -199,7 +199,7 @@ abstract class AppLocalizations {
   /// No description provided for @calendarAdd.
   ///
   /// In en_AU, this message translates to:
-  /// **'New ranch log entry'**
+  /// **'Add farm log'**
   String get calendarAdd;
 
   /// No description provided for @calendarEmpty.
@@ -247,7 +247,7 @@ abstract class AppLocalizations {
   /// No description provided for @calendarInvalidRain.
   ///
   /// In en_AU, this message translates to:
-  /// **'Enter rainfall from 0 to 99999.9 mm'**
+  /// **'Enter a rainfall reading between 0 and 99,999.9 mm.'**
   String get calendarInvalidRain;
 
   /// No description provided for @calendarSynced.
@@ -259,7 +259,7 @@ abstract class AppLocalizations {
   /// No description provided for @calendarOffline.
   ///
   /// In en_AU, this message translates to:
-  /// **'Saved offline and will sync when connected'**
+  /// **'Saved offline. This entry will sync when you reconnect.'**
   String get calendarOffline;
 
   /// No description provided for @calendarLoading.
@@ -271,7 +271,7 @@ abstract class AppLocalizations {
   /// No description provided for @calendarError.
   ///
   /// In en_AU, this message translates to:
-  /// **'Calendar could not be loaded'**
+  /// **'Couldn’t load the calendar. Try again.'**
   String get calendarError;
 
   /// No description provided for @calendarAll.
@@ -279,6 +279,12 @@ abstract class AppLocalizations {
   /// In en_AU, this message translates to:
   /// **'All'**
   String get calendarAll;
+
+  /// No description provided for @fixedAssets.
+  ///
+  /// In en_AU, this message translates to:
+  /// **'Fixed assets'**
+  String get fixedAssets;
 }
 
 class _AppLocalizationsDelegate

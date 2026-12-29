@@ -31,7 +31,7 @@ const emit = defineEmits<{
   'select-transfer': [transfer: MapSummaryTransfer]
 }>()
 
-const { t, locale } = useI18n()
+const { t, te, locale } = useI18n()
 const tab = ref<'zones' | 'flocks' | 'devices' | 'tasks'>('zones')
 const search = ref('')
 
@@ -268,7 +268,7 @@ function focusTask(task: MapTaskItem) {
               :bordered="false"
               :type="d.product_type === 'ai_camera' ? 'info' : d.product_type === 'wool_analyzer' ? 'warning' : 'default'"
             >
-              {{ d.product_type === 'ai_camera' ? t('mapCameraDevice') : d.product_type === 'wool_analyzer' ? t('mapWoolDevice') : d.product_type }}
+              {{ d.product_type === 'ai_camera' ? t('mapCameraDevice') : d.product_type === 'wool_analyzer' ? t('mapWoolDevice') : te(d.product_type) ? t(d.product_type) : t('unknownDevice') }}
             </NTag>
           </div>
           <div class="overview-row__sub">

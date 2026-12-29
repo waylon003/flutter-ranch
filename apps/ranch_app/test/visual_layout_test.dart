@@ -193,7 +193,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('北部牧区'), findsOneWidget);
     expect(find.text('其他牧场分区'), findsNothing);
-    expect(find.text('No cached zone boundaries'), findsNothing);
+    expect(find.text('No cached paddock boundaries'), findsNothing);
     await tester.tap(find.text('北部牧区'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);

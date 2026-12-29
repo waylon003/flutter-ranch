@@ -330,12 +330,12 @@ void main() {
       await tester.tap(find.text('Continue with Google'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Verify your existing email account to link this sign-in'),
+        find.text('Verify your account to link this sign-in method'),
         findsOneWidget,
       );
       expect(
         find.text(
-          'A ranch account already uses this email. Sign in with its password or an email code to link this identity.',
+          'This email is already registered. Enter your password or an email code to link your accounts.',
         ),
         findsOneWidget,
       );
@@ -710,8 +710,8 @@ void main() {
     );
     await tester.drag(find.byType(Scrollable).first, const Offset(0, 500));
     await tester.pumpAndSettle();
-    expect(find.text('No ranch yet'), findsOneWidget);
-    expect(find.text('Create ranch'), findsOneWidget);
+    expect(find.text('No farm yet'), findsOneWidget);
+    expect(find.text('Create farm'), findsOneWidget);
     expect(find.text('Invited Ranch'), findsOneWidget);
     expect(find.text('Accept invitation'), findsOneWidget);
     await reveal(tester, find.text('Enter invitation code'));
@@ -719,17 +719,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Enter the 8-character code sent to this account\'s email. The app will switch to that ranch after you join.',
+        'Enter the 8-character code we emailed you. You’ll switch to that farm when you join.',
       ),
       findsOneWidget,
     );
     await tester.enterText(find.byType(TextField).last, 'a1b2c3d4');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Join a ranch with a code').last);
+    await tester.tap(find.text('Join a farm with a code').last);
     await tester.pumpAndSettle();
     expect(submittedCode, 'A1B2C3D4');
     expect(container.read(activeRanchIdProvider), 'ranch');
-    expect(find.text('You joined the ranch'), findsOneWidget);
+    expect(find.text('You joined the farm'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets(

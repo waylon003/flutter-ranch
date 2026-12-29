@@ -634,7 +634,7 @@ const flockColumns = computed<DataTableColumns<Flock>>(() => [
   },
   {
     key: 'zone',
-    title: t('zones'),
+    title: t('paddockLabel'),
     minWidth: 140,
     render: f => {
       return h(ZoneBadge, { zoneId: f.zone_id, label: byId(zones.value, f.zone_id), color: f.zone_id ? zoneColors.value[f.zone_id] : undefined })
@@ -1350,7 +1350,7 @@ onMounted(refresh)
     </template>
 
     <div class="detail-kv-grid">
-      <div><span>{{ t('zones') }}</span><b><ZoneBadge :zone-id="form.zone_id" :label="byId(zones, form.zone_id)" :color="form.zone_id ? zoneColors[form.zone_id] : undefined" /></b></div>
+      <div><span>{{ t('paddockLabel') }}</span><b><ZoneBadge :zone-id="form.zone_id" :label="byId(zones, form.zone_id)" :color="form.zone_id ? zoneColors[form.zone_id] : undefined" /></b></div>
       <div><span>{{ t('breed') }}</span><b>{{ form.breed || '—' }}</b></div>
       <div><span>{{ t('quantity') }}</span><b class="m-cell-num">{{ form.quantity ?? t('undeclared') }}</b></div>
       <div><span>{{ t('currentTags') }}</span><b class="m-cell-num">{{ form.tag_count ?? 0 }}</b></div>
@@ -1458,15 +1458,15 @@ onMounted(refresh)
           v-model:value="form.breed"
           clearable
           :maxlength="80"
-          placeholder="Merino"
+          :placeholder="t('breedExample')"
           :input-props="inputTestAttrs('flock-breed-input', { required: true, 'aria-label': t('breed') })"
         />
       </NFormItem>
-      <NFormItem :label="t('zones')">
+      <NFormItem :label="t('paddockLabel')">
         <Choice v-model="form.zone_id" :items="zones" empty="unassigned" nullable data-testid="flock-zone-select" />
       </NFormItem>
       <NFormItem :label="t('species')">
-        <Choice v-model="form.species" :items="['SHEEP', 'CATTLE', 'OTHER']" raw data-testid="flock-species-select" />
+        <Choice v-model="form.species" :items="['SHEEP', 'CATTLE', 'OTHER']" prefix="species_" data-testid="flock-species-select" />
       </NFormItem>
       <NFormItem :label="t('livestockClass')">
         <NInput

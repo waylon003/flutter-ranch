@@ -375,7 +375,7 @@ const columns = computed<DataTableColumns<BudgetLine>>(() => {
     },
     {
       key: 'cash',
-      title: t('financeCashOnly'),
+      title: t('financeCashTag'),
       width: 96,
       render: row =>
         h(

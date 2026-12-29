@@ -122,7 +122,7 @@ defineExpose({ open })
         <div v-for="batch in batches" :key="batch.id" class="batch" :data-testid="'finance-batch-row-' + batch.id">
           <div>
             <strong>{{ t('financeFormat_' + batch.format) }} · {{ t('financeBatchRows', { count: batch.row_count }) }}</strong>
-            <div class="muted">{{ new Date(batch.created_at).toLocaleString(locale) }} · <span :title="batch.id">#{{ batch.id.slice(0, 8) }}</span></div>
+            <div class="muted">{{ new Date(batch.created_at).toLocaleString(locale) }} · {{ t('financeBatchLabel') }} <span :title="batch.id">#{{ batch.id.slice(0, 8) }}</span></div>
             <div v-if="batch.format !== 'BVA_CSV'">
               {{ t('financeGross') }} {{ formatMoney(batch.total_gross, 'AUD', locale) }} · GST {{ formatMoney(batch.total_gst, 'AUD', locale) }}
             </div>

@@ -47,10 +47,10 @@ onMounted(refresh)
       <router-link class="wordmark" to="/admin/device-registry">
         <img class="brand-logo" src="/moxton-logo.png" width="741" height="178" alt="Moxton Robotics">
       </router-link>
-      <span class="ops-title">{{ locale==='zh-CN'?'内部运营台':'INTERNAL OPS' }}</span>
+      <span class="ops-title">{{ t('admin') }}</span>
       <div class="cluster top-actions">
         <span v-if="me" class="staff-name">{{ me.display_name }} · {{ t('role_'+me.role) }}</span>
-        <button class="link" @click="locale=locale==='zh-CN'?'en-AU':'zh-CN'">{{ locale==='zh-CN'?'English':'中文' }}</button>
+        <button class="link" @click="locale=locale==='zh-CN'?'en-AU':'zh-CN'">{{ t('switchLanguage') }}</button>
         <button class="link" @click="$emit('logout')">{{ t('logout') }}</button>
       </div>
     </header>

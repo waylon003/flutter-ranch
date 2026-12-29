@@ -105,7 +105,7 @@ const displayLabel = computed(() => {
   for (const key of candidates) {
     if (te(key)) return t(key)
   }
-  return raw
+  return t('unknownStatus')
 })
 </script>
 

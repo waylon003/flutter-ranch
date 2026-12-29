@@ -124,7 +124,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1 selected'), findsOneWidget);
     expect(find.text('Device settings'), findsNothing);
-    expect(find.text('Move to zone'), findsNothing);
+    expect(find.text('Move to paddock'), findsNothing);
     await tester.tap(find.text('Size'));
     await tester.pumpAndSettle();
     expect(tester.getSize(card('A1')).width, greaterThan(small));
@@ -171,7 +171,7 @@ void main() {
     await tester.tap(find.text('Device C1'));
     await tester.pumpAndSettle();
     expect(
-      find.text('Your ranch role does not allow this action'),
+      find.text('Your farm role does not allow this action'),
       findsOneWidget,
     );
     expect(find.text('Live preview'), findsNothing);

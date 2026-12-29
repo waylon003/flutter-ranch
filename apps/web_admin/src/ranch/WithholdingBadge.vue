@@ -28,7 +28,7 @@ const labelText = computed(() =>
     :data-testid="testId"
     :title="labelText"
   >
-    <span class="whp-badge__mark" aria-hidden="true">W</span>
+    <span class="whp-badge__mark" aria-hidden="true">{{ t('map3dWarning') }}</span>
     <span v-if="!compact" class="whp-badge__text">{{ labelText }}</span>
   </span>
 </template>

@@ -88,12 +88,11 @@ class MoxtonValueConfirmMorph extends StatelessWidget {
         ? Duration.zero
         : const Duration(milliseconds: 200);
     final isConfirm = stage == MoxtonMorphStage.confirm;
-    final strings = Localizations.of<RanchStrings>(context, RanchStrings);
-    final effectiveBackLabel =
-        backLabel ?? strings?.text('morphBackToEdit') ?? 'Back to edit';
-    final stageBadgeLabel = strings != null
-        ? strings.text(isConfirm ? 'morphStageConfirm' : 'morphStageEntry')
-        : (isConfirm ? 'Review & confirm' : 'Enter details');
+    final strings = RanchStrings.of(context);
+    final effectiveBackLabel = backLabel ?? strings.text('morphBackToEdit');
+    final stageBadgeLabel = strings.text(
+      isConfirm ? 'morphStageConfirm' : 'morphStageEntry',
+    );
     final accentColor =
         anchorHighlightColor ??
         (destructiveConfirm ? MoxtonColors.error : MoxtonColors.accentBright);

@@ -179,7 +179,7 @@ void main() {
     await tester.tap(find.text('All batches'));
     await tester.pumpAndSettle();
     expect(find.text('Spring · WA-007 · #7'), findsOneWidget);
-    await tester.tap(find.text('Spring · WA-007 · Unbound · old · #7'));
+    await tester.tap(find.text('Spring · WA-007 · Unlinked · old · #7'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('000017'),
@@ -404,8 +404,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap('Choose flock or zone');
-    await tap('No flock');
+    await tap('Choose mob or paddock');
+    await tap('No mob');
     await tap('Alpha');
     expect(find.text('North'), findsWidgets);
     expect(find.textContaining('New ear tags'), findsOneWidget);
@@ -413,7 +413,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Awaiting backup'), findsWidgets);
     await tap('Back up without linking');
-    expect(find.text('Choose flock or zone'), findsNothing);
+    expect(find.text('Choose mob or paddock'), findsNothing);
     expect(find.textContaining('Unlinked'), findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

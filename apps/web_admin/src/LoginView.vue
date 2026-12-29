@@ -177,7 +177,7 @@ async function submit() {
 <template>
   <main class="login">
     <aside aria-hidden="true" class="landscape">
-      <span>MOXTON &nbsp; / &nbsp; {{ admin ? 'OPERATIONS' : 'RANCH' }}</span>
+      <span>MOXTON &nbsp; / &nbsp; {{ t(scope).toUpperCase() }}</span>
     </aside>
     <section class="form-pane">
       <AdminSignIn v-if="admin" />
@@ -194,7 +194,7 @@ async function submit() {
           <button v-for="method in [false, true]" :key="String(method)" type="button" :aria-pressed="codeLogin === method"
             @click="mode(method)">{{ t(method ? 'byCode' : 'byPassword') }}</button>
         </div>
-        <label for="account">{{ t(sms ? 'identifier' : 'loginEmail') }}</label>
+        <label for="account">{{ t(sms ? 'loginIdentifier' : 'loginEmail') }}</label>
         <div data-testid="login-account-field"><n-input v-model:value="account" size="large" :input-props="{ id: 'account', autocomplete: 'username' }"
           :placeholder="!sms ? 'name@example.com' : 'name@example.com / +61…'" /></div>
         <template v-if="!codeLogin">

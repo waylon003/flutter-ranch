@@ -55,7 +55,7 @@ const emit = defineEmits<{
   mutated: []
 }>()
 
-const { t, locale } = useI18n()
+const { t, te, locale } = useI18n()
 const router = useRouter()
 const toast = useMessage()
 const { api, ranch, canReadAssets, canOperateAssets } = useRanch()
@@ -131,7 +131,7 @@ function flockBreedClass(flock: Flock): string {
   const parts: string[] = []
   if (flock.breed) parts.push(flock.breed)
   if (flock.livestock_class) parts.push(flock.livestock_class)
-  else if (flock.flock_type) parts.push(t(flock.flock_type))
+  else if (flock.flock_type) parts.push(te(flock.flock_type) ? t(flock.flock_type) : flock.flock_type)
   return parts.join(' · ') || '—'
 }
 
@@ -249,8 +249,8 @@ const vetOptions = computed(() =>
   treatInventories.value.map(item => {
     const qty = Number(item.remaining_qty ?? 0)
     const whpParts: string[] = []
-    if (item.meat_whp_days > 0) whpParts.push(`WHP ${item.meat_whp_days}d`)
-    if (item.esi_days > 0) whpParts.push(`ESI ${item.esi_days}d`)
+    if (item.meat_whp_days > 0) whpParts.push(t('invWhpDuration', { days: item.meat_whp_days }))
+    if (item.esi_days > 0) whpParts.push(t('invEsiDuration', { days: item.esi_days }))
     const suffix = whpParts.length ? ` · ${whpParts.join(' / ')}` : ''
     return {
       label: `${item.name} (${formatNum(qty, 2)} ${item.unit}${suffix})`,

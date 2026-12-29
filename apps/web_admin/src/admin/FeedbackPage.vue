@@ -22,7 +22,7 @@ const countOpen=inject<()=>void>('countOpen')
 const categories=['bug','hardware','feature','ux','other']
 const states=['received','triaging','in_progress','resolved','wont_fix']
 const {t}=useI18n()
-const { api,can,date }=useAdmin()
+const { api,can,date,languageName }=useAdmin()
 const route=useRoute(),router=useRouter(),toast=useMessage(),keyword=ref('')
 const link=computed(()=>new URL(route.fullPath,location.origin).href)
 const status=ref(''), category=ref('')
@@ -110,7 +110,7 @@ function reset(){
       <div class="split mb-4"><CopyValue :value="link" :label="t('linkCopy')"/>
         <small>{{ t('lastChanged') }} · {{ date(ticket.updated_at) }}</small></div>
       <div class="ops-summary">
-        <div class="cluster"><h2>{{ t(ticket.category) }}</h2><span class="badge" :class="ticket.status">{{ t(ticket.status) }}</span><small>{{ ticket.locale }}</small></div>
+        <div class="cluster"><h2>{{ t(ticket.category) }}</h2><span class="badge" :class="ticket.status">{{ t(ticket.status) }}</span><small>{{ languageName(ticket.locale) }}</small></div>
         <p class="readable">{{ ticket.message }}</p>
         <div v-if="ticket.attachments.length" class="cluster">
           <PrivateMedia v-for="(a,i) in ticket.attachments" :key="a.upload_id" :label="t('attachment')+' '+(i+1)" :path="'/feedback/'+ticket.id+'/attachments/'+a.upload_id+'/download'"

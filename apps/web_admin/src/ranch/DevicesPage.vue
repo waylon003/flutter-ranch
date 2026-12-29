@@ -111,7 +111,7 @@ onMounted(async()=>{await refresh();if(maintain&&route.query.add)open('addDevice
 
     <div class="table-wrap" :aria-busy="initial">
       <table>
-        <thead><tr><th>{{ t('deviceName') }}</th><th>{{ t('sn') }}</th><th>{{ t('product') }}</th><th>{{ t('zones') }}</th><th>{{ t('status') }}</th><th>{{ t('actions') }}</th></tr></thead>
+        <thead><tr><th>{{ t('deviceName') }}</th><th>{{ t('sn') }}</th><th>{{ t('product') }}</th><th>{{ t('paddockLabel') }}</th><th>{{ t('status') }}</th><th>{{ t('actions') }}</th></tr></thead>
         <tbody><tr v-for="d in filtered" :data-testid="'device-row-' + d.id" :class="{highlight:d.id===highlight}" :key="d.id">
           <td><b>{{ d.name }}</b></td>
           <td class="mono">{{ d.device_sn }}</td>
@@ -167,7 +167,7 @@ onMounted(async()=>{await refresh();if(maintain&&route.query.add)open('addDevice
           :input-props="inputTestAttrs('device-name-input', { required: true, 'aria-label': t('deviceName') })"
         />
       </NFormItem>
-      <NFormItem :label="t('zones')">
+      <NFormItem :label="t('paddockLabel')">
         <Choice v-model="form.zone_id" :items="zones" empty="unassigned" nullable data-testid="device-zone-select" />
       </NFormItem>
       <NFormItem v-if="form.id" :label="t('status')">

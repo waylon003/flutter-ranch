@@ -12,7 +12,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appTitle => 'Moxton Ranch';
 
   @override
-  String get pasture => 'Ranch';
+  String get pasture => 'Farm';
 
   @override
   String get reports => 'Reports';
@@ -21,7 +21,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profile => 'Profile';
 
   @override
-  String get pastureHome => 'Ranch home';
+  String get pastureHome => 'Farm home';
 
   @override
   String get reportHome => 'Reports home';
@@ -33,13 +33,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get signInRequired => 'Sign in to continue';
 
   @override
-  String get ranchRequired => 'Select a ranch to continue';
+  String get ranchRequired => 'Select a farm to continue';
 
   @override
-  String get deviceReconnect => 'Scan the analyzer to reconnect';
+  String get deviceReconnect => 'Scan the analyser to reconnect';
 
   @override
-  String get calendarTitle => 'Ranch calendar';
+  String get calendarTitle => 'Farm calendar';
 
   @override
   String get calendarTask => 'Tasks';
@@ -57,7 +57,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get calendarRainfall => 'Rainfall';
 
   @override
-  String get calendarAdd => 'New ranch log entry';
+  String get calendarAdd => 'Add farm log';
 
   @override
   String get calendarEmpty => 'No calendar entries';
@@ -81,22 +81,27 @@ class AppLocalizationsEn extends AppLocalizations {
   String get calendarSave => 'Save';
 
   @override
-  String get calendarInvalidRain => 'Enter rainfall from 0 to 99999.9 mm';
+  String get calendarInvalidRain =>
+      'Enter a rainfall reading between 0 and 99,999.9 mm.';
 
   @override
   String get calendarSynced => 'Entry saved';
 
   @override
-  String get calendarOffline => 'Saved offline and will sync when connected';
+  String get calendarOffline =>
+      'Saved offline. This entry will sync when you reconnect.';
 
   @override
   String get calendarLoading => 'Loading calendar';
 
   @override
-  String get calendarError => 'Calendar could not be loaded';
+  String get calendarError => 'Couldn’t load the calendar. Try again.';
 
   @override
   String get calendarAll => 'All';
+
+  @override
+  String get fixedAssets => 'Fixed assets';
 }
 
 /// The translations for English, as used in Australia (`en_AU`).
@@ -107,7 +112,7 @@ class AppLocalizationsEnAu extends AppLocalizationsEn {
   String get appTitle => 'Moxton Ranch';
 
   @override
-  String get pasture => 'Ranch';
+  String get pasture => 'Farm';
 
   @override
   String get reports => 'Reports';
@@ -116,7 +121,7 @@ class AppLocalizationsEnAu extends AppLocalizationsEn {
   String get profile => 'Profile';
 
   @override
-  String get pastureHome => 'Ranch home';
+  String get pastureHome => 'Farm home';
 
   @override
   String get reportHome => 'Reports home';
@@ -128,13 +133,13 @@ class AppLocalizationsEnAu extends AppLocalizationsEn {
   String get signInRequired => 'Sign in to continue';
 
   @override
-  String get ranchRequired => 'Select a ranch to continue';
+  String get ranchRequired => 'Select a farm to continue';
 
   @override
-  String get deviceReconnect => 'Scan the analyzer to reconnect';
+  String get deviceReconnect => 'Scan the analyser to reconnect';
 
   @override
-  String get calendarTitle => 'Ranch calendar';
+  String get calendarTitle => 'Farm calendar';
 
   @override
   String get calendarTask => 'Tasks';
@@ -152,7 +157,7 @@ class AppLocalizationsEnAu extends AppLocalizationsEn {
   String get calendarRainfall => 'Rainfall';
 
   @override
-  String get calendarAdd => 'New ranch log entry';
+  String get calendarAdd => 'Add farm log';
 
   @override
   String get calendarEmpty => 'No calendar entries';
@@ -176,20 +181,25 @@ class AppLocalizationsEnAu extends AppLocalizationsEn {
   String get calendarSave => 'Save';
 
   @override
-  String get calendarInvalidRain => 'Enter rainfall from 0 to 99999.9 mm';
+  String get calendarInvalidRain =>
+      'Enter a rainfall reading between 0 and 99,999.9 mm.';
 
   @override
   String get calendarSynced => 'Entry saved';
 
   @override
-  String get calendarOffline => 'Saved offline and will sync when connected';
+  String get calendarOffline =>
+      'Saved offline. This entry will sync when you reconnect.';
 
   @override
   String get calendarLoading => 'Loading calendar';
 
   @override
-  String get calendarError => 'Calendar could not be loaded';
+  String get calendarError => 'Couldn’t load the calendar. Try again.';
 
   @override
   String get calendarAll => 'All';
+
+  @override
+  String get fixedAssets => 'Fixed assets';
 }

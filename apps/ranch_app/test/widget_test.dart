@@ -70,7 +70,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(MaterialApp), findsOneWidget);
-    expect(find.text('Ranch'), findsOneWidget);
+    expect(find.text('Farm'), findsOneWidget);
     expect(find.text('Work'), findsOneWidget);
     expect(find.text('Profile'), findsOneWidget);
     expect(find.text('Reports'), findsNothing);
@@ -78,7 +78,7 @@ void main() {
 
     await tester.tap(find.text('Work'));
     await tester.pumpAndSettle();
-    expect(find.text('Ranch calendar'), findsOneWidget);
+    expect(find.text('Farm calendar'), findsOneWidget);
     tester
         .widget<NavigationBar>(find.byType(NavigationBar))
         .onDestinationSelected!(0);
@@ -87,7 +87,7 @@ void main() {
         .widget<NavigationBar>(find.byType(NavigationBar))
         .onDestinationSelected!(1);
     await tester.pumpAndSettle();
-    expect(find.text('Ranch calendar'), findsOneWidget);
+    expect(find.text('Farm calendar'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 1));
     await tester.pump();
@@ -119,12 +119,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('profile-language-row')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('简体中文'));
+    await tester.tap(find.text('Simplified Chinese'));
     await tester.pumpAndSettle();
     expect(find.text('我的'), findsNWidgets(2));
     await tester.tap(find.byKey(const ValueKey('profile-language-row')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('English'));
+    await tester.tap(find.text('英语（澳大利亚）'));
     await tester.pumpAndSettle();
     expect(find.text('Profile'), findsNWidgets(2));
     await tester.pumpWidget(const SizedBox.shrink());

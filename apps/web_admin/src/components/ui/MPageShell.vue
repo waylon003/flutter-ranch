@@ -63,7 +63,7 @@ const { t } = useI18n()
       v-if="kpis.length"
       class="m-kpi-strip"
       :style="{ '--kpi-cols': Math.min(kpis.length, 4) }"
-      aria-label="Summary"
+      :aria-label="t('summaryLabel')"
     >
       <component
         :is="item.clickable !== false ? 'button' : 'div'"

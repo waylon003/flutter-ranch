@@ -16,7 +16,7 @@ interface Customer {
   active_ranch_id:string|null; ranches:Membership[]
 }
 const { t } = useI18n()
-const { api, can } = useAdmin()
+const { api, can, languageName } = useAdmin()
 const route=useRoute()
 const ranchId = String(route.query.ranch ?? '')
 const userId = String(route.query.user ?? '')
@@ -59,7 +59,7 @@ if (userId) inspect(userId)
         <dt>{{ t('userId') }}</dt><dd class="mono"><CopyValue :value="customer.id" short/></dd>
         <dt>{{ t('contact') }}</dt><dd>{{ contact(customer) }}</dd>
         <dt>{{ t('displayName') }}</dt><dd>{{ customer.display_name || '—' }}</dd>
-        <dt>{{ t('locale') }}</dt><dd>{{ customer.locale }}</dd>
+        <dt>{{ t('locale') }}</dt><dd>{{ languageName(customer.locale) }}</dd>
       </dl>
       
       <h2 class="mt-6">{{ t('linkedRanches') }}</h2>
@@ -88,7 +88,7 @@ if (userId) inspect(userId)
           <thead><tr><th v-for="key in users ? ['contact','displayName','locale','linkedRanches','actions'] : ['ranchName','stateCode','locality','timeZone','actions']" :key="key">{{ t(key) }}</th></tr></thead>
           <tbody><tr v-for="item in list.items" :key="item.id">
             <template v-if="'ranches' in item">
-              <td><b>{{ contact(item) }}</b></td><td>{{ item.display_name || '—' }}</td><td>{{ item.locale }}</td>
+              <td><b>{{ contact(item) }}</b></td><td>{{ item.display_name || '—' }}</td><td>{{ languageName(item.locale) }}</td>
               <td>{{ item.ranches.map(m=>m.ranch.name).join(' · ') || '—' }}</td>
               <td><router-link :to="{path:'/admin/ranches',query:{user:item.id}}">{{ t('details') }}</router-link></td>
             </template>

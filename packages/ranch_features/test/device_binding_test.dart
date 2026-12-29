@@ -304,7 +304,9 @@ void main() {
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
       expect(
-        find.text('This SN is already bound to another ranch or device type'),
+        find.text(
+          'This serial number is already linked to another farm or device type.',
+        ),
         findsOneWidget,
       );
 
@@ -313,7 +315,9 @@ void main() {
       await tester.enterText(find.byType(TextField).at(1), 'South Gate');
       await tester.pumpAndSettle();
       expect(
-        find.text('This SN is already bound to another ranch or device type'),
+        find.text(
+          'This serial number is already linked to another farm or device type.',
+        ),
         findsNothing,
       );
       await tester.scrollUntilVisible(
@@ -448,7 +452,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('Only ranch owners or admins can add devices.'),
+        find.text('Only farm owners or admins can add devices.'),
         findsOneWidget,
       );
       await tester.scrollUntilVisible(

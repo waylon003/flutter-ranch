@@ -155,10 +155,9 @@ export function buildWeekGrid(anchorIso: string, today = todayIso()): {
 
 export function formatMonthHeading(anchorIso: string, locale: string): string {
   const d = parseIsoDate(anchorIso)
-  if (isEnAuLocale(locale)) {
-    return new Intl.DateTimeFormat('en-AU', { month: 'long', year: 'numeric' }).format(d)
-  }
-  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`
+  return new Intl.DateTimeFormat(isEnAuLocale(locale) ? 'en-AU' : 'zh-CN', {
+    month: 'long', year: 'numeric',
+  }).format(d)
 }
 
 export function auFiscalYearRange(refIso = todayIso()): { from: string; to: string; label: string } {

@@ -100,8 +100,8 @@ function submit() {
         <small v-if="duplicate" class="span-all error">{{ t('duplicateVersion') }}</small>
         <div v-for="doc in docs" :key="doc.locale" class="fields" :class="{'span-all':docs.length===1}">
           <h2 class="span-all">{{ t(name(doc.locale)) }}</h2>
-          <label class="span-all">{{ t('terms') }} · {{ doc.locale }} <small>{{t('chars',{n:doc.terms_markdown.length})}}</small><MarkdownText v-if="preview" :source="doc.terms_markdown"/><textarea v-else v-model="doc.terms_markdown" rows="8" placeholder="Markdown" required maxlength="1000000"></textarea></label>
-          <label class="span-all">{{ t('privacy') }} · {{ doc.locale }} <small>{{t('chars',{n:doc.privacy_markdown.length})}}</small><MarkdownText v-if="preview" :source="doc.privacy_markdown"/><textarea v-else v-model="doc.privacy_markdown" rows="8" placeholder="Markdown" required maxlength="1000000"></textarea></label>
+          <label class="span-all">{{ t('terms') }} · {{ t(name(doc.locale)) }} <small>{{t('chars',{n:doc.terms_markdown.length})}}</small><MarkdownText v-if="preview" :source="doc.terms_markdown"/><textarea v-else v-model="doc.terms_markdown" rows="8" placeholder="Markdown" required maxlength="1000000"></textarea></label>
+          <label class="span-all">{{ t('privacy') }} · {{ t(name(doc.locale)) }} <small>{{t('chars',{n:doc.privacy_markdown.length})}}</small><MarkdownText v-if="preview" :source="doc.privacy_markdown"/><textarea v-else v-model="doc.privacy_markdown" rows="8" placeholder="Markdown" required maxlength="1000000"></textarea></label>
         </div>
       </div>
     </template>

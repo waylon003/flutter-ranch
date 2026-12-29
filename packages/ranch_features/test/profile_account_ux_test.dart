@@ -109,7 +109,7 @@ void main() {
     // 点击语言行弹出底部选择器并切换至 English。
     await tester.tap(find.byKey(const ValueKey('profile-language-row')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('English'));
+    await tester.tap(find.text('英语（澳大利亚）'));
     await tester.pumpAndSettle();
     expect(switchedLocale, const Locale('en', 'AU'));
 
@@ -291,11 +291,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.text('Your ranch role does not allow this action'),
+      find.text('Your farm role does not allow this action'),
       findsOneWidget,
     );
     expect(
-      find.textContaining('contact the ranch administrator'),
+      find.textContaining('contact the farm administrator'),
       findsOneWidget,
     );
     expect(find.text('Session paused, sign in again'), findsNothing);

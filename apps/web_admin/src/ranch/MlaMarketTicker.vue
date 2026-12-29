@@ -21,7 +21,7 @@ const props = withDefaults(
   },
 )
 
-const { t, locale } = useI18n()
+const { t, te, locale } = useI18n()
 const session = useSession()
 
 const data = ref<MarketResponse | null>(null)
@@ -46,11 +46,11 @@ const sourceText = computed(() => data.value?.source || 'Meat & Livestock Austra
 function shortLabel(item: MarketIndicator): string {
   switch (item.code) {
     case 'TRADE_LAMB':
-      return 'Trade Lamb'
+      return t('mlaTradeLamb')
     case 'HEAVY_LAMB':
-      return 'Heavy Lamb'
+      return t('mlaHeavyLamb')
     case 'MUTTON':
-      return 'Mutton'
+      return t('mlaMutton')
     case 'EYCI':
       return 'EYCI'
     default:
@@ -60,8 +60,7 @@ function shortLabel(item: MarketIndicator): string {
 
 function tooltipLabel(item: MarketIndicator): string {
   const key = 'mlaDesc_' + item.code
-  const localized = t(key)
-  return localized !== key ? localized : item.name
+  return te(key) ? t(key) : item.name
 }
 
 function deltaTone(change: number | null | undefined): 'up' | 'down' | 'flat' {

@@ -226,7 +226,7 @@ void main() {
     expect(find.text('全部口径'), findsOneWidget);
     await tester.tap(pill);
     await tester.pumpAndSettle();
-    expect(find.text('仅现金'), findsOneWidget);
+    expect(find.text('现金口径'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

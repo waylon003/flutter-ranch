@@ -3,7 +3,7 @@ import PageActions from '../PageActions.vue'
 import {inject,type Ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {useAdmin,useList} from './admin'
-const {can,date}=useAdmin(),{t}=useI18n()
+const {can,date}=useAdmin(),{t,te}=useI18n()
 const pending=inject<Ref<number>>('pending')
 const {list:registry,change:registryRefresh}=useList('/device-registry',()=>({}),1,can('listRegistry'))
 const {list:revoked,change:revokedRefresh}=useList('/device-registry',()=>({lifecycle_status:'revoked'}),1,can('listRegistry'))
@@ -28,6 +28,6 @@ function refresh(){
 <router-link v-if="can('listLegal')" to="/admin/legal" class="card metric">{{t('nav_legal')}} ↗<template v-if="legal.items[0]?.is_active"><strong>{{legal.items[0].version}}</strong><span class="badge success">{{t('both')}}</span></template><p v-else>{{t('fallbackVersion')}}</p></router-link>
 </div>
 <section v-if="can('listAuditLogs')" class="card"><div class="split"><h2>{{t('recentAudit')}}</h2><router-link to="/admin/settings?tab=audit">{{t('seeAll')}} →</router-link></div>
-<div v-for="item in logs.items" :key="item.id" class="row-line split"><b>{{t('action_'+item.action)}}</b><span>{{item.admin_display_name}} · {{item.admin_email}}</span><small>{{date(item.created_at)}}</small></div></section>
+<div v-for="item in logs.items" :key="item.id" class="row-line split"><b>{{te('action_'+item.action) ? t('action_'+item.action) : t('unknownOperation')}}</b><span>{{item.admin_display_name}} · {{item.admin_email}}</span><small>{{date(item.created_at)}}</small></div></section>
 </template>
 <style scoped>.metric{overflow-wrap:anywhere}.metric strong{font-size:26px;margin-block:10px}</style>

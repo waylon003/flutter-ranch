@@ -442,8 +442,8 @@ void main() {
     expect(find.byType(RanchMapWorkspacePage), findsOneWidget);
     await tester.tap(find.text('North paddock'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('devices ·'), findsOneWidget);
-    await tester.tap(find.text('Edit zone'));
+    expect(find.textContaining('Devices: '), findsOneWidget);
+    await tester.tap(find.text('Edit paddock'));
     await tester.pumpAndSettle();
     expect(find.byType(RanchZoneEditorPage), findsOneWidget);
     expect(find.byType(RanchZoneManagementPage), findsNothing);
@@ -525,7 +525,7 @@ void main() {
     final scan = tester.widget<IconButton>(
       find.byWidgetPredicate(
         (widget) =>
-            widget is IconButton && widget.tooltip == 'Scan wool analyzer',
+            widget is IconButton && widget.tooltip == 'Scan wool analyser',
       ),
     );
     expect(scan.onPressed, isNull);
@@ -554,8 +554,8 @@ void main() {
         role: role,
         online: true,
       );
-      expect(find.text('New zone'), findsNothing);
-      expect(find.textContaining('Only ranch owners'), findsOneWidget);
+      expect(find.text('New paddock'), findsNothing);
+      expect(find.textContaining('Only farm owners'), findsOneWidget);
     });
   }
   testWidgets('在线缺Key可只填名称，未提交离开要确认并保留隔离草稿', (tester) async {
@@ -801,12 +801,12 @@ void main() {
       },
     );
     expect(find.byType(MoxtonLinkedMapSheet), findsOneWidget);
-    expect(find.textContaining('devices ·'), findsOneWidget);
-    await tester.tap(find.byTooltip('Close zone details'));
+    expect(find.textContaining('Devices: '), findsOneWidget);
+    await tester.tap(find.byTooltip('Close paddock details'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('devices ·'), findsNothing);
+    expect(find.textContaining('Devices: '), findsNothing);
     expect(find.byType(MoxtonMapStatusToast), findsNothing);
-    expect(find.text('All zones (1)'), findsOneWidget);
+    expect(find.text('All paddocks (1)'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1043,7 +1043,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('map-layer-zone')), findsNothing);
     expect(find.byKey(const ValueKey('map-layers-active')), findsNothing);
-    expect(find.text('All zones (2)'), findsOneWidget);
+    expect(find.text('All paddocks (2)'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('map-layers-btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('map-layer-zone')), findsOneWidget);
@@ -1071,7 +1071,7 @@ void main() {
 
     // 2. 现场作业摘要抽屉展示面积、设备数、待办任务数、畜群头数与停药期到期日。
     expect(find.textContaining('18.50'), findsOneWidget);
-    expect(find.textContaining('1 devices'), findsOneWidget);
+    expect(find.textContaining('Devices: 1'), findsOneWidget);
     expect(find.text('3 open tasks'), findsOneWidget);
     expect(find.text('Merino Ewes'), findsOneWidget);
     expect(find.text('145 hd'), findsOneWidget);

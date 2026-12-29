@@ -222,7 +222,7 @@ class MoxtonSyncStepList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final strings = Localizations.of<RanchStrings>(context, RanchStrings);
+    final strings = RanchStrings.of(context);
     final total = items.length;
     final done = items
         .where((item) => item.status == MoxtonSyncStepStatus.synced)
@@ -233,9 +233,10 @@ class MoxtonSyncStepList extends StatelessWidget {
           item.status == MoxtonSyncStepStatus.failed ||
           item.status == MoxtonSyncStepStatus.conflict,
     );
-    final progressText = strings != null
-        ? strings.text('syncQueueProgress', {'done': done, 'total': total})
-        : '$done / $total';
+    final progressText = strings.text('syncQueueProgress', {
+      'done': done,
+      'total': total,
+    });
 
     // 若调用方未显式标记 active，则自动将第一条 pending 视为当前焦点推进项。
     final explicitActive = items.any(
@@ -261,9 +262,7 @@ class MoxtonSyncStepList extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        progressTitle ??
-                            strings?.text('syncQueueTitle') ??
-                            'Offline sync queue',
+                        progressTitle ?? strings.text('syncQueueTitle'),
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
@@ -313,9 +312,7 @@ class MoxtonSyncStepList extends StatelessWidget {
                         ? const MoxtonSpinner(size: 16)
                         : const Icon(Icons.refresh_rounded),
                     label: Text(
-                      retryAllLabel ??
-                          strings?.text('syncQueueRetryAll') ??
-                          'Retry all',
+                      retryAllLabel ?? strings.text('syncQueueRetryAll'),
                     ),
                   ),
                 ],
@@ -358,7 +355,7 @@ class _SyncStepCard extends StatelessWidget {
     final duration = reduced
         ? Duration.zero
         : const Duration(milliseconds: 220);
-    final strings = Localizations.of<RanchStrings>(context, RanchStrings);
+    final strings = RanchStrings.of(context);
     final text = Theme.of(context).textTheme;
 
     final isSynced = effectiveStatus == MoxtonSyncStepStatus.synced;
@@ -374,25 +371,13 @@ class _SyncStepCard extends StatelessWidget {
       MoxtonSyncStepStatus.pending => MoxtonColors.textSecondary,
     };
 
-    final statusLabel = strings == null
-        ? effectiveStatus.name
-        : switch (effectiveStatus) {
-            MoxtonSyncStepStatus.active => strings.text(
-              'syncQueueStatusActive',
-            ),
-            MoxtonSyncStepStatus.pending => strings.text(
-              'syncQueueStatusPending',
-            ),
-            MoxtonSyncStepStatus.synced => strings.text(
-              'syncQueueStatusSynced',
-            ),
-            MoxtonSyncStepStatus.conflict => strings.text(
-              'syncQueueStatusConflict',
-            ),
-            MoxtonSyncStepStatus.failed => strings.text(
-              'syncQueueStatusFailed',
-            ),
-          };
+    final statusLabel = switch (effectiveStatus) {
+      MoxtonSyncStepStatus.active => strings.text('syncQueueStatusActive'),
+      MoxtonSyncStepStatus.pending => strings.text('syncQueueStatusPending'),
+      MoxtonSyncStepStatus.synced => strings.text('syncQueueStatusSynced'),
+      MoxtonSyncStepStatus.conflict => strings.text('syncQueueStatusConflict'),
+      MoxtonSyncStepStatus.failed => strings.text('syncQueueStatusFailed'),
+    };
 
     final bgColor = isActive
         ? MoxtonColors.surfaceSelected
@@ -582,12 +567,10 @@ class _SyncStepCard extends StatelessWidget {
                             const SizedBox(width: 4),
                             Flexible(
                               child: Text(
-                                strings != null
-                                    ? strings.text('syncQueuePhotosProgress', {
-                                        'uploaded': item.photoUploaded ?? 0,
-                                        'total': item.photoTotal!,
-                                      })
-                                    : '${item.photoUploaded ?? 0}/${item.photoTotal}',
+                                strings.text('syncQueuePhotosProgress', {
+                                  'uploaded': item.photoUploaded ?? 0,
+                                  'total': item.photoTotal!,
+                                }),
                                 style: text.labelSmall?.copyWith(
                                   color: MoxtonColors.info,
                                   fontFeatures: MoxtonType.figures,
@@ -608,7 +591,7 @@ class _SyncStepCard extends StatelessWidget {
                     MoxtonHaptics.selection();
                     item.onRetry!();
                   },
-                  child: Text(strings?.text('syncQueueRetryItem') ?? 'Retry'),
+                  child: Text(strings.text('syncQueueRetryItem')),
                 ),
               ],
             ],

@@ -29,5 +29,6 @@
   "calendarSynced": "记录已保存",
   "calendarContent": "详情",
   "calendarLeave": "休假",
-  "calendarEmpty": "暂无日程记录"
+  "calendarEmpty": "暂无日程记录",
+  "fixedAssets": "固定资产"
 }

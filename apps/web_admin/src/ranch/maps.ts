@@ -18,7 +18,7 @@ export async function loadMaps() {
       rejected = true
       for (const notify of listeners) notify()
     }
-    setOptions({ key, v: 'weekly', region: 'AU', authReferrerPolicy: 'origin' })
+    setOptions({ key, v: 'weekly', region: 'AU', language: document.documentElement.lang === 'zh-CN' ? 'zh-CN' : 'en', authReferrerPolicy: 'origin' })
   }
   return importLibrary('maps')
 }

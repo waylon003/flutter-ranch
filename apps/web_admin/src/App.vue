@@ -12,6 +12,27 @@ import { loginPath, useSession } from './session'
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
+const controls = computed(() => {
+  const base = locale.value === 'zh-CN' ? zhCN : enUS
+  return {
+    ...base,
+    Input: { ...base.Input, placeholder: t('inputHint') },
+    InputNumber: { ...base.InputNumber, placeholder: t('numberHint') },
+    Select: { ...base.Select, placeholder: t('selectHint') },
+    Empty: { ...base.Empty, description: t('emptyHint') },
+    DatePicker: {
+      ...base.DatePicker,
+      datePlaceholder: t('dateHint'),
+      datetimePlaceholder: t('dateTimeHint'),
+      selectDate: t('dateHint'),
+      selectTime: t('timeHint'),
+      startDatePlaceholder: t('startDateHint'),
+      endDatePlaceholder: t('endDateHint'),
+      startDatetimePlaceholder: t('startDateTimeHint'),
+      endDatetimePlaceholder: t('endDateTimeHint'),
+    },
+  }
+})
 const session = useSession()
 const scope = computed(() => route.path.startsWith('/admin/') ? 'admin' : 'ranch')
 const signedIn = computed(() => !!session.sessions[scope.value])
@@ -32,7 +53,7 @@ async function signOut() {
 </script>
 
 <template>
-  <n-config-provider :theme-overrides="theme" :locale="locale==='zh-CN'?zhCN:enUS" :date-locale="locale==='zh-CN'?dateZhCN:dateEnUS">
+  <n-config-provider :theme-overrides="theme" :locale="controls" :date-locale="locale==='zh-CN'?dateZhCN:dateEnUS">
     <n-dialog-provider><n-notification-provider placement="top-right" :max="3"><n-message-provider :max="2" :duration="2200">
     <RanchShell v-if="signedIn && route.path.startsWith('/ranch/')" @logout="signOut" />
     <AdminShell v-else-if="signedIn && route.path.startsWith('/admin/') && route.path !== '/admin/login'" @logout="signOut" />
@@ -41,7 +62,7 @@ async function signOut() {
       <img class="brand-logo" src="/moxton-logo.png" width="741" height="178" alt="Moxton Robotics">
       <div class="flex items-center gap-5">
         <button class="link" @click="locale = locale === 'zh-CN' ? 'en-AU' : 'zh-CN'">
-          {{ locale === 'zh-CN' ? 'English' : '中文' }}
+          {{ t('switchLanguage') }}
         </button>
       </div>
     </header>

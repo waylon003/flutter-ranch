@@ -188,9 +188,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(MoxtonMarketIndicatorCard), findsOneWidget);
-        expect(find.text('Trade Lamb'), findsOneWidget);
-        expect(find.text('Heavy Lamb'), findsOneWidget);
-        expect(find.text('Mutton'), findsOneWidget);
+        final zh = locale.languageCode == 'zh';
+        expect(find.text(zh ? '标准羔羊' : 'Trade lamb'), findsOneWidget);
+        expect(find.text(zh ? '重型羔羊' : 'Heavy lamb'), findsOneWidget);
+        expect(find.text(zh ? '成年羊肉' : 'Mutton'), findsOneWidget);
         expect(find.text('EYCI'), findsOneWidget);
         expect(find.text('742.5'), findsOneWidget);
         expect(find.text('+12.4'), findsOneWidget);

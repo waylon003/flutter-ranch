@@ -97,6 +97,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get calendarAll => '全部';
+
+  @override
+  String get fixedAssets => '固定资产';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -192,4 +195,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get calendarAll => '全部';
+
+  @override
+  String get fixedAssets => '固定资产';
 }

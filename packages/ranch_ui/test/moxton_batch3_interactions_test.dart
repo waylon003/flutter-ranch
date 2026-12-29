@@ -118,7 +118,7 @@ void main() {
           expect(find.text('W · Withholding until 15/01/2027'), findsOneWidget);
 
           // 返回修改不丢失已填数值。
-          final backBtn = find.text('Back to edit');
+          final backBtn = find.text('Edit');
           expect(tester.getSize(backBtn).height, greaterThanOrEqualTo(16));
           await tester.tap(backBtn);
           await tester.pumpAndSettle();

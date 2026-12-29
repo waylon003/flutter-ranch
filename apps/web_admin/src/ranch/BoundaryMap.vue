@@ -1352,7 +1352,7 @@ onUnmounted(() => {
               </template>
               <div class="whp-map-tooltip" :data-testid="'map-flock-whp-tooltip-' + item.z.id">
                 <div class="whp-map-tooltip__head">
-                  <span class="whp-map-tooltip__mark">W</span>
+                  <span class="whp-map-tooltip__mark">{{ t('map3dWarning') }}</span>
                   <strong>{{ t('whpMapTooltipTitle') }}</strong>
                 </div>
                 <div

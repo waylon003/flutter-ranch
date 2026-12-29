@@ -302,14 +302,10 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
 
   String _formatMonthHeading(
     DateTime month,
-    String language,
     String Function(String, [Map<String, Object>]) tr,
   ) {
     final monthName = tr('reportFilterMonth${month.month}');
-    if (language == 'zh') {
-      return '${month.year} 年 $monthName';
-    }
-    return '$monthName ${month.year}';
+    return tr('calendarMonthHeading', {'year': month.year, 'month': monthName});
   }
 
   @override
@@ -434,7 +430,7 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
       padding: listPadding,
       child: MoxtonMonthGridCard(
         month: _focusedMonth,
-        monthLabel: _formatMonthHeading(_focusedMonth, language, tr),
+        monthLabel: _formatMonthHeading(_focusedMonth, tr),
         weekdayLabels: weekdayLabels,
         dayMarkers: dayMarkers,
         selectedDate: _selectedDate,

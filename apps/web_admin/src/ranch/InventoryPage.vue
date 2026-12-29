@@ -650,8 +650,8 @@ const columns = computed<DataTableColumns<FarmInventory>>(() => {
           return h('span', { class: 'm-cell-secondary' }, t('invNoWhp'))
         }
         return renderCellStack(
-          `WHP ${item.meat_whp_days} ${t('invDaysUnit')}`,
-          `ESI ${item.esi_days} ${t('invDaysUnit')}`,
+          t('invWhpDuration', { days: item.meat_whp_days }),
+          t('invEsiDuration', { days: item.esi_days }),
         )
       },
     },
@@ -1179,7 +1179,7 @@ onMounted(refresh)
         <div>
           <span>{{ t('invWhpEsi') }}</span>
           <strong class="m-cell-num">
-            {{ selected.meat_whp_days || selected.esi_days ? `WHP ${selected.meat_whp_days}${t('invDaysUnit')} / ESI ${selected.esi_days}${t('invDaysUnit')}` : t('invNoWhp') }}
+            {{ selected.meat_whp_days || selected.esi_days ? [t('invWhpDuration', { days: selected.meat_whp_days }), t('invEsiDuration', { days: selected.esi_days })].join(' / ') : t('invNoWhp') }}
           </strong>
         </div>
       </div>

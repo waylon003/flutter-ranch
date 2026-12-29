@@ -118,7 +118,7 @@ void main() {
 
     await mountShell(scopeA);
     expect(find.byType(RanchMapCard), findsOneWidget);
-    expect(find.text('Set ranch location'), findsOneWidget);
+    expect(find.text('Set farm location'), findsOneWidget);
     expect(find.byType(NavigationBar), findsOneWidget);
 
     // 选空分区提示切回全部分区。
@@ -128,10 +128,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(MoxtonZoneTab, 'Empty paddock'));
     await tester.pumpAndSettle();
-    expect(find.text('Show all zones'), findsOneWidget);
-    await tester.ensureVisible(find.text('Show all zones'));
+    expect(find.text('Show all paddocks'), findsOneWidget);
+    await tester.ensureVisible(find.text('Show all paddocks'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Show all zones'));
+    await tester.tap(find.text('Show all paddocks'));
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(
@@ -148,7 +148,7 @@ void main() {
     // 切到我的 Tab 再返回首页，地图保持折叠且选中分区不变。
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Ranch'));
+    await tester.tap(find.text('Farm'));
     await tester.pumpAndSettle();
     expect(find.byType(RanchMapCard), findsNothing);
     expect(find.textContaining('Show map'), findsOneWidget);
@@ -292,9 +292,9 @@ void main() {
     // 左上角牧场名弹出底部选择器。
     await tester.tap(find.text('Moxton Station'));
     await tester.pumpAndSettle();
-    expect(find.text('Switch ranch'), findsOneWidget);
+    expect(find.text('Switch farm'), findsOneWidget);
     expect(find.text('River Station'), findsOneWidget);
-    expect(find.text('Create ranch or accept invitations'), findsOneWidget);
+    expect(find.text('Create farm or accept invitations'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
 
@@ -312,7 +312,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 分区栏管理图标进入「管理分区」隐藏底栏。
-    await tester.tap(find.byTooltip('Manage zones'));
+    await tester.tap(find.byTooltip('Manage paddocks'));
     await tester.pumpAndSettle();
     expect(find.byType(RanchZoneManagementPage), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
@@ -443,10 +443,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Add device'), findsNothing);
 
-    await tester.tap(find.byTooltip('Manage zones'));
+    await tester.tap(find.byTooltip('Manage paddocks'));
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('New zone'), findsNothing);
+    expect(find.text('New paddock'), findsNothing);
     expect(find.byTooltip('Manage North paddock'), findsNothing);
     expect(find.byIcon(Icons.drag_indicator), findsNWidgets(2));
 

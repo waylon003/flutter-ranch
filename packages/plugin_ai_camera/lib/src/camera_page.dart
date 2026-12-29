@@ -740,6 +740,13 @@ class _CounterPageState extends ConsumerState<CounterPage> {
   List<CameraJson> _sessions = [];
   String _t(String key, [Map<String, Object> args = const {}]) =>
       RanchStrings.of(context).text(key, args);
+  String _updateType(String type) => switch (type.toLowerCase()) {
+    'app' => _t('cameraUpdateApp'),
+    'model' => _t('cameraUpdateModel'),
+    'firmware' => _t('cameraUpdateFirmware'),
+    _ => _t('cameraUpdateOther'),
+  };
+
   bool get _active =>
       mounted &&
       ref.read(activeRanchScopeProvider) == widget.scope &&
@@ -1379,7 +1386,7 @@ class _CounterPageState extends ConsumerState<CounterPage> {
     if (!_control || board == null) return;
     if (!await _confirm(
       _t('cameraOtaInstallConfirm', {
-        'type': item.type,
+        'type': _updateType(item.type),
         'version': item.version,
       }),
       _t('cameraOtaInstall'),
@@ -1758,7 +1765,7 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                     ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      title: Text('${item.type.toUpperCase()} ${item.version}'),
+                      title: Text('${_updateType(item.type)} ${item.version}'),
                       subtitle: Text(
                         '${(item.sizeBytes / 1048576).toStringAsFixed(1)} MB',
                       ),
@@ -1783,7 +1790,7 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                     ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      title: Text('${item.type.toUpperCase()} ${item.version}'),
+                      title: Text('${_updateType(item.type)} ${item.version}'),
                       subtitle: Text(
                         '${(item.sizeBytes / 1048576).toStringAsFixed(1)} MB',
                       ),

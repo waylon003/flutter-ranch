@@ -51,6 +51,13 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
   String tr(String key, [Map<String, Object> args = const {}]) =>
       strings.text(key, args);
 
+  String _speciesLabel(Object? species) => switch (species) {
+    null || 'SHEEP' => tr('species_SHEEP'),
+    'CATTLE' => tr('species_CATTLE'),
+    'OTHER' => tr('species_OTHER'),
+    _ => species.toString(),
+  };
+
   Map<String, dynamic> get _perms =>
       ref.read(activeRanchMembershipProvider)?.effectivePerms ?? const {};
   String get _assetLevel =>
@@ -903,7 +910,7 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                             ],
                             const SizedBox(height: MoxtonSpacing.inline),
                             Text(
-                              '${flock['number'] ?? ''} · ${tr('species')} ${flock['species'] ?? 'SHEEP'} · ${tr('quantity')} ${flock['quantity'] ?? '—'}',
+                              '${flock['number'] ?? ''} · ${tr('species')} ${_speciesLabel(flock['species'])} · ${tr('quantity')} ${flock['quantity'] ?? '—'}',
                               maxLines: 2,
                             ),
                             const SizedBox(height: MoxtonSpacing.inline),
