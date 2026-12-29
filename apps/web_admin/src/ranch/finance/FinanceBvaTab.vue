@@ -15,6 +15,7 @@ import {
   formatSignedMoney,
   roundHalfUp2,
   sectionVariance,
+  saveCsv,
   toNumber,
   type BudgetPlan,
   type FinanceSection,
@@ -46,7 +47,8 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
-const { api } = useRanch()
+const { api, download } = useRanch()
+const exportAction = useAction()
 const { busy, error, run } = useAction()
 
 const enterpriseFilter = ref('')
@@ -61,19 +63,29 @@ const visibleSections = computed<readonly FinanceSection[]>(() =>
 const activeEnterprises = computed(() => props.enterprises.filter(e => e.is_active))
 const planOptions = computed(() => props.plans.map(p => ({ id: p.id, name: p.name })))
 
+const filters = computed(() => ({
+  plan_id: activePlan.value?.id ?? '',
+  enterprise_id: enterpriseFilter.value,
+  cash_only: cashOnly.value ? 'true' : '',
+}))
+
 async function loadReport() {
-  const planId = activePlan.value?.id
-  if (!planId) {
+  if (busy.value) return
+  const current = filters.value
+  if (!current.plan_id) {
     report.value = null
     return
   }
   await run(async () => {
-    const path = query('/finance/reports/operating-bva', {
-      plan_id: planId,
-      enterprise_id: enterpriseFilter.value,
-      cash_only: cashOnly.value ? 'true' : '',
-    })
-    report.value = await api<OperatingBvaReport>(path)
+    const result = await api<OperatingBvaReport>(query('/finance/reports/operating-bva', current))
+    if (current === filters.value) report.value = result
+  })
+  if (current !== filters.value) void loadReport()
+}
+
+function exportBva() {
+  void exportAction.run(async () => {
+    saveCsv(await download(query('/finance/exports/bva', filters.value)))
   })
 }
 
@@ -241,7 +253,7 @@ const columns = computed<DataTableColumns<BvaRow>>(() => [
   },
   {
     key: 'actual',
-    title: t('financeActualAmount'),
+    title: t('financeActualAmount') + ' (Ex-GST)',
     align: 'right',
     width: 150,
     render: row => renderNumCell(formatMoney(row.actual, currency.value, locale.value)),
@@ -359,9 +371,15 @@ defineExpose({ reload: loadReport })
         </label>
       </div>
       <div class="bva-scope-badges">
+        <NTag size="small" round type="info" :bordered="false" data-testid="finance-bva-tax-basis">{{ t('financeExGst') }}</NTag>
         <NTag size="small" round :bordered="false" data-testid="finance-bva-excludes-valuation-badge">
           {{ t('financeExcludesValuation') }}
         </NTag>
+        <NButton data-testid="finance-bva-export-btn" :loading="exportAction.busy.value"
+          :disabled="busy || !activePlan || !!error" @click="exportBva">
+          <template #icon><IconGlyph name="download" :size="15" /></template>
+          {{ t('financeExportBva') }}
+        </NButton>
       </div>
     </div>
 
@@ -370,6 +388,7 @@ defineExpose({ reload: loadReport })
       <span>{{ t('financeNonSensitiveNotice') }}</span>
     </p>
 
+    <p v-if="exportAction.error.value" class="alert" role="alert">{{ t(exportAction.error.value) }}</p>
     <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
 
     <section v-if="!plans.length" class="m-surface-card bva-empty">
@@ -507,6 +526,7 @@ defineExpose({ reload: loadReport })
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
 }
+.bva-scope-badges,
 .bva-filters {
   display: flex;
   align-items: center;

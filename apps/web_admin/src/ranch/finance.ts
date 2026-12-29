@@ -6,7 +6,39 @@ export type TxDirection = 'IN' | 'OUT'
 export type TxStatus = 'PENDING_REVIEW' | 'CONFIRMED' | 'VOID'
 export type TxSourceType = 'MANUAL' | 'FARM_TASK' | 'LIVESTOCK_MOVEMENT' | 'CSV_IMPORT'
 
+export const TAX_CODES = ['GST_10', 'GST_FREE', 'BAS_EXCLUDED'] as const
+export type TaxCode = typeof TAX_CODES[number]
+
+export interface ExportBatch {
+  id: string
+  format: 'GENERAL_CSV' | 'XERO_CSV' | 'BVA_CSV'
+  row_count: number
+  total_gross: number
+  total_gst: number
+  marked_exported: boolean
+  reverted_at: string | null
+  created_at: string
+}
+
+export function previewTax(amount: number, code: TaxCode, inclusive: boolean, override?: number) {
+  const cents = Math.round(amount * 100)
+  const gst = code !== 'GST_10' ? 0 : override === undefined
+    ? Math.floor((cents + 5) / (inclusive ? 11 : 10))
+    : Math.round(override * 100)
+  const gross = inclusive ? cents : cents + gst
+  return { net: (gross - gst) / 100, gst: gst / 100, gross: gross / 100 }
+}
+
+export function saveCsv({ blob, filename }: { blob: Blob; filename: string }) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
 export interface FinanceAccount {
+  default_tax_code: TaxCode
   id: string
   ranch_id: string
   parent_id: string | null
@@ -50,6 +82,15 @@ export interface BudgetLine {
 }
 
 export interface FinanceTransaction {
+  tax_code: TaxCode
+  tax_inclusive: boolean
+  gst_amount: number
+  net_amount: number
+  exported_at: string | null
+  export_batch_id: string | null
+  external_provider: string | null
+  external_id: string | null
+  external_synced_at: string | null
   id: string
   ranch_id: string
   client_uuid: string | null
@@ -86,6 +127,7 @@ export interface OperatingBvaMonth {
 }
 
 export interface OperatingBvaReport {
+  tax_basis: 'EX_GST'
   budget: Partial<Record<FinanceSection, number | string>>
   actual: Partial<Record<FinanceSection, number | string>>
   months: OperatingBvaMonth[]

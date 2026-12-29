@@ -14,6 +14,7 @@ import {
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import Choice from '../../Choice.vue'
+import FinanceExportDrawer from './FinanceExportDrawer.vue'
 import {
   MDataTable,
   MFormDrawer,
@@ -25,6 +26,9 @@ import {
 import { datePickerFormat, formatDisplayDate } from '../date'
 import {
   formatMoney,
+  previewTax,
+  TAX_CODES,
+  type TaxCode,
   toNumber,
   type FinanceAccount,
   type FinanceTransaction,
@@ -55,6 +59,8 @@ const receiptAction = useAction()
 
 const statusFilter = ref<TxStatus | ''>('')
 const directionFilter = ref<TxDirection | ''>('')
+const exportDrawer = ref<InstanceType<typeof FinanceExportDrawer>>()
+const exportedFilter = ref('')
 const sourceFilter = ref('')
 const enterpriseFilter = ref('')
 const q = ref('')
@@ -70,11 +76,12 @@ const accountOptions = computed(() =>
 )
 
 const hasFilters = computed(
-  () => !!(q.value.trim() || statusFilter.value || directionFilter.value || sourceFilter.value || enterpriseFilter.value),
+  () => !!(q.value.trim() || exportedFilter.value || statusFilter.value || directionFilter.value || sourceFilter.value || enterpriseFilter.value),
 )
 
 const filtered = computed(() =>
   props.transactions.filter(tx => {
+    if (exportedFilter.value && !!tx.exported_at !== (exportedFilter.value === 'exported')) return false
     if (statusFilter.value && tx.status !== statusFilter.value) return false
     if (directionFilter.value && tx.direction !== directionFilter.value) return false
     if (sourceFilter.value && tx.source_type !== sourceFilter.value) return false
@@ -98,6 +105,7 @@ function toggleStatusKpi(next: TxStatus | '') {
 
 function clearFilters() {
   q.value = ''
+  exportedFilter.value = ''
   statusFilter.value = ''
   directionFilter.value = ''
   sourceFilter.value = ''
@@ -106,7 +114,10 @@ function clearFilters() {
 
 // Create manual transaction drawer
 const createOpen = ref(false)
+const editing = ref<FinanceTransaction | null>(null)
 const createForm = reactive({
+  tax_code: 'BAS_EXCLUDED' as TaxCode,
+  tax_inclusive: true,
   tx_date: new Date().toISOString().slice(0, 10),
   direction: 'OUT' as TxDirection,
   amount: null as number | null,
@@ -118,7 +129,22 @@ const createForm = reactive({
   description: '',
 })
 
+const originalGst = computed(() => {
+  const tx = editing.value
+  if (!tx || tx.tax_code !== createForm.tax_code || tx.tax_inclusive !== createForm.tax_inclusive ||
+    tx.account_id !== createForm.account_id || toNumber(tx.tax_inclusive ? tx.amount : tx.net_amount) !== createForm.amount) return
+  return tx.gst_amount
+})
+const preview = computed(() => previewTax(createForm.amount ?? 0, createForm.tax_code, createForm.tax_inclusive, originalGst.value))
+
+function inheritTax() {
+  createForm.tax_code = accountMap.value.get(createForm.account_id || '')?.default_tax_code ?? 'BAS_EXCLUDED'
+}
+
 function openCreate() {
+  editing.value = null
+  createForm.tax_code = 'BAS_EXCLUDED'
+  createForm.tax_inclusive = true
   saveAction.error.value = ''
   createForm.tx_date = new Date().toISOString().slice(0, 10)
   createForm.direction = 'OUT'
@@ -132,11 +158,35 @@ function openCreate() {
   createOpen.value = true
 }
 
+function openEdit(tx: FinanceTransaction) {
+  reviewOpen.value = false
+  saveAction.error.value = ''
+  editing.value = tx
+  Object.assign(createForm, {
+    tx_date: tx.tx_date.slice(0, 10),
+    direction: tx.direction,
+    amount: toNumber(tx.tax_inclusive ? tx.amount : tx.net_amount),
+    tax_code: tx.tax_code,
+    tax_inclusive: tx.tax_inclusive,
+    account_id: tx.account_id,
+    enterprise_id: tx.enterprise_id,
+    is_cash: tx.is_cash,
+    counterparty: tx.counterparty,
+    invoice_no: tx.invoice_no,
+    description: tx.description,
+  })
+  createOpen.value = true
+}
+
 function submitCreate() {
   if (createForm.amount === null || createForm.amount < 0 || !createForm.tx_date) return
   void saveAction.run(async () => {
     const body: Record<string, unknown> = {
-      client_uuid: crypto.randomUUID(),
+      tax_code: createForm.tax_code,
+      tax_inclusive: createForm.tax_inclusive,
+      gst_amount: originalGst.value,
+      account_id: createForm.account_id,
+      enterprise_id: createForm.enterprise_id,
       tx_date: createForm.tx_date,
       direction: createForm.direction,
       amount: Number(createForm.amount),
@@ -144,11 +194,12 @@ function submitCreate() {
       counterparty: createForm.counterparty.trim(),
       invoice_no: createForm.invoice_no.trim(),
       description: createForm.description.trim(),
-      receipt_photos: [],
     }
-    if (createForm.account_id) body.account_id = createForm.account_id
-    if (createForm.enterprise_id) body.enterprise_id = createForm.enterprise_id
-    await api('/finance/transactions', 'POST', body)
+    if (editing.value) {
+      await api('/finance/transactions/' + editing.value.id, 'PATCH', body)
+    } else {
+      await api('/finance/transactions', 'POST', { ...body, client_uuid: crypto.randomUUID(), receipt_photos: [] })
+    }
     createOpen.value = false
     toast.success(t('saved'))
     emit('changed')
@@ -162,6 +213,17 @@ const reviewAccountId = ref<string | null>(null)
 const reviewEnterpriseId = ref<string | null>(null)
 const reviewError = ref('')
 const signedReceipts = ref<Record<string, ReceiptSignature>>({})
+
+const canReview = computed(() => props.canOperate && activeTx.value?.status === 'PENDING_REVIEW' && !activeTx.value.exported_at)
+const reviewTax = computed(() => {
+  const tx = activeTx.value
+  if (!tx) return null
+  if (tx.account_id === reviewAccountId.value) {
+    return { code: tx.tax_code, net: tx.net_amount, gst: tx.gst_amount, gross: tx.amount }
+  }
+  const code = accountMap.value.get(reviewAccountId.value || '')?.default_tax_code ?? 'BAS_EXCLUDED'
+  return { code, ...previewTax(toNumber(tx.tax_inclusive ? tx.amount : tx.net_amount), code, tx.tax_inclusive) }
+})
 
 function openReview(tx: FinanceTransaction) {
   activeTx.value = tx
@@ -220,7 +282,7 @@ const columns = computed<DataTableColumns<FinanceTransaction>>(() => [
   {
     key: 'desc',
     title: t('financeDescription'),
-    minWidth: 230,
+    minWidth: 180,
     render: tx => {
       const primary = tx.description || tx.counterparty || t('financeSource_' + tx.source_type)
       const secondary = [
@@ -245,7 +307,7 @@ const columns = computed<DataTableColumns<FinanceTransaction>>(() => [
   {
     key: 'account',
     title: `${t('financeAccountName')} / ${t('enterprise')}`,
-    minWidth: 190,
+    minWidth: 216,
     render: tx => {
       const acc = tx.account_id ? accountMap.value.get(tx.account_id) : undefined
       const ent = tx.enterprise_id ? enterpriseMap.value.get(tx.enterprise_id) : undefined
@@ -254,14 +316,15 @@ const columns = computed<DataTableColumns<FinanceTransaction>>(() => [
           ? h('span', { class: 'm-cell-primary' }, `${acc.account_code} · ${acc.name}`)
           : h('span', { class: 'tx-missing-account' }, t('financeUnassignedAccount')),
         ent ? h('span', { class: 'm-cell-secondary' }, ent.name) : null,
+        h('div', [h(NTag, { size: 'small', bordered: false }, { default: () => t('financeTax_' + tx.tax_code) })]),
       ])
     },
   },
   {
     key: 'amount',
-    title: t('financeTxAmount'),
+    title: t('financeGross'),
     align: 'right',
-    width: 146,
+    width: 182,
     render: tx => {
       const num = toNumber(tx.amount)
       const prefix = tx.direction === 'IN' ? '+' : '-'
@@ -269,6 +332,8 @@ const columns = computed<DataTableColumns<FinanceTransaction>>(() => [
         renderNumCell(`${prefix}${formatMoney(num, 'AUD', locale.value)}`, {
           tone: tx.direction === 'IN' ? 'success' : 'default',
         }),
+        h('span', { class: 'm-cell-secondary' }, t('financeNet') + ' ' + formatMoney(tx.net_amount, 'AUD', locale.value)),
+        h('span', { class: 'm-cell-secondary' }, 'GST ' + formatMoney(tx.gst_amount, 'AUD', locale.value)),
         h('span', { class: 'tx-cash-caption' }, t(tx.is_cash ? 'financeCashTag' : 'financeNonCashTag')),
       ])
     },
@@ -278,6 +343,13 @@ const columns = computed<DataTableColumns<FinanceTransaction>>(() => [
     title: t('status'),
     width: 120,
     render: tx => h(MStatusTag, { status: tx.status, dot: true }),
+  },
+  {
+    key: 'exported',
+    title: t('financeExportStatus'),
+    width: 116,
+    render: tx => h(NTag, { size: 'small', type: tx.exported_at ? 'success' : 'default', bordered: false },
+      { default: () => t(tx.exported_at ? 'financeExport_exported' : 'financeExport_unexported') }),
   },
   {
     key: 'actions',
@@ -293,18 +365,18 @@ const columns = computed<DataTableColumns<FinanceTransaction>>(() => [
           'data-testid': 'finance-tx-review-' + tx.id,
           onClick: () => openReview(tx),
         },
-        tx.status === 'PENDING_REVIEW' && props.canOperate ? t('financeReviewTx') : t('viewDetail'),
+        tx.status === 'PENDING_REVIEW' && !tx.exported_at && props.canOperate ? t('financeReviewTx') : t('viewDetail'),
       ),
   },
 ])
 
-defineExpose({ openCreate })
+defineExpose({ openCreate, openExport: () => exportDrawer.value?.open(enterpriseFilter.value) })
 </script>
 
 <template>
   <div class="tx-root">
     <!-- Top Clickable Status KPI Strip -->
-    <section class="tx-kpi-strip" aria-label="Transaction status summary">
+    <section class="tx-kpi-strip" :aria-label="t('financeAllTx')">
       <button
         type="button"
         class="tx-kpi"
@@ -377,6 +449,8 @@ defineExpose({ openCreate })
             empty="financeAllEnterprises"
             data-testid="finance-tx-enterprise-filter"
           />
+          <Choice v-model="exportedFilter" :items="['exported', 'unexported']" prefix="financeExport_"
+            empty="financeExportStatus" data-testid="finance-tx-export-filter" />
         </div>
         <NButton
           v-if="hasFilters"
@@ -396,21 +470,22 @@ defineExpose({ openCreate })
         :row-props="row => ({ 'data-testid': 'finance-tx-row-' + row.id })"
         :loading="loading"
         :filtered="hasFilters"
-        :scroll-x="820"
+        :scroll-x="1050"
         @clear="clearFilters"
       >
         <template #empty-action>
-          <NButton v-if="canOperate" size="small" type="primary" @click="openCreate">
+          <NButton v-if="canOperate" size="small" type="primary" data-testid="finance-tx-empty-create-btn" @click="openCreate">
             {{ t('financeAddTx') }}
           </NButton>
         </template>
       </MDataTable>
     </section>
 
-    <!-- Manual Transaction Entry Drawer -->
+    <FinanceExportDrawer ref="exportDrawer" :enterprises="activeEnterprises" :can-operate="canOperate"
+      :can-see-sensitive="canSeeSensitive" @changed="emit('changed')" />
     <MFormDrawer
       :show="createOpen"
-      :title="t('financeAddTx')"
+      :title="t(editing ? 'financeEditTx' : 'financeAddTx')"
       wide
       :busy="saveAction.busy.value"
       :error="saveAction.error.value"
@@ -447,6 +522,8 @@ defineExpose({ openCreate })
               :show-button="false"
               :min="0"
               :step="0.01"
+              :precision="2"
+              :max="999999999999.99"
               :input-props="inputTestAttrs('finance-tx-amount-input', { required: true, 'aria-label': t('financeTxAmount') })"
             />
           </NFormItem>
@@ -465,6 +542,7 @@ defineExpose({ openCreate })
               empty="unassigned"
               nullable
               data-testid="finance-tx-account-select"
+              @change="inheritTax"
             />
           </NFormItem>
           <NFormItem :label="t('enterprise')">
@@ -476,6 +554,17 @@ defineExpose({ openCreate })
               data-testid="finance-tx-enterprise-select"
             />
           </NFormItem>
+          <NFormItem :label="t('financeTaxCode')" required>
+            <Choice v-model="createForm.tax_code" :items="TAX_CODES" prefix="financeTax_" data-testid="finance-tx-tax-select" />
+          </NFormItem>
+          <NFormItem :label="t(createForm.tax_inclusive ? 'financeInclusive' : 'financeExclusive')">
+            <NSwitch v-model:value="createForm.tax_inclusive" :aria-label="t('financeInclusive')" data-testid="finance-tx-inclusive-toggle" />
+          </NFormItem>
+          <div class="span-all tax-preview" data-testid="finance-tx-tax-preview">
+            <span>{{ t('financeNet') }} <b>{{ formatMoney(preview.net, 'AUD', locale) }}</b></span>
+            <span>GST <b>{{ formatMoney(preview.gst, 'AUD', locale) }}</b></span>
+            <span>{{ t('financeGross') }} <b>{{ formatMoney(preview.gross, 'AUD', locale) }}</b></span>
+          </div>
           <NFormItem :label="t('financeCounterparty')" class="span-all">
             <NInput
               v-model:value="createForm.counterparty"
@@ -504,7 +593,7 @@ defineExpose({ openCreate })
     <!-- Review & Detail Drawer -->
     <MFormDrawer
       :show="reviewOpen && !!activeTx"
-      :title="activeTx?.status === 'PENDING_REVIEW' && canOperate ? t('financeReviewTx') : t('financeTxDetail')"
+      :title="canReview ? t('financeReviewTx') : t('financeTxDetail')"
       :subtitle="activeTx ? `${formatDisplayDate(activeTx.tx_date, locale)} · ${t('financeSource_' + activeTx.source_type)}` : undefined"
       wide
       :busy="saveAction.busy.value"
@@ -523,7 +612,7 @@ defineExpose({ openCreate })
               class="review-hero__amount"
               :class="activeTx.direction === 'IN' ? 'is-success' : ''"
             >
-              {{ activeTx.direction === 'IN' ? '+' : '-' }}{{ formatMoney(activeTx.amount, 'AUD', locale) }}
+              {{ activeTx.direction === 'IN' ? '+' : '-' }}{{ formatMoney(reviewTax?.gross, 'AUD', locale) }}
             </strong>
           </div>
           <NTag size="small" round :bordered="false" :type="activeTx.is_cash ? 'info' : 'default'">
@@ -531,6 +620,12 @@ defineExpose({ openCreate })
           </NTag>
         </div>
 
+        <div v-if="reviewTax" class="tax-preview" data-testid="finance-review-tax-preview">
+          <span>{{ t('financeTax_' + reviewTax.code) }}</span>
+          <span>{{ t('financeNet') }} <b>{{ formatMoney(reviewTax.net, 'AUD', locale) }}</b></span>
+          <span>GST <b>{{ formatMoney(reviewTax.gst, 'AUD', locale) }}</b></span>
+        </div>
+        <p v-if="activeTx.exported_at && activeTx.status === 'PENDING_REVIEW'" class="muted">{{ t('financeExportLocked') }}</p>
         <div class="detail-kv-grid">
           <div><span>{{ t('financeCounterparty') }}</span><b>{{ activeTx.counterparty || '—' }}</b></div>
           <div><span>{{ t('financeInvoiceNo') }}</span><b class="mono">{{ activeTx.invoice_no || '—' }}</b></div>
@@ -540,7 +635,7 @@ defineExpose({ openCreate })
         <!-- Account & Enterprise assignment -->
         <section class="review-box">
           <h3>{{ t('financeAccountName') }} &amp; {{ t('enterprise') }}</h3>
-          <NForm v-if="activeTx.status === 'PENDING_REVIEW' && canOperate" label-placement="top" :show-feedback="false" class="m-form-grid">
+          <NForm v-if="canReview" label-placement="top" :show-feedback="false" class="m-form-grid">
             <NFormItem :label="t('financeAccountName')" required>
               <Choice
                 v-model="reviewAccountId"
@@ -599,8 +694,9 @@ defineExpose({ openCreate })
       </div>
 
       <template v-if="activeTx" #footer>
-        <NButton :disabled="saveAction.busy.value" @click="reviewOpen = false">{{ t('close') }}</NButton>
-        <template v-if="activeTx.status === 'PENDING_REVIEW' && canOperate">
+        <NButton data-testid="finance-review-close-btn" :disabled="saveAction.busy.value" @click="reviewOpen = false">{{ t('close') }}</NButton>
+        <template v-if="canReview">
+          <NButton data-testid="finance-tx-edit-btn" :disabled="saveAction.busy.value" @click="openEdit(activeTx)">{{ t('edit') }}</NButton>
           <NButton
             type="error"
             ghost
@@ -625,6 +721,17 @@ defineExpose({ openCreate })
 </template>
 
 <style scoped>
+.tax-preview {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-card);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  font-variant-numeric: tabular-nums;
+}
 .tx-root {
   display: grid;
   gap: 16px;
@@ -704,10 +811,10 @@ defineExpose({ openCreate })
   flex-wrap: wrap;
 }
 .tx-search {
-  width: min(250px, 100%);
+  width: min(216px, 100%);
 }
 .tx-filters :deep(.n-select) {
-  width: 158px;
+  width: 148px;
   max-width: 100%;
 }
 

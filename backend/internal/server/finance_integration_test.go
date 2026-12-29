@@ -91,7 +91,7 @@ func TestFinancePermissionIsolationValidationAndReviewState(t *testing.T) {
 		if err := h.pool.QueryRow(context.Background(), "SELECT id::text FROM finance_accounts WHERE ranch_id=$1 AND account_code=$2", ranch, entry.code).Scan(&accountID); err != nil {
 			t.Fatal(err)
 		}
-		actual := h.call("POST", base+"/transactions", owner.token, gin.H{"tx_date": "2025-07-01", "direction": entry.direction, "amount": entry.amount, "account_id": accountID}, 201)
+		actual := h.call("POST", base+"/transactions", owner.token, gin.H{"tx_date": "2025-07-01", "direction": entry.direction, "amount": entry.amount, "tax_code": "BAS_EXCLUDED", "account_id": accountID}, 201)
 		h.call("POST", base+"/transactions/"+p.S(actual, "id")+"/review", owner.token, gin.H{"status": "CONFIRMED"}, 200)
 	}
 	full := h.call("GET", base+"/reports/operating-bva?plan_id="+p.S(plan, "id"), owner.token, nil, 200)
@@ -149,5 +149,142 @@ func TestFinancePermissionIsolationValidationAndReviewState(t *testing.T) {
 	var movementTxCount int
 	if err := h.pool.QueryRow(context.Background(), "SELECT count(*) FROM finance_transactions WHERE ranch_id=$1 AND source_type='LIVESTOCK_MOVEMENT' AND source_id=$2", ranch, p.S(movement, "id")).Scan(&movementTxCount); err != nil || movementTxCount != 1 {
 		t.Fatalf("livestock purchase finance rows=%d err=%v", movementTxCount, err)
+	}
+}
+
+func TestFinanceExportsGSTAndRevert(t *testing.T) {
+	h := newHarness(t)
+	owner := h.login("gst-owner@example.com")
+	op := h.login("gst-operator@example.com")
+	ranch := h.ranch(owner)
+	member := h.join(owner, op, ranch, "operator")
+	if _, err := h.pool.Exec(t.Context(), `UPDATE ranch_members SET module_perms='{"finance":{"level":"operate","sensitive":false}}' WHERE ranch_id=$1 AND id=$2`, ranch, member); err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/v1" + root(ranch) + "/finance"
+	labour := h.call("POST", base+"/accounts", owner.token, gin.H{"name": "Wages", "account_code": "600", "section": "LABOUR"}, 201)
+	sale := h.call("POST", base+"/accounts", owner.token, gin.H{"name": "=Sales", "account_code": "400", "section": "INCOME"}, 201)
+	if labour["default_tax_code"] != "BAS_EXCLUDED" || sale["default_tax_code"] != "GST_10" {
+		t.Fatal(labour, sale)
+	}
+	plan := h.call("POST", base+"/plans", owner.token, gin.H{"name": "GST", "fiscal_year_start": "2025-07-01", "fiscal_year_end": "2026-06-30"}, 201)
+	txPath := base + "/transactions"
+	tx := h.call("POST", txPath, owner.token, gin.H{"account_id": sale["id"], "tx_date": "2025-07-02", "direction": "IN", "amount": 110, "counterparty": "@supplier", "invoice_no": "+123", "description": "-描述"}, 201)
+	if tx["net_amount"] != json.Number("100.00") || tx["gst_amount"] != json.Number("10.00") || tx["tax_inclusive"] != true {
+		t.Fatal(tx)
+	}
+	path := txPath + "/" + p.S(tx, "id")
+	h.call("PATCH", path, owner.token, gin.H{"amount": 100.05, "tax_inclusive": false}, 200)
+	h.call("PATCH", path, owner.token, gin.H{"is_cash": true}, 200)
+	saved := h.call("POST", path+"/review", owner.token, gin.H{"status": "CONFIRMED"}, 200)
+	if saved["net_amount"] != json.Number("100.05") || saved["amount"] != json.Number("110.06") || saved["gst_amount"] != json.Number("10.01") {
+		t.Fatal(saved)
+	}
+	wage := h.call("POST", txPath, owner.token, gin.H{"account_id": labour["id"], "tx_date": "2025-07-02", "direction": "OUT", "amount": 80}, 201)
+	h.call("POST", txPath+"/"+p.S(wage, "id")+"/review", owner.token, gin.H{"status": "CONFIRMED"}, 200)
+	pending := h.call("POST", txPath, owner.token, gin.H{"account_id": sale["id"], "tx_date": "2025-07-02", "direction": "IN", "amount": 99}, 201)
+	args := "?plan_id=" + p.S(plan, "id") + "&cash_only=true"
+	report := h.call("GET", base+"/reports/operating-bva"+args, owner.token, nil, 200)
+	if report["tax_basis"] != "EX_GST" || report["operating_net"] != json.Number("20.05") {
+		t.Fatal(report)
+	}
+	export := func(token string, body gin.H) (string, string) {
+		t.Helper()
+		method, url := "POST", base+"/exports/transactions"
+		if body == nil {
+			method, url = "GET", base+"/exports/bva"+args
+		}
+		w := h.request(method, url, token, body, nil)
+		id := w.Header().Get("X-Export-Batch-Id")
+		data := w.Body.String()
+		if w.Code != 200 || !p.ValidUUID(id) || w.Header().Get("Content-Type") != "text/csv; charset=utf-8" || !strings.Contains(w.Header().Get("Content-Disposition"), id+".csv") || !strings.HasPrefix(data, "\xef\xbb\xbf") {
+			t.Fatalf("CSV %d %v %s", w.Code, w.Header(), data)
+		}
+		if err := h.validator.ValidateResponse(method, strings.Split(url, "?")[0], w.Code, data); err != nil {
+			t.Fatal(err)
+		}
+		return id, data
+	}
+	general := gin.H{"format": "GENERAL_CSV"}
+	id, data := export(op.token, general)
+	if strings.Count(data, "\n") != 2 || !strings.Contains(data, "400,'=Sales,INCOME,'@supplier,'+123,MANUAL,GST_10,100.05,10.01,110.06,true,0,"+id+",'-描述") {
+		t.Fatal(data)
+	}
+	_, empty := export(op.token, general)
+	if strings.Count(empty, "\n") != 1 {
+		t.Fatal(empty)
+	}
+	batches := base + "/export-batches"
+	first := h.call("GET", batches+"?limit=1", op.token, nil, 200)
+	second := h.call("GET", batches+"?limit=1&cursor="+p.S(first, "next_cursor"), op.token, nil, 200)
+	batch := second["items"].([]any)[0].(map[string]any)
+	if batch["id"] != id || batch["total_gst"] != json.Number("10.01") || batch["marked_exported"] != true {
+		t.Fatal(batch)
+	}
+	list := h.request("GET", txPath+"?exported=exported", op.token, nil, nil)
+	if list.Code != 200 || !strings.Contains(list.Body.String(), id) {
+		t.Fatal(list.Body)
+	}
+	h.call("POST", batches+"/"+id+"/revert", op.token, nil, 200)
+	if w := h.request("GET", txPath+"?exported=exported", op.token, nil, nil); w.Code != 200 || w.Body.String() != "[]" {
+		t.Fatal(w.Body)
+	}
+	_, xero := export(op.token, gin.H{"format": "XERO_CSV", "mark_exported": false})
+	if strings.Count(xero, "\n") != 2 || !strings.Contains(xero, "'+123,02/07/2025,02/07/2025,110.06,,'-描述,1,100.05,400,GST on Income,10.01,Enterprise,,AUD,IN") {
+		t.Fatal(xero)
+	}
+	_, bva := export(op.token, nil)
+	if strings.Contains(bva, "LABOUR") || strings.Contains(bva, "operating_net") || !strings.Contains(bva, "2025-07,INCOME,400,'=Sales,0.00,100.05,100.05") {
+		t.Fatal(bva)
+	}
+	private, full := export(owner.token, general)
+	if strings.Count(full, "\n") != 3 || !strings.Contains(full, "Wages") {
+		t.Fatal(full)
+	}
+	if w := h.request("GET", batches, op.token, nil, nil); w.Code != 200 || strings.Contains(w.Body.String(), private) {
+		t.Fatal(w.Body)
+	}
+	h.call("POST", batches+"/"+private+"/revert", op.token, nil, 404)
+	h.call("POST", batches+"/"+private+"/revert", owner.token, nil, 200)
+	h.call("POST", base+"/exports/transactions", op.token, gin.H{"format": "GENERAL_CSV", "date_from": "2025-07-05", "date_to": "2025-07-01"}, 400)
+	_, none := export(op.token, gin.H{"format": "GENERAL_CSV", "date_to": "2025-07-01"})
+	if strings.Count(none, "\n") != 1 {
+		t.Fatal(none)
+	}
+	unreviewed, _ := export(op.token, gin.H{"format": "GENERAL_CSV", "status": "PENDING_REVIEW"})
+	pendingPath := txPath + "/" + p.S(pending, "id")
+	h.call("PATCH", pendingPath, op.token, gin.H{"amount": 50}, 409)
+	h.call("POST", pendingPath+"/review", op.token, gin.H{"status": "CONFIRMED"}, 409)
+	if _, err := h.pool.Exec(t.Context(), `UPDATE ranch_members SET module_perms='{"finance":{"level":"read","sensitive":false}}' WHERE ranch_id=$1 AND id=$2`, ranch, member); err != nil {
+		t.Fatal(err)
+	}
+	h.call("POST", base+"/exports/transactions", op.token, general, 403)
+	h.call("POST", batches+"/"+unreviewed+"/revert", op.token, nil, 403)
+	export(op.token, gin.H{"format": "GENERAL_CSV", "mark_exported": false})
+	h.call("POST", batches+"/"+unreviewed+"/revert", owner.token, nil, 200)
+	adjusted := h.call("PATCH", pendingPath, owner.token, gin.H{"amount": 50, "gst_amount": 4.52}, 200)
+	if adjusted["net_amount"] != json.Number("45.48") {
+		t.Fatal(adjusted)
+	}
+	h.call("PATCH", base+"/accounts/"+p.S(sale, "id"), owner.token, gin.H{"default_tax_code": "GST_FREE"}, 200)
+	free := h.call("POST", txPath, owner.token, gin.H{"account_id": sale["id"], "tx_date": "2025-07-02", "direction": "IN", "amount": 110}, 201)
+	if free["tax_code"] != "GST_FREE" || free["net_amount"] != json.Number("110.00") {
+		t.Fatal(free)
+	}
+
+	// 同一牧场并发请求只能有一个批次拿到两条已审核流水。
+	results := make(chan int, 2)
+	for range 2 {
+		go func() {
+			w := h.request("POST", base+"/exports/transactions", owner.token, general, nil)
+			if w.Code != 200 {
+				results <- -1
+				return
+			}
+			results <- strings.Count(w.Body.String(), "\n") - 1
+		}()
+	}
+	if a, b := <-results, <-results; !((a == 2 && b == 0) || (a == 0 && b == 2)) {
+		t.Fatalf("concurrent export counts: %d %d", a, b)
 	}
 }

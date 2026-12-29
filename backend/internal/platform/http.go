@@ -51,6 +51,12 @@ type Request struct {
 
 func (r *Request) Context() context.Context { return r.C.Request.Context() }
 
+// CSVFile 仅在事务提交成功后写入响应，避免导出标记回滚时客户端已收到文件。
+type CSVFile struct {
+	Name, BatchID string
+	Data          []byte
+}
+
 type Endpoint func(*Request) (any, error)
 
 var Read = []string{"owner", "admin", "operator", "viewer"}
@@ -210,6 +216,11 @@ func (a *App) handle(operation string, status int, roles []string, authorize fun
 		}
 		if r.RawResponse {
 			return
+		} else if file, ok := data.(CSVFile); ok {
+			c.Header("Content-Disposition", `attachment; filename="`+file.Name+`"`)
+			c.Header("X-Export-Batch-Id", file.BatchID)
+			c.Header("Cache-Control", "no-store")
+			c.Data(responseStatus, "text/csv; charset=utf-8", file.Data)
 		} else if responseStatus == 204 {
 			c.Status(responseStatus)
 		} else {
@@ -232,7 +243,7 @@ func pathResources(r *Request) error {
 		"zoneId": "zones", "flockId": "flocks", "deviceId": "devices", "batchId": "wool_batches",
 		"sheepId": "sheep", "memberId": "ranch_members", "recordId": "wool_records",
 		"enterpriseId": "enterprises", "assetId": "fixed_assets", "taskId": "farm_tasks",
-		"accountId": "finance_accounts", "planId": "budget_plans", "txId": "finance_transactions",
+		"accountId": "finance_accounts", "planId": "budget_plans", "txId": "finance_transactions", "exportBatchId": "finance_export_batches",
 	} {
 		if value := r.C.Param(key); value != "" {
 			column := "id"

@@ -110,6 +110,10 @@ onMounted(refresh)
     @refresh="refresh"
   >
     <template #actions>
+      <NButton v-if="tab === 'transactions'" data-testid="finance-tx-export-btn" :disabled="busy" @click="txRef?.openExport()">
+        <template #icon><IconGlyph name="download" :size="15" /></template>
+        {{ t('financeExport') }}
+      </NButton>
       <NButton
         v-if="tab === 'budget' && canOperateFinance"
         :type="hasAccounts ? 'primary' : 'default'"

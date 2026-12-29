@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +35,11 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.GET(base+"/plans/:planId/lines", a.HandlePerm("", 200, read, s.budgetLines))
 	g.GET(base+"/transactions", a.HandlePerm("", 200, read, s.transactions))
 	g.POST(base+"/transactions", a.HandlePerm("createFinanceTransaction", 201, write, s.createTransaction))
+	g.PATCH(base+"/transactions/:txId", a.HandlePerm("updateFinanceTransaction", 200, write, s.updateTransaction))
+	g.POST(base+"/exports/transactions", a.HandlePerm("exportFinanceTransactions", 200, read, s.exportTransactions))
+	g.GET(base+"/exports/bva", a.HandlePerm("", 200, read, s.exportBVA))
+	g.GET(base+"/export-batches", a.HandlePerm("", 200, read, s.batches))
+	g.POST(base+"/export-batches/:exportBatchId/revert", a.HandlePerm("", 200, write, s.revert))
 	g.POST(base+"/transactions/:txId/review", a.HandlePerm("reviewFinanceTransaction", 200, write, s.review))
 	g.GET(base+"/reports/operating-bva", a.HandlePerm("", 200, read, s.report))
 	g.POST(base+"/receipts/sign-upload", a.HandlePerm("signFinanceReceiptUpload", 201, write, s.signReceiptUpload))
@@ -70,7 +74,7 @@ func (s *Service) apply(r *p.Request) (any, error) {
 		if typ == "AU_LIVESTOCK_ONLY" && strings.HasPrefix(v.code, "43") {
 			continue
 		}
-		if _, err := r.DB.Exec(r.Context(), "INSERT INTO finance_accounts(ranch_id,account_code,name,section) VALUES($1,$2,$3,$4)", r.RanchID, v.code, v.name, v.section); err != nil {
+		if _, err := r.DB.Exec(r.Context(), "INSERT INTO finance_accounts(ranch_id,account_code,name,section,default_tax_code) VALUES($1,$2,$3,$4,$5)", r.RanchID, v.code, v.name, v.section, defaultTax(v.section)); err != nil {
 			return nil, err
 		}
 	}
@@ -84,7 +88,11 @@ func (s *Service) createAccount(r *p.Request) (any, error) {
 	if !r.Perms.CanSeeFinanceSensitive() && p.S(b, "section") == "LABOUR" {
 		return nil, p.Forbidden()
 	}
-	return p.One(r.Context(), r.DB, `INSERT INTO finance_accounts(ranch_id,parent_id,account_code,name,section,default_is_cash,sort_order) VALUES($1,(NULLIF($2,'')::uuid),$3,$4,$5,coalesce(($6::jsonb->>'default_is_cash')::boolean,true),coalesce(($6::jsonb->>'sort_order')::int,0)) RETURNING to_jsonb(finance_accounts)`, r.RanchID, p.S(b, "parent_id"), p.S(b, "account_code"), p.S(b, "name"), p.S(b, "section"), p.JSON(b))
+	tax := p.S(b, "default_tax_code")
+	if tax == "" {
+		tax = defaultTax(p.S(b, "section"))
+	}
+	return p.One(r.Context(), r.DB, `INSERT INTO finance_accounts(ranch_id,parent_id,account_code,name,section,default_is_cash,sort_order,default_tax_code) VALUES($1,(NULLIF($2,'')::uuid),$3,$4,$5,coalesce(($6::jsonb->>'default_is_cash')::boolean,true),coalesce(($6::jsonb->>'sort_order')::int,0),$7) RETURNING to_jsonb(finance_accounts)`, r.RanchID, p.S(b, "parent_id"), p.S(b, "account_code"), p.S(b, "name"), p.S(b, "section"), p.JSON(b), tax)
 }
 func (s *Service) updateAccount(r *p.Request) (any, error) {
 	if !r.Perms.CanSeeFinanceSensitive() {
@@ -96,7 +104,10 @@ func (s *Service) updateAccount(r *p.Request) (any, error) {
 			return nil, p.Forbidden()
 		}
 	}
-	return p.One(r.Context(), r.DB, `UPDATE finance_accounts SET name=coalesce(nullif($3,''),name),section=coalesce(nullif($4,''),section),is_active=coalesce(($5::jsonb->>'is_active')::boolean,is_active),updated_at=clock_timestamp() WHERE ranch_id=$1 AND id=$2 RETURNING to_jsonb(finance_accounts)`, r.RanchID, r.C.Param("accountId"), p.S(r.Body, "name"), p.S(r.Body, "section"), p.JSON(r.Body))
+	return p.One(r.Context(), r.DB, `UPDATE finance_accounts SET
+        default_tax_code=coalesce($5::jsonb->>'default_tax_code',CASE WHEN $4<>'' AND $4<>section THEN
+        CASE WHEN $4='LABOUR' THEN 'BAS_EXCLUDED' ELSE 'GST_10' END ELSE default_tax_code END),
+        name=coalesce(nullif($3,''),name),section=coalesce(nullif($4,''),section),is_active=coalesce(($5::jsonb->>'is_active')::boolean,is_active),updated_at=clock_timestamp() WHERE ranch_id=$1 AND id=$2 RETURNING to_jsonb(finance_accounts)`, r.RanchID, r.C.Param("accountId"), p.S(r.Body, "name"), p.S(r.Body, "section"), p.JSON(r.Body))
 }
 func (s *Service) deleteAccount(r *p.Request) (any, error) {
 	if !r.Perms.CanSeeFinanceSensitive() {
@@ -334,115 +345,6 @@ func calculate(driver string, params map[string]any) (decimal.Decimal, error) {
 		return a.Mul(b), e
 	}
 	return decimal.Zero, fmt.Errorf("unknown driver")
-}
-
-func (s *Service) transactions(r *p.Request) (any, error) {
-	where := "t.ranch_id=$1 AND t.deleted_at IS NULL"
-	if !r.Perms.CanSeeFinanceSensitive() {
-		where += " AND (a.section IS NULL OR a.section<>'LABOUR')"
-	}
-	return p.Many(r.Context(), r.DB, "SELECT to_jsonb(t) FROM finance_transactions t LEFT JOIN finance_accounts a ON a.ranch_id=t.ranch_id AND a.id=t.account_id WHERE "+where+" ORDER BY t.tx_date DESC,t.created_at DESC", r.RanchID)
-}
-func (s *Service) createTransaction(r *p.Request) (any, error) {
-	b := r.Body
-	if !validDirection(p.S(b, "direction")) || p.S(b, "tx_date") == "" {
-		return nil, p.Validation()
-	}
-	if account := p.S(b, "account_id"); account != "" {
-		var section string
-		if err := r.DB.QueryRow(r.Context(), "SELECT section FROM finance_accounts WHERE ranch_id=$1 AND id=$2 AND is_active", r.RanchID, account).Scan(&section); err != nil {
-			return nil, p.NotFound()
-		}
-		if section == "LABOUR" && !r.Perms.CanSeeFinanceSensitive() {
-			return nil, p.Forbidden()
-		}
-	}
-	return p.One(r.Context(), r.DB, `INSERT INTO finance_transactions(ranch_id,client_uuid,tx_date,enterprise_id,account_id,direction,amount,is_cash,status,source_type,description,counterparty,invoice_no,receipt_photos,created_by) VALUES($1,NULLIF($2,'')::uuid,$3::date,NULLIF($4,'')::uuid,NULLIF($5,'')::uuid,$6,$7::numeric,coalesce(($8::jsonb->>'is_cash')::boolean,true),'PENDING_REVIEW','MANUAL',coalesce($8::jsonb->>'description',''),coalesce($8::jsonb->>'counterparty',''),coalesce($8::jsonb->>'invoice_no',''),coalesce($8::jsonb->'receipt_photos','[]'),$9::uuid) ON CONFLICT(ranch_id,client_uuid) WHERE client_uuid IS NOT NULL DO UPDATE SET client_uuid=excluded.client_uuid RETURNING to_jsonb(finance_transactions)`, r.RanchID, p.S(b, "client_uuid"), p.S(b, "tx_date"), p.S(b, "enterprise_id"), p.S(b, "account_id"), p.S(b, "direction"), b["amount"], p.JSON(b), r.Identity.UserID)
-}
-func validDirection(v string) bool { return v == "IN" || v == "OUT" }
-func (s *Service) review(r *p.Request) (any, error) {
-	action := p.S(r.Body, "status")
-	if action != "CONFIRMED" && action != "VOID" {
-		return nil, p.Validation()
-	}
-	var current string
-	var account *string
-	err := r.DB.QueryRow(r.Context(), "SELECT status,account_id::text FROM finance_transactions WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE", r.RanchID, r.C.Param("txId")).Scan(&current, &account)
-	if err != nil {
-		return nil, err
-	}
-	if current != "PENDING_REVIEW" {
-		return nil, p.Conflict("TRANSACTION_STATE_CONFLICT")
-	}
-	accountValue := account
-	if account != nil && !r.Perms.CanSeeFinanceSensitive() {
-		var section string
-		if err := r.DB.QueryRow(r.Context(), "SELECT section FROM finance_accounts WHERE ranch_id=$1 AND id=$2", r.RanchID, *account).Scan(&section); err != nil {
-			return nil, err
-		}
-		if section == "LABOUR" {
-			return nil, p.Forbidden()
-		}
-	}
-	if raw, exists := r.Body["account_id"]; exists {
-		value, ok := raw.(string)
-		if !ok || !p.ValidUUID(value) {
-			return nil, p.Validation()
-		}
-		var section string
-		if err = r.DB.QueryRow(r.Context(), "SELECT section FROM finance_accounts WHERE ranch_id=$1 AND id=$2 AND is_active", r.RanchID, value).Scan(&section); err != nil {
-			return nil, p.NotFound()
-		}
-		if section == "LABOUR" && !r.Perms.CanSeeFinanceSensitive() {
-			return nil, p.Forbidden()
-		}
-		accountValue = &value
-	}
-	enterpriseValue := (*string)(nil)
-	if raw, exists := r.Body["enterprise_id"]; exists {
-		value, ok := raw.(string)
-		if !ok || !p.ValidUUID(value) {
-			return nil, p.Validation()
-		}
-		var active bool
-		if err = r.DB.QueryRow(r.Context(), "SELECT is_active FROM enterprises WHERE ranch_id=$1 AND id=$2", r.RanchID, value).Scan(&active); err != nil || !active {
-			return nil, p.NotFound()
-		}
-		enterpriseValue = &value
-	}
-	if action == "CONFIRMED" && (accountValue == nil || *accountValue == "") {
-		return nil, p.Validation()
-	}
-	return p.One(r.Context(), r.DB, `UPDATE finance_transactions SET account_id=CASE WHEN $5::boolean THEN $6::uuid ELSE account_id END,enterprise_id=CASE WHEN $7::boolean THEN $8::uuid ELSE enterprise_id END,status=$3,reviewed_by=$4::uuid,reviewed_at=clock_timestamp(),updated_at=clock_timestamp() WHERE ranch_id=$1 AND id=$2 RETURNING to_jsonb(finance_transactions)`, r.RanchID, r.C.Param("txId"), action, r.Identity.UserID, r.Body["account_id"] != nil, accountValue, r.Body["enterprise_id"] != nil, enterpriseValue)
-}
-func (s *Service) report(r *p.Request) (any, error) {
-	plan := r.C.Query("plan_id")
-	if !p.ValidUUID(plan) {
-		return nil, p.Validation()
-	}
-	var fiscalStart, fiscalEnd time.Time
-	if err := r.DB.QueryRow(r.Context(), "SELECT fiscal_year_start,fiscal_year_end FROM budget_plans WHERE ranch_id=$1 AND id=$2", r.RanchID, plan).Scan(&fiscalStart, &fiscalEnd); err != nil {
-		return nil, p.NotFound()
-	}
-	enterpriseID := r.C.Query("enterprise_id")
-	if enterpriseID != "" {
-		if !p.ValidUUID(enterpriseID) {
-			return nil, p.Validation()
-		}
-		var active bool
-		if err := r.DB.QueryRow(r.Context(), "SELECT is_active FROM enterprises WHERE ranch_id=$1 AND id=$2", r.RanchID, enterpriseID).Scan(&active); err != nil || !active {
-			return nil, p.NotFound()
-		}
-	}
-	cashOnly := false
-	if raw, ok := r.C.GetQuery("cash_only"); ok {
-		parsed, err := strconv.ParseBool(raw)
-		if err != nil {
-			return nil, p.Validation()
-		}
-		cashOnly = parsed
-	}
-	return p.One(r.Context(), r.DB, `WITH pl AS (SELECT fiscal_year_start,fiscal_year_end FROM budget_plans WHERE ranch_id=$1 AND id=$2), months AS (SELECT generate_series(date_trunc('month',fiscal_year_start)::date,date_trunc('month',fiscal_year_end)::date,interval '1 month')::date month_date FROM pl), budget AS (SELECT l.month_date,a.section,sum(l.budget_amount)::numeric amount FROM budget_lines l JOIN finance_accounts a ON a.ranch_id=l.ranch_id AND a.id=l.account_id WHERE l.ranch_id=$1 AND l.plan_id=$2 AND (NULLIF($4,'') IS NULL OR l.enterprise_id=$4::uuid) AND (NOT $5::boolean OR l.is_cash) AND (a.section<>'LABOUR' OR $3::boolean) GROUP BY l.month_date,a.section), actual AS (SELECT date_trunc('month',t.tx_date)::date month_date,a.section,sum(t.amount)::numeric amount FROM finance_transactions t JOIN finance_accounts a ON a.ranch_id=t.ranch_id AND a.id=t.account_id CROSS JOIN pl WHERE t.ranch_id=$1 AND t.status='CONFIRMED' AND t.deleted_at IS NULL AND t.tx_date BETWEEN pl.fiscal_year_start AND pl.fiscal_year_end AND (NULLIF($4,'') IS NULL OR t.enterprise_id=$4::uuid) AND (NOT $5::boolean OR t.is_cash) AND (a.section<>'LABOUR' OR $3::boolean) GROUP BY 1,a.section), data AS (SELECT month_date,'budget'::text kind,section,amount FROM budget UNION ALL SELECT month_date,'actual',section,amount FROM actual), monthly AS (SELECT m.month_date,coalesce(jsonb_object_agg(d.section,d.amount) FILTER(WHERE d.kind='budget'),'{}'::jsonb) budget,coalesce(jsonb_object_agg(d.section,d.amount) FILTER(WHERE d.kind='actual'),'{}'::jsonb) actual,coalesce(sum(CASE WHEN d.kind='actual' AND d.section='INCOME' THEN d.amount WHEN d.kind='actual' THEN -d.amount ELSE 0 END),0)::numeric net FROM months m LEFT JOIN data d ON d.month_date=m.month_date GROUP BY m.month_date), totals AS (SELECT kind,section,sum(amount)::numeric amount FROM data GROUP BY kind,section), summary AS (SELECT coalesce(jsonb_object_agg(section,amount) FILTER(WHERE kind='budget'),'{}'::jsonb) budget,coalesce(jsonb_object_agg(section,amount) FILTER(WHERE kind='actual'),'{}'::jsonb) actual,coalesce(sum(CASE WHEN kind='actual' AND section='INCOME' THEN amount WHEN kind='actual' THEN -amount ELSE 0 END),0)::numeric net FROM totals) SELECT jsonb_build_object('budget',summary.budget,'actual',summary.actual,'months',coalesce((SELECT jsonb_agg(jsonb_build_object('month_date',month_date,'budget',budget,'actual',actual)||CASE WHEN $3 THEN jsonb_build_object('operating_net',round(net,2)) ELSE '{}'::jsonb END ORDER BY month_date) FROM monthly),'[]'::jsonb),'excludes_stock_valuation',true)||CASE WHEN $3 THEN jsonb_build_object('operating_net',round(summary.net,2)) ELSE '{}'::jsonb END FROM summary`, r.RanchID, plan, r.Perms.CanSeeFinanceSensitive(), enterpriseID, cashOnly)
 }
 
 type receiptTicket struct {

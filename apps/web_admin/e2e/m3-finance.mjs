@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { capture, fillInputByTestId, selectOptionByTestId } from './controls.mjs'
 
@@ -15,7 +16,7 @@ const login = async (page, account) => {
   await page.getByTestId('login-submit-btn').click()
   const result = await response
   if (result.status() === 400 && (await result.json()).code === 'LEGAL_VERSION_REQUIRED') {
-    await page.locator('#accept').check()
+    await page.getByTestId('login-legal-accept').check()
     const retry = page.waitForResponse(request => new URL(request.url()).pathname.endsWith('/auth/sessions'))
     await page.getByTestId('login-submit-btn').click()
     const retried = await retry
@@ -30,8 +31,51 @@ const responseFor = (page, method, suffix) => page.waitForResponse(response =>
   response.request().method() === method && new URL(response.url()).pathname.endsWith(suffix),
 )
 
+async function downloadCsv(page, method, path, button) {
+  const [file, response] = await Promise.all([
+    page.waitForEvent('download'),
+    responseFor(page, method, path),
+    page.getByTestId(button).click(),
+  ])
+  assert.equal(response.status(), 200)
+  const batch = response.headers()['x-export-batch-id']
+  assert.ok(batch && file.suggestedFilename().includes(batch))
+  const bytes = await readFile(await file.path())
+  assert.equal(bytes.subarray(0, 3).toString('hex'), 'efbbbf')
+  return { batch, csv: bytes.subarray(3).toString('utf8'), url: new URL(response.url()) }
+}
+
 export async function checkM3Finance({ browser, output }) {
+  const pages = []
+  const responses = []
+  const errors = []
+  function observe(page) {
+    pages.push(page)
+    page.on('console', msg => { if (msg.type() === 'error') errors.push(new URL(msg.location().url || origin()).pathname + ' ' + msg.text()) })
+    page.on('pageerror', err => errors.push(err.message))
+    page.on('response', response => {
+      const path = new URL(response.url()).pathname
+      if (path.includes('/api/') || !response.ok()) responses.push(response.request().method() + ' ' + path + ' ' + response.status())
+    })
+  }
+  try {
+    await runFinance(browser, output, observe)
+    assert.deepEqual(errors, [])
+    console.log('财务验收通过，含税及净额录入、编辑、Ex-GST、三种 CSV、撤销和脱敏均正常，控制台错误为 0')
+  } catch (err) {
+    console.error('相关接口', responses.filter(line => !line.endsWith(' 200') || line.includes('/finance/')).slice(-60), '控制台', errors)
+    for (const page of pages) {
+      console.error('页面错误', await page.locator('[role="alert"]:visible, .n-message:visible, .alert:visible').allTextContents())
+    }
+    throw err
+  } finally {
+    await Promise.all(pages.map(page => page.close()))
+  }
+}
+
+async function runFinance(browser, output, observe) {
   const owner = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN' })
+  observe(owner)
   owner.setDefaultTimeout(10000)
   await login(owner, 'owner')
 
@@ -43,10 +87,20 @@ export async function checkM3Finance({ browser, output }) {
   await enterpriseDrawer.waitFor({ state: 'hidden' })
   await nav(owner, 'finance')
   await owner.getByTestId('finance-tab-budget').click()
+  await owner.getByTestId('finance-apply-livestock-template-btn').waitFor()
+  const templateAccounts = responseFor(owner, 'GET', '/finance/accounts')
   const templateResponse = responseFor(owner, 'POST', '/finance/templates/apply')
   await owner.getByTestId('finance-apply-livestock-template-btn').click()
   const applied = await templateResponse
   assert.equal(applied.status(), 201)
+  const chart = await (await templateAccounts).json()
+  const expense = chart.find(a => a.account_code === '51041')
+  const wages = chart.find(a => a.account_code === '65010')
+  assert.equal(expense.default_tax_code, 'GST_10')
+  assert.equal(wages.default_tax_code, 'BAS_EXCLUDED')
+  await owner.getByTestId('finance-tab-accounts').click()
+  assert.match(await owner.getByTestId('finance-account-row-' + wages.id).innerText(), /BAS Excluded/)
+  await owner.getByTestId('finance-tab-budget').click()
   await owner.getByTestId('finance-create-plan-btn').click()
   const planDrawer = owner.locator('.panel-dialog:visible').last()
   await fillInputByTestId(planDrawer, 'finance-plan-name-input', 'M3 E2E Budget Plan')
@@ -82,6 +136,7 @@ export async function checkM3Finance({ browser, output }) {
   const transactionId = transaction.id
 
   const manager = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN' })
+  observe(manager)
   manager.setDefaultTimeout(10000)
   await login(manager, 'manager')
   const accountsResponse = responseFor(manager, 'GET', '/finance/accounts')
@@ -101,10 +156,85 @@ export async function checkM3Finance({ browser, output }) {
   await manager.getByTestId('finance-bva-chart-card').waitFor()
   await manager.getByTestId('finance-bva-row-DIRECT_COST').waitFor()
   const directCost = await manager.getByTestId('finance-bva-row-DIRECT_COST').innerText()
-  assert.match(directCost, /32\.50/)
+  assert.match(directCost, /29\.55/)
   assert.equal(await manager.getByTestId('finance-bva-row-LABOUR').count(), 0)
   assert.equal(await manager.getByTestId('finance-kpi-operating-net').count(), 0)
   await capture(manager, join(output, 'm3-finance-sensitive-redacted.png'))
-  console.log('通过 M3 财务定向验收：应用澳洲模板、保存驱动预算、补科目确认流水、BvA 展示及敏感字段脱敏')
-  await Promise.all([owner.close(), manager.close()])
+  await manager.getByTestId('finance-bva-cash-only-toggle').click()
+  const bva = await downloadCsv(manager, 'GET', '/finance/exports/bva', 'finance-bva-export-btn')
+  assert.equal(bva.url.searchParams.get('cash_only'), 'true')
+  assert.equal(bva.url.searchParams.get('plan_id'), plan.id)
+  assert.match(bva.csv, /Actual \(Ex-GST\)/)
+  assert.match(bva.csv, /,29\.55,/)
+  assert.doesNotMatch(bva.csv, /LABOUR|operating_net/)
+  await manager.getByTestId('finance-tab-transactions').click()
+  await manager.getByTestId('finance-tx-export-btn').click()
+  await manager.getByTestId('finance-export-privacy').waitFor()
+  await manager.getByTestId('finance-export-close-btn').click()
+
+  for (const inclusive of [true, false]) {
+    await owner.getByTestId('finance-create-tx-btn').click()
+    await selectOptionByTestId(owner, owner, 'finance-tx-account-select', '51041')
+    assert.match(await owner.getByTestId('finance-tx-tax-select').innerText(), /GST 10%/)
+    if (!inclusive) await owner.getByTestId('finance-tx-inclusive-toggle').click()
+    await fillInputByTestId(owner, 'finance-tx-amount-input', inclusive ? '110' : '100.05')
+    await fillInputByTestId(owner, 'finance-tx-counterparty-input', '=Supplier')
+    await fillInputByTestId(owner, 'finance-tx-invoice-input', inclusive ? 'INV1' : 'INV2')
+    const preview = await owner.getByTestId('finance-tx-tax-preview').innerText()
+    assert.match(preview, inclusive ? /110\.00/ : /110\.06/)
+    if (!inclusive) await capture(owner, join(output, 'm3-finance-gst-preview.png'))
+    const created = responseFor(owner, 'POST', '/finance/transactions')
+    await owner.getByTestId('finance-tx-create-submit-btn').click()
+    const tx = await (await created).json()
+    assert.equal(tx.tax_inclusive, inclusive)
+    assert.equal(tx.gst_amount, inclusive ? 10 : 10.01)
+    assert.equal(tx.amount, inclusive ? 110 : 110.06)
+    const path = '/finance/transactions/' + tx.id
+    await owner.getByTestId('finance-tx-review-' + tx.id).click()
+    if (!inclusive) {
+      await owner.getByTestId('finance-tx-edit-btn').click()
+      await fillInputByTestId(owner, 'finance-tx-description-input', 'GST review')
+      const updated = responseFor(owner, 'PATCH', path)
+      await owner.getByTestId('finance-tx-create-submit-btn').click()
+      assert.equal((await (await updated).json()).amount, 110.06)
+      await owner.getByTestId('finance-tx-review-' + tx.id).click()
+    }
+    const reviewed = responseFor(owner, 'POST', path + '/review')
+    await owner.getByTestId('finance-review-confirm-btn').click()
+    assert.equal((await reviewed).status(), 200)
+  }
+
+  const exportPath = '/finance/exports/transactions'
+  await owner.getByTestId('finance-tx-export-btn').click()
+  const general = await downloadCsv(owner, 'POST', exportPath, 'finance-export-submit-btn')
+  assert.match(general.csv, /'=Supplier,INV2,MANUAL,GST_10,100\.05,10\.01,110\.06/)
+  assert.ok(general.csv.includes(general.batch))
+  await owner.getByTestId('finance-tx-export-btn').click()
+  const empty = await downloadCsv(owner, 'POST', exportPath, 'finance-export-submit-btn')
+  assert.equal(empty.csv.trim().split('\n').length, 1)
+  await owner.getByTestId('finance-tx-export-btn').click()
+  await owner.getByTestId('finance-export-history-btn').click()
+  const revertBtn = owner.getByTestId('finance-batch-revert-' + general.batch)
+  await revertBtn.waitFor()
+  await capture(owner, join(output, 'm3-finance-export-history.png'))
+  const reverted = responseFor(owner, 'POST', '/finance/export-batches/' + general.batch + '/revert')
+  await revertBtn.click()
+  assert.ok((await (await reverted).json()).reverted_at)
+  await owner.getByTestId('finance-export-format-select').click()
+  await owner.getByTestId('finance-export-format-select-option-XERO_CSV').click()
+  const refreshed = responseFor(owner, 'GET', '/finance/transactions')
+  const xero = await downloadCsv(owner, 'POST', exportPath, 'finance-export-submit-btn')
+  assert.match(xero.csv, /GST on Expenses,10\.01,Enterprise/)
+  assert.match(xero.csv, /'=Supplier/)
+  assert.equal(xero.csv.trim().split('\n').length, 4)
+  const exported = await (await refreshed).json()
+  assert.ok(exported.every(tx => tx.export_batch_id === xero.batch))
+  await owner.getByTestId('locale-toggle-btn').click()
+  await owner.getByTestId('finance-tx-export-filter').click()
+  await owner.getByTestId('finance-tx-export-filter-option-exported').click()
+  assert.match(await owner.getByTestId('finance-tx-row-' + transactionId).innerText(), /Exported/)
+  await capture(owner, join(output, 'm3-finance-transactions-en.png'))
+  await owner.getByTestId('finance-tx-export-filter').click()
+  await owner.getByTestId('finance-tx-export-filter-option-unexported').click()
+  await owner.getByTestId('finance-tx-row-' + transactionId).waitFor({ state: 'hidden' })
 }

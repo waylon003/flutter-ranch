@@ -228,7 +228,7 @@ async function submit() {
           </template>
         </div>
         <div v-if="!reset" class="agreement">
-          <input v-if="consent" id="accept" v-model="agreed" type="checkbox" :disabled="!document">
+          <input v-if="consent" id="accept" data-testid="login-legal-accept" v-model="agreed" type="checkbox" :disabled="!document">
           <div>
             <label v-if="consent" for="accept">{{ t('accept') }} </label>
             <button type="button" class="link" :disabled="!document" @click="article = 'terms'; reading = true">{{ t('terms') }}</button>

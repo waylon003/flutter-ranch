@@ -43,11 +43,12 @@ async function request<T>(scope: Scope, path: string, method: string, body?: unk
   return data
 }
 
-async function requestBlob(scope: Scope, path: string, token?: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string }> {
+async function requestBlob(scope: Scope, path: string, token?: string, signal?: AbortSignal, body?: unknown): Promise<{ blob: Blob; filename: string }> {
   const headers = new Headers()
   if (token) headers.set('Authorization', 'Bearer ' + token)
+  if (body) headers.set('Content-Type', 'application/json')
   const response = await fetch(prefix[scope] + path, {
-    signal, method: 'GET', headers, credentials: 'omit', redirect: 'error',
+    signal, method: body ? 'POST' : 'GET', body: JSON.stringify(body), headers, credentials: 'omit', redirect: 'error',
   })
   if (!response.ok) {
     let code = 'LOAD_ERROR'
@@ -112,11 +113,11 @@ export const useSession = defineStore('sessions', () => {
     }
   }
 
-  async function download(scope: Scope, path: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string }> {
+  async function download(scope: Scope, path: string, signal?: AbortSignal, body?: unknown): Promise<{ blob: Blob; filename: string }> {
     const current = sessions.value[scope]
     if (!current) throw new ApiError(401, 'UNAUTHORIZED')
     try {
-      return await requestBlob(scope, path, current.access_token, signal)
+      return await requestBlob(scope, path, current.access_token, signal, body)
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error
       if (sessions.value[scope] === current) {
@@ -125,7 +126,7 @@ export const useSession = defineStore('sessions', () => {
       }
       const next = sessions.value[scope]
       if (!next) throw error
-      return requestBlob(scope, path, next.access_token, signal)
+      return requestBlob(scope, path, next.access_token, signal, body)
     }
   }
 

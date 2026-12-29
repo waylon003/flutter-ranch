@@ -3318,13 +3318,13 @@ paths:
       tags: [财务]
       operationId: listFinanceAccounts
       summary: 查询科目树
-      responses: {'200': {description: 科目列表, content: {application/json: {schema: {type: array, items: {type: object}}}}}, default: {$ref: '#/components/responses/Error'}}
+      responses: {'200': {description: 科目列表, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/FinanceAccount'}}}}}, default: {$ref: '#/components/responses/Error'}}
     post:
       tags: [财务]
       operationId: createFinanceAccount
       summary: 创建财务科目
-      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
-      responses: {'201': {description: 科目, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FinanceAccountInput'}}}}
+      responses: {'201': {description: 科目, content: {application/json: {schema: {$ref: '#/components/schemas/FinanceAccount'}}}}, default: {$ref: '#/components/responses/Error'}}
   /api/v1/ranches/{ranchId}/finance/accounts/{accountId}:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {name: accountId, in: path, required: true, schema: {type: string, format: uuid}}]
@@ -3332,13 +3332,13 @@ paths:
       tags: [财务]
       operationId: updateFinanceAccount
       summary: 更新科目
-      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
-      responses: {'200': {description: 科目, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FinanceAccountInput'}}}}
+      responses: {'200': {description: 科目, content: {application/json: {schema: {$ref: '#/components/schemas/FinanceAccount'}}}}, default: {$ref: '#/components/responses/Error'}}
     delete:
       tags: [财务]
       operationId: deactivateFinanceAccount
       summary: 停用财务科目
-      responses: {'200': {description: 已停用, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+      responses: {'200': {description: 已停用, content: {application/json: {schema: {$ref: '#/components/schemas/FinanceAccount'}}}}, default: {$ref: '#/components/responses/Error'}}
   /api/v1/ranches/{ranchId}/finance/plans:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
@@ -3405,13 +3405,85 @@ paths:
       tags: [财务]
       operationId: listFinanceTransactions
       summary: 查询财务流水
-      responses: {'200': {description: 流水列表, content: {application/json: {schema: {type: array, items: {type: object}}}}}, default: {$ref: '#/components/responses/Error'}}
+      parameters: [{name: exported, in: query, schema: {type: string, enum: [all, unexported, exported], default: all}}]
+      responses: {'200': {description: 流水列表, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/FinanceTransaction'}}}}}, default: {$ref: '#/components/responses/Error'}}
     post:
       tags: [财务]
       operationId: createFinanceTransaction
       summary: 录入待审核流水
-      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
-      responses: {'201': {description: 待审流水, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FinanceTransactionInput'}}}}
+      responses: {'201': {description: 待审流水, content: {application/json: {schema: {$ref: '#/components/schemas/FinanceTransaction'}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v1/ranches/{ranchId}/finance/transactions/{txId}:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {name: txId, in: path, required: true, schema: {type: string, format: uuid}}]
+    patch:
+      tags: [财务]
+      operationId: updateFinanceTransaction
+      summary: 修改尚未导出的待审流水
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FinanceTransactionInput'}}}}
+      responses: {'200': {description: 已更新, content: {application/json: {schema: {$ref: '#/components/schemas/FinanceTransaction'}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v1/ranches/{ranchId}/finance/exports/transactions:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    post:
+      tags: [财务]
+      operationId: exportFinanceTransactions
+      summary: 导出流水，标记已导出需要财务操作权限
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [format]
+              additionalProperties: false
+              properties:
+                format: {type: string, enum: [XERO_CSV, GENERAL_CSV]}
+                date_from: {type: string, format: date}
+                date_to: {type: string, format: date}
+                enterprise_id: {$ref: '#/components/schemas/UUID'}
+                status: {type: string, enum: [CONFIRMED, PENDING_REVIEW, ALL], default: CONFIRMED, description: ALL 不含已作废流水}
+                only_unexported: {type: boolean, default: true}
+                mark_exported: {type: boolean, default: true}
+      responses:
+        '200':
+          description: 带 UTF-8 BOM 的会计 CSV
+          headers:
+            X-Export-Batch-Id: {schema: {type: string, format: uuid}}
+            Content-Disposition: {schema: {type: string}}
+          content: {text/csv: {schema: {type: string}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/ranches/{ranchId}/finance/exports/bva:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {name: plan_id, in: query, required: true, schema: {type: string, format: uuid}}, {name: enterprise_id, in: query, required: false, schema: {type: string, format: uuid}}, {name: cash_only, in: query, required: false, schema: {type: boolean}}]
+    get:
+      tags: [财务]
+      operationId: exportFinanceBva
+      summary: 导出按月不含税经营预算实际对照
+      responses:
+        '200':
+          description: 带 UTF-8 BOM 的会计 CSV
+          headers:
+            X-Export-Batch-Id: {schema: {type: string, format: uuid}}
+            Content-Disposition: {schema: {type: string}}
+          content: {text/csv: {schema: {type: string}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/ranches/{ranchId}/finance/export-batches:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {$ref: '#/components/parameters/Cursor'}, {$ref: '#/components/parameters/Limit'}]
+    get:
+      tags: [财务]
+      operationId: listFinanceExportBatches
+      summary: 分页查看可见的导出批次
+      responses: {'200': {description: 导出历史, content: {application/json: {schema: {type: object, required: [items, next_cursor], properties: {items: {type: array, items: {$ref: '#/components/schemas/FinanceExportBatch'}}, next_cursor: {type: [string, 'null']}}}}}}, default: {$ref: '#/components/responses/Error'}}
+  /api/v1/ranches/{ranchId}/finance/export-batches/{exportBatchId}/revert:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}, {name: exportBatchId, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      tags: [财务]
+      operationId: revertFinanceExportBatch
+      summary: 撤销该批次当前关联的流水导出标记
+      responses: {'200': {description: 已撤销, content: {application/json: {schema: {$ref: '#/components/schemas/FinanceExportBatch'}}}}, default: {$ref: '#/components/responses/Error'}}
   /api/v1/ranches/{ranchId}/finance/transactions/{txId}/review:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {name: txId, in: path, required: true, schema: {type: string, format: uuid}}]
@@ -3420,7 +3492,7 @@ paths:
       operationId: reviewFinanceTransaction
       summary: 审核或作废流水
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [status], properties: {status: {type: string, enum: [CONFIRMED, VOID]}, account_id: {$ref: '#/components/schemas/UUID'}, enterprise_id: {$ref: '#/components/schemas/UUID'}}}}}}
-      responses: {'200': {description: 已审核, content: {application/json: {schema: {type: object}}}}, default: {$ref: '#/components/responses/Error'}}
+      responses: {'200': {description: 已审核, content: {application/json: {schema: {$ref: '#/components/schemas/FinanceTransaction'}}}}, default: {$ref: '#/components/responses/Error'}}
   /api/v1/ranches/{ranchId}/finance/reports/operating-bva:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}, {name: plan_id, in: query, required: true, schema: {type: string, format: uuid}}, {name: enterprise_id, in: query, required: false, schema: {type: string, format: uuid}}, {name: cash_only, in: query, required: false, schema: {type: boolean}}]
@@ -3429,7 +3501,7 @@ paths:
       operationId: financeOperatingBva
       summary: 查询经营收支预算实际对照
       responses:
-        '200': {description: 经营收支报表，含财年汇总与按月趋势数据, content: {application/json: {schema: {type: object, required: [excludes_stock_valuation, budget, actual, months], properties: {excludes_stock_valuation: {type: boolean, const: true}, budget: {type: object}, actual: {type: object}, operating_net: {type: number}, months: {type: array, items: {type: object, required: [month_date, budget, actual], properties: {month_date: {type: string, format: date}, budget: {type: object}, actual: {type: object}, operating_net: {type: number}}}}}}}}}
+        '200': {description: 经营收支报表，含财年汇总与按月趋势数据, content: {application/json: {schema: {type: object, required: [tax_basis, excludes_stock_valuation, budget, actual, months], properties: {tax_basis: {type: string, const: EX_GST}, excludes_stock_valuation: {type: boolean, const: true}, budget: {type: object}, actual: {type: object}, operating_net: {type: number}, months: {type: array, items: {type: object, required: [month_date, budget, actual], properties: {month_date: {type: string, format: date}, budget: {type: object}, actual: {type: object}, operating_net: {type: number}}}}}}}}}
         default: {$ref: '#/components/responses/Error'}
   /api/v1/ranches/{ranchId}/finance/receipts/sign-upload:
     servers: [{url: https://api.moxton.invalid}]
@@ -3515,6 +3587,65 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ApiError'}
   schemas:
+    FinanceTaxCode:
+      type: string
+      enum: [GST_10, GST_FREE, BAS_EXCLUDED]
+    FinanceAccountInput:
+      type: object
+      properties:
+        default_tax_code: {$ref: '#/components/schemas/FinanceTaxCode'}
+        section: {type: string, enum: [INCOME, DIRECT_COST, LABOUR, OVERHEAD]}
+    FinanceAccount:
+      allOf:
+        - $ref: '#/components/schemas/FinanceAccountInput'
+        - type: object
+          required: [id, account_code, name, section, default_tax_code]
+          properties:
+            id: {$ref: '#/components/schemas/UUID'}
+            account_code: {type: string}
+            name: {type: string}
+    FinanceExportBatch:
+      type: object
+      required: [id, ranch_id, format, file_name, row_count, total_gross, total_gst, filters, marked_exported, reverted_at, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        format: {type: string, enum: [GENERAL_CSV, XERO_CSV, BVA_CSV]}
+        file_name: {type: string}
+        row_count: {type: integer, minimum: 0}
+        total_gross: {type: number}
+        total_gst: {type: number}
+        filters: {type: object}
+        marked_exported: {type: boolean}
+        reverted_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        created_by: {type: [string, 'null'], format: uuid}
+    FinanceTransactionInput:
+      type: object
+      properties:
+        amount: {type: number, minimum: 0, description: 含税时输入总额，不含税时输入净额}
+        tax_code: {$ref: '#/components/schemas/FinanceTaxCode'}
+        tax_inclusive: {type: boolean, default: true}
+        gst_amount: {type: number, minimum: 0, description: 可选的发票税额覆盖值}
+        direction: {type: string, enum: [IN, OUT]}
+        tx_date: {type: string, format: date}
+        account_id: {type: [string, 'null'], format: uuid}
+        enterprise_id: {type: [string, 'null'], format: uuid}
+        is_cash: {type: boolean}
+    FinanceTransaction:
+      type: object
+      required: [amount, tax_code, tax_inclusive, gst_amount, net_amount, exported_at, export_batch_id]
+      properties:
+        amount: {type: number, description: 含税总额}
+        tax_code: {$ref: '#/components/schemas/FinanceTaxCode'}
+        tax_inclusive: {type: boolean}
+        gst_amount: {type: number}
+        net_amount: {type: number}
+        exported_at: {type: [string, 'null'], format: date-time}
+        export_batch_id: {type: [string, 'null'], format: uuid}
+        external_provider: {type: [string, 'null']}
+        external_id: {type: [string, 'null']}
+        external_synced_at: {type: [string, 'null'], format: date-time}
     FarmTaskCostItem:
       type: object
       additionalProperties: false

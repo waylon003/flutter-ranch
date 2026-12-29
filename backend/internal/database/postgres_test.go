@@ -145,7 +145,7 @@ func TestMigrationsKeepContractTablesAndEnforceTenantConstraints(t *testing.T) {
 		tableNames = append(tableNames, tableName)
 	}
 	rows.Close()
-	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "budget_lines", "budget_plans", "device_registry", "devices", "enterprises", "farm_inventories", "farm_notes", "farm_tasks", "feedback_tickets", "finance_accounts", "finance_transactions", "fixed_assets", "flocks", "inventory_applications", "legal_documents", "livestock_movements", "ranch_members", "ranches", "sheep", "task_cost_items", "user_identities", "users", "wool_batches", "wool_records", "zones"}
+	wantTables := []string{"admin_audit_logs", "admin_users", "app_releases", "budget_lines", "budget_plans", "device_registry", "devices", "enterprises", "farm_inventories", "farm_notes", "farm_tasks", "feedback_tickets", "finance_accounts", "finance_export_batches", "finance_transactions", "fixed_assets", "flocks", "inventory_applications", "legal_documents", "livestock_movements", "ranch_members", "ranches", "sheep", "task_cost_items", "user_identities", "users", "wool_batches", "wool_records", "zones"}
 	if err := rows.Err(); err != nil {
 		t.Fatal("read migrated tables", err)
 	}
@@ -348,12 +348,25 @@ func TestFullMigrationUpgradePreservesV1RanchInvitationAndShearingData(t *testin
 		t.Fatal(err)
 	}
 	for _, file := range files {
-		if !file.IsDir() && strings.HasSuffix(file.Name(), ".sql") && file.Name() >= "000013_v2_foundation.sql" && file.Name() < "000016_v2_finance.sql" {
+		if !file.IsDir() && strings.HasSuffix(file.Name(), ".sql") && file.Name() >= "000013_v2_foundation.sql" && file.Name() < "000020_v2_2_finance_gst_and_export.sql" {
 			apply(file.Name())
 		}
 	}
+	if _, err := pool.Exec(ctx, `WITH account AS (
+        INSERT INTO finance_accounts(ranch_id,name,account_code,section)
+        VALUES($1,'Wages','600','LABOUR'),($1,'Feed','500','DIRECT_COST') RETURNING id,ranch_id
+    ) INSERT INTO finance_transactions(ranch_id,account_id,direction,amount,tx_date,created_by)
+        SELECT ranch_id,id,'OUT',110.05,current_date,$2 FROM account`, ranch, invitee); err != nil {
+		t.Fatal(err)
+	}
 	if err := Migrate(ctx, pool); err != nil {
 		t.Fatalf("upgrade v2 finance migration: %v", err)
+	}
+	var retained int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id
+        WHERE t.ranch_id=$1 AND t.amount=110.05 AND t.gst_amount=0 AND t.tax_inclusive AND t.tax_code='BAS_EXCLUDED'
+        AND a.default_tax_code=CASE WHEN a.section='LABOUR' THEN 'BAS_EXCLUDED' ELSE 'GST_10' END`, ranch).Scan(&retained); err != nil || retained != 2 {
+		t.Fatalf("legacy finance rows=%d err=%v", retained, err)
 	}
 	var retainedInvite int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM ranch_members WHERE ranch_id=$1 AND user_id=$2 AND status='invited' AND invitation_digest=repeat('a',64)", ranch, invitee).Scan(&retainedInvite); err != nil || retainedInvite != 1 {

@@ -23,6 +23,8 @@ import {
 } from '../../components/ui'
 import {
   ALL_SECTIONS,
+  TAX_CODES,
+  type TaxCode,
   NON_SENSITIVE_SECTIONS,
   type FinanceAccount,
   type FinanceSection,
@@ -85,6 +87,7 @@ const form = reactive({
   account_code: '',
   name: '',
   section: 'DIRECT_COST' as FinanceSection,
+  default_tax_code: 'GST_10' as TaxCode,
   default_is_cash: true,
   sort_order: 0,
   is_active: true,
@@ -97,6 +100,7 @@ function openDrawer(account?: FinanceAccount, presetSection?: FinanceSection) {
     form.account_code = account.account_code
     form.name = account.name
     form.section = account.section
+    form.default_tax_code = account.default_tax_code
     form.default_is_cash = account.default_is_cash
     form.sort_order = account.sort_order
     form.is_active = account.is_active
@@ -104,6 +108,7 @@ function openDrawer(account?: FinanceAccount, presetSection?: FinanceSection) {
     form.account_code = ''
     form.name = ''
     form.section = presetSection ?? 'DIRECT_COST'
+    form.default_tax_code = form.section === 'LABOUR' ? 'BAS_EXCLUDED' : 'GST_10'
     form.default_is_cash = true
     form.sort_order = 0
     form.is_active = true
@@ -117,6 +122,7 @@ function submitAccount() {
       await api(`/finance/accounts/${editing.value.id}`, 'PATCH', {
         name: form.name.trim(),
         section: form.section,
+        default_tax_code: form.default_tax_code,
         is_active: form.is_active,
       })
     } else {
@@ -124,6 +130,7 @@ function submitAccount() {
         account_code: form.account_code.trim(),
         name: form.name.trim(),
         section: form.section,
+        default_tax_code: form.default_tax_code,
         default_is_cash: form.default_is_cash,
         sort_order: Number(form.sort_order) || 0,
       })
@@ -170,6 +177,12 @@ const columns = computed<DataTableColumns<FinanceAccount>>(() => {
       title: t('financeAccountName'),
       minWidth: 210,
       render: a => h('span', { class: 'm-cell-primary' }, a.name),
+    },
+    {
+      key: 'default_tax_code',
+      title: t('financeDefaultTax'),
+      width: 205,
+      render: a => t('financeTax_' + a.default_tax_code),
     },
     {
       key: 'cash',
@@ -313,7 +326,7 @@ defineExpose({ openDrawer })
           :filtered="!!q.trim()"
           empty-label="financeNoAccountsInSection"
           size="small"
-          :scroll-x="620"
+          :scroll-x="840"
           @clear="q = ''"
         />
       </section>
@@ -348,7 +361,11 @@ defineExpose({ openDrawer })
               :items="visibleSections"
               prefix="financeSection_"
               data-testid="finance-account-section-select"
+              @change="section => form.default_tax_code = section === 'LABOUR' ? 'BAS_EXCLUDED' : 'GST_10'"
             />
+          </NFormItem>
+          <NFormItem :label="t('financeDefaultTax')" required>
+            <Choice v-model="form.default_tax_code" :items="TAX_CODES" prefix="financeTax_" data-testid="finance-account-tax-select" />
           </NFormItem>
           <NFormItem :label="t('financeAccountName')" class="span-all" required>
             <NInput

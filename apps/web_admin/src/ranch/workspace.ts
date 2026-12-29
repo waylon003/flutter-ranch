@@ -53,7 +53,7 @@ export function useRanch() {
   if (!current) throw new Error('No active ranch')
   const { ranch, role } = current
   const api: Get = (path, method, body,signal) => session.api('ranch', '/ranches/' + ranch.id + path, method, body,signal)
-  const download = (path: string, signal?: AbortSignal) => session.download('ranch', '/ranches/' + ranch.id + path, signal)
+  const download = (path: string, signal?: AbortSignal, body?: unknown) => session.download('ranch', '/ranches/' + ranch.id + path, signal, body)
   const maintain = role === 'owner' || role === 'admin'
   const assetLevel = current.effective_perms?.asset?.level ?? ({ owner: 'admin', admin: 'admin', operator: 'operate', viewer: 'read' } as const)[role]
   const canReadAssets = ['read', 'operate', 'admin'].includes(assetLevel)

@@ -36,9 +36,10 @@ def generate():
                     continue
                 statuses[status] = ""
                 if "content" in response:
+                    media = "application/json" if "application/json" in response["content"] else "text/csv"
                     key = name + "_" + status
                     statuses[status] = key
-                    result["responses"][key] = response["content"]["application/json"]["schema"]
+                    result["responses"][key] = response["content"][media]["schema"]
             route = {
                 "method": method.upper(), "path": path, "operation": name, "responses": statuses,
             }

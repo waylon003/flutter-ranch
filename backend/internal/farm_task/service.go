@@ -247,8 +247,11 @@ func (s *Service) saveProgress(r *p.Request, id, status string, body map[string]
 }
 
 func syncCostTransactions(r *p.Request, id string) error {
-	_, err := r.DB.Exec(r.Context(), `INSERT INTO finance_transactions(ranch_id,tx_date,enterprise_id,account_id,direction,amount,is_cash,status,source_type,source_id,description,created_by)
-	 SELECT c.ranch_id,coalesce(t.completed_at::date,current_date),t.enterprise_id,c.account_id,'OUT',c.total_cost,true,'PENDING_REVIEW','FARM_TASK',c.id,c.item_name,$3::uuid FROM task_cost_items c JOIN farm_tasks t ON t.ranch_id=c.ranch_id AND t.id=c.task_id
+	_, err := r.DB.Exec(r.Context(), `INSERT INTO finance_transactions(ranch_id,tx_date,enterprise_id,account_id,direction,amount,is_cash,status,source_type,source_id,description,created_by,tax_code,gst_amount)
+	 SELECT c.ranch_id,coalesce(t.completed_at::date,current_date),t.enterprise_id,c.account_id,'OUT',c.total_cost,true,'PENDING_REVIEW','FARM_TASK',c.id,c.item_name,$3::uuid,
+        coalesce(a.default_tax_code,'BAS_EXCLUDED'),CASE WHEN a.default_tax_code='GST_10' THEN round(c.total_cost/11,2) ELSE 0 END
+        FROM task_cost_items c JOIN farm_tasks t ON t.ranch_id=c.ranch_id AND t.id=c.task_id
+        LEFT JOIN finance_accounts a ON a.ranch_id=c.ranch_id AND a.id=c.account_id
 		WHERE c.ranch_id=$1 AND c.task_id=$2 AND c.synced_tx_id IS NULL ON CONFLICT(ranch_id,source_type,source_id) WHERE source_id IS NOT NULL AND deleted_at IS NULL DO NOTHING`, r.RanchID, id, r.Identity.UserID)
 	if err != nil {
 		return err
