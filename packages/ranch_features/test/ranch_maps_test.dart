@@ -420,6 +420,55 @@ void main() {
       findsOneWidget,
     );
   });
+  testWidgets('离线时全屏切换土地用途，返回紧凑首页仍保留配色和图例', (tester) async {
+    await mount(
+      tester,
+      Scaffold(
+        body: Padding(
+          padding: MoxtonSpacing.pageSides,
+          child: RanchMapCard(scope: scope, zones: [cachedZone()], height: 152),
+        ),
+      ),
+      size: const Size(360, 800),
+      scale: 1.3,
+      repositoryFactory: (db, client) => CachedZonesRepository(
+        db,
+        client,
+        mapContext: const ZoneMapContext(zoneLandUses: {'zone-a': 'CROP'}),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('home-map-fullscreen-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('map-layers-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('map-layer-landUse')));
+    await tester.pumpAndSettle();
+    Navigator.of(
+      tester.element(find.byKey(const ValueKey('map-layer-landUse'))),
+    ).pop();
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    final legend = find.byKey(const ValueKey('map-land-use-legend'));
+    final outline = find.byType(RanchOfflineOutline);
+    expect(find.byType(RanchMapCard), findsOneWidget);
+    expect(
+      find.text('Offline outlines, not satellite imagery'),
+      findsOneWidget,
+    );
+    expect(find.text('Crop'), findsOneWidget);
+    expect(find.text('Not set'), findsNothing);
+    expect(tester.widget<RanchOfflineOutline>(outline).zoneColors, const {
+      'zone-a': Color(0xFFE8B838),
+    });
+    expect(
+      tester.getBottomLeft(legend).dy,
+      lessThanOrEqualTo(tester.getTopLeft(outline).dy),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('首页可一步进入全屏地图，分区详情直接进入编辑而不经过列表', (tester) async {
     await mount(
       tester,
@@ -831,6 +880,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('土地用途沿用 Web 五色，缺失或无法识别的用途使用未设置色', () {
+    const uses = ['PASTURE', 'CROP', 'FODDER', 'YARD', 'OTHER', 'UNKNOWN'];
+    final colors = computeRanchZoneColors(
+      mode: RanchMapLayerMode.landUse,
+      zones: [
+        for (final use in uses) cachedZone().copyWith(zoneId: use),
+        cachedZone(),
+      ],
+      boundaries: const {},
+      context: ZoneMapContext(zoneLandUses: {for (final use in uses) use: use}),
+    );
+    expect(colors, const {
+      'PASTURE': Color(0xFF3FB97A),
+      'CROP': Color(0xFFE8B838),
+      'FODDER': Color(0xFF79C753),
+      'YARD': Color(0xFF7E8B99),
+      'OTHER': Color(0xFF9E86D8),
+      'UNKNOWN': Color(0xFF8C8984),
+      'zone-a': Color(0xFF8C8984),
+    });
+  });
+
   test('V2.1 图层着色支持分区色、业务线归属与 5 档放牧密度热力', () {
     final zoneA = cachedZone();
     final zoneB = LocalZone(
@@ -1020,6 +1091,7 @@ void main() {
       ],
     );
     const v2Context = ZoneMapContext(
+      zoneLandUses: {'zone-a': 'FODDER'},
       zoneEnterpriseIds: {'zone-a': 'ent-1'},
       enterpriseCategories: {'ent-1': 'SHEEP'},
       pendingTasksByZone: {'zone-a': 2},
@@ -1069,10 +1141,31 @@ void main() {
     expect(find.byKey(const ValueKey('map-search-bar')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('map-layers-btn')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('map-layer-zone')), findsOneWidget);
-    expect(find.byKey(const ValueKey('map-layer-enterprise')), findsOneWidget);
-    expect(find.byKey(const ValueKey('map-layer-stocking')), findsOneWidget);
+    expect(
+      tester
+          .widgetList<MoxtonZoneTab>(find.byType(MoxtonZoneTab))
+          .map((tab) => tab.label),
+      ['Paddocks', 'Enterprise', 'Land use', 'Stocking'],
+    );
     expect(find.byKey(const ValueKey('map-transfers-toggle')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('map-layer-landUse')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<RanchOfflineOutline>(find.byType(RanchOfflineOutline))
+          .zoneColors,
+      const {'zone-a': Color(0xFF79C753), 'zone-b': Color(0xFF8C8984)},
+    );
+    final legend = find.byKey(const ValueKey('map-land-use-legend'));
+    expect(
+      tester
+          .widgetList<Text>(
+            find.descendant(of: legend, matching: find.byType(Text)),
+          )
+          .map((text) => text.data),
+      ['Pasture', 'Crop', 'Fodder', 'Yard', 'Other', 'Not set'],
+    );
 
     final stockingPill = find.byKey(const ValueKey('map-layer-stocking'));
     await tester.ensureVisible(stockingPill);
@@ -1082,6 +1175,7 @@ void main() {
       container.read(ranchMapViewProvider(scope)).layerMode,
       RanchMapLayerMode.stocking,
     );
+    expect(legend, findsNothing);
 
     final transfersPill = find.byKey(const ValueKey('map-transfers-toggle'));
     await tester.ensureVisible(transfersPill);
@@ -1802,7 +1896,31 @@ void main() {
       online: true,
       configured: true,
       scale: 1.3,
-      repositoryFactory: CachedZonesRepository.new,
+      transport: MockClient((request) async {
+        if (request.url.path.endsWith('/zones')) {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 'zone-a',
+                'ranch_id': scope.ranchId,
+                'name': 'North paddock',
+                'version': 2,
+                'updated_at': '2026-01-01T00:00:00Z',
+                'boundary_geojson': boundary,
+                'land_use': 'PASTURE',
+              },
+            ]),
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/map-summary')) {
+          return http.Response(
+            '{"zones":[],"devices":[],"recent_transfers":[]}',
+            200,
+          );
+        }
+        return http.Response('[]', 200);
+      }),
     );
     final layersRect = tester.getRect(
       find.byKey(const ValueKey('home-map-layers-btn')),
@@ -1818,6 +1936,21 @@ void main() {
     expect(fullRect.shortestSide, greaterThanOrEqualTo(48));
     expect(fitAllRect.top - layersRect.bottom, greaterThanOrEqualTo(4));
     expect(fullRect.top - fitAllRect.bottom, greaterThanOrEqualTo(4));
+    await tester.tap(find.byKey(const ValueKey('home-map-layers-btn')));
+    await tester.pumpAndSettle();
+    final landUse = find.byKey(const ValueKey('map-layer-landUse'));
+    await tester.ensureVisible(landUse);
+    await tester.tap(landUse);
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(landUse)).pop();
+    await tester.pumpAndSettle();
+    final map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    expect(map.polygons.single.strokeColor, const Color(0xFF3FB97A));
+    final legend = tester.getRect(
+      find.byKey(const ValueKey('map-land-use-legend')),
+    );
+    expect(legend.right, lessThan(layersRect.left));
+    expect(find.text('Not set'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

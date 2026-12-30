@@ -112,6 +112,7 @@ Future<void> _showMapLayers(
                     label: tr(switch (mode) {
                       RanchMapLayerMode.zone => 'mapLayerZone',
                       RanchMapLayerMode.enterprise => 'mapLayerEnterprise',
+                      RanchMapLayerMode.landUse => 'mapLayerLandUse',
                       RanchMapLayerMode.stocking => 'mapLayerStocking',
                     }),
                     selected: view.layerMode == mode,
@@ -138,6 +139,67 @@ Future<void> _showMapLayers(
       },
     ),
   );
+}
+
+class _LandUseLegend extends StatelessWidget {
+  const _LandUseLegend({
+    required this.hasUnset,
+    this.compact = false,
+    this.notice,
+  });
+
+  final bool hasUnset;
+  final bool compact;
+  final Widget? notice;
+
+  @override
+  Widget build(BuildContext context) {
+    final tr = RanchStrings.of(context).text;
+    final items = {
+      for (final entry in MoxtonColors.landUsePalette.entries)
+        'landUse_${entry.key}': entry.value,
+      if (hasUnset) 'landUseUnset': MoxtonColors.mapUnassigned,
+    };
+    final labels = Wrap(
+      spacing: MoxtonSpacing.tight,
+      runSpacing: MoxtonSpacing.inline,
+      children: [
+        for (final item in items.entries)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.circle, size: 10, color: item.value),
+              const SizedBox(width: MoxtonSpacing.inline),
+              Text(tr(item.key), style: Theme.of(context).textTheme.labelSmall),
+            ],
+          ),
+      ],
+    );
+    return MoxtonMapControl(
+      key: const ValueKey('map-land-use-legend'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: MoxtonSpacing.tight,
+          vertical: MoxtonSpacing.iconGap,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: MoxtonSpacing.inline,
+          children: [
+            ?notice,
+            if (compact)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: labels,
+              )
+            else
+              labels,
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 Future<void> _fitMap(
@@ -438,10 +500,12 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
     try {
       final repository = ref.read(ranchZoneRepositoryProvider);
       await repository.refresh(widget.scope);
-      await repository.refreshMapSummary(widget.scope);
-      ref.invalidate(ranchZoneMapSummaryProvider(widget.scope));
+      if (!mounted) return;
       ref.invalidate(ranchZoneMapContextProvider(widget.scope));
-      if (mounted) setState(() => _error = null);
+      await repository.refreshMapSummary(widget.scope);
+      if (!mounted) return;
+      ref.invalidate(ranchZoneMapSummaryProvider(widget.scope));
+      setState(() => _error = null);
     } catch (_) {
       if (mounted) setState(() => _error = 'mapRefreshFailed');
     } finally {
@@ -758,6 +822,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
     final manager = _manager(ref, scope);
     final canOperate = _canOperateAssets(ref, scope);
     final view = ref.read(ranchMapViewProvider(scope));
+    final showLegend = view.layerMode == RanchMapLayerMode.landUse;
     final boundaries = _boundaries(zones);
     final zoneSummaries = {
       for (final z in mapSummary?.zones ?? const <ZoneMapZoneSummary>[])
@@ -868,7 +933,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                   compassEnabled: false,
                   onTap: (_) => _handleMapTap(),
                   padding: MoxtonMapCameraMath.unoccludedMapPadding(
-                    topChrome: safePadding.top + 72,
+                    topChrome: safePadding.top + 72 + (showLegend ? 84 : 0),
                     bottomPanelHeight: selected == null
                         ? 124
                         : (_sheetHeight > 0 ? _sheetHeight + 28 : 256),
@@ -914,6 +979,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                   builder: (context, constraints) {
                     final reservedHeight =
                         72.0 +
+                        (showLegend ? 84.0 : 0.0) +
                         (!(online && configured) ? 84.0 : 0.0) +
                         (_error != null ? 140.0 : 0.0) +
                         128.0;
@@ -1097,6 +1163,17 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                             ),
                           ),
 
+                        if (showLegend)
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              top: MoxtonSpacing.iconGap,
+                            ),
+                            child: _LandUseLegend(
+                              hasUnset: colors.containsValue(
+                                MoxtonColors.mapUnassigned,
+                              ),
+                            ),
+                          ),
                         Expanded(
                           child: LayoutBuilder(
                             builder: (context, mapConstraints) => Stack(

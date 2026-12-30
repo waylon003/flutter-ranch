@@ -29,6 +29,16 @@ abstract final class MoxtonColors {
   static const chartBar = Color(0xFFF08B42);
   static const chartBarSoft = Color(0xFFC56328);
 
+  /// 与 Web 地图 coloring.ts 共用的土地用途色序。
+  static const mapUnassigned = Color(0xFF8C8984);
+  static const landUsePalette = <String, Color>{
+    'PASTURE': Color(0xFF3FB97A),
+    'CROP': Color(0xFFE8B838),
+    'FODDER': Color(0xFF79C753),
+    'YARD': Color(0xFF7E8B99),
+    'OTHER': Color(0xFF9E86D8),
+  };
+
   /// 跨端同步的 8 色卫星地图分区调色板（与 Web 后台 zoneColors.ts 保持完全一致）。
   static const zonePalette = <Color>[
     Color(0xFFF39A50), // 品牌琥珀橙

@@ -101,7 +101,7 @@ ZoneMapSummary? _withPendingMoves(
   );
 }
 
-const _unassignedMapColor = Color(0xFF8C8984);
+const _unassignedMapColor = MoxtonColors.mapUnassigned;
 const _withholdingBadgeRed = Color(0xFFD9382E);
 const _enterpriseCategoryColors = <String, Color>{
   'SHEEP': Color(0xFFF39A50),
@@ -162,6 +162,14 @@ Map<String, Color> computeRanchZoneColors({
               ? MoxtonColors.zonePalette[idx % MoxtonColors.zonePalette.length]
               : _unassignedMapColor;
         }(),
+    };
+  }
+  if (mode == RanchMapLayerMode.landUse) {
+    return {
+      for (final zone in zones)
+        zone.zoneId:
+            MoxtonColors.landUsePalette[context?.zoneLandUses[zone.zoneId]] ??
+            _unassignedMapColor,
     };
   }
   final byZone = {
@@ -821,6 +829,15 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     if (online && configured) view.loadedNativeOnce = true;
     final showNative = configured && (online || view.loadedNativeOnce);
     final compact = widget.height < 216;
+    final showLegend = view.layerMode == RanchMapLayerMode.landUse;
+    final offlineNotice = online && configured
+        ? null
+        : Text(
+            strings.text(showNative ? 'mapOfflineCached' : 'mapOffline'),
+            style: Theme.of(context).textTheme.labelSmall,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          );
     final boundaries = _boundaries(widget.zones);
     final zoneSummaries = {
       for (final z in mapSummary?.zones ?? const <ZoneMapZoneSummary>[])
@@ -838,6 +855,23 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
             boundaries: boundaries,
             summary: mapSummary,
             context: mapContext,
+          );
+    final header = showLegend
+        ? _LandUseLegend(
+            compact: true,
+            notice: offlineNotice,
+            hasUnset: colors.containsValue(MoxtonColors.mapUnassigned),
+          )
+        : offlineNotice == null
+        ? null
+        : MoxtonMapControl(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: MoxtonSpacing.tight,
+                vertical: MoxtonSpacing.iconGap,
+              ),
+              child: offlineNotice,
+            ),
           );
     final selectedIds = _selectedIds;
     final headUnit = strings.text('mapHeadUnit');
@@ -903,70 +937,67 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                     )
                   : ColoredBox(
                       color: MoxtonColors.surface,
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          compact
-                              ? MoxtonSpacing.tight +
-                                    kMinInteractiveDimension +
-                                    MoxtonSpacing.inline
-                              : MoxtonSpacing.tight,
-                          MoxtonSpacing.mapActionOffset,
-                          compact
-                              ? MoxtonSpacing.tight +
-                                    kMinInteractiveDimension +
-                                    MoxtonSpacing.inline
-                              : MoxtonSpacing.tight,
-                          compact
-                              ? MoxtonSpacing.inline
-                              : MoxtonSpacing.mapActionOffset,
-                        ),
-                        child: RanchOfflineOutline(
-                          boundaries: boundaries,
-                          selectedZoneId: selectedIds.length == 1
-                              ? selectedIds.single
-                              : null,
-                          selectedZoneIds: selectedIds,
-                          panelExpansion: widget.panelExpansion,
-                          compactLabels: true,
-                          zoneColors: colors,
-                          deviceCounts: effectiveDeviceCounts,
-                          zoneSummaries: zoneSummaries,
-                          transfers: mapSummary?.recentTransfers ?? const [],
-                          showTransfers: view.showTransfers,
-                          headUnit: headUnit,
-                          zoneNames: {
-                            for (final z in widget.zones) z.zoneId: z.name,
-                          },
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              MoxtonSpacing.tight,
+                              MoxtonSpacing.tight,
+                              MoxtonSpacing.tight,
+                              0,
+                            ),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: header,
+                            ),
+                          ),
+                          Expanded(
+                            child: Padding(
+                              padding:
+                                  EdgeInsets.symmetric(
+                                    horizontal: compact
+                                        ? MoxtonSpacing.tight +
+                                              kMinInteractiveDimension +
+                                              MoxtonSpacing.inline
+                                        : MoxtonSpacing.tight,
+                                  ).copyWith(
+                                    bottom: compact
+                                        ? MoxtonSpacing.inline
+                                        : MoxtonSpacing.mapActionOffset,
+                                  ),
+                              child: RanchOfflineOutline(
+                                boundaries: boundaries,
+                                selectedZoneId: selectedIds.length == 1
+                                    ? selectedIds.single
+                                    : null,
+                                selectedZoneIds: selectedIds,
+                                panelExpansion: widget.panelExpansion,
+                                compactLabels: true,
+                                zoneColors: colors,
+                                deviceCounts: effectiveDeviceCounts,
+                                zoneSummaries: zoneSummaries,
+                                transfers:
+                                    mapSummary?.recentTransfers ?? const [],
+                                showTransfers: view.showTransfers,
+                                headUnit: headUnit,
+                                zoneNames: {
+                                  for (final z in widget.zones)
+                                    z.zoneId: z.name,
+                                },
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
             ),
-            if (!(online && configured))
+            if (showNative && header != null)
               Positioned(
                 top: MoxtonSpacing.tight,
                 left: MoxtonSpacing.tight,
-                right: showNative
-                    ? MoxtonSpacing.mapActionOffset
-                    : MoxtonSpacing.tight,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: MoxtonMapControl(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: MoxtonSpacing.tight,
-                        vertical: MoxtonSpacing.iconGap,
-                      ),
-                      child: Text(
-                        strings.text(
-                          showNative ? 'mapOfflineCached' : 'mapOffline',
-                        ),
-                        style: Theme.of(context).textTheme.labelSmall,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                ),
+                right: MoxtonSpacing.mapActionOffset,
+                child: Align(alignment: Alignment.centerLeft, child: header),
               ),
             () {
               final double edgePad;
@@ -1094,7 +1125,9 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
               ),
             if (refresh.hasError && online && configured)
               Positioned(
-                top: MoxtonSpacing.tight,
+                top: showLegend
+                    ? MoxtonSpacing.mapActionOffset
+                    : MoxtonSpacing.tight,
                 left: MoxtonSpacing.tight,
                 right: MoxtonSpacing.mapActionOffset,
                 child: MoxtonMapControl(

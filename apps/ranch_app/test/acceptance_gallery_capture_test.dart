@@ -873,9 +873,7 @@ void main() {
     );
   });
 
-  testWidgets('Flutter 09 & 10 · Shots 1402 农资施用红标 W 确认 + 畜群页 MLA 行情卡', (
-    tester,
-  ) async {
+  testWidgets('Flutter 09 & 10 · Shots 1402 农资施用确认与畜群休药期红标', (tester) async {
     final db = RanchDatabase.memory();
     addTearDown(db.close);
     final client = CloudHttpClient(
@@ -883,9 +881,6 @@ void main() {
       credentials: const CloudCredential('token'),
       transport: MockClient((request) async {
         final path = request.url.path;
-        if (path.endsWith('/market/livestock-indicators')) {
-          return http.Response(jsonEncode(_marketPayload()), 200);
-        }
         if (path.endsWith('/inventories')) {
           return http.Response(
             jsonEncode([
@@ -987,36 +982,31 @@ void main() {
       home: const FixedAssetsPage(scope: _scope),
     );
 
-    // First capture Livestock tab with MLA indicator card + Red W badge
     final strings = RanchStrings.of(
       tester.element(find.byType(FixedAssetsPage)),
     );
     await tester.tap(find.text(strings.text('livestock')));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.byType(MoxtonMarketIndicatorCard),
-      200,
-      scrollable: find
-          .byWidgetPredicate(
-            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-          )
-          .first,
+    final ewes = find.widgetWithText(MoxtonCard, 'Merino Breeding Ewes');
+    final badge = tester.widget<MoxtonStatusBadge>(
+      find.descendant(of: ewes, matching: find.byType(MoxtonStatusBadge)),
     );
-    await tester.pumpAndSettle();
-    expect(find.byType(MoxtonMarketIndicatorCard), findsOneWidget);
+    expect(badge.color, MoxtonColors.error);
+    expect(
+      badge.label,
+      strings.text('withholdingBadge', {'date': _isoOffset(14)}),
+    );
+    expect(find.widgetWithText(MoxtonCard, 'Angus Steers'), findsOneWidget);
+    expect(find.byType(MlaMarketSection), findsNothing);
     await captureBoundary(
       tester,
       key,
-      id: 'flutter-10-livestock-mla-whp',
-      shotTag: 'Livestock + MLA',
-      title: '畜群管理页 + 澳洲 MLA 行情卡 + 红标 W 徽标',
+      id: 'flutter-10-livestock-whp',
+      shotTag: 'Livestock',
+      title: '畜群卡片与休药期红标',
       locale: 'zh-CN',
-      description:
-          '畜群页顶部挂载澳洲 MLA 4 指标行情卡，下方展示 Merino Breeding Ewes 的红标 W 停药期截止徽标与存栏信息。',
-      assertions: [
-        'MLA 行情卡在畜群页紧凑排布，离线或 available=false 时静默隐藏',
-        '红标 W 停药期徽标采用语义红 + 图标 + 截止日期文字提示',
-      ],
+      description: '固定页签下分卡展示各畜群的存栏头数和休药期截止日期。',
+      assertions: ['畜群页不再展示 MLA 行情卡', '休药期红标显示截止日期'],
     );
 
     // Open Inventory Application Sheet directly from Livestock tab -> morph to confirm stage (Shots 1402)

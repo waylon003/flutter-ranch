@@ -50,6 +50,76 @@ void main() {
     ),
   );
 
+  testWidgets('固定资产与畜群滚动时保留页签，两类卡片分隔且不再加载行情', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var marketRequests = 0;
+    final client = CloudHttpClient(
+      Uri.parse('https://api.example.test'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/market/livestock-indicators')) marketRequests++;
+        final assets = path.endsWith('/fixed-assets');
+        return http.Response(
+          jsonEncode([
+            if (assets || path.endsWith('/flocks'))
+              for (var i = 0; i < 12; i++)
+                {
+                  'id': 'id-$i',
+                  'name': assets ? 'Shed $i' : 'Merino $i',
+                  if (assets) 'asset_group': 'BUILDING',
+                  if (!assets) 'species': 'SHEEP',
+                  if (!assets) 'quantity': 60,
+                },
+          ]),
+          200,
+        );
+      }),
+    );
+    addTearDown(client.close);
+    await tester.pumpWidget(buildPage(client: client));
+    await tester.pumpAndSettle();
+    final tabs = find.byType(SegmentedButton<String>);
+    final original = tester.getRect(tabs);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('asset-cover-id-0'))),
+      const Size.square(56),
+    );
+    expect(find.byKey(const ValueKey('asset-row-id-0')), findsOneWidget);
+    for (final prefix in ['Shed', 'Merino']) {
+      final first = find.widgetWithText(MoxtonCard, '$prefix 0');
+      final second = find.widgetWithText(MoxtonCard, '$prefix 1');
+      expect(
+        tester.getTopLeft(second).dy - tester.getBottomLeft(first).dy,
+        MoxtonSpacing.tight,
+      );
+      expect(
+        tester.widget<MoxtonCard>(first).backgroundColor,
+        MoxtonColors.surface,
+      );
+      expect(tester.widget<MoxtonCard>(first).borderColor, MoxtonColors.border);
+      expect(tester.widget<MoxtonCard>(first).borderRadius, MoxtonRadius.card);
+      expect(find.byType(MoxtonFlatSection), findsNothing);
+      final before = tester.getTopLeft(first).dy;
+      await tester.drag(find.byType(ListView), const Offset(0, -240));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(first).dy, lessThan(before));
+      expect(tester.getRect(tabs), original);
+      if (prefix == 'Shed') {
+        await tester.tap(find.descendant(of: tabs, matching: find.text('畜群')));
+        await tester.pumpAndSettle();
+      }
+    }
+    await tester.fling(find.byType(ListView), const Offset(0, -600), 3000);
+    await tester.pumpAndSettle();
+    expect(find.byType(MlaMarketSection), findsNothing);
+    expect(marketRequests, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('固定资产页修复资产数、子类型与计量方式文案，删除走深色底抽屉，施用入口位于畜群次级按钮', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;

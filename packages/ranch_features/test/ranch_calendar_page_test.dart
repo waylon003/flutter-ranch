@@ -168,7 +168,24 @@ void main() {
           locale.languageCode,
         );
         expect(find.text(expectedDateHeader), findsOneWidget);
-        expect(find.byType(MoxtonCalendarDayBlock), findsOneWidget);
+        final block = find.byType(MoxtonCalendarDayBlock);
+        final card = find.descendant(
+          of: block,
+          matching: find.byType(MoxtonFlatSection),
+        );
+        expect(tester.getSize(card).width, tester.getSize(block).width);
+        expect(
+          tester.getTopLeft(find.text(expectedDateHeader)).dx,
+          tester.getTopLeft(card).dx,
+        );
+        expect(
+          tester.widget<MoxtonCalendarDayBlock>(block).accentDots,
+          hasLength(3),
+        );
+        expect(
+          find.descendant(of: block, matching: find.byType(IntrinsicHeight)),
+          findsNothing,
+        );
         expect(find.text('Mend north fence'), findsOneWidget);
         expect(find.text('14.5 mm'), findsOneWidget);
         expect(find.text('Jack annual leave'), findsOneWidget);
@@ -186,6 +203,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(MoxtonCalendarDayBlock), findsOneWidget);
         expect(find.text(expectedDateHeader), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text(expectedDateHeader)).dx,
+          tester.getTopLeft(card).dx,
+        );
         expect(tester.takeException(), isNull);
       },
     );

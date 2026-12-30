@@ -4,7 +4,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'zone_geometry.dart';
 
-enum RanchMapLayerMode { zone, enterprise, stocking }
+enum RanchMapLayerMode { zone, enterprise, landUse, stocking }
 
 /// 镜头与底图属于牧场浏览上下文，刷新列表不会重置用户正在看的位置。
 class RanchMapView {

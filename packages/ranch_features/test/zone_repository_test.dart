@@ -79,6 +79,39 @@ void main() {
     );
   }
 
+  test('土地用途随分区版本保存，断网后按账号及牧场恢复，清空后不会沿用旧色', () async {
+    var data = {...zone(), 'land_use': 'CROP', 'enterprise_id': 'e1'};
+    final repo = repository(
+      (request) async => http.Response(
+        jsonEncode(request.url.path.endsWith('/zones') ? [data] : []),
+        200,
+      ),
+    );
+    await repo.refresh(scope);
+    final online = await repo.loadMapContext(scope);
+    expect(online.zoneLandUses, {'zone-a': 'CROP'});
+    expect(online.zoneEnterpriseIds, {'zone-a': 'e1'});
+
+    final offline = repository(
+      (_) async => throw http.ClientException('offline'),
+    );
+    data = {...zone(version: 3), 'land_use': 'YARD'};
+    await repo.refresh(scope);
+    expect(
+      (await offline.loadMapContext(scope)).zoneLandUses,
+      online.zoneLandUses,
+    );
+    for (final other in const [
+      RanchScope(userId: 'user-b', ranchId: 'ranch-a'),
+      RanchScope(userId: 'user-a', ranchId: 'ranch-b'),
+    ]) {
+      expect((await offline.loadMapContext(other)).zoneLandUses, isEmpty);
+    }
+    data = {...zone(version: 5), 'land_use': null};
+    await repo.refresh(scope);
+    expect((await offline.loadMapContext(scope)).zoneLandUses, isEmpty);
+  });
+
   const drawn = ZoneDraft(
     name: 'North',
     vertices: [
@@ -110,7 +143,10 @@ void main() {
         'version': 1,
         'boundary_geojson': withBoundary['boundary_geojson'],
       });
-      return http.Response(jsonEncode(withBoundary), 200);
+      return http.Response(
+        jsonEncode({...withBoundary, 'land_use': 'YARD'}),
+        200,
+      );
     });
     await repo.createZoneByName(scope, 'North');
     await db
@@ -139,6 +175,9 @@ void main() {
     final cached = await db.select(db.localZones).getSingle();
     expect(cached.version, 2);
     expect(ZoneGeometry.read(cached.boundaryGeoJson), drawn.vertices);
+    expect((await offline.loadMapContext(scope)).zoneLandUses, {
+      'zone-a': 'YARD',
+    });
     expect((await repo.zoneReferences(scope, 'zone-a')).devices, 1);
   });
 

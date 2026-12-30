@@ -621,10 +621,40 @@ void main() {
           expect(find.text('25/12/2026'), findsOneWidget);
           expect(find.text('Dec 2026'), findsNothing);
 
+          void expectSelectedTab(String label, IconData icon) {
+            final toggle = find.byType(MoxtonCalendarViewToggle);
+            final fills = tester
+                .widgetList<Container>(
+                  find.descendant(of: toggle, matching: find.byType(Container)),
+                )
+                .map((widget) => widget.decoration)
+                .whereType<BoxDecoration>();
+            expect(
+              fills
+                  .singleWhere((d) => d.color == MoxtonColors.surfaceSelected)
+                  .border,
+              isNull,
+            );
+            expect(
+              tester.widget<Text>(find.text(label)).style?.color,
+              MoxtonColors.accentBright,
+            );
+            expect(
+              tester
+                  .widget<Icon>(
+                    find.descendant(of: toggle, matching: find.byIcon(icon)),
+                  )
+                  .color,
+              MoxtonColors.accentBright,
+            );
+          }
+
+          expectSelectedTab('Timeline', Icons.view_agenda_outlined);
           // 切换到月视图，确认时间轴不可见且月网格可点选。
           await tester.tap(find.text('Month'));
           await tester.pumpAndSettle();
           expect(mode, MoxtonCalendarViewMode.month);
+          expectSelectedTab('Month', Icons.calendar_month_outlined);
           expect(find.text('Dec 2026'), findsOneWidget);
           expect(find.text('25/12/2026'), findsNothing);
 

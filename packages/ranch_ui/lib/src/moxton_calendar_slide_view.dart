@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'moxton_components.dart';
+import 'moxton_flat_layout.dart';
 import 'moxton_haptics.dart';
 import 'moxton_theme.dart';
 
@@ -29,7 +30,7 @@ abstract final class MoxtonCalendarSlideMath {
   }
 }
 
-/// 顶部「日程轴 / 月视图」999 胶囊切换条，作为横滑手势的戴手套与键盘无障碍替代入口。
+/// 顶部「日程轴 / 月视图」切换条，作为横滑手势的戴手套与键盘无障碍替代入口。
 class MoxtonCalendarViewToggle extends StatelessWidget {
   const MoxtonCalendarViewToggle({
     required this.mode,
@@ -79,7 +80,6 @@ class MoxtonCalendarViewToggle extends StatelessWidget {
                       borderRadius: BorderRadius.circular(
                         MoxtonRadius.control - 2,
                       ),
-                      border: Border.all(color: MoxtonColors.accent),
                     ),
                   ),
                 ),
@@ -145,7 +145,7 @@ class _ModeTab extends StatelessWidget {
       selected: selected,
       label: label,
       child: InkWell(
-        borderRadius: BorderRadius.circular(MoxtonRadius.pill),
+        borderRadius: BorderRadius.circular(MoxtonRadius.control - 2),
         onTap: onTap,
         child: ConstrainedBox(
           constraints: const BoxConstraints(
@@ -376,17 +376,6 @@ class MoxtonCalendarDayBlock extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: MoxtonSpacing.iconGap),
           child: Row(
             children: [
-              if (highlighted) ...[
-                Container(
-                  width: 3,
-                  height: 16,
-                  margin: const EdgeInsetsDirectional.only(end: 8),
-                  decoration: BoxDecoration(
-                    color: MoxtonColors.accentBright,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ],
               Expanded(
                 child: Row(
                   children: [
@@ -433,57 +422,7 @@ class MoxtonCalendarDayBlock extends StatelessWidget {
             ],
           ),
         ),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                width: 2,
-                margin: const EdgeInsetsDirectional.only(
-                  start: 5,
-                  end: MoxtonSpacing.tight,
-                  top: 4,
-                  bottom: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: highlighted
-                      ? MoxtonColors.accent.withValues(alpha: 0.65)
-                      : MoxtonColors.border,
-                  borderRadius: BorderRadius.circular(1),
-                ),
-              ),
-              Expanded(
-                child: Material(
-                  color: highlighted
-                      ? MoxtonColors.surfaceSelected.withValues(alpha: 0.5)
-                      : MoxtonColors.surface,
-                  clipBehavior: Clip.antiAlias,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(MoxtonRadius.card),
-                    side: BorderSide(
-                      color: highlighted
-                          ? MoxtonColors.accentBright
-                          : MoxtonColors.border,
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < children.length; i++) ...[
-                        if (i > 0)
-                          const Divider(
-                            indent: MoxtonSpacing.card,
-                            endIndent: MoxtonSpacing.card,
-                          ),
-                        children[i],
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+        MoxtonFlatSection(children: children),
       ],
     );
   }
