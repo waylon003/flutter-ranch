@@ -133,6 +133,12 @@ void main() {
     await tester.tap(find.widgetWithText(MoxtonZoneTab, 'Empty paddock'));
     await tester.pumpAndSettle();
     expect(find.text('Show all paddocks'), findsOneWidget);
+    final showAll = find.widgetWithText(OutlinedButton, 'Show all paddocks');
+    final syncPill = find.byKey(const ValueKey('global-sync-queue-pill'));
+    expect(
+      tester.getRect(showAll).bottom,
+      lessThanOrEqualTo(tester.getRect(syncPill).top),
+    );
     await tester.ensureVisible(find.text('Show all paddocks'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Show all paddocks'));

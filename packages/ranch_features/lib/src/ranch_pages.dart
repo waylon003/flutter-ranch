@@ -946,8 +946,17 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                     child: MoxtonFilterGridTransition(
                       filterKey: filterSignature,
                       child: visible.isEmpty
-                          ? Center(
+                          ? Container(
+                              alignment: Alignment.center,
+                              // 在滚动视口外为底部同步胶囊及其触控区留出空间。
+                              padding: const EdgeInsets.only(
+                                bottom:
+                                    kMinInteractiveDimension +
+                                    MoxtonSpacing.tight * 2,
+                              ),
                               child: SingleChildScrollView(
+                                // 空间不足时优先露出底部操作按钮。
+                                reverse: true,
                                 padding: MoxtonSpacing.pageSides,
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
