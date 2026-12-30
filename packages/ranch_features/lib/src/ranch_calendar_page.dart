@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
+import 'field_mutation_feedback.dart';
 import 'calendar_repository.dart';
 import 'farm_tasks_page.dart';
 
@@ -162,7 +163,10 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
             return;
           }
           if (entry == null) {
-            await repository.add(scope, body);
+            final result = await repository.add(scope, body);
+            if (mounted && widget.scope == scope) {
+              showFieldMutationToast(context, result);
+            }
           } else {
             await repository.update(scope, entry.id, body);
           }

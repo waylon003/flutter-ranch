@@ -35,92 +35,89 @@ extension RanchTaskSync on RanchFieldMutationSync {
       e.kind == FailureKind.notFound;
 
   Future<void> syncTasks(RanchScope scope, RanchMembership member) async {
-    if (member.id != scope.ranchId ||
-        !member.canOperateTasks ||
-        !_runningTasks.add(scope)) {
-      return;
-    }
-    try {
-      final queue = (await database.pendingFieldMutations(
-        scope,
-      )).where((row) => row.kind == 'task_update').toList();
-      if (queue.isEmpty) return;
-      final cached = {
-        for (final t in await database.cachedTasks(scope)) t['id']: t,
-      };
-      final blocked = <String>{};
-      final prepared = <_TaskWrite>[];
-      for (final row in queue) {
-        if (blocked.contains(row.targetId)) continue;
-        final task = cached[row.targetId];
-        if (task == null || !member.canSeeTask(scope, task)) {
-          await database.blockTaskChanges(scope, row.targetId, 'NOT_FOUND');
-          blocked.add(row.targetId);
-          continue;
-        }
-        if (const {'DONE', 'CANCELLED'}.contains(task['status'])) {
-          await database.blockTaskChanges(
-            scope,
-            row.targetId,
-            'TASK_STATE_CONFLICT',
-          );
-          blocked.add(row.targetId);
-          continue;
-        }
-        try {
-          final body = jsonDecode(row.payloadJson) as Map<String, dynamic>;
-          final paths = (jsonDecode(row.photoPathsJson) as List).cast<String>();
-          final keys = List<String>.from(
-            body.remove('uploaded_keys') as List? ?? const [],
-          );
-          for (var i = keys.length; i < paths.length; i++) {
-            keys.add(
-              await _uploadPhoto(
-                scope,
-                row.targetId,
-                File(paths[i]),
-                resource: 'tasks',
-              ),
-            );
-            await database.updateFieldPayload(
-              scope,
-              row.mutationId,
-              payload: {...body, 'uploaded_keys': keys},
-              photoPaths: paths,
-            );
-          }
-          // 照片确认已追加到任务。sync-batch 的 photos 是全量替换，不能传过期快照。
-          prepared.add((row: row, body: body, paths: paths, keys: keys));
-        } on Object catch (e) {
-          await _taskFailure(scope, row, e);
-          blocked.add(row.targetId);
-          if (e is! RanchFailure ||
-              e.kind == FailureKind.network ||
-              e.kind == FailureKind.unauthorized) {
-            return;
-          }
-        }
-      }
-      // 同一秒内也可能先打卡再完工。分两轮提交，前一步未确认时保留后一步。
-      for (final status in ['IN_PROGRESS', 'DONE']) {
-        final writes = prepared
-            .where(
-              (w) =>
-                  w.body['status'] == status &&
-                  !blocked.contains(w.row.targetId),
-            )
-            .toList();
-        for (var i = 0; i < writes.length; i += 100) {
-          final batch = writes.skip(i).take(100).toList();
-          await _sendTaskBatch(scope, batch, blocked);
-        }
-      }
-    } finally {
-      _runningTasks.remove(scope);
-    }
+    if (member.id != scope.ranchId || !member.canOperateTasks) return;
+    await _tasks.run(scope, () => _syncTasksOnce(scope, member));
   }
 
-  Future<void> _taskFailure(
+  Future<bool> _syncTasksOnce(RanchScope scope, RanchMembership member) async {
+    var canRerun = true;
+    final queue = (await database.pendingFieldMutations(
+      scope,
+    )).where((row) => row.kind == 'task_update').toList();
+    if (queue.isEmpty) return true;
+    final cached = {
+      for (final t in await database.cachedTasks(scope)) t['id']: t,
+    };
+    final blocked = <String>{};
+    final prepared = <_TaskWrite>[];
+    for (final row in queue) {
+      if (blocked.contains(row.targetId)) continue;
+      final task = cached[row.targetId];
+      if (task == null || !member.canSeeTask(scope, task)) {
+        await database.blockTaskChanges(scope, row.targetId, 'NOT_FOUND');
+        blocked.add(row.targetId);
+        continue;
+      }
+      if (const {'DONE', 'CANCELLED'}.contains(task['status'])) {
+        await database.blockTaskChanges(
+          scope,
+          row.targetId,
+          'TASK_STATE_CONFLICT',
+        );
+        blocked.add(row.targetId);
+        continue;
+      }
+      try {
+        final body = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        final paths = (jsonDecode(row.photoPathsJson) as List).cast<String>();
+        final keys = List<String>.from(
+          body.remove('uploaded_keys') as List? ?? const [],
+        );
+        for (var i = keys.length; i < paths.length; i++) {
+          keys.add(
+            await _uploadPhoto(
+              scope,
+              row.targetId,
+              File(paths[i]),
+              resource: 'tasks',
+            ),
+          );
+          await database.updateFieldPayload(
+            scope,
+            row.mutationId,
+            payload: {...body, 'uploaded_keys': keys},
+            photoPaths: paths,
+          );
+        }
+        // 照片确认已追加到任务。sync-batch 的 photos 是全量替换，不能传过期快照。
+        prepared.add((row: row, body: body, paths: paths, keys: keys));
+      } on Object catch (e) {
+        if (!await _taskFailure(scope, row, e)) canRerun = false;
+        blocked.add(row.targetId);
+        if (e is! RanchFailure ||
+            e.kind == FailureKind.network ||
+            e.kind == FailureKind.unauthorized) {
+          return false;
+        }
+      }
+    }
+    // 同一秒内也可能先打卡再完工。分两轮提交，前一步未确认时保留后一步。
+    for (final status in ['IN_PROGRESS', 'DONE']) {
+      final writes = prepared
+          .where(
+            (w) =>
+                w.body['status'] == status && !blocked.contains(w.row.targetId),
+          )
+          .toList();
+      for (var i = 0; i < writes.length; i += 100) {
+        final batch = writes.skip(i).take(100).toList();
+        if (!await _sendTaskBatch(scope, batch, blocked)) canRerun = false;
+      }
+    }
+    return canRerun;
+  }
+
+  Future<bool> _taskFailure(
     RanchScope scope,
     OfflineFieldQueueData row,
     Object error,
@@ -136,20 +133,22 @@ extension RanchTaskSync on RanchFieldMutationSync {
         row.targetId,
         failure.code ?? failure.kind.name,
       );
-      return;
+      return true;
     }
     await database.recordFieldRetry(
       scope,
       row.mutationId,
       failure?.code ?? 'TASK_SYNC_RETRY',
     );
+    return false;
   }
 
-  Future<void> _sendTaskBatch(
+  Future<bool> _sendTaskBatch(
     RanchScope scope,
     List<_TaskWrite> batch,
     Set<String> blocked,
   ) async {
+    var canRerun = true;
     final List results;
     try {
       final response = await client.request(
@@ -164,9 +163,9 @@ extension RanchTaskSync on RanchFieldMutationSync {
     } on Object catch (e) {
       for (final write in batch) {
         blocked.add(write.row.targetId);
-        await _taskFailure(scope, write.row, e);
+        if (!await _taskFailure(scope, write.row, e)) canRerun = false;
       }
-      return;
+      return canRerun;
     }
     for (var i = 0; i < batch.length; i++) {
       final write = batch[i];
@@ -199,6 +198,7 @@ extension RanchTaskSync on RanchFieldMutationSync {
         }.contains(code)) {
           await database.blockTaskChanges(scope, row.targetId, code as String);
         } else {
+          canRerun = false;
           await database.recordFieldRetry(
             scope,
             row.mutationId,
@@ -217,5 +217,6 @@ extension RanchTaskSync on RanchFieldMutationSync {
         }
       }
     }
+    return canRerun;
   }
 }

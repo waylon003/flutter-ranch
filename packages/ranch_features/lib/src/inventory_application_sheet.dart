@@ -6,6 +6,7 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
+import 'field_mutation_feedback.dart';
 import 'field_mutation_sync.dart';
 import 'field_photo.dart';
 import 'ranch_database_provider.dart';
@@ -244,33 +245,17 @@ class _InventoryFormState extends State<_InventoryForm> {
         'applied_date': day,
         'quantity_used': parsed,
       };
-      await widget.ref
-          .read(ranchDatabaseProvider)
-          .queueFieldMutation(
+      final result = await widget.ref
+          .read(ranchFieldMutationSyncProvider)
+          .submit(
             widget.scope,
-            mutationId: newFieldUuid(),
             kind: 'livestock_movement',
             targetId: _inventoryId!,
             clientUuid: uuid,
             payload: payload,
           );
-      await widget.ref.read(ranchFieldMutationSyncProvider).sync(widget.scope);
-      final queued =
-          (await widget.ref
-                  .read(ranchDatabaseProvider)
-                  .fieldMutationHistory(widget.scope))
-              .where((item) => item.clientUuid == uuid)
-              .firstOrNull;
       if (mounted) {
-        final strings = RanchStrings.of(context);
-        final conflict = queued?.errorCode == 'INSUFFICIENT_STOCK';
-        showMoxtonToast(
-          context,
-          strings.text(
-            conflict ? 'inventoryInsufficientStock' : 'inventorySavedOffline',
-          ),
-          type: conflict ? MoxtonToastType.error : MoxtonToastType.success,
-        );
+        showFieldMutationToast(context, result);
         Navigator.pop(context);
       }
     } finally {

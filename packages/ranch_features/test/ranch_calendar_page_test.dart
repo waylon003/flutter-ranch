@@ -336,6 +336,39 @@ void main() {
     expect(find.byIcon(Icons.add), findsNothing);
   });
 
+  for (final (status, message) in const [
+    (201, '已提交并同步'),
+    (403, '当前角色没有此操作权限'),
+    (400, '请检查输入内容'),
+  ]) {
+    testWidgets('新增牧场日志按本条同步回执提示 $status', (tester) async {
+      var posts = 0;
+      await pumpCalendar(tester, (request) async {
+        if (request.method != 'POST') return calendarResponse([]);
+        posts++;
+        return http.Response('{}', status);
+      });
+      await tester.tap(find.byIcon(Icons.add));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '检查水槽');
+      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.pumpAndSettle();
+      expect(posts, 1);
+      expect(find.text(message), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.byIcon(
+            status == 201
+                ? MoxtonToastType.success.icon
+                : MoxtonToastType.error.icon,
+          ),
+        ),
+        findsOneWidget,
+      );
+    });
+  }
+
   testWidgets('休假编辑保留关联成员，删除需二次确认，两次操作均刷新日历', (tester) async {
     final note = <String, dynamic>{
       'id': 'leave',

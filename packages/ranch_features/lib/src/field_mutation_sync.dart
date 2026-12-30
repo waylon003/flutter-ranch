@@ -5,159 +5,274 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'ranch_database_provider.dart';
-import 'finance_page.dart' show syncFinanceTransactions;
+import 'field_photo.dart';
 
 part 'task_sync.dart';
 
-/// 将持久化的资产报修和畜群异动按创建时的牧场范围幂等重放。
+// 每个范围只有一个执行者。后续调用合并为一次重读，并使用最新的成员权限。
+// 返回 false 表示本轮遇到可重试故障，留给下次外部触发，不能立即重放。
+typedef _SyncPass = Future<bool> Function();
+
+class _SyncFlight {
+  late final Future<void> done;
+  _SyncPass? next;
+}
+
+class _ScopedSync {
+  final _running = <RanchScope, _SyncFlight>{};
+
+  Future<void> run(RanchScope scope, _SyncPass pass) {
+    final active = _running[scope];
+    if (active != null) {
+      active.next = pass;
+      return active.done;
+    }
+    final flight = _SyncFlight()..next = pass;
+    _running[scope] = flight;
+    flight.done = _drain(scope, flight);
+    return flight.done;
+  }
+
+  Future<void> _drain(RanchScope scope, _SyncFlight flight) async {
+    try {
+      while (flight.next != null) {
+        final pass = flight.next!;
+        flight.next = null;
+        if (!await pass()) break;
+      }
+    } finally {
+      _running.remove(scope);
+    }
+  }
+}
+
+/// 按创建时的账号和牧场范围幂等重放现场操作。
 class RanchFieldMutationSync {
   RanchFieldMutationSync(this.database, this.client, this.media);
   final RanchDatabase database;
   final CloudHttpClient client;
   final SignedMediaTransport media;
-  final Set<RanchScope> _running = {};
-  final Set<RanchScope> _runningTasks = {};
+  final _fields = _ScopedSync();
+  final _tasks = _ScopedSync();
 
-  Future<void> sync(RanchScope scope) async {
-    if (!_running.add(scope)) return;
-    try {
-      final queue = await database.pendingFieldMutations(scope);
-      for (final item in queue) {
+  Future<OfflineFieldQueueData?> submit(
+    RanchScope scope, {
+    required String kind,
+    required String targetId,
+    required String clientUuid,
+    required Map<String, dynamic> payload,
+    List<String> photoPaths = const [],
+  }) async {
+    final mutationId = kind == 'finance_transaction'
+        ? clientUuid
+        : newFieldUuid();
+    await database.queueFieldMutation(
+      scope,
+      mutationId: mutationId,
+      kind: kind,
+      targetId: targetId,
+      clientUuid: clientUuid,
+      payload: payload,
+      photoPaths: photoPaths,
+    );
+    await sync(scope);
+    return database.fieldMutation(scope, mutationId);
+  }
+
+  Future<void> sync(RanchScope scope) =>
+      _fields.run(scope, () => _syncOnce(scope));
+
+  Future<bool> _syncOnce(RanchScope scope) async {
+    final queue = await database.pendingFieldMutations(scope);
+    for (final item in queue) {
+      if (item.kind == 'task_update') continue;
+      final retryCode = item.kind == 'finance_transaction'
+          ? 'FINANCE_SYNC_RETRY'
+          : 'FIELD_SYNC_RETRY';
+      try {
+        final payload = (jsonDecode(item.payloadJson) as Map)
+            .cast<String, dynamic>();
         if (item.kind == 'finance_transaction') {
-          await syncFinanceTransactions(
-            database: database,
-            client: client,
-            media: media,
-            scope: scope,
+          await _sendFinanceTransaction(scope, item, payload);
+        } else if (item.kind == 'farm_note') {
+          final prefix = '/ranches/${Uri.encodeComponent(scope.ranchId)}';
+          final notes =
+              (jsonDecode(
+                        (await client.request(
+                          'GET',
+                          '$prefix/notes',
+                          scope: scope,
+                        )).body,
+                      )
+                      as List)
+                  .cast<Map<String, dynamic>>();
+          final exists = notes.any(
+            (note) =>
+                note['note_date'] == payload['note_date'] &&
+                note['note_type'] == payload['note_type'] &&
+                note['title'] == (payload['title'] ?? '') &&
+                note['content'] == (payload['content'] ?? '') &&
+                note['rainfall_mm'] == payload['rainfall_mm'] &&
+                note['related_user_id'] == payload['related_user_id'],
           );
-          continue;
-        }
-        if (item.kind == 'task_update') continue;
-        try {
-          final payload = (jsonDecode(item.payloadJson) as Map)
-              .cast<String, dynamic>();
-          if (item.kind == 'farm_note') {
-            final prefix = '/ranches/${Uri.encodeComponent(scope.ranchId)}';
-            final notes =
-                (jsonDecode(
-                          (await client.request(
-                            'GET',
-                            '$prefix/notes',
-                            scope: scope,
-                          )).body,
-                        )
-                        as List)
-                    .cast<Map<String, dynamic>>();
-            final exists = notes.any(
-              (note) =>
-                  note['note_date'] == payload['note_date'] &&
-                  note['note_type'] == payload['note_type'] &&
-                  note['title'] == (payload['title'] ?? '') &&
-                  note['content'] == (payload['content'] ?? '') &&
-                  note['rainfall_mm'] == payload['rainfall_mm'] &&
-                  note['related_user_id'] == payload['related_user_id'],
+          if (!exists) {
+            await client.request(
+              'POST',
+              '$prefix/notes',
+              scope: scope,
+              body: payload,
             );
-            if (!exists) {
-              await client.request(
-                'POST',
-                '$prefix/notes',
-                scope: scope,
-                body: payload,
-              );
-            }
-          } else if (item.kind == 'fixed_asset_issue') {
-            final paths = (jsonDecode(item.photoPathsJson) as List)
-                .cast<String>();
-            final keys = List<String>.from(
-              (payload['photos'] as List? ?? const []).cast<String>(),
+          }
+        } else if (item.kind == 'fixed_asset_issue') {
+          final paths = (jsonDecode(item.photoPathsJson) as List)
+              .cast<String>();
+          final keys = List<String>.from(
+            (payload['photos'] as List? ?? const []).cast<String>(),
+          );
+          for (var index = keys.length; index < paths.length; index++) {
+            keys.add(
+              await _uploadPhoto(scope, item.targetId, File(paths[index])),
             );
-            for (var index = keys.length; index < paths.length; index++) {
-              keys.add(
-                await _uploadPhoto(scope, item.targetId, File(paths[index])),
-              );
-              payload['photos'] = keys;
-              await database.updateFieldPayload(
-                scope,
-                item.mutationId,
-                payload: payload,
-                photoPaths: paths,
-              );
-            }
             payload['photos'] = keys;
-            await client.request(
-              'POST',
-              '/ranches/${Uri.encodeComponent(scope.ranchId)}/fixed-assets/${Uri.encodeComponent(item.targetId)}/report-issue',
-              scope: scope,
-              body: payload,
-            );
-          } else if (item.kind == 'livestock_movement' &&
-              payload['operation'] == 'inventory_apply') {
-            await client.request(
-              'POST',
-              '/ranches/${Uri.encodeComponent(scope.ranchId)}/inventories/${Uri.encodeComponent(item.targetId)}/apply',
-              scope: scope,
-              body: payload,
-            );
-          } else if (item.kind == 'livestock_movement' &&
-              payload['operation'] == 'apply_camera_count') {
-            await client.request(
-              'POST',
-              '/ranches/${Uri.encodeComponent(scope.ranchId)}/tasks/${Uri.encodeComponent(item.targetId)}/apply-camera-count',
-              scope: scope,
-              body: {
-                'source_ref_id': payload['source_ref_id'],
-                'source_ref_key': payload['source_ref_key'],
-              },
-            );
-          } else {
-            await client.request(
-              'POST',
-              '/ranches/${Uri.encodeComponent(scope.ranchId)}/flocks/${Uri.encodeComponent(item.targetId)}/movements',
-              scope: scope,
-              body: payload,
-            );
-          }
-          await database.finishFieldMutation(
-            scope,
-            item.mutationId,
-            status: 'synced',
-          );
-          if (item.kind == 'fixed_asset_issue') {
-            for (final path
-                in (jsonDecode(item.photoPathsJson) as List).cast<String>()) {
-              final file = File(path);
-              if (await file.exists()) await file.delete();
-            }
-          }
-        } on RanchFailure catch (failure) {
-          if (failure.kind == FailureKind.network ||
-              failure.kind == FailureKind.server ||
-              failure.kind == FailureKind.rateLimited) {
-            await database.recordFieldRetry(
+            await database.updateFieldPayload(
               scope,
               item.mutationId,
-              failure.code ?? 'FIELD_SYNC_RETRY',
+              payload: payload,
+              photoPaths: paths,
             );
-            return;
           }
-          await database.finishFieldMutation(
-            scope,
-            item.mutationId,
-            status: 'failed',
-            errorCode: failure.code,
+          payload['photos'] = keys;
+          await client.request(
+            'POST',
+            '/ranches/${Uri.encodeComponent(scope.ranchId)}/fixed-assets/${Uri.encodeComponent(item.targetId)}/report-issue',
+            scope: scope,
+            body: payload,
           );
-        } on Object {
+        } else if (item.kind == 'livestock_movement' &&
+            payload['operation'] == 'inventory_apply') {
+          await client.request(
+            'POST',
+            '/ranches/${Uri.encodeComponent(scope.ranchId)}/inventories/${Uri.encodeComponent(item.targetId)}/apply',
+            scope: scope,
+            body: payload,
+          );
+        } else if (item.kind == 'livestock_movement' &&
+            payload['operation'] == 'apply_camera_count') {
+          await client.request(
+            'POST',
+            '/ranches/${Uri.encodeComponent(scope.ranchId)}/tasks/${Uri.encodeComponent(item.targetId)}/apply-camera-count',
+            scope: scope,
+            body: {
+              'source_ref_id': payload['source_ref_id'],
+              'source_ref_key': payload['source_ref_key'],
+            },
+          );
+        } else {
+          await client.request(
+            'POST',
+            '/ranches/${Uri.encodeComponent(scope.ranchId)}/flocks/${Uri.encodeComponent(item.targetId)}/movements',
+            scope: scope,
+            body: payload,
+          );
+        }
+        await database.finishFieldMutation(
+          scope,
+          item.mutationId,
+          status: 'synced',
+        );
+        if (item.kind == 'fixed_asset_issue' ||
+            item.kind == 'finance_transaction') {
+          for (final path
+              in (jsonDecode(item.photoPathsJson) as List).cast<String>()) {
+            try {
+              final file = File(path);
+              if (await file.exists()) await file.delete();
+            } on FileSystemException {
+              // 已确认的记录不能因清理失败而再次提交。
+            }
+          }
+        }
+      } on RanchFailure catch (failure) {
+        if (failure.kind == FailureKind.network ||
+            failure.kind == FailureKind.server ||
+            failure.kind == FailureKind.rateLimited) {
           await database.recordFieldRetry(
             scope,
             item.mutationId,
-            'FIELD_SYNC_RETRY',
+            failure.code ?? retryCode,
           );
-          return;
+          return false;
         }
+        await database.finishFieldMutation(
+          scope,
+          item.mutationId,
+          status: 'failed',
+          errorCode: failure.code ?? failure.kind.name,
+        );
+      } on Object {
+        await database.recordFieldRetry(scope, item.mutationId, retryCode);
+        return false;
       }
-    } finally {
-      _running.remove(scope);
     }
+    return true;
+  }
+
+  Future<void> _sendFinanceTransaction(
+    RanchScope scope,
+    OfflineFieldQueueData item,
+    Map<String, dynamic> payload,
+  ) async {
+    final paths = (jsonDecode(item.photoPathsJson) as List).cast<String>();
+    final keys = List<String>.from(
+      payload['receipt_photos'] as List? ?? const [],
+    );
+    for (var index = keys.length; index < paths.length; index++) {
+      final file = File(paths[index]);
+      final extension = file.path.split('.').last.toLowerCase();
+      final contentType = switch (extension) {
+        'png' => 'image/png',
+        'webp' => 'image/webp',
+        _ => 'image/jpeg',
+      };
+      final digest = await sha256.bind(file.openRead()).first;
+      final ticketResponse = await client.request(
+        'POST',
+        '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/receipts/sign-upload',
+        scope: scope,
+        body: {
+          'content_type': contentType,
+          'byte_size': await file.length(),
+          'sha256': digest.toString(),
+        },
+      );
+      final ticket = (jsonDecode(ticketResponse.body) as Map)
+          .cast<String, dynamic>();
+      await media.put(ticket, file);
+      final photoId = ticket['upload_id'] as String;
+      final complete = await client.request(
+        'POST',
+        '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/receipts/${Uri.encodeComponent(photoId)}/complete',
+        scope: scope,
+        body: {'completion_token': ticket['completion_token']},
+      );
+      final verified = (jsonDecode(complete.body) as Map)
+          .cast<String, dynamic>();
+      keys.add(verified['object_key'] as String);
+      payload['receipt_photos'] = keys;
+      await database.updateFieldPayload(
+        scope,
+        item.mutationId,
+        payload: payload,
+        photoPaths: paths,
+      );
+    }
+    payload['receipt_photos'] = keys;
+    await client.request(
+      'POST',
+      '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/transactions',
+      scope: scope,
+      body: payload,
+    );
   }
 
   Future<String> _uploadPhoto(

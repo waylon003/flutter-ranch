@@ -1030,6 +1030,7 @@ void main() {
       tester,
       const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
       online: false,
+      transport: MockClient((_) async => throw http.ClientException('offline')),
       scale: 1.3,
       role: RanchRole.owner,
       repositoryFactory: (db, client) => CachedZonesRepository(
@@ -1135,6 +1136,7 @@ void main() {
     expect(outline.rolls['zone-b']?.delta, 145);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('map-transfers-pending')), findsOneWidget);
+    expect(find.text('Saved locally; will sync when online'), findsOneWidget);
     final landed = tester.widget<RanchOfflineOutline>(
       find.byType(RanchOfflineOutline),
     );

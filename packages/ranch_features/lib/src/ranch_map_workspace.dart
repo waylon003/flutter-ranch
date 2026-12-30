@@ -481,6 +481,8 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
       return;
     }
 
+    final scope = widget.scope;
+    late OfflineFieldQueueData? result;
     late String destination;
     late int quantity;
     final transferred = await showMoxtonSheet<bool>(
@@ -494,11 +496,10 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
           final isoDate =
               '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
           final clientUuid = newFieldUuid();
-          await ref
-              .read(ranchDatabaseProvider)
-              .queueFieldMutation(
-                widget.scope,
-                mutationId: newFieldUuid(),
+          result = await ref
+              .read(ranchFieldMutationSyncProvider)
+              .submit(
+                scope,
                 kind: 'livestock_movement',
                 targetId: flockId,
                 clientUuid: clientUuid,
@@ -521,7 +522,9 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
       subtitle: sourceZone.name,
     );
 
-    if (transferred == true && mounted) {
+    if (transferred == true && mounted && widget.scope == scope) {
+      showFieldMutationToast(context, result);
+      if (result?.status != 'synced' && result?.status != 'pending') return;
       setState(() {
         _selected = null;
         _highlightedFlockId = null;
@@ -536,13 +539,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
       ], animate: false);
       if (!mounted) return;
       _playLanding(sourceZone.zoneId, destination, quantity, before);
-      showMoxtonToast(
-        context,
-        strings.text('mapTransferQueued'),
-        type: MoxtonToastType.success,
-      );
-      if (ref.read(ranchInternetProvider).valueOrNull == true) {
-        await ref.read(ranchFieldMutationSyncProvider).sync(widget.scope);
+      if (result?.status == 'synced') {
         await _refresh();
       }
     }

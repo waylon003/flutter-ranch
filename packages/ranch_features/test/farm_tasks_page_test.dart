@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -61,6 +62,7 @@ void main() {
     String level = 'operate',
     bool offline = false,
     bool empty = false,
+    MockClient? transport,
     List<Map<String, dynamic>>? tasks,
     Future<void> Function(RanchDatabase)? seed,
   }) async {
@@ -77,10 +79,12 @@ void main() {
     final client = CloudHttpClient(
       Uri.parse('https://cloud.invalid'),
       credentials: const CloudCredential('token'),
-      transport: MockClient((request) async {
-        if (offline) throw http.ClientException('offline');
-        return http.Response(jsonEncode(records), 200);
-      }),
+      transport:
+          transport ??
+          MockClient((request) async {
+            if (offline) throw http.ClientException('offline');
+            return http.Response(jsonEncode(records), 200);
+          }),
     );
     final container = ProviderContainer(
       overrides: [
@@ -471,6 +475,38 @@ void main() {
     expect(find.text('3.5'), findsOneWidget);
     expect(find.text('h'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('列表请求未返回时打卡，仍立即提交新入队任务', (tester) async {
+    final pendingList = Completer<http.Response>();
+    final requests = <String>[];
+    await mount(
+      tester,
+      seed: (db) => db.saveTasks(scope, [mine]),
+      transport: MockClient((req) async {
+        requests.add(req.method);
+        if (req.method == 'GET') return pendingList.future;
+        return http.Response(
+          jsonEncode({
+            'results': [
+              {
+                'index': 0,
+                'id': 't',
+                'task': {...mine, 'version': 2, 'status': 'IN_PROGRESS'},
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    await tester.tap(find.text('Start task'));
+    await tester.pumpAndSettle();
+    expect(requests, ['GET', 'POST']);
+    expect((await db.fieldMutationHistory(scope)).single.status, 'synced');
+    pendingList.complete(http.Response(jsonEncode([mine]), 200));
+    await tester.pumpAndSettle();
+    expect((await db.cachedTasks(scope)).single['status'], 'IN_PROGRESS');
   });
 
   testWidgets('短拖取消，右滑开始，再滑只打开填报抽屉，取消后可重新填报', (tester) async {

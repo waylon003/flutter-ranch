@@ -29,6 +29,67 @@ class _MembershipServer extends RanchIdentityController {
 }
 
 void main() {
+  testWidgets('多模块写权限每轮只同步一次，保留业务失败，网络故障等待下轮', (tester) async {
+    final db = RanchDatabase.memory();
+    addTearDown(db.close);
+    const member = RanchMembership(
+      ranch: {'id': 'east'},
+      role: RanchRole.viewer,
+      effectivePerms: {
+        'task': {'level': 'operate', 'scope': 'all'},
+        'asset': {'level': 'operate'},
+        'finance': {'level': 'operate'},
+      },
+    );
+    for (final id in ['conflict', 'offline']) {
+      await db.queueFieldMutation(
+        _scope,
+        mutationId: id,
+        kind: 'livestock_movement',
+        targetId: id,
+        clientUuid: id,
+        payload: {'client_uuid': id},
+      );
+    }
+    final calls = <String>[];
+    final client = CloudHttpClient(
+      Uri.parse('https://cloud.invalid'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((req) async {
+        final id = jsonDecode(req.body)['client_uuid'] as String;
+        calls.add(id);
+        if (id == 'conflict') {
+          return http.Response('{"code":"FLOCK_IN_WITHHOLDING"}', 409);
+        }
+        throw http.ClientException('offline');
+      }),
+    );
+    addTearDown(client.close);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ranchDatabaseProvider.overrideWithValue(db),
+          woolDatabaseProvider.overrideWithValue(db),
+          cloudHttpClientProvider.overrideWithValue(client),
+          ranchAuthSessionProvider.overrideWith(
+            (_) => RanchAuthSession(
+              userId: _scope.userId,
+              accessToken: 'token',
+              expiresAt: DateTime.utc(2100),
+            ),
+          ),
+          ranchMembershipsProvider.overrideWith((_) => [member]),
+        ],
+        child: const RanchCloudRuntime(child: SizedBox.shrink()),
+      ),
+    );
+    await tester.pump();
+    expect(calls, ['conflict', 'offline']);
+    expect((await db.fieldMutation(_scope, 'conflict'))?.status, 'failed');
+    expect((await db.fieldMutation(_scope, 'offline'))?.attempts, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('只有任务操作权也能后台同步，成员移除后保留未确认记录', (tester) async {
     final db = RanchDatabase.memory();
     addTearDown(db.close);

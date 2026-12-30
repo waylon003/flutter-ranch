@@ -1,18 +1,15 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
-import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
 import 'external_data_widgets.dart';
+import 'field_mutation_feedback.dart';
 import 'field_mutation_sync.dart';
 import 'field_photo.dart';
-import 'ranch_database_provider.dart';
 
 bool canWriteFinance(Map<String, dynamic> perms) =>
     const {'operate', 'admin'}.contains(perms['level']);
@@ -238,6 +235,7 @@ class _FinancePageState extends ConsumerState<FinancePage> {
       );
       return;
     }
+    final current = scope;
     final submission = await Navigator.of(context, rootNavigator: true)
         .push<Map<String, dynamic>>(
           MaterialPageRoute<Map<String, dynamic>>(
@@ -248,7 +246,7 @@ class _FinancePageState extends ConsumerState<FinancePage> {
             ),
           ),
         );
-    if (submission == null || !mounted) return;
+    if (submission == null || !mounted || current != scope) return;
     final clientUuid = newFieldUuid();
     final photo = submission['photo'] as String?;
     final payload = <String, dynamic>{
@@ -262,24 +260,18 @@ class _FinancePageState extends ConsumerState<FinancePage> {
       'is_cash': true,
       'receipt_photos': <String>[],
     };
-    await ref
-        .read(ranchDatabaseProvider)
-        .queueFieldMutation(
-          scope,
-          mutationId: clientUuid,
+    final result = await ref
+        .read(ranchFieldMutationSyncProvider)
+        .submit(
+          current,
           kind: 'finance_transaction',
           targetId: clientUuid,
           clientUuid: clientUuid,
           payload: payload,
           photoPaths: photo == null ? const [] : [photo],
         );
-    await ref.read(ranchFieldMutationSyncProvider).sync(scope);
-    if (!mounted) return;
-    showMoxtonToast(
-      context,
-      tr('financeQuickSaved'),
-      type: MoxtonToastType.success,
-    );
+    if (!mounted || current != scope) return;
+    showFieldMutationToast(context, result);
     await _load();
   }
 
@@ -886,107 +878,5 @@ class _FinanceQuickEntryPageState extends State<FinanceQuickEntryPage> {
         ),
       ),
     );
-  }
-}
-
-/// 离线同步入口也可由无界面测试和恢复任务直接调用。
-Future<void> syncFinanceTransactions({
-  required RanchDatabase database,
-  required CloudHttpClient client,
-  required SignedMediaTransport media,
-  required RanchScope scope,
-}) async {
-  final pending = await database.pendingFieldMutations(scope);
-  for (final item in pending.where(
-    (item) => item.kind == 'finance_transaction',
-  )) {
-    try {
-      final payload = (jsonDecode(item.payloadJson) as Map)
-          .cast<String, dynamic>();
-      final paths = (jsonDecode(item.photoPathsJson) as List).cast<String>();
-      final keys = List<String>.from(
-        payload['receipt_photos'] as List? ?? const [],
-      );
-      for (var index = keys.length; index < paths.length; index++) {
-        final file = File(paths[index]);
-        final extension = file.path.split('.').last.toLowerCase();
-        final contentType = switch (extension) {
-          'png' => 'image/png',
-          'webp' => 'image/webp',
-          _ => 'image/jpeg',
-        };
-        final digest = await sha256.bind(file.openRead()).first;
-        final ticketResponse = await client.request(
-          'POST',
-          '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/receipts/sign-upload',
-          scope: scope,
-          body: {
-            'content_type': contentType,
-            'byte_size': await file.length(),
-            'sha256': digest.toString(),
-          },
-        );
-        final ticket = (jsonDecode(ticketResponse.body) as Map)
-            .cast<String, dynamic>();
-        await media.put(ticket, file);
-        final photoId = ticket['upload_id'] as String;
-        final complete = await client.request(
-          'POST',
-          '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/receipts/${Uri.encodeComponent(photoId)}/complete',
-          scope: scope,
-          body: {'completion_token': ticket['completion_token']},
-        );
-        final verified = (jsonDecode(complete.body) as Map)
-            .cast<String, dynamic>();
-        keys.add(verified['object_key'] as String);
-        payload['receipt_photos'] = keys;
-        await database.updateFieldPayload(
-          scope,
-          item.mutationId,
-          payload: payload,
-          photoPaths: paths,
-        );
-      }
-      payload['receipt_photos'] = keys;
-      await client.request(
-        'POST',
-        '/ranches/${Uri.encodeComponent(scope.ranchId)}/finance/transactions',
-        scope: scope,
-        body: payload,
-      );
-      await database.finishFieldMutation(
-        scope,
-        item.mutationId,
-        status: 'synced',
-      );
-      for (final path in paths) {
-        final file = File(path);
-        if (await file.exists()) await file.delete();
-      }
-    } on RanchFailure catch (failure) {
-      if (failure.kind == FailureKind.network ||
-          failure.kind == FailureKind.server ||
-          failure.kind == FailureKind.rateLimited) {
-        await database.recordFieldRetry(
-          scope,
-          item.mutationId,
-          failure.code ?? 'FINANCE_SYNC_RETRY',
-        );
-        return;
-      }
-      await database.finishFieldMutation(
-        scope,
-        item.mutationId,
-        status: 'failed',
-        errorCode: failure.code,
-      );
-    } on Object {
-      await database.recordFieldRetry(
-        scope,
-        item.mutationId,
-        'FINANCE_SYNC_RETRY',
-      );
-      return;
-    }
   }
 }

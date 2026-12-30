@@ -12,6 +12,7 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
+import 'field_mutation_feedback.dart';
 import 'field_mutation_sync.dart';
 import 'field_photo.dart';
 import 'identity_pages.dart';

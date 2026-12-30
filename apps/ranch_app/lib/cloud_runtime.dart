@@ -75,10 +75,23 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
         final scope = RanchScope(userId: user, ranchId: membership.id);
         if (ref.read(ranchCloudPausedRanchesProvider).contains(scope)) continue;
         try {
+          final assetLevel =
+              (membership.effectivePerms['asset'] as Map?)?['level'];
+          final financeLevel =
+              (membership.effectivePerms['finance'] as Map?)?['level'];
           if (membership.canOperateTasks) {
             await ref
                 .read(ranchFieldMutationSyncProvider)
                 .syncTasks(scope, membership);
+          }
+          // 三个模块共用同一现场队列。每轮只处理一次 pending，业务失败由用户核对后手动重试。
+          if (membership.canOperateTasks ||
+              const {'operate', 'admin'}.contains(assetLevel) ||
+              const {'operate', 'admin'}.contains(financeLevel)) {
+            if (!mounted ||
+                ref.read(ranchAuthSessionProvider)?.userId != user) {
+              return;
+            }
             await ref.read(ranchFieldMutationSyncProvider).sync(scope);
             if (!mounted ||
                 ref.read(ranchAuthSessionProvider)?.userId != user) {
@@ -89,19 +102,6 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
             await ref.read(woolDatabaseProvider).resumeCloudTasks(scope);
             if (!mounted) return;
             await ref.read(woolCloudSyncProvider).run(scope);
-          }
-          final assetLevel =
-              (membership.effectivePerms['asset'] as Map?)?['level'];
-          if (assetLevel == 'operate' || assetLevel == 'admin') {
-            await ref
-                .read(woolDatabaseProvider)
-                .retryFailedFieldMutations(scope);
-            await ref.read(ranchFieldMutationSyncProvider).sync(scope);
-          }
-          final financeLevel =
-              (membership.effectivePerms['finance'] as Map?)?['level'];
-          if (financeLevel == 'operate' || financeLevel == 'admin') {
-            await ref.read(ranchFieldMutationSyncProvider).sync(scope);
           }
           if (!mounted) return;
           await ref.read(woolCloudReportsProvider)?.refresh(scope);

@@ -4,12 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 
+import 'field_mutation_sync.dart';
 import 'field_photo.dart';
 import 'ranch_calendar_page.dart' show parseRanchCalendarResponse;
 import 'ranch_database_provider.dart';
 
 class RanchCalendarRepository {
-  RanchCalendarRepository(this.database, this.client);
+  RanchCalendarRepository(this.database, this.client, this._sync);
+  final RanchFieldMutationSync _sync;
   final RanchDatabase database;
   final CloudHttpClient client;
 
@@ -38,68 +40,16 @@ class RanchCalendarRepository {
     }
   }
 
-  Future<void> add(RanchScope scope, Map<String, dynamic> body) async {
-    await database.queueFieldMutation(
-      scope,
-      mutationId: newFieldUuid(),
-      kind: 'farm_note',
-      targetId: 'new',
-      clientUuid: newFieldUuid(),
-      payload: body,
-    );
-    await sync(scope);
-  }
-
-  Future<void> sync(RanchScope scope) async {
-    for (final row in (await database.pendingFieldMutations(
-      scope,
-    )).where((item) => item.kind == 'farm_note')) {
-      try {
-        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
-        final notes =
-            (jsonDecode(
-                      (await client.request(
-                        'GET',
-                        '${_path(scope)}/notes',
-                        scope: scope,
-                      )).body,
-                    )
-                    as List)
-                .cast<Map<String, dynamic>>();
-        final exists = notes.any(
-          (note) =>
-              note['note_date'] == payload['note_date'] &&
-              note['note_type'] == payload['note_type'] &&
-              note['title'] == (payload['title'] ?? '') &&
-              note['content'] == (payload['content'] ?? '') &&
-              note['rainfall_mm'] == payload['rainfall_mm'] &&
-              note['related_user_id'] == payload['related_user_id'],
-        );
-        if (!exists) {
-          await client.request(
-            'POST',
-            '${_path(scope)}/notes',
-            scope: scope,
-            body: payload,
-          );
-        }
-        await database.finishFieldMutation(
-          scope,
-          row.mutationId,
-          status: 'synced',
-        );
-      } on Object catch (error) {
-        await database.recordFieldRetry(
-          scope,
-          row.mutationId,
-          error is RanchFailure
-              ? error.code ?? 'NOTE_SYNC_RETRY'
-              : 'NOTE_SYNC_RETRY',
-        );
-        return;
-      }
-    }
-  }
+  Future<OfflineFieldQueueData?> add(
+    RanchScope scope,
+    Map<String, dynamic> body,
+  ) => _sync.submit(
+    scope,
+    kind: 'farm_note',
+    targetId: 'new',
+    clientUuid: newFieldUuid(),
+    payload: body,
+  );
 
   Future<void> update(RanchScope scope, String id, Map<String, dynamic> body) =>
       client.request(
@@ -123,5 +73,6 @@ final ranchCalendarRepositoryProvider = Provider(
   (ref) => RanchCalendarRepository(
     ref.watch(ranchDatabaseProvider),
     ref.watch(cloudHttpClientProvider),
+    ref.watch(ranchFieldMutationSyncProvider),
   ),
 );

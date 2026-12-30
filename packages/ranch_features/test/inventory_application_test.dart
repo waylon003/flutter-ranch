@@ -132,9 +132,20 @@ void main() {
     },
   );
 
-  for (final locale in const [Locale('zh', 'CN'), Locale('en', 'AU')]) {
+  for (final (locale, status, message, toast) in const [
+    (Locale('zh', 'CN'), 'synced', '已提交并同步', MoxtonToastType.success),
+    (Locale('en', 'AU'), 'synced', 'Saved and synced', MoxtonToastType.success),
+    (Locale('zh', 'CN'), 'pending', '已暂存本地，联网后自动同步', MoxtonToastType.info),
+    (
+      Locale('en', 'AU'),
+      'pending',
+      'Saved locally; will sync when online',
+      MoxtonToastType.info,
+    ),
+    (Locale('zh', 'CN'), 'failed', '库存不足。请检查这条待处理施用记录。', MoxtonToastType.error),
+  ]) {
     testWidgets(
-      'Shots 1402: M7-C 施药剂量确认支持录入↔确认共享锚点变形、校验保活、返回保留剂量与红标 W 停药期高亮 (${locale.languageCode})',
+      'Shots 1402: M7-C 施药剂量确认支持录入↔确认共享锚点变形、校验保活、返回保留剂量与红标 W 停药期高亮 (${locale.languageCode} $status)',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
@@ -177,6 +188,10 @@ void main() {
               return http.Response('[]', 200);
             }
             if (request.url.path.endsWith('/apply')) {
+              if (status == 'pending') throw http.ClientException('offline');
+              if (status == 'failed') {
+                return http.Response('{"code":"INSUFFICIENT_STOCK"}', 409);
+              }
               return http.Response('{}', 201);
             }
             return http.Response('[]', 200);
@@ -312,6 +327,20 @@ void main() {
 
         final history = await database.fieldMutationHistory(scope);
         expect(history, hasLength(1));
+        expect(history.single.status, status);
+        expect(find.text(message), findsOneWidget);
+        final icon = tester.widget<Icon>(
+          find.descendant(
+            of: find.byType(SnackBar),
+            matching: find.byType(Icon),
+          ),
+        );
+        expect(icon.icon, toast.icon);
+        expect(icon.color, toast.color);
+        expect(find.textContaining('离线队列'), findsNothing);
+        if (status != 'synced') {
+          expect(find.text(strings.text('fieldMutationSynced')), findsNothing);
+        }
         expect(jsonDecode(history.single.payloadJson)['quantity_used'], 2.5);
         expect(tester.takeException(), isNull);
       },

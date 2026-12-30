@@ -62,6 +62,9 @@ void main() {
       credentials: const CloudCredential('token'),
       transport: MockClient((request) async {
         final path = request.url.path;
+        if (path.endsWith('/report-issue')) {
+          return http.Response('{"code":"VERSION_CONFLICT"}', 409);
+        }
         if (request.method == 'DELETE' && path.contains('/fixed-assets/a1')) {
           deleteCalls++;
           return http.Response('{}', 200);
@@ -145,6 +148,16 @@ void main() {
     await tester.tap(find.text('公里 (km)'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('报修'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '围栏损坏');
+    await tester.tap(find.widgetWithText(FilledButton, '报修'));
+    await tester.pumpAndSettle();
+    expect(find.text('记录版本已变化，请刷新后核对'), findsOneWidget);
+    expect((await db.fieldMutationHistory(scope)).single.status, 'failed');
+    await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
 
     // 4. 删除资产走深色底部抽屉（MoxtonSheetStackSurface），不用原生 AlertDialog。
@@ -255,6 +268,13 @@ void main() {
     await tester.tap(find.text('Merino Ewes'));
     await tester.pumpAndSettle();
     expect(movementCalls, 1);
+    await tester.tap(find.text('登记异动'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('登记异动').last);
+    await tester.pumpAndSettle();
+    expect(movementCalls, 2);
+    expect(find.text('已提交并同步'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

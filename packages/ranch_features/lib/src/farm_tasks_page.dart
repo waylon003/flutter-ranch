@@ -124,17 +124,20 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
   }
 
   Future<void> _refresh() async {
-    if (!mounted || _loading || ref.read(activeRanchScopeProvider) != scope) {
+    if (!mounted || ref.read(activeRanchScopeProvider) != scope) {
       return;
     }
     final member = ref.read(activeRanchMembershipProvider);
     if (member == null || !member.canReadTasks) return;
     final sync = ref.read(ranchFieldMutationSyncProvider);
-    setState(() => _loading = true);
+    // 列表刷新可以合并，但新打卡或完工仍须通知在途同步。
+    final refreshList = !_loading;
+    final current = scope;
+    if (refreshList) setState(() => _loading = true);
     String? notice;
     try {
-      await sync.syncTasks(scope, member);
-      await sync.refreshTasks(scope, member);
+      await sync.syncTasks(current, member);
+      if (refreshList) await sync.refreshTasks(current, member);
     } on RanchFailure catch (e) {
       notice =
           const {FailureKind.forbidden, FailureKind.notFound}.contains(e.kind)
@@ -143,7 +146,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     } on Object {
       notice = 'taskOffline';
     } finally {
-      if (mounted) {
+      if (mounted && refreshList) {
         setState(() {
           _loading = false;
           _notice = notice;

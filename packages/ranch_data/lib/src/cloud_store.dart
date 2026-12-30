@@ -115,19 +115,24 @@ extension RanchCloudStore on RanchDatabase {
             ),
           );
 
+  Future<OfflineFieldQueueData?> fieldMutation(
+    RanchScope scope,
+    String mutationId,
+  ) =>
+      (select(offlineFieldQueue)..where(
+            (row) =>
+                row.accountId.equals(scope.userId) &
+                row.ranchId.equals(scope.ranchId) &
+                row.mutationId.equals(mutationId),
+          ))
+          .getSingleOrNull();
+
   Future<void> recordFieldRetry(
     RanchScope scope,
     String mutationId,
     String errorCode,
   ) async {
-    final row =
-        await (select(offlineFieldQueue)..where(
-              (item) =>
-                  item.accountId.equals(scope.userId) &
-                  item.ranchId.equals(scope.ranchId) &
-                  item.mutationId.equals(mutationId),
-            ))
-            .getSingleOrNull();
+    final row = await fieldMutation(scope, mutationId);
     if (row == null) return;
     await (update(offlineFieldQueue)..where(
           (item) =>

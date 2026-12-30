@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -58,6 +59,56 @@ void main() {
     addTearDown(media.close);
     return RanchFieldMutationSync(db, client, media);
   }
+
+  test('后台打卡在途时新增完工，等待第二批回执且只发送一次', () async {
+    await db.saveTasks(scope, [
+      {...task('a'), 'status': 'TODO'},
+    ]);
+    await db.queueTaskChange(
+      scope,
+      taskId: 'a',
+      clientUuid: 'start',
+      status: 'IN_PROGRESS',
+    );
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final sent = <String>[];
+    final sync = setupSync((req) async {
+      final item = (jsonDecode(req.body)['items'] as List).single;
+      sent.add(item['client_uuid']);
+      if (sent.length == 1) {
+        started.complete();
+        await release.future;
+      }
+      return response({
+        'results': [
+          {
+            'id': 'a',
+            'index': 0,
+            'task': {
+              ...task('a'),
+              'status': item['status'],
+              'version': sent.length + 1,
+            },
+          },
+        ],
+      });
+    });
+    final background = sync.syncTasks(scope, worker);
+    await started.future;
+    await db.queueTaskChange(
+      scope,
+      taskId: 'a',
+      clientUuid: 'finish',
+      status: 'DONE',
+    );
+    final submit = sync.syncTasks(scope, worker);
+    release.complete();
+    await submit.timeout(const Duration(seconds: 3));
+    expect(sent, ['start', 'finish']);
+    expect(await db.pendingFieldMutations(scope), isEmpty);
+    await background;
+  });
 
   test('20 个任务 50 张私有照片，断网续传后批次 503 保留原件和 UUID，确认后清理', () async {
     final photos = <File>[];

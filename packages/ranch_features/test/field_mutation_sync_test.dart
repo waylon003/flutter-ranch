@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -101,6 +102,119 @@ void main() {
     },
   );
   const scope = RanchScope(userId: 'user-a', ranchId: 'ranch-a');
+
+  for (final offline in [false, true]) {
+    test('同步在途时合并新提交，等待重跑且网络失败不自旋 (offline=$offline)', () async {
+      final db = RanchDatabase.memory();
+      addTearDown(db.close);
+      final started = Completer<void>();
+      final release = Completer<void>();
+      final sent = <String>[];
+      final client = CloudHttpClient(
+        Uri.parse('https://api.example.test'),
+        credentials: const CloudCredential('access'),
+        transport: MockClient((request) async {
+          sent.add(jsonDecode(request.body)['client_uuid']);
+          if (sent.length == 1) {
+            started.complete();
+            await release.future;
+            if (offline) throw http.ClientException('offline');
+          }
+          return http.Response('{}', 201);
+        }),
+      );
+      addTearDown(client.close);
+      final media = SignedMediaTransport();
+      addTearDown(media.close);
+      final sync = RanchFieldMutationSync(db, client, media);
+      Future<void> enqueue(String id) => db.queueFieldMutation(
+        scope,
+        mutationId: id,
+        kind: 'livestock_movement',
+        targetId: 'flock',
+        clientUuid: id,
+        payload: {'client_uuid': id},
+      );
+      await enqueue('background');
+      final background = sync.sync(scope);
+      await started.future;
+      await enqueue('first');
+      final first = sync.sync(scope);
+      await enqueue('second');
+      final second = sync.sync(scope);
+      var returned = false;
+      final waiting = first.then((_) => returned = true);
+      await Future<void>.delayed(Duration.zero);
+      final early = returned;
+      release.complete();
+      await Future.wait([
+        waiting,
+        second,
+        background,
+      ]).timeout(const Duration(seconds: 3));
+      expect(early, isFalse);
+      if (offline) {
+        expect(sent, ['background']);
+        expect((await db.pendingFieldMutations(scope)).map((r) => r.attempts), [
+          1,
+          0,
+          0,
+        ]);
+        await sync.sync(scope);
+      }
+      expect(sent, [
+        if (offline) 'background',
+        'background',
+        'first',
+        'second',
+      ]);
+      expect(await db.pendingFieldMutations(scope), isEmpty);
+    });
+  }
+
+  test('同一轮财务提交按本条回查，重试中断不重复发送，跨牧场同 ID 隔离', () async {
+    final db = RanchDatabase.memory();
+    addTearDown(db.close);
+    const other = RanchScope(userId: 'user-a', ranchId: 'ranch-b');
+    for (final ranch in [scope, other]) {
+      await db.queueFieldMutation(
+        ranch,
+        mutationId: 'first',
+        kind: 'finance_transaction',
+        targetId: 'first',
+        clientUuid: 'first',
+        payload: {'client_uuid': 'first'},
+      );
+    }
+    final sent = <String>[];
+    final client = CloudHttpClient(
+      Uri.parse('https://api.example.test'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((req) async {
+        final id = jsonDecode(req.body)['client_uuid'] as String;
+        sent.add(id);
+        return id == 'first'
+            ? http.Response('{"code":"VERSION_CONFLICT"}', 409)
+            : http.Response('{}', 503);
+      }),
+    );
+    addTearDown(client.close);
+    final media = SignedMediaTransport();
+    addTearDown(media.close);
+    final result = await RanchFieldMutationSync(db, client, media).submit(
+      scope,
+      kind: 'finance_transaction',
+      targetId: 'second',
+      clientUuid: 'second',
+      payload: {'client_uuid': 'second'},
+    );
+    expect(sent, ['first', 'second']);
+    expect(result?.clientUuid, 'second');
+    expect(result?.status, 'pending');
+    expect(result?.attempts, 1);
+    expect((await db.fieldMutation(scope, 'first'))?.status, 'failed');
+    expect((await db.fieldMutation(other, 'first'))?.status, 'pending');
+  });
 
   test('offline flock movement replays through scoped v2 endpoint', () async {
     final database = RanchDatabase.memory();
@@ -755,6 +869,7 @@ void main() {
 
         final history = await db.fieldMutationHistory(scope);
         expect(history, hasLength(1));
+        expect(find.text(strings.text('fieldMutationSynced')), findsOneWidget);
         final payload = jsonDecode(history.single.payloadJson);
         expect(payload['direction'], 'IN');
         expect(payload['amount'], 88.5);
