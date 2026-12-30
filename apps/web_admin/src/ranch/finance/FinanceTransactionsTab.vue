@@ -30,6 +30,7 @@ import {
   formatMoney,
   previewTax,
   TAX_CODES,
+  TX_SOURCES,
   type TaxCode,
   toNumber,
   type FinanceAccount,
@@ -132,6 +133,7 @@ const createForm = reactive({
   description: '',
 })
 
+const inventoryEntry = computed(() => editing.value?.source_type.startsWith('INVENTORY_'))
 const originalGst = computed(() => {
   const tx = editing.value
   if (!tx || tx.tax_code !== createForm.tax_code || tx.tax_inclusive !== createForm.tax_inclusive ||
@@ -266,9 +268,9 @@ const columns = computed<DataTableColumns<FinanceTransaction>>(() => [
     render: tx => {
       const primary = tx.description || tx.counterparty || t('financeSource_' + tx.source_type)
       const secondary = [
+        t('financeSource_' + tx.source_type),
         tx.counterparty && tx.description ? tx.counterparty : '',
         tx.invoice_no ? `#${tx.invoice_no}` : '',
-        t('financeSource_' + tx.source_type),
       ]
         .filter(Boolean)
         .join(' · ')
@@ -418,7 +420,8 @@ defineExpose({ openCreate, openExport: () => exportDrawer.value?.open(enterprise
           />
           <Choice
             v-model="sourceFilter"
-            :items="['MANUAL', 'FARM_TASK', 'LIVESTOCK_MOVEMENT', 'CSV_IMPORT']"
+            class="tx-source-filter"
+            :items="TX_SOURCES"
             prefix="financeSource_"
             empty="financeAllSources"
             data-testid="finance-tx-source-filter"
@@ -491,6 +494,7 @@ defineExpose({ openCreate, openExport: () => exportDrawer.value?.open(enterprise
           <NFormItem :label="t('financeTxDirection')" required>
             <Choice
               v-model="createForm.direction"
+              :disabled="inventoryEntry"
               :items="['IN', 'OUT']"
               prefix="financeDir_"
               data-testid="finance-tx-direction-select"
@@ -569,7 +573,7 @@ defineExpose({ openCreate, openExport: () => exportDrawer.value?.open(enterprise
             removable @remove="receipts.splice($event, 1)" />
         </NFormItem>
         <div class="check-card">
-          <NSwitch v-model:value="createForm.is_cash" data-testid="finance-tx-cash-checkbox" />
+          <NSwitch v-model:value="createForm.is_cash" :disabled="inventoryEntry" data-testid="finance-tx-cash-checkbox" />
           <span>{{ t('financeCashItem') }}</span>
         </div>
       </NForm>
@@ -785,6 +789,10 @@ defineExpose({ openCreate, openExport: () => exportDrawer.value?.open(enterprise
 .tx-filters :deep(.n-select) {
   width: 148px;
   max-width: 100%;
+}
+
+.tx-filters :deep(.n-select.tx-source-filter) {
+  width: 232px;
 }
 
 :deep(.tx-missing-account) {

@@ -55,7 +55,17 @@ async function pickByTestId(page, root, selectTestId, optionValue) {
   await page.getByTestId(`${selectTestId}-option-${optionValue}`).click()
 }
 
+const recentApi = new WeakMap()
+
 async function login(page, account) {
+  const recent = []
+  page.on('response', res => {
+    const path = new URL(res.url()).pathname
+    if (!path.startsWith('/api/')) return
+    recent.push(`${res.request().method()} ${path} HTTP ${res.status()}`)
+    if (recent.length > 12) recent.shift()
+  })
+  recentApi.set(page, recent)
   await page.goto(origin() + '/login')
   await page.getByTestId('login-account-field').locator('input').fill(account + '@example.test')
   await page.getByTestId('login-password-field').locator('input').fill('workspace-fixture-2026')
@@ -63,7 +73,7 @@ async function login(page, account) {
   await page.getByTestId('login-submit-btn').click()
   const result = await response
   if (result.status() === 400 && (await result.json()).code === 'LEGAL_VERSION_REQUIRED') {
-    await page.locator('#accept').check()
+    await page.getByTestId('login-legal-accept').check()
     const retry = page.waitForResponse(res => new URL(res.url()).pathname.endsWith('/auth/sessions'))
     await page.getByTestId('login-submit-btn').click()
     await assertOk(page, await retry, `login(${account})`)
@@ -97,6 +107,20 @@ async function apiJson(page, path, method = 'GET', body) {
 }
 
 export async function checkM7InventoryWhp({ browser, output }) {
+  try {
+    await runInventoryChecks(browser, output)
+  } catch (error) {
+    for (const context of browser.contexts()) {
+      for (const page of context.pages()) {
+        const alerts = await page.locator('[role="alert"]:visible, .n-message:visible').allTextContents()
+        console.error(recentApi.get(page), alerts)
+      }
+    }
+    throw error
+  }
+}
+
+async function runInventoryChecks(browser, output) {
   const owner = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN' })
   owner.setDefaultTimeout(12000)
 
@@ -316,6 +340,50 @@ export async function checkM7InventoryWhp({ browser, output }) {
   await owner.getByTestId('inventory-history-done-btn').click()
 
   // =========================================================================
+  // 同一物资补货、任务领用、财务来源筛选。
+  await owner.getByTestId(`inventory-restock-${drench.id}`).click()
+  await fillInputByTestId(owner, 'inventory-restock-qty-input', '5')
+  await fillInputByTestId(owner, 'inventory-restock-total-input', '12.50')
+  await fillInputByTestId(owner, 'inventory-restock-supplier-input', 'Test supplier')
+  await capture(owner, join(output, 'inventory-restock.png'))
+  const restockRes = responseFor(owner, 'POST', `/inventories/${drench.id}/restock`)
+  await owner.getByTestId('inventory-restock-submit-btn').click()
+  const received = await restockRes
+  await assertStatus(owner, received, 201, 'restock')
+  const restock = await received.json()
+  assert.equal(restock.unit_cost, 2.5)
+  await owner.getByTestId('inventory-restock-submit-btn').waitFor({ state: 'hidden' })
+  await owner.getByTestId(`inventory-history-${drench.id}`).click()
+  await owner.getByTestId(`inventory-restock-row-${restock.id}`).waitFor()
+  await owner.getByTestId('inventory-history-done-btn').click()
+
+  const task = await apiJson(owner, `/api/v1/ranches/${ranchId}/tasks`, 'POST', {
+    title: 'Drench ewes', target_type: 'FLOCK', target_id: flock.id,
+  })
+  await nav(owner, 'tasks')
+  await owner.getByTestId(`task-detail-${task.id}`).click()
+  await owner.getByTestId('task-add-inventory-btn').click()
+  await pickByTestId(owner, owner, 'task-inventory-select-0', drench.id)
+  await fillInputByTestId(owner, 'task-inventory-qty-0', '1.5')
+  await capture(owner, join(output, 'task-apply-stock.png'))
+  const completeRes = responseFor(owner, 'POST', `/tasks/${task.id}/complete`)
+  await owner.getByTestId('task-complete-btn').click()
+  const completed = await completeRes
+  await assertStatus(owner, completed, 200, 'complete with stock')
+  assert.equal(completed.request().postDataJSON().inventory_applications[0].target_id, flock.id)
+  await owner.getByTestId('task-detail-close-btn').click()
+  const applications = await apiJson(owner, `/api/v1/ranches/${ranchId}/inventories/${drench.id}/applications`)
+  const used = applications.find(row => row.task_id === task.id)
+  assert.equal(used.total_cost, 3.75)
+  await nav(owner, 'finance')
+  await owner.getByTestId('finance-tab-transactions').click()
+  await pickByTestId(owner, owner, 'finance-tx-source-filter', 'INVENTORY_RESTOCK')
+  await owner.getByTestId(`finance-tx-row-${restock.synced_tx_id}`).waitFor()
+  assert.equal(await owner.getByTestId(`finance-tx-row-${used.synced_tx_id}`).count(), 0)
+  await pickByTestId(owner, owner, 'finance-tx-source-filter', 'INVENTORY_APPLICATION')
+  await owner.getByTestId(`finance-tx-row-${used.synced_tx_id}`).waitFor()
+  assert.equal(await owner.getByTestId(`finance-tx-row-${restock.synced_tx_id}`).count(), 0)
+
   // 3. CROSS-SITE LINKAGE: Livestock Page Red W Capsule & SALE Compliance Modal
   // =========================================================================
   await nav(owner, 'livestock')
@@ -453,6 +521,10 @@ export async function checkM7InventoryWhp({ browser, output }) {
   const opApps = await opHistResp.json()
   assert.equal(Object.hasOwn(opApps[0], 'total_cost'), false, 'API must redact total_cost for operator')
   await op.getByTestId(`inventory-application-row-${appRecord.id}`).waitFor()
+  const redacted = op.getByTestId(`inventory-restock-row-${restock.id}`)
+  await redacted.waitFor()
+  assert.doesNotMatch(await redacted.innerText(), /12\.50|2\.50/)
+  assert.equal(await op.getByTestId(`inventory-restock-${drench.id}`).count(), 0)
   assert.equal(await op.getByTestId(`inventory-app-cost-${appRecord.id}`).count(), 0, 'operator must not see total_cost cell')
   assert.equal((await op.getByTestId('inventory-history-drawer').innerText()).includes('0.00'), false)
   await op.getByTestId('inventory-history-done-btn').click()
@@ -479,6 +551,10 @@ export async function checkM7InventoryWhp({ browser, output }) {
   await manager.getByTestId(`inventory-row-${drench.id}`).waitFor()
   assert.equal(await manager.getByTestId(`inventory-unit-cost-${drench.id}`).count(), 0, 'non-sensitive admin must not see unit cost')
   assert.equal(await manager.getByTestId(`inventory-total-value-${drench.id}`).count(), 0, 'non-sensitive admin must not see total value')
+  await manager.getByTestId(`inventory-restock-${drench.id}`).click()
+  await manager.getByTestId('inventory-restock-qty-input').waitFor()
+  assert.equal(await manager.getByTestId('inventory-restock-total-input').count(), 0)
+  assert.equal(await manager.getByTestId('inventory-restock-unit-cost-input').count(), 0)
   await manager.close()
 
   const viewer = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN' })
@@ -493,5 +569,5 @@ export async function checkM7InventoryWhp({ browser, output }) {
   assert.equal(await viewer.getByTestId(`inventory-unit-cost-${drench.id}`).count(), 0, 'viewer must not see unit cost')
   await viewer.close()
 
-  console.log('通过 M7-B 农资库存 CRUD、KPI 筛选、施用登记与 409 校验、权限脱敏及停药期红标 W 全站联动验收')
+  console.log('通过 M7-B 补货、任务领用、财务来源筛选、库存 CRUD、KPI 筛选、施用登记与 409 校验、权限脱敏及休药期联动验收')
 }

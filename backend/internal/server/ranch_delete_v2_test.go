@@ -9,7 +9,7 @@ import (
 func TestRanchDeletionChecksEveryV2FinanceAndOperationsTable(t *testing.T) {
 	h := newHarness(t)
 	owner := h.login("ranch-delete-v2@example.com")
-	checks := []string{"enterprises", "fixed_assets", "livestock_movements", "farm_tasks", "task_cost_items", "finance_accounts", "budget_plans", "budget_lines", "finance_transactions", "farm_inventories", "inventory_applications"}
+	checks := []string{"enterprises", "fixed_assets", "livestock_movements", "farm_tasks", "task_cost_items", "finance_accounts", "budget_plans", "budget_lines", "finance_transactions", "farm_inventories", "inventory_applications", "inventory_restocks"}
 	for _, table := range checks {
 		t.Run(table, func(t *testing.T) {
 			ranch := h.ranch(owner)
@@ -30,7 +30,7 @@ func TestRanchDeletionChecksEveryV2FinanceAndOperationsTable(t *testing.T) {
 			if err := h.pool.QueryRow(t.Context(), `INSERT INTO farm_tasks(ranch_id,title) VALUES($1,'Test task') RETURNING id::text`, ranch).Scan(&task); err != nil {
 				t.Fatal(err)
 			}
-			if table == "farm_inventories" || table == "inventory_applications" {
+			if table == "farm_inventories" || table == "inventory_applications" || table == "inventory_restocks" {
 				if err := h.pool.QueryRow(t.Context(), `INSERT INTO farm_inventories(ranch_id,category,name,unit) VALUES($1,'FEED','Test feed','kg') RETURNING id::text`, ranch).Scan(&inventory); err != nil {
 					t.Fatal(err)
 				}
@@ -46,6 +46,7 @@ func TestRanchDeletionChecksEveryV2FinanceAndOperationsTable(t *testing.T) {
 				"budget_lines":           `INSERT INTO budget_lines(ranch_id,plan_id,enterprise_id,account_id,month_date,calc_mode,budget_amount) VALUES($1,$2,$3,$4,'2026-07-01','FIXED',1)`,
 				"finance_transactions":   `INSERT INTO finance_transactions(ranch_id,tx_date,direction,amount,created_by) VALUES($1,'2026-12-01','OUT',1,$2)`,
 				"farm_inventories":       `INSERT INTO farm_inventories(ranch_id,category,name,unit) VALUES($1,'FEED','Target feed','kg')`,
+				"inventory_restocks":     `INSERT INTO inventory_restocks(ranch_id,inventory_id,restock_date,quantity_added,unit_cost,total_cost,created_by) VALUES($1,$2,'2026-12-01',1,2,2,$3)`,
 				"inventory_applications": `INSERT INTO inventory_applications(ranch_id,inventory_id,target_type,target_id,applied_date,quantity_used,created_by) VALUES($1,$2,'FLOCK',$3,'2026-12-01',1,$4)`,
 			}
 			var err error
@@ -60,6 +61,8 @@ func TestRanchDeletionChecksEveryV2FinanceAndOperationsTable(t *testing.T) {
 				_, err = h.pool.Exec(t.Context(), seed[table], ranch, plan, enterprise, account)
 			case "finance_transactions":
 				_, err = h.pool.Exec(t.Context(), seed[table], ranch, owner.id)
+			case "inventory_restocks":
+				_, err = h.pool.Exec(t.Context(), seed[table], ranch, inventory, owner.id)
 			case "inventory_applications":
 				_, err = h.pool.Exec(t.Context(), seed[table], ranch, inventory, flock, owner.id)
 			default:

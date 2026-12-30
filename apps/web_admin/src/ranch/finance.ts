@@ -4,7 +4,10 @@ export type CalcMode = 'FIXED' | 'DRIVER'
 export type DriverType = 'PER_HEAD_TREATMENT' | 'PER_HA_INPUT' | 'LABOUR_HOURS' | 'PERCENT_OF_BASE'
 export type TxDirection = 'IN' | 'OUT'
 export type TxStatus = 'PENDING_REVIEW' | 'CONFIRMED' | 'VOID'
-export type TxSourceType = 'MANUAL' | 'FARM_TASK' | 'LIVESTOCK_MOVEMENT' | 'CSV_IMPORT'
+export const TX_SOURCES = [
+  'MANUAL', 'FARM_TASK', 'LIVESTOCK_MOVEMENT', 'CSV_IMPORT', 'INVENTORY_RESTOCK', 'INVENTORY_APPLICATION',
+] as const
+export type TxSourceType = typeof TX_SOURCES[number]
 
 export const TAX_CODES = ['GST_10', 'GST_FREE', 'BAS_EXCLUDED'] as const
 export type TaxCode = typeof TAX_CODES[number]

@@ -1,12 +1,15 @@
 package farm_task
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
+	"moxton-ranch/backend/internal/apierror"
 	"moxton-ranch/backend/internal/device_camera"
+	"moxton-ranch/backend/internal/inventory"
 	p "moxton-ranch/backend/internal/platform"
 )
 
@@ -233,15 +236,26 @@ func (s *Service) saveProgress(r *p.Request, id, status string, body map[string]
 	if err := s.saveCosts(r, id, body["cost_items"]); err != nil {
 		return err
 	}
-	_, err := r.DB.Exec(r.Context(), `UPDATE farm_tasks SET
+	applications, _ := body["inventory_applications"].([]any)
+	if len(applications) > 0 && status != "DONE" {
+		return p.Validation()
+	}
+	var targetType, targetID string
+	err := r.DB.QueryRow(r.Context(), `UPDATE farm_tasks SET
 		status=coalesce(nullif($3,''),status),
 		completed_at=CASE WHEN $3='DONE' THEN clock_timestamp() ELSE completed_at END,
 		actual_qty=coalesce(($4::jsonb->>'actual_qty')::numeric,actual_qty),
 		photos=coalesce($4::jsonb->'photos',photos),
 		version=version+1,updated_at=clock_timestamp()
-		WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL`, r.RanchID, id, status, p.JSON(body))
+		WHERE ranch_id=$1 AND id=$2 AND deleted_at IS NULL
+		RETURNING target_type,coalesce(target_id::text,'')`, r.RanchID, id, status, p.JSON(body)).Scan(&targetType, &targetID)
 	if err != nil || status != "DONE" {
 		return err
+	}
+	if len(applications) > 0 {
+		if err := inventory.ApplyForTask(r, id, targetType, targetID, applications); err != nil {
+			return err
+		}
 	}
 	return syncCostTransactions(r, id)
 }
@@ -300,7 +314,14 @@ func (s *Service) syncBatch(r *p.Request) (any, error) {
 		}
 		if status != "DONE" {
 			if err := s.saveProgress(r, id, next, item); err != nil {
-				fail("VALIDATION_FAILED")
+				var failure *apierror.Error
+				if errors.As(err, &failure) {
+					fail(failure.Code)
+				} else if errors.Is(err, pgx.ErrNoRows) {
+					fail("NOT_FOUND")
+				} else {
+					fail("VALIDATION_FAILED")
+				}
 				continue
 			}
 		}

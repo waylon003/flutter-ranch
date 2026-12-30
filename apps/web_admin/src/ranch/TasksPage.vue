@@ -30,7 +30,7 @@ import {
   type PageKpiItem,
 } from '../components/ui'
 import { ApiError, useSession } from '../session'
-import { datePickerFormat, formatDisplayDate } from './date'
+import { datePickerFormat, formatDisplayDate, todayIso } from './date'
 import IconGlyph from './IconGlyph.vue'
 import ZoneBadge from './ZoneBadge.vue'
 import { zoneColorMap } from './zoneColors'
@@ -48,6 +48,25 @@ import {
 
 type TargetType = 'ZONE' | 'FLOCK' | 'FIXED_ASSET' | 'DEVICE' | 'NONE'
 type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'
+
+interface InventoryItem {
+  id: string
+  name: string
+  batch_no: string | null
+  remaining_qty: number
+  unit: string
+  is_active: boolean
+}
+
+interface TaskApplication {
+  client_uuid: string
+  inventory_id: string | null
+  quantity_used: number | null
+  target_type: 'FLOCK' | 'ZONE'
+  target_id: string | null
+  applied_date: string
+  notes: string
+}
 
 interface CostItem {
   id?: string
@@ -99,7 +118,7 @@ interface Asset {
 
 const { t, locale } = useI18n()
 const route = useRoute()
-const { api, effectivePerms, ranch } = useRanch()
+const { api, effectivePerms, ranch, canOperateAssets } = useRanch()
 const store = createPhotoStore(api, 'tasks', ranch.id)
 const editField = ref<InstanceType<typeof PhotoField>>()
 const completeField = ref<InstanceType<typeof PhotoField>>()
@@ -123,9 +142,11 @@ const enterprises = ref<Enterprise[]>([])
 const busy = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
-const action = useAction(error =>
-  error instanceof ApiError && error.code === 'TASK_ALREADY_DONE' ? 'taskAlreadyDone' : errorKey(error),
-)
+const action = useAction(error => {
+  if (error instanceof ApiError && error.code === 'INSUFFICIENT_STOCK') return 'insufficientStock'
+  if (error instanceof ApiError && error.code === 'TASK_ALREADY_DONE') return 'taskAlreadyDone'
+  return errorKey(error)
+})
 const currentUserId = ref('')
 
 const q = ref('')
@@ -159,6 +180,40 @@ const blank = () => ({
 const form = reactive(blank())
 const actualQty = ref<number | null>(null)
 const costs = ref<CostItem[]>([])
+const applications = ref<TaskApplication[]>([])
+const inventory = ref<InventoryItem[]>([])
+const inventoryAction = useAction()
+const inventoryOptions = computed(() =>
+  inventory.value.filter(item => item.is_active).map(item => ({
+    id: item.id,
+    name: [item.name, item.batch_no, `${item.remaining_qty} ${item.unit}`].filter(Boolean).join(' · '),
+  })),
+)
+const activeFlocks = computed(() => flocks.value.filter(flock => flock.status === 'active'))
+const applicationsIncomplete = computed(() =>
+  applications.value.some(item =>
+    !item.inventory_id || !item.target_id || !item.applied_date || (item.quantity_used ?? 0) <= 0,
+  ),
+)
+
+function addApplication() {
+  const task = selected.value!
+  applications.value.push({
+    client_uuid: crypto.randomUUID(),
+    inventory_id: null,
+    quantity_used: null,
+    target_type: task.target_type === 'ZONE' ? 'ZONE' : 'FLOCK',
+    target_id: ['FLOCK', 'ZONE'].includes(task.target_type) ? task.target_id : null,
+    applied_date: todayIso(ranch.time_zone),
+    notes: '',
+  })
+}
+
+function loadInventory() {
+  return inventoryAction.run(async () => {
+    inventory.value = await api<InventoryItem[]>('/inventories')
+  })
+}
 
 const zoneColors = computed(() => zoneColorMap(zones.value))
 const hasFilters = computed(() => !!(q.value.trim() || statusFilter.value || categoryFilter.value || dateFilter.value))
@@ -359,6 +414,10 @@ function openDetail(item: FarmTask) {
   selected.value = item
   actualQty.value = item.actual_qty
   costs.value = item.cost_items.map(cost => ({ ...cost }))
+  applications.value = []
+  if (canOperateAssets && canAct(item) && ['TODO', 'IN_PROGRESS'].includes(item.status)) {
+    void loadInventory()
+  }
   dialog.value = 'detail'
 }
 
@@ -427,6 +486,7 @@ function complete() {
     const completed = await api<FarmTask>('/tasks/' + selected.value!.id + '/complete', 'POST', {
       actual_qty: actualQty.value ?? undefined,
       cost_items,
+      inventory_applications: applications.value.length ? applications.value : undefined,
     })
     selected.value = completed
     actualQty.value = completed.actual_qty
@@ -983,6 +1043,86 @@ onMounted(refresh)
           />
         </NFormItem>
 
+        <section
+          v-if="canOperateAssets && selected.status !== 'DONE' && canAct(selected)"
+          class="cost-section task-inventory"
+          data-testid="task-inventory-section"
+        >
+          <div class="cost-section__head">
+            <h3>{{ t('taskInventory') }}</h3>
+            <NButton
+              size="small"
+              data-testid="task-add-inventory-btn"
+              :loading="inventoryAction.busy.value"
+              :disabled="!inventoryOptions.length || !!inventoryAction.error.value"
+              @click="addApplication"
+            >
+              + {{ t('taskAddInventory') }}
+            </NButton>
+          </div>
+          <div v-if="inventoryAction.error.value" class="alert" role="alert">
+            {{ t(inventoryAction.error.value) }}
+            <NButton text data-testid="task-inventory-retry-btn" @click="loadInventory">{{ t('refresh') }}</NButton>
+          </div>
+          <small v-else-if="!inventoryAction.busy.value" class="muted">
+            {{ t(inventoryOptions.length ? 'taskInventoryHint' : 'taskNoInventory') }}
+          </small>
+          <div
+            v-for="(item, index) in applications" :key="item.client_uuid"
+            class="cost-card" :data-testid="'task-inventory-row-' + index"
+          >
+            <div class="m-form-grid">
+              <NFormItem :label="t('invNameLabel')" class="span-all" required>
+                <Choice
+                  v-model="item.inventory_id"
+                  :items="inventoryOptions"
+                  :data-testid="'task-inventory-select-' + index"
+                />
+              </NFormItem>
+              <NFormItem :label="t('invQuantityUsed')" required>
+                <NInputNumber
+                  v-model:value="item.quantity_used"
+                  :min="0.0001" :precision="4" :show-button="false"
+                  :input-props="inputTestAttrs('task-inventory-qty-' + index, { required: true })"
+                />
+              </NFormItem>
+              <NFormItem :label="t('invAppliedDate')" required>
+                <NDatePicker
+                  v-model:formatted-value="item.applied_date"
+                  type="date" value-format="yyyy-MM-dd" :format="datePickerFormat(locale)"
+                  :data-testid="'task-inventory-date-' + index"
+                />
+              </NFormItem>
+              <NFormItem :label="t('invTargetType')" required>
+                <Choice
+                  v-model="item.target_type"
+                  :items="['FLOCK', 'ZONE']"
+                  prefix="invTargetType_"
+                  :data-testid="'task-inventory-target-type-' + index"
+                  @change="item.target_id = null"
+                />
+              </NFormItem>
+              <NFormItem :label="t('invTarget')" required>
+                <Choice
+                  v-model="item.target_id"
+                  :items="item.target_type === 'ZONE' ? zones : activeFlocks"
+                  :data-testid="'task-inventory-target-' + index"
+                />
+              </NFormItem>
+              <NFormItem :label="t('notes')" class="span-all">
+                <NInput v-model:value="item.notes" :maxlength="255"
+                  :input-props="inputTestAttrs('task-inventory-notes-' + index)" />
+              </NFormItem>
+            </div>
+            <div class="cost-card__foot">
+              <NButton text type="error" size="small" :data-testid="'task-inventory-remove-' + index"
+                @click="applications.splice(index, 1)">
+                {{ t('remove') }}
+              </NButton>
+            </div>
+          </div>
+        </section>
+
         <section class="cost-section">
           <div class="cost-section__head">
             <h3>{{ t('taskCostItems') }}</h3>
@@ -1104,7 +1244,7 @@ onMounted(refresh)
           type="primary"
           :loading="action.busy.value"
           data-testid="task-complete-btn"
-          :disabled="costsIncomplete"
+          :disabled="costsIncomplete || applicationsIncomplete"
           @click="complete"
         >
           {{ t('taskComplete') }}
@@ -1411,6 +1551,9 @@ onMounted(refresh)
   color: var(--ink);
 }
 
+.task-inventory {
+  margin: 20px 0;
+}
 .cost-section {
   display: grid;
   gap: 12px;

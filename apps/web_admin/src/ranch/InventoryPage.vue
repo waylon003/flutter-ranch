@@ -65,6 +65,19 @@ interface FarmInventory {
   updated_at: string
 }
 
+interface InventoryRestock {
+  id: string
+  restock_date: string
+  quantity_added: number
+  unit_cost?: number
+  total_cost?: number
+  batch_no: string | null
+  expiry_date: string | null
+  counterparty: string
+  invoice_no: string
+  notes: string | null
+}
+
 interface InventoryApplication {
   id: string
   ranch_id: string
@@ -135,12 +148,13 @@ const inventories = ref<FarmInventory[]>([])
 const flocks = ref<Flock[]>([])
 const zones = ref<Zone[]>([])
 const applications = ref<InventoryApplication[]>([])
+const restocks = ref<InventoryRestock[]>([])
 
 const activeCategory = ref<InventoryCategory>('LIVESTOCK_TREATMENT')
 const stockFilter = ref<StockAlertFilter>('')
 const searchQuery = ref('')
 
-const modal = ref<'' | 'create' | 'edit' | 'apply' | 'history' | 'delete'>('')
+const modal = ref<'' | 'create' | 'edit' | 'apply' | 'restock' | 'history' | 'delete'>('')
 const selected = ref<FarmInventory | null>(null)
 const applyClientUuid = ref('')
 
@@ -510,6 +524,52 @@ async function confirmDelete() {
   })
 }
 
+function blankRestock() {
+  return {
+    client_uuid: crypto.randomUUID(),
+    restock_date: todayIso(ranch.time_zone),
+    quantity_added: null as number | null,
+    unit_cost: null as number | null,
+    total_cost: null as number | null,
+    batch_no: '',
+    expiry_date: null as string | null,
+    counterparty: '',
+    invoice_no: '',
+    notes: '',
+  }
+}
+
+const restockForm = ref(blankRestock())
+const restockDisabled = computed(() =>
+  !restockForm.value.restock_date || (restockForm.value.quantity_added ?? 0) <= 0,
+)
+
+function openRestock(item: FarmInventory) {
+  selected.value = item
+  error.value = ''
+  restockForm.value = blankRestock()
+  modal.value = 'restock'
+}
+
+async function submitRestock() {
+  if (!selected.value || restockDisabled.value || busy.value) return
+  const path = `/inventories/${selected.value.id}/restock`
+  const { unit_cost, total_cost, ...input } = restockForm.value
+  await run(async () => {
+    await api(path, 'POST', {
+      ...input,
+      batch_no: input.batch_no.trim() || null,
+      counterparty: input.counterparty.trim(),
+      invoice_no: input.invoice_no.trim(),
+      notes: input.notes.trim() || null,
+      ...(canEditCost.value ? { unit_cost, total_cost } : {}),
+    })
+    await loadData()
+    modal.value = ''
+    toast.success(t('invRestockSaved'))
+  })
+}
+
 function openApply(item: FarmInventory) {
   selected.value = item
   error.value = ''
@@ -547,10 +607,14 @@ async function submitApply() {
 async function openHistory(item: FarmInventory) {
   selected.value = item
   applications.value = []
+  restocks.value = []
   historyAction.error.value = ''
   modal.value = 'history'
   await historyAction.run(async () => {
-    applications.value = await api<InventoryApplication[]>(`/inventories/${item.id}/applications`)
+    ;[applications.value, restocks.value] = await Promise.all([
+      api<InventoryApplication[]>(`/inventories/${item.id}/applications`),
+      api<InventoryRestock[]>(`/inventories/${item.id}/restocks`),
+    ])
   })
 }
 
@@ -696,9 +760,21 @@ const columns = computed<DataTableColumns<FarmInventory>>(() => {
     key: 'actions',
     title: t('actions'),
     align: 'right',
-    width: 212,
+    width: canAdminAssets ? 318 : 212,
     render: item =>
       h('div', { class: 'inv-actions-cell' }, [
+        canAdminAssets
+          ? h(
+              NButton,
+              {
+                size: 'tiny',
+                disabled: busy.value || !item.is_active,
+                'data-testid': 'inventory-restock-' + item.id,
+                onClick: () => openRestock(item),
+              },
+              { default: () => t('invRestock') },
+            )
+          : null,
         canOperateAssets
           ? h(
               NButton,
@@ -736,6 +812,43 @@ const columns = computed<DataTableColumns<FarmInventory>>(() => {
       ]),
   })
 
+  return cols
+})
+
+const showRestockCosts = computed(() =>
+  canEditCost.value && restocks.value.some(row => row.unit_cost != null || row.total_cost != null),
+)
+const restockColumns = computed<DataTableColumns<InventoryRestock>>(() => {
+  const cols: DataTableColumns<InventoryRestock> = [
+    {
+      key: 'restock_date', title: t('invRestockDate'), minWidth: 120,
+      render: row => renderCellStack(formatDisplayDate(row.restock_date, locale.value), row.notes || undefined),
+    },
+    {
+      key: 'quantity_added', title: t('invAddedQty'), align: 'right', width: 108,
+      render: row => renderNumCell(formatQty(row.quantity_added), { suffix: selected.value?.unit }),
+    },
+    {
+      key: 'batch_no', title: t('invBatchNo') + ' / ' + t('invExpiryDate'), minWidth: 140,
+      render: row => renderCellStack(row.batch_no || '—', formatDisplayDate(row.expiry_date, locale.value)),
+    },
+    {
+      key: 'counterparty', title: t('invSupplier') + ' / ' + t('financeInvoiceNo'), minWidth: 155,
+      render: row => renderCellStack(row.counterparty || '—', row.invoice_no || undefined),
+    },
+  ]
+  if (showRestockCosts.value) {
+    cols.push(
+      {
+        key: 'unit_cost', title: t('invCostPerUnit'), align: 'right', width: 112,
+        render: row => formatNullableCurrency(row.unit_cost, 4),
+      },
+      {
+        key: 'total_cost', title: t('invRestockTotal'), align: 'right', width: 112,
+        render: row => formatNullableCurrency(row.total_cost),
+      },
+    )
+  }
   return cols
 })
 
@@ -891,7 +1004,7 @@ onMounted(refresh)
       :loading="busy"
       :filtered="hasFilters"
       empty-icon="inventory"
-      :scroll-x="showInventoryCosts ? 960 : 760"
+      :scroll-x="(showInventoryCosts ? 960 : 760) + (canAdminAssets ? 106 : 0)"
       @clear="clearFilters"
     >
       <template #empty-action>
@@ -1026,6 +1139,82 @@ onMounted(refresh)
       </NFormItem>
       <NFormItem v-if="modal === 'edit'" :label="t('invActive')">
         <NSwitch v-model:value="form.is_active" data-testid="inventory-active-switch" />
+      </NFormItem>
+    </NForm>
+  </MFormDrawer>
+
+  <MFormDrawer
+    :show="modal === 'restock' && !!selected"
+    :title="t('invRestock')"
+    :subtitle="selected ? `${selected.name} · ${formatQty(selected.remaining_qty)} ${selected.unit}` : undefined"
+    wide
+    :busy="busy"
+    :error="error"
+    action="invRestock"
+    :disabled="restockDisabled"
+    submit-test-id="inventory-restock-submit-btn"
+    cancel-test-id="inventory-restock-cancel-btn"
+    @cancel="modal = ''; error = ''"
+    @submit="submitRestock"
+  >
+    <NForm label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="submitRestock">
+      <NFormItem :label="t('invRestockDate')" required>
+        <NDatePicker
+          v-model:formatted-value="restockForm.restock_date"
+          type="date"
+          value-format="yyyy-MM-dd"
+          :format="datePickerFormat(locale)"
+          data-testid="inventory-restock-date-input"
+        />
+      </NFormItem>
+      <NFormItem :label="`${t('invAddedQty')} (${selected?.unit})`" required>
+        <NInputNumber
+          v-model:value="restockForm.quantity_added"
+          :min="0.0001" :precision="4" :show-button="false"
+          :input-props="inputTestAttrs('inventory-restock-qty-input', { required: true })"
+        />
+      </NFormItem>
+      <template v-if="canEditCost">
+        <NFormItem :label="t('invRestockTotal')">
+          <NInputNumber
+            v-model:value="restockForm.total_cost"
+            :disabled="restockForm.unit_cost != null"
+            :min="0" :precision="2" :show-button="false" clearable
+            :input-props="inputTestAttrs('inventory-restock-total-input')"
+          />
+        </NFormItem>
+        <NFormItem :label="t('invCostPerUnit')">
+          <NInputNumber
+            v-model:value="restockForm.unit_cost"
+            :disabled="restockForm.total_cost != null"
+            :min="0" :precision="4" :show-button="false" clearable
+            :input-props="inputTestAttrs('inventory-restock-unit-cost-input')"
+          />
+        </NFormItem>
+        <small class="span-all muted">{{ t('invRestockPriceHint') }}</small>
+      </template>
+      <NFormItem :label="t('invBatchNo')">
+        <NInput v-model:value="restockForm.batch_no" :maxlength="64"
+          :input-props="inputTestAttrs('inventory-restock-batch-input')" />
+      </NFormItem>
+      <NFormItem :label="t('invExpiryDate')">
+        <NDatePicker
+          v-model:formatted-value="restockForm.expiry_date"
+          type="date" value-format="yyyy-MM-dd" :format="datePickerFormat(locale)"
+          clearable data-testid="inventory-restock-expiry-input"
+        />
+      </NFormItem>
+      <NFormItem :label="t('invSupplier')">
+        <NInput v-model:value="restockForm.counterparty" :maxlength="100"
+          :input-props="inputTestAttrs('inventory-restock-supplier-input')" />
+      </NFormItem>
+      <NFormItem :label="t('financeInvoiceNo')">
+        <NInput v-model:value="restockForm.invoice_no" :maxlength="64"
+          :input-props="inputTestAttrs('inventory-restock-invoice-input')" />
+      </NFormItem>
+      <NFormItem :label="t('notes')" class="span-all">
+        <NInput v-model:value="restockForm.notes" type="textarea" :rows="2" :maxlength="255"
+          :input-props="inputTestAttrs('inventory-restock-notes-input')" />
       </NFormItem>
     </NForm>
   </MFormDrawer>
@@ -1184,6 +1373,19 @@ onMounted(refresh)
         </div>
       </div>
 
+      <strong>{{ t('invRestockHistory') }}</strong>
+      <MDataTable
+        :columns="restockColumns"
+        :data="restocks"
+        :row-key="row => row.id"
+        :row-props="row => ({ 'data-testid': 'inventory-restock-row-' + row.id })"
+        :loading="historyAction.busy.value"
+        empty-icon="inventory"
+        empty-label="invRestockEmpty"
+        size="small"
+        :scroll-x="showRestockCosts ? 760 : 530"
+      />
+      <strong>{{ t('invApplyHistory') }}</strong>
       <MDataTable
         :columns="applicationColumns"
         :data="applications"
