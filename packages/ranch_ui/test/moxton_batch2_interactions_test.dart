@@ -46,6 +46,31 @@ void main() {
         ),
         1.0,
       );
+      // 上滑超阈值或紧凑态继续上抛应触发折叠。
+      expect(
+        MoxtonMapCameraMath.shouldCollapseMap(
+          currentProgress: 1.25,
+          startProgress: 0.5,
+          velocityY: 0,
+        ),
+        isTrue,
+      );
+      expect(
+        MoxtonMapCameraMath.shouldCollapseMap(
+          currentProgress: 1.05,
+          startProgress: 1.0,
+          velocityY: -400,
+        ),
+        isTrue,
+      );
+      expect(
+        MoxtonMapCameraMath.shouldCollapseMap(
+          currentProgress: 0.85,
+          startProgress: 0.5,
+          velocityY: 0,
+        ),
+        isFalse,
+      );
       // 详情抽屉短拖不关闭，下拉超阈值或快滑关闭。
       expect(
         MoxtonMapCameraMath.shouldDismissSheet(

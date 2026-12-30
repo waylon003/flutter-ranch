@@ -80,7 +80,6 @@ Map<String, HomeProduct> homeProducts(
             ),
             style: Theme.of(context).textTheme.labelMedium,
           ),
-          details: large ? Text(strings.text('cameraGuide')) : null,
         );
       },
     ),

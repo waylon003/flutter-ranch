@@ -70,6 +70,13 @@ class _FinancePageState extends ConsumerState<FinancePage> {
   bool? _pendingBasis;
   int _requestId = 0;
   String? _error;
+  final _topToast = MoxtonTopToastController();
+
+  @override
+  void dispose() {
+    _topToast.dispose();
+    super.dispose();
+  }
 
   Map<String, dynamic> get _finance =>
       (ref.watch(activeRanchMembershipProvider)?.effectivePerms['finance']
@@ -163,18 +170,14 @@ class _FinancePageState extends ConsumerState<FinancePage> {
             : _selectedMonthIndex.clamp(0, months.length - 1);
         _error = null;
       });
-      showMoxtonToast(
-        context,
+      _topToast.show(
         tr(next ? 'financeCashApplied' : 'financeAllApplied'),
+        type: MoxtonToastType.info,
       );
     } on Object {
       if (!mounted || request != _requestId) return;
       setState(() => _pendingBasis = null);
-      showMoxtonToast(
-        context,
-        tr('financeBasisFailed'),
-        type: MoxtonToastType.error,
-      );
+      _topToast.show(tr('financeBasisFailed'), type: MoxtonToastType.error);
     }
   }
 
@@ -340,117 +343,127 @@ class _FinancePageState extends ConsumerState<FinancePage> {
               label: Text(tr('financeAddTransaction')),
             )
           : null,
-      body: _loading
-          ? Padding(
-              padding: MoxtonSpacing.pageInsets(context),
-              child: const MoxtonSkeletonList(count: 3),
-            )
-          : _error != null
-          ? RanchStateView(
-              state: RanchViewState.error,
-              title: tr(_error!),
-              actionLabel: tr('retry'),
-              onAction: () {
-                setState(() {
-                  _loading = true;
-                  _error = null;
-                });
-                _load();
-              },
-            )
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(
-                  MoxtonSpacing.page,
-                  MoxtonSpacing.tight,
-                  MoxtonSpacing.page,
-                  math.max(104.0, MediaQuery.paddingOf(context).bottom + 96.0),
-                ),
-                children: [
-                  if (_plans.isNotEmpty)
-                    MoxtonSelectField<String>(
-                      label: tr('financePlan'),
-                      value: _planId,
-                      items: [for (final plan in _plans) plan['id'] as String],
-                      itemLabel: (id) =>
-                          _plans
-                                  .where((p) => p['id'] == id)
-                                  .firstOrNull?['name']
-                              as String? ??
-                          '',
-                      onChanged: (value) {
-                        if (value == null) return;
-                        setState(() => _planId = value);
-                        _load();
-                      },
+      body: MoxtonTopToastHost(
+        controller: _topToast,
+        child: _loading
+            ? Padding(
+                padding: MoxtonSpacing.pageInsets(context),
+                child: const MoxtonSkeletonList(count: 3),
+              )
+            : _error != null
+            ? RanchStateView(
+                state: RanchViewState.error,
+                title: tr(_error!),
+                actionLabel: tr('retry'),
+                onAction: () {
+                  setState(() {
+                    _loading = true;
+                    _error = null;
+                  });
+                  _load();
+                },
+              )
+            : RefreshIndicator(
+                onRefresh: _load,
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    MoxtonSpacing.page,
+                    MoxtonSpacing.tight,
+                    MoxtonSpacing.page,
+                    math.max(
+                      104.0,
+                      MediaQuery.paddingOf(context).bottom + 96.0,
                     ),
-                  const SizedBox(height: MoxtonSpacing.tight),
-                  MoxtonMonthlySwipeCard(
-                    title: tr('financeThisMonth'),
-                    pages: monthPages,
-                    selectedIndex: safeMonthIndex,
-                    onSelectedIndexChanged: (next) =>
-                        setState(() => _selectedMonthIndex = next),
-                    prevTooltip: tr('financePrevMonth'),
-                    nextTooltip: tr('financeNextMonth'),
-                    swipeHint: monthPages.length > 1
-                        ? tr('financeSwipeMonthHint')
-                        : null,
-                    emptyText: tr('financeMonthEmpty'),
                   ),
-                  MlaMarketSection(
-                    scope: scope,
-                    topSpacing: MoxtonSpacing.tight,
-                    bottomSpacing: 0,
-                  ),
-                  if (_plans.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(MoxtonSpacing.section),
-                      child: Text(tr('financeNoPlan')),
+                  children: [
+                    if (_plans.isNotEmpty)
+                      MoxtonSelectField<String>(
+                        label: tr('financePlan'),
+                        value: _planId,
+                        items: [
+                          for (final plan in _plans) plan['id'] as String,
+                        ],
+                        itemLabel: (id) =>
+                            _plans
+                                    .where((p) => p['id'] == id)
+                                    .firstOrNull?['name']
+                                as String? ??
+                            '',
+                        onChanged: (value) {
+                          if (value == null) return;
+                          setState(() => _planId = value);
+                          _load();
+                        },
+                      ),
+                    const SizedBox(height: MoxtonSpacing.tight),
+                    MoxtonMonthlySwipeCard(
+                      title: tr('financeThisMonth'),
+                      pages: monthPages,
+                      selectedIndex: safeMonthIndex,
+                      onSelectedIndexChanged: (next) =>
+                          setState(() => _selectedMonthIndex = next),
+                      prevTooltip: tr('financePrevMonth'),
+                      nextTooltip: tr('financeNextMonth'),
+                      emptyText: tr('financeMonthEmpty'),
                     ),
-                  if (_report.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: MoxtonSpacing.tight),
-                      child: MoxtonCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            MoxtonSectionTitle(title: tr('financeFiscalYear')),
-                            for (final section in [
-                              'INCOME',
-                              'DIRECT_COST',
-                              if (_sensitive) 'LABOUR',
-                              'OVERHEAD',
-                            ])
-                              _sectionLine(
-                                switch (section) {
-                                  'INCOME' => tr('financeIncome'),
-                                  'DIRECT_COST' => tr('financeDirectCost'),
-                                  'LABOUR' => tr('financeLabour'),
-                                  _ => tr('financeOverhead'),
-                                },
-                                (_report['budget'] as Map?)?[section],
-                                (_report['actual'] as Map?)?[section],
-                                isIncome: section == 'INCOME',
+                    if (_plans.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(MoxtonSpacing.section),
+                        child: Text(tr('financeNoPlan')),
+                      ),
+                    if (_report.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          top: MoxtonSpacing.tight,
+                        ),
+                        child: MoxtonCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              MoxtonSectionTitle(
+                                title: tr('financeFiscalYear'),
                               ),
-                            if (_sensitive && _report['operating_net'] != null)
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  top: MoxtonSpacing.tight,
+                              for (final section in [
+                                'INCOME',
+                                'DIRECT_COST',
+                                if (_sensitive) 'LABOUR',
+                                'OVERHEAD',
+                              ])
+                                _sectionLine(
+                                  switch (section) {
+                                    'INCOME' => tr('financeIncome'),
+                                    'DIRECT_COST' => tr('financeDirectCost'),
+                                    'LABOUR' => tr('financeLabour'),
+                                    _ => tr('financeOverhead'),
+                                  },
+                                  (_report['budget'] as Map?)?[section],
+                                  (_report['actual'] as Map?)?[section],
+                                  isIncome: section == 'INCOME',
                                 ),
-                                child: Text(
-                                  '${tr('financeFiscalYearNet')}  ${_money(_report['operating_net'])}',
-                                  style: MoxtonType.count,
+                              if (_sensitive &&
+                                  _report['operating_net'] != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: MoxtonSpacing.tight,
+                                  ),
+                                  child: Text(
+                                    '${tr('financeFiscalYearNet')}  ${_money(_report['operating_net'])}',
+                                    style: MoxtonType.count,
+                                  ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
+                    MlaMarketSection(
+                      scope: scope,
+                      topSpacing: MoxtonSpacing.tight,
+                      bottomSpacing: 0,
                     ),
-                ],
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 

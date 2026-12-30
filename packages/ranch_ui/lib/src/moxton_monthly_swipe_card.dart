@@ -232,35 +232,24 @@ class _MoxtonMonthlySwipeCardState extends State<MoxtonMonthlySwipeCard>
                   ),
                 ),
                 if (widget.pages.length > 1)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: MoxtonSpacing.iconGap,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: MoxtonColors.surfaceRaised,
-                      borderRadius: BorderRadius.circular(MoxtonRadius.pill),
-                      border: Border.all(color: MoxtonColors.border),
-                    ),
-                    child: Text(
-                      '${safeIndex + 1} / ${widget.pages.length}',
-                      style: text.labelSmall?.copyWith(
-                        fontFeatures: MoxtonType.figures,
-                      ),
+                  Text(
+                    '${safeIndex + 1} / ${widget.pages.length}',
+                    style: text.labelSmall?.copyWith(
+                      color: MoxtonColors.textMuted,
+                      fontFeatures: MoxtonType.figures,
                     ),
                   ),
               ],
             ),
-            const SizedBox(height: MoxtonSpacing.tight),
+            const SizedBox(height: MoxtonSpacing.iconGap),
             Container(
               padding: const EdgeInsets.symmetric(
                 horizontal: MoxtonSpacing.inline,
-                vertical: MoxtonSpacing.inline,
+                vertical: 2,
               ),
               decoration: BoxDecoration(
                 color: MoxtonColors.surfaceRaised,
-                borderRadius: BorderRadius.circular(MoxtonRadius.pill),
-                border: Border.all(color: MoxtonColors.border),
+                borderRadius: BorderRadius.circular(MoxtonRadius.control),
               ),
               child: Row(
                 children: [
@@ -321,12 +310,9 @@ class _MoxtonMonthlySwipeCardState extends State<MoxtonMonthlySwipeCard>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(MoxtonSpacing.tight),
-                    decoration: BoxDecoration(
-                      color: MoxtonColors.surfaceRaised,
-                      borderRadius: BorderRadius.circular(MoxtonRadius.control),
-                      border: Border.all(color: MoxtonColors.border),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: MoxtonSpacing.iconGap,
                     ),
                     child: AnimatedSwitcher(
                       duration: duration,
@@ -350,45 +336,49 @@ class _MoxtonMonthlySwipeCardState extends State<MoxtonMonthlySwipeCard>
                           ),
                         );
                       },
-                      child: Column(
+                      child: SizedBox(
                         key: ValueKey('${page.monthKey}-${page.summaryValue}'),
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            page.summaryLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: text.labelSmall,
-                          ),
-                          const SizedBox(height: 4),
-                          FittedBox(
-                            alignment: AlignmentDirectional.centerStart,
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              page.summaryValue,
-                              maxLines: 1,
-                              style: MoxtonType.value.copyWith(
-                                fontSize: 26,
-                                fontFeatures: MoxtonType.figures,
-                              ),
-                            ),
-                          ),
-                          if (page.summarySecondary != null &&
-                              page.summarySecondary!.isNotEmpty) ...[
-                            const SizedBox(height: 2),
+                        width: double.infinity,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Text(
-                              page.summarySecondary!,
-                              maxLines: 2,
+                              page.summaryLabel,
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: text.bodySmall?.copyWith(
-                                fontFeatures: MoxtonType.figures,
+                              style: text.labelSmall,
+                            ),
+                            const SizedBox(height: 4),
+                            FittedBox(
+                              alignment: AlignmentDirectional.centerStart,
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                page.summaryValue,
+                                maxLines: 1,
+                                style: MoxtonType.value.copyWith(
+                                  fontSize: 30,
+                                  fontFeatures: MoxtonType.figures,
+                                ),
                               ),
                             ),
+                            if (page.summarySecondary != null &&
+                                page.summarySecondary!.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                page.summarySecondary!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: text.bodySmall?.copyWith(
+                                  fontFeatures: MoxtonType.figures,
+                                ),
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
+                  const Divider(),
                   const SizedBox(height: MoxtonSpacing.inline),
                   AnimatedBuilder(
                     animation: _metricsController,
@@ -446,28 +436,29 @@ class _MetricRow extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.only(top: MoxtonSpacing.tight),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: MoxtonSpacing.tight,
+                runSpacing: 2,
                 children: [
-                  Expanded(
-                    child: Text(
-                      metric.label,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.bodyMedium?.copyWith(
-                        color: MoxtonColors.textPrimary,
-                      ),
+                  Text(
+                    metric.label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodyMedium?.copyWith(
+                      color: MoxtonColors.textPrimary,
                     ),
                   ),
-                  const SizedBox(width: MoxtonSpacing.iconGap),
-                  Flexible(
-                    flex: 2,
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerEnd,
                     child: Text(
                       '${metric.actualText} / ${metric.budgetText}',
                       textAlign: TextAlign.end,
+                      maxLines: 1,
                       style: MoxtonType.tooltip.copyWith(
                         color: metric.isOverBudget
                             ? MoxtonColors.error

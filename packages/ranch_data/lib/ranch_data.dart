@@ -6,3 +6,5 @@ export 'src/cloud_wool_sync.dart';
 export 'src/cloud_reports.dart';
 export 'src/batch_attribution.dart';
 export 'src/farm_inventory.dart';
+export 'src/asset_snapshot.dart';
+export 'src/private_photo_cache.dart';

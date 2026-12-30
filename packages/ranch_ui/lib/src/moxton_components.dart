@@ -853,148 +853,294 @@ class MoxtonDeviceCard extends StatelessWidget {
         opacity: editing && !selected ? 0.72 : 1.0,
         child: Stack(
           children: [
-            Column(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(
-                        start: MoxtonSpacing.card,
-                        end: MoxtonSpacing.inline,
-                        top: MoxtonSpacing.inline,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            icon,
-                            size: MoxtonIconSize.prominent,
-                            color: MoxtonColors.accentBright,
+            if (isLarge)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      start: MoxtonSpacing.card,
+                      end: MoxtonSpacing.inline,
+                      top: 6,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Icon(
+                          icon,
+                          size: MoxtonIconSize.prominent,
+                          color: MoxtonColors.accentBright,
+                        ),
+                        const SizedBox(width: MoxtonSpacing.tight),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                name,
+                                style: text.titleMedium,
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (serial != name) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  serial,
+                                  style: text.bodySmall,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ],
                           ),
-                          const Spacer(),
-                          if (editing)
-                            Padding(
-                              padding: const EdgeInsets.all(10),
-                              child: AnimatedContainer(
-                                duration:
-                                    MediaQuery.disableAnimationsOf(context)
-                                    ? Duration.zero
-                                    : const Duration(milliseconds: 150),
-                                width: 24,
-                                height: 24,
-                                decoration: BoxDecoration(
+                        ),
+                        if (editing)
+                          Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: AnimatedContainer(
+                              duration: MediaQuery.disableAnimationsOf(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 150),
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? MoxtonColors.accentBright
+                                    : MoxtonColors.surfaceRaised,
+                                shape: BoxShape.circle,
+                                border: Border.all(
                                   color: selected
                                       ? MoxtonColors.accentBright
-                                      : MoxtonColors.surfaceRaised,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
+                                      : MoxtonColors.textMuted,
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: selected
+                                  ? const Icon(
+                                      Icons.check,
+                                      size: 16,
+                                      color: MoxtonColors.accentOn,
+                                    )
+                                  : null,
+                            ),
+                          )
+                        else
+                          IconButton(
+                            tooltip: RanchStrings.of(
+                              context,
+                            ).text('homeCardOptions', {'name': name}),
+                            onPressed: onOptions,
+                            icon: const Icon(
+                              Icons.more_horiz,
+                              color: MoxtonColors.textSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      MoxtonSpacing.card,
+                      0,
+                      editing && selected && scope?.onQuickResize != null
+                          ? MoxtonSpacing.card + 44
+                          : MoxtonSpacing.card,
+                      MoxtonSpacing.tight,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: kMinInteractiveDimension,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                child: Wrap(
+                                  spacing: MoxtonSpacing.tight,
+                                  runSpacing: 2,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    status,
+                                    MoxtonZoneBadge(
+                                      label: zone,
+                                      color: scope?.zoneColor,
+                                      assigned: scope?.zoneColor != null,
+                                      onTap: scope?.zoneColor == null
+                                          ? null
+                                          : (onZoneTap ?? scope?.onZoneTap),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (!editing && quickAction != null) ...[
+                                const SizedBox(width: MoxtonSpacing.iconGap),
+                                quickAction!,
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (details != null) ...[
+                          const SizedBox(height: MoxtonSpacing.iconGap),
+                          const Divider(),
+                          const SizedBox(height: MoxtonSpacing.iconGap),
+                          details!,
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              )
+            else
+              Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          start: MoxtonSpacing.card,
+                          end: MoxtonSpacing.inline,
+                          top: MoxtonSpacing.inline,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              icon,
+                              size: MoxtonIconSize.prominent,
+                              color: MoxtonColors.accentBright,
+                            ),
+                            const Spacer(),
+                            if (editing)
+                              Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: AnimatedContainer(
+                                  duration:
+                                      MediaQuery.disableAnimationsOf(context)
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 150),
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
                                     color: selected
                                         ? MoxtonColors.accentBright
-                                        : MoxtonColors.textMuted,
-                                    width: 1.5,
+                                        : MoxtonColors.surfaceRaised,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: selected
+                                          ? MoxtonColors.accentBright
+                                          : MoxtonColors.textMuted,
+                                      width: 1.5,
+                                    ),
                                   ),
+                                  child: selected
+                                      ? const Icon(
+                                          Icons.check,
+                                          size: 16,
+                                          color: MoxtonColors.accentOn,
+                                        )
+                                      : null,
                                 ),
-                                child: selected
-                                    ? const Icon(
-                                        Icons.check,
-                                        size: 16,
-                                        color: MoxtonColors.accentOn,
-                                      )
-                                    : null,
+                              )
+                            else
+                              IconButton(
+                                tooltip: RanchStrings.of(
+                                  context,
+                                ).text('homeCardOptions', {'name': name}),
+                                onPressed: onOptions,
+                                icon: const Icon(
+                                  Icons.more_horiz,
+                                  color: MoxtonColors.textSecondary,
+                                ),
                               ),
-                            )
-                          else
-                            IconButton(
-                              tooltip: RanchStrings.of(
-                                context,
-                              ).text('homeCardOptions', {'name': name}),
-                              onPressed: onOptions,
-                              icon: const Icon(
-                                Icons.more_horiz,
-                                color: MoxtonColors.textSecondary,
-                              ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: MoxtonSpacing.card,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            name,
-                            style: text.titleMedium,
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (serial != name) ...[
-                            const SizedBox(height: MoxtonSpacing.inline),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: MoxtonSpacing.card,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
                             Text(
-                              serial,
-                              style: text.bodySmall,
+                              name,
+                              style: text.titleMedium,
                               maxLines: 1,
                               softWrap: false,
                               overflow: TextOverflow.ellipsis,
                             ),
-                          ],
-                          MoxtonZoneBadge(
-                            label: zone,
-                            color: scope?.zoneColor,
-                            assigned: scope?.zoneColor != null,
-                            onTap: scope?.zoneColor == null
-                                ? null
-                                : (onZoneTap ?? scope?.onZoneTap),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    MoxtonSpacing.card,
-                    0,
-                    MoxtonSpacing.card,
-                    MoxtonSpacing.card,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minHeight: kMinInteractiveDimension,
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(child: status),
-                            if (!editing && quickAction != null) ...[
-                              const SizedBox(width: MoxtonSpacing.inline),
-                              quickAction!,
+                            if (serial != name) ...[
+                              const SizedBox(height: MoxtonSpacing.inline),
+                              Text(
+                                serial,
+                                style: text.bodySmall,
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ],
+                            MoxtonZoneBadge(
+                              label: zone,
+                              color: scope?.zoneColor,
+                              assigned: scope?.zoneColor != null,
+                              onTap: scope?.zoneColor == null
+                                  ? null
+                                  : (onZoneTap ?? scope?.onZoneTap),
+                            ),
                           ],
                         ),
                       ),
-                      if (details != null) ...[
-                        const SizedBox(height: MoxtonSpacing.tight),
-                        const Divider(),
-                        const SizedBox(height: MoxtonSpacing.tight),
-                        details!,
-                      ],
                     ],
                   ),
-                ),
-              ],
-            ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      MoxtonSpacing.card,
+                      0,
+                      MoxtonSpacing.card,
+                      MoxtonSpacing.card,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: kMinInteractiveDimension,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(child: status),
+                              if (!editing && quickAction != null) ...[
+                                const SizedBox(width: MoxtonSpacing.inline),
+                                quickAction!,
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (details != null) ...[
+                          const SizedBox(height: MoxtonSpacing.tight),
+                          const Divider(),
+                          const SizedBox(height: MoxtonSpacing.tight),
+                          details!,
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             if (editing && selected && scope?.onQuickResize != null)
               PositionedDirectional(
                 end: 6,

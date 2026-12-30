@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -124,6 +125,42 @@ class SignedMediaTransport {
       );
     }
   }
+
+  /// 业务照片的签名响应不含原始摘要，缩略图也会重新编码。
+  /// 独立于下方要求摘要校验的测毛下载，仍使用相同的地址和重定向限制。
+  Future<Uint8List> downloadPhoto(String url) =>
+      _transfer('OBJECT_DOWNLOAD_FAILED', () async {
+        const timeout = Duration(seconds: 20);
+        final response = await _send(
+          http.Request('GET', _url(url)),
+        ).timeout(timeout);
+        if (response.statusCode != 200) {
+          await response.stream.listen(null).cancel();
+          throw const RanchFailure(
+            FailureKind.network,
+            code: 'OBJECT_DOWNLOAD_FAILED',
+          );
+        }
+        final bytes = BytesBuilder(copy: false);
+        await for (final chunk in response.stream.timeout(timeout)) {
+          if (bytes.length + chunk.length > maxDownloadBytes) {
+            throw const RanchFailure(
+              FailureKind.validation,
+              code: 'PHOTO_TOO_LARGE',
+            );
+          }
+          bytes.add(chunk);
+        }
+        if (bytes.isEmpty ||
+            (response.contentLength != null &&
+                bytes.length != response.contentLength)) {
+          throw const RanchFailure(
+            FailureKind.network,
+            code: 'OBJECT_DOWNLOAD_FAILED',
+          );
+        }
+        return bytes.takeBytes();
+      });
 
   Future<File> download(
     Map<String, dynamic> signed,

@@ -97,7 +97,10 @@ class WoolBatchAttribution extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text("${t('batchContext')} · $label", style: text.bodyMedium),
-          if (detail && record.currentFlockKnown && record.isTagged)
+          if (detail &&
+              record.currentFlockKnown &&
+              record.isTagged &&
+              record.currentFlockId != flock)
             Text(
               "${t('batchCurrent')} · ${options.names[record.currentFlockId] ?? record.currentFlockId ?? t('batchNone')}",
             ),

@@ -51,6 +51,7 @@ class MoxtonSyncQueuePill extends StatelessWidget {
     this.failedCount = 0,
     this.photoPendingCount = 0,
     this.busy = false,
+    this.offline = false,
     super.key,
   });
 
@@ -61,19 +62,27 @@ class MoxtonSyncQueuePill extends StatelessWidget {
   final int failedCount;
   final int photoPendingCount;
   final bool busy;
+  final bool offline;
 
   @override
   Widget build(BuildContext context) {
     final reduced = MediaQuery.disableAnimationsOf(context);
     final hasIssue = failedCount > 0;
+    final hasPending = totalCount > 0 && doneCount < totalCount;
     final allDone = totalCount > 0 && doneCount >= totalCount && !hasIssue;
     final accent = hasIssue
         ? MoxtonColors.error
+        : offline && hasPending
+        ? MoxtonColors.warning
+        : offline
+        ? MoxtonColors.offline
         : allDone
         ? MoxtonColors.success
         : MoxtonColors.accentBright;
     final icon = hasIssue
         ? Icons.sync_problem_rounded
+        : offline
+        ? Icons.cloud_off_outlined
         : allDone
         ? Icons.cloud_done_outlined
         : Icons.sync_rounded;
@@ -104,8 +113,8 @@ class MoxtonSyncQueuePill extends StatelessWidget {
                     : const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
                 padding: const EdgeInsets.symmetric(
-                  horizontal: MoxtonSpacing.regular,
-                  vertical: MoxtonSpacing.iconGap,
+                  horizontal: MoxtonSpacing.tight,
+                  vertical: 7,
                 ),
                 decoration: BoxDecoration(
                   color: hasIssue
@@ -116,13 +125,19 @@ class MoxtonSyncQueuePill extends StatelessWidget {
                       : MoxtonColors.surfaceRaised,
                   borderRadius: BorderRadius.circular(MoxtonRadius.pill),
                   border: Border.all(
-                    color: accent.withValues(alpha: hasIssue ? 0.7 : 0.45),
+                    color: accent.withValues(
+                      alpha: hasIssue
+                          ? 0.7
+                          : offline && hasPending
+                          ? 0.55
+                          : 0.45,
+                    ),
                   ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (busy && !reduced && !hasIssue)
+                    if (busy && !reduced && !hasIssue && !offline)
                       SizedBox(
                         width: 16,
                         height: 16,
@@ -130,23 +145,24 @@ class MoxtonSyncQueuePill extends StatelessWidget {
                       )
                     else
                       Icon(icon, size: MoxtonIconSize.small, color: accent),
-                    const SizedBox(width: MoxtonSpacing.iconGap),
+                    const SizedBox(width: 6),
                     Flexible(
                       child: Text(
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: text.labelLarge?.copyWith(
+                        style: text.labelMedium?.copyWith(
                           color: MoxtonColors.textPrimary,
+                          fontWeight: FontWeight.w600,
                           fontFeatures: MoxtonType.figures,
                         ),
                       ),
                     ),
                     if (totalCount > 0) ...[
-                      const SizedBox(width: MoxtonSpacing.iconGap),
+                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
+                          horizontal: 6,
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
@@ -185,7 +201,7 @@ class MoxtonSyncQueuePill extends StatelessWidget {
                     const Icon(
                       Icons.expand_less_rounded,
                       size: MoxtonIconSize.small,
-                      color: MoxtonColors.textSecondary,
+                      color: MoxtonColors.textMuted,
                     ),
                   ],
                 ),

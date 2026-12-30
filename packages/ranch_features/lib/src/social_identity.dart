@@ -113,60 +113,75 @@ class _SocialSettingsState extends ConsumerState<_SocialSettings> {
   @override
   Widget build(BuildContext context) {
     String label(String key) => identityText(context, key);
-    if (rows == null && failure == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: MoxtonSpacing.section),
-      child: MoxtonCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              label('socialSettings'),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            if (rows != null)
-              for (final key in _providers.keys.where(
+    final visibleKeys = rows == null
+        ? const <String>[]
+        : _providers.keys
+              .where(
                 (k) =>
                     availableProviders.contains(k) ||
                     rows!.any((e) => e['provider'] == k),
-              ))
-                Builder(
-                  builder: (context) {
-                    final row = rows!
-                        .where((e) => e['provider'] == key)
-                        .firstOrNull;
-                    final action = label(
-                      row == null ? 'socialBind' : 'socialRemove',
-                    );
-                    final locked = row != null && row['can_unlink'] != true;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(label('${_providers[key]}Name')),
-                            ),
-                            TextButton(
-                              onPressed: busy || locked || provider != null
-                                  ? null
-                                  : () => start(key, row == null),
-                              child: Text(action),
-                            ),
-                          ],
-                        ),
-                        if (row?['provider_email'] != null)
+              )
+              .toList(growable: false);
+    if (visibleKeys.isEmpty && failure == null) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final key in visibleKeys)
+          Builder(
+            builder: (context) {
+              final row = rows!.where((e) => e['provider'] == key).firstOrNull;
+              final action = label(row == null ? 'socialBind' : 'socialRemove');
+              final locked = row != null && row['can_unlink'] != true;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const _AccountGroupDivider(),
+                  _AccountSettingRow(
+                    key: ValueKey('account-social-$key-row'),
+                    leading: key == 'google'
+                        ? const MoxtonGoogleLogo(size: 20)
+                        : key == 'apple'
+                        ? const MoxtonAppleLogo(size: 20)
+                        : const Icon(
+                            Icons.link,
+                            size: MoxtonIconSize.regular,
+                            color: MoxtonColors.textSecondary,
+                          ),
+                    title: label('${_providers[key]}Name'),
+                    value: row?['provider_email'] as String?,
+                    actionLabel: action,
+                    onAction: busy || locked || provider != null
+                        ? null
+                        : () => start(key, row == null),
+                  ),
+                  if (locked)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        MoxtonSpacing.card + 24 + MoxtonSpacing.tight,
+                        0,
+                        MoxtonSpacing.card,
+                        MoxtonSpacing.tight,
+                      ),
+                      child: Text(
+                        label('socialLast'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  if (provider == key)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        MoxtonSpacing.card,
+                        0,
+                        MoxtonSpacing.card,
+                        MoxtonSpacing.card,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
                           Text(
-                            row!['provider_email'] as String,
+                            label('socialVerify'),
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
-                        if (locked)
-                          Text(
-                            label('socialLast'),
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        if (provider == key) ...[
-                          Text(label('socialVerify')),
                           const SizedBox(height: MoxtonSpacing.tight),
                           TextFormField(
                             controller: code,
@@ -179,6 +194,7 @@ class _SocialSettingsState extends ConsumerState<_SocialSettings> {
                           ),
                           Wrap(
                             alignment: WrapAlignment.end,
+                            spacing: MoxtonSpacing.iconGap,
                             children: [
                               TextButton(
                                 onPressed: busy ? null : () => setState(clear),
@@ -193,17 +209,23 @@ class _SocialSettingsState extends ConsumerState<_SocialSettings> {
                             ],
                           ),
                         ],
-                      ],
-                    );
-                  },
-                ),
-            MoxtonErrorBanner(
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        if (failure != null) ...[
+          if (visibleKeys.isEmpty) const _AccountGroupDivider(),
+          Padding(
+            padding: const EdgeInsets.all(MoxtonSpacing.card),
+            child: MoxtonErrorBanner(
               notice: failure,
               onDismiss: () => setState(() => failure = null),
             ),
-          ],
-        ),
-      ),
+          ),
+        ],
+      ],
     );
   }
 }

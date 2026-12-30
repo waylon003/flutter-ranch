@@ -7,6 +7,7 @@ export 'src/device_management.dart';
 export 'src/cloud_queue_page.dart';
 export 'src/field_mutation_sync.dart';
 export 'src/fixed_assets_page.dart';
+export 'src/private_photo.dart';
 export 'src/farm_tasks_page.dart';
 export 'src/ranch_calendar_page.dart';
 export 'src/ranch_operations_page.dart';

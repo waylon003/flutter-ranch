@@ -179,6 +179,8 @@ void main() {
 
     final btn = find.byKey(const ValueKey('livestock-reports-entry-btn'));
     expect(btn, findsOneWidget);
+    expect(find.text('Reports'), findsOneWidget);
+    expect(find.byTooltip('Wool & hardware reports'), findsOneWidget);
     expect(tester.getSize(btn).height, greaterThanOrEqualTo(48));
     await tester.tap(btn);
     await tester.pumpAndSettle();

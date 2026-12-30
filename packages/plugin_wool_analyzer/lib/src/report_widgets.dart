@@ -352,68 +352,75 @@ class _WoolReportsPageState extends ConsumerState<WoolReportsPage> {
               Row(
                 children: [
                   Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        spacing: MoxtonSpacing.iconGap,
-                        children: [
-                          MoxtonFilterPill(
-                            label:
-                                batchLabels[_batch] ??
-                                strings.text('uiAllBatches3f37df'),
-                            active: _batch != null,
-                            onTap: () => _pickOption(
-                              title: strings.text('uiAllBatches3f37df'),
-                              allLabel: strings.text('uiAllBatches3f37df'),
-                              options: batches,
-                              labels: batchLabels,
-                              current: _batch,
-                              onSelected: (v) => setState(() => _batch = v),
+                    child: MoxtonEdgeFadeScroll(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsetsDirectional.only(
+                          end: MoxtonSpacing.regular,
+                        ),
+                        child: Row(
+                          spacing: MoxtonSpacing.iconGap,
+                          children: [
+                            MoxtonFilterPill(
+                              label:
+                                  batchLabels[_batch] ??
+                                  strings.text('uiAllBatches3f37df'),
+                              active: _batch != null,
+                              onTap: () => _pickOption(
+                                title: strings.text('uiAllBatches3f37df'),
+                                allLabel: strings.text('uiAllBatches3f37df'),
+                                options: batches,
+                                labels: batchLabels,
+                                current: _batch,
+                                onSelected: (v) => setState(() => _batch = v),
+                              ),
                             ),
-                          ),
-                          MoxtonFilterPill(
-                            label:
-                                _animal ?? strings.text('uiAllEarTags56fea5'),
-                            active: _animal != null,
-                            onTap: () => _pickOption(
-                              title: strings.text('uiAllEarTags56fea5'),
-                              allLabel: strings.text('uiAllEarTags56fea5'),
-                              options: animals,
-                              current: _animal,
-                              onSelected: (v) => setState(() {
-                                _animal = v;
-                                if (v != null) _identity = WoolIdentity.tagged;
-                              }),
-                              searchable: true,
+                            MoxtonFilterPill(
+                              label:
+                                  _animal ?? strings.text('uiAllEarTags56fea5'),
+                              active: _animal != null,
+                              onTap: () => _pickOption(
+                                title: strings.text('uiAllEarTags56fea5'),
+                                allLabel: strings.text('uiAllEarTags56fea5'),
+                                options: animals,
+                                current: _animal,
+                                onSelected: (v) => setState(() {
+                                  _animal = v;
+                                  if (v != null) {
+                                    _identity = WoolIdentity.tagged;
+                                  }
+                                }),
+                                searchable: true,
+                              ),
                             ),
-                          ),
-                          MoxtonFilterPill(
-                            label: _dates == null
-                                ? strings.text('filterDates')
-                                : '${_shortDate(_dates!.start)}–${_shortDate(_dates!.end)}',
-                            active: _dates != null,
-                            leadingIcon: Icons.date_range_outlined,
-                            onTap: () => _openTimeBatchFilter(
-                              allRecords: all,
-                              batches: batches,
-                              batchLabels: batchLabels,
-                              batchCounts: batchCounts,
-                              initialIndex: 0,
+                            MoxtonFilterPill(
+                              label: _dates == null
+                                  ? strings.text('filterDates')
+                                  : '${_shortDate(_dates!.start)}–${_shortDate(_dates!.end)}',
+                              active: _dates != null,
+                              leadingIcon: Icons.date_range_outlined,
+                              onTap: () => _openTimeBatchFilter(
+                                allRecords: all,
+                                batches: batches,
+                                batchLabels: batchLabels,
+                                batchCounts: batchCounts,
+                                initialIndex: 0,
+                              ),
                             ),
-                          ),
-                          MoxtonFilterPill(
-                            label: moreCount > 0
-                                ? '${strings.text('reportFilterMore')} · $moreCount'
-                                : strings.text('reportFilterMore'),
-                            active: moreCount > 0,
-                            leadingIcon: Icons.tune,
-                            trailingIcon: null,
-                            onTap: () => _openMoreFilters(
-                              devices: devices,
-                              flocks: flocks,
+                            MoxtonFilterPill(
+                              label: moreCount > 0
+                                  ? '${strings.text('reportFilterMore')} · $moreCount'
+                                  : strings.text('reportFilterMore'),
+                              active: moreCount > 0,
+                              leadingIcon: Icons.tune,
+                              trailingIcon: null,
+                              onTap: () => _openMoreFilters(
+                                devices: devices,
+                                flocks: flocks,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -2220,47 +2227,50 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: MoxtonSpacing.regular),
-        MoxtonCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              StreamBuilder<List<LocalWoolRecord>>(
-                stream: comparable,
-                builder: (context, snapshot) => Text(
-                  snapshot.hasData && snapshot.data!.isNotEmpty
-                      ? RanchStrings.of(
-                          context,
-                        ).text('uiRetestComparison5f7e58', {
-                          'p0':
-                              Localizations.localeOf(context).languageCode ==
-                                  'zh'
-                              ? (snapshot.data!
-                                    .map((value) => value.animalId)
-                                    .join('、'))
-                              : (snapshot.data!
-                                    .map((value) => value.animalId)
-                                    .join(', ')),
-                        })
-                      : RanchStrings.of(
-                          context,
-                        ).text('uiRetestGroupNoS8c793d', {
-                          'p0': '${record.record['retest_group'] ?? '—'}',
-                          'p1': '${record.record['retest_number']}',
-                          'p2': '${record.record['elapsed_seconds'] ?? '—'}',
-                        }),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-              StreamBuilder<List<LocalWoolRecord>>(
-                stream: comparable,
-                builder: (context, snapshot) {
-                  final history = (snapshot.data ?? const <LocalWoolRecord>[])
-                      .where((p) => p.recordId != record.recordId)
-                      .toList(growable: false);
-                  if (history.isEmpty) return const SizedBox.shrink();
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+        StreamBuilder<List<LocalWoolRecord>>(
+          stream: comparable,
+          builder: (context, snapshot) {
+            final history = (snapshot.data ?? const <LocalWoolRecord>[])
+                .where((p) => p.recordId != record.recordId)
+                .toList(growable: false);
+            final hasRetestMeta = record.record['retest_group'] != null;
+            if (history.isEmpty && !hasRetestMeta) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.only(top: MoxtonSpacing.regular),
+              child: MoxtonCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      history.isNotEmpty
+                          ? RanchStrings.of(
+                              context,
+                            ).text('uiRetestComparison5f7e58', {
+                              'p0':
+                                  Localizations.localeOf(
+                                        context,
+                                      ).languageCode ==
+                                      'zh'
+                                  ? (history
+                                        .map((value) => value.animalId)
+                                        .join('、'))
+                                  : (history
+                                        .map((value) => value.animalId)
+                                        .join(', ')),
+                            })
+                          : RanchStrings.of(
+                              context,
+                            ).text('uiRetestGroupNoS8c793d', {
+                              'p0': '${record.record['retest_group'] ?? '—'}',
+                              'p1': '${record.record['retest_number']}',
+                              'p2':
+                                  '${record.record['elapsed_seconds'] ?? '—'}',
+                            }),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    if (history.isNotEmpty) ...[
                       const SizedBox(height: MoxtonSpacing.tight),
                       const Divider(),
                       const SizedBox(height: MoxtonSpacing.tight),
@@ -2306,11 +2316,11 @@ class _WoolRecordPageState extends ConsumerState<WoolRecordPage> {
                               ),
                         ),
                     ],
-                  );
-                },
+                  ],
+                ),
               ),
-            ],
-          ),
+            );
+          },
         ),
         const SizedBox(height: MoxtonSpacing.regular),
         Row(
@@ -2376,7 +2386,7 @@ Widget _histogramCard({
   ),
 );
 
-class WoolHistogramChart extends StatelessWidget {
+class WoolHistogramChart extends StatefulWidget {
   const WoolHistogramChart({
     required this.bins,
     required this.binWidthUm,
@@ -2393,15 +2403,46 @@ class WoolHistogramChart extends StatelessWidget {
   final ValueChanged<int?>? onBinSelected;
 
   @override
+  State<WoolHistogramChart> createState() => _WoolHistogramChartState();
+}
+
+class _WoolHistogramChartState extends State<WoolHistogramChart> {
+  bool _fullRange = false;
+
+  int? _activeEndBin(List<int> bins) {
+    if (bins.length <= 64) return null;
+    var lastNonZero = -1;
+    for (var i = bins.length - 1; i >= 0; i--) {
+      if (bins[i] > 0) {
+        lastNonZero = i;
+        break;
+      }
+    }
+    if (lastNonZero < 0) return null;
+    final padded = ((lastNonZero + 8) / 16).ceil() * 16;
+    final clamped = padded.clamp(32, bins.length);
+    if (clamped >= (bins.length * 0.65).floor()) return null;
+    return clamped;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context);
-    final overview = bins.length == 31;
+    final allBins = widget.bins;
+    final binWidthUm = widget.binWidthUm;
+    final stepLabel = widget.stepLabel;
+    final overview = allBins.length == 31;
+    final activeEnd = _activeEndBin(allBins);
+    final canZoom = activeEnd != null;
+    final displayBins = (canZoom && !_fullRange)
+        ? allBins.sublist(0, activeEnd)
+        : allBins;
     var maximum = 0;
     var peakIndex = 0;
     var totalFibers = 0;
-    final cumulative = List<int>.filled(bins.length, 0);
-    for (var i = 0; i < bins.length; i++) {
-      final count = bins[i];
+    final cumulative = List<int>.filled(displayBins.length, 0);
+    for (var i = 0; i < displayBins.length; i++) {
+      final count = displayBins[i];
       totalFibers += count;
       cumulative[i] = totalFibers;
       if (count > maximum) {
@@ -2444,7 +2485,7 @@ class WoolHistogramChart extends StatelessWidget {
     final tickWidth = labelWidth(
       overview
           ? strings.text('histogramLastTick')
-          : '${(255 * binWidthUm).toInt()}',
+          : '${((displayBins.length - 1) * binWidthUm).toInt()}',
     );
     final bottomAxisHeight =
         scaler.scale(MoxtonType.axis.fontSize!) * 1.2 + MoxtonSpacing.iconGap;
@@ -2457,36 +2498,32 @@ class WoolHistogramChart extends StatelessWidget {
       details: [
         MoxtonChartMetricDetail(
           label: strings.text('chartDetailPeak'),
-          value: bins.isEmpty ? '—' : rangeFor(peakIndex),
+          value: displayBins.isEmpty ? '—' : rangeFor(peakIndex),
           highlight: true,
         ),
         MoxtonChartMetricDetail(
           label: strings.text('chartDetailFibers'),
-          value: bins.isEmpty ? '0' : '${bins[peakIndex]}',
-        ),
-        MoxtonChartMetricDetail(
-          label: strings.text('chartDetailStep'),
-          value: stepLabel,
+          value: displayBins.isEmpty ? '0' : '${displayBins[peakIndex]}',
         ),
       ],
     );
 
-    return Semantics(
+    final chart = Semantics(
       label: strings.text('uiBinHistogramb0b0bb', {
-        'p0': '${bins.length}',
+        'p0': '${allBins.length}',
         'p1': stepLabel,
       }),
       child: MoxtonChartScrubFrame(
-        itemCount: bins.length,
+        itemCount: displayBins.length,
         plotLeftInset: axisWidth,
         plotRightInset: tickWidth / 2,
         plotTopInset: MoxtonSpacing.regular,
         plotBottomInset: bottomAxisHeight,
-        plotHeight: plotHeight,
-        onSelectionChanged: onBinSelected,
+        plotHeight: widget.plotHeight,
+        onSelectionChanged: widget.onBinSelected,
         restingSummary: restingMeta,
         binBuilder: (index) {
-          final count = bins[index];
+          final count = displayBins[index];
           final range = rangeFor(index);
           return MoxtonChartBinMeta(
             rangeLabel: range,
@@ -2520,10 +2557,16 @@ class WoolHistogramChart extends StatelessWidget {
                 1.0,
                 double.infinity,
               );
-              final pitch = plotWidth / bins.length;
-              final barWidth = pitch * (overview ? .72 : .92);
-              var showInterval = overview ? 5 : 32;
-              while (showInterval < bins.length &&
+              final pitch = plotWidth / displayBins.length;
+              final barWidth = pitch * (overview ? .72 : .88);
+              var showInterval = overview
+                  ? 5
+                  : displayBins.length <= 64
+                  ? 8
+                  : displayBins.length <= 128
+                  ? 16
+                  : 32;
+              while (showInterval < displayBins.length &&
                   showInterval * pitch < tickWidth + MoxtonSpacing.tight) {
                 showInterval *= 2;
               }
@@ -2559,7 +2602,7 @@ class WoolHistogramChart extends StatelessWidget {
                         getTitlesWidget: (value, meta) {
                           final index = value.toInt();
                           if (index < 0 ||
-                              index >= bins.length ||
+                              index >= displayBins.length ||
                               index % showInterval != 0) {
                             return const SizedBox.shrink();
                           }
@@ -2601,12 +2644,12 @@ class WoolHistogramChart extends StatelessWidget {
                   ),
                   borderData: FlBorderData(show: false),
                   barGroups: [
-                    for (var index = 0; index < bins.length; index++)
+                    for (var index = 0; index < displayBins.length; index++)
                       BarChartGroupData(
                         x: index,
                         barRods: [
                           BarChartRodData(
-                            toY: bins[index].toDouble(),
+                            toY: displayBins[index].toDouble(),
                             width: barWidth,
                             gradient: _barGradient(
                               overview: overview,
@@ -2627,6 +2670,32 @@ class WoolHistogramChart extends StatelessWidget {
           ),
         ),
       ),
+    );
+
+    if (!canZoom) return chart;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: TextButton(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(
+                horizontal: MoxtonSpacing.iconGap,
+              ),
+            ),
+            onPressed: () => setState(() => _fullRange = !_fullRange),
+            child: Text(
+              strings.text(
+                _fullRange ? 'chartZoomActiveRange' : 'chartZoomFullRange',
+              ),
+            ),
+          ),
+        ),
+        chart,
+      ],
     );
   }
 

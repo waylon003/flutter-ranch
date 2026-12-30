@@ -393,6 +393,86 @@ void main() {
     expect(error, isA<RanchFailure>());
     expect((error as RanchFailure).code, 'PHOTO_INTEGRITY_FAILED');
   });
+
+  test(
+    'accepts unknown manifest fields, Content-Type parameters and uppercase SHA-256',
+    () async {
+      final database = RanchDatabase.memory();
+      final directory = await Directory.systemTemp.createTemp(
+        'ranch-photo-tolerant-',
+      );
+      const bytes = [0xFF, 0xD8, 0xFF, 0xD9];
+      final upperDigest = sha256.convert(bytes).toString().toUpperCase();
+      await database.persistBoardImport(photoImport());
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/photo/manifest') {
+          return http.Response(
+            jsonEncode({
+              'record_id': recordId,
+              'extra_manifest_field': 'ok',
+              'photos': [
+                {
+                  'photo_index': 0,
+                  'variant': 'preview',
+                  'available': true,
+                  'content_type': 'IMAGE/JPEG; charset=binary',
+                  'byte_size': bytes.length,
+                  'sha256': upperDigest,
+                  'extra_photo_field': 42,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/api/photo') {
+          return http.Response.bytes(
+            bytes,
+            200,
+            headers: {
+              'content-type': 'image/jpeg; charset=binary',
+              'content-length': '${bytes.length}',
+              'x-content-sha256': upperDigest,
+            },
+          );
+        }
+        return http.Response('not found', 404);
+      });
+      final session = DeviceSession(
+        id: 'photo-tolerant-session',
+        scope: scope,
+        identity: const DeviceIdentity(
+          productType: DeviceProductType.woolAnalyzer,
+          deviceSn: 'WA-PHOTO',
+        ),
+        transport: DeviceLocalHttpClient(
+          Uri.parse('http://192.168.1.40:8080'),
+          credentials: DeviceCredential(
+            'device-session-token',
+            expiresAt: DateTime.utc(2100),
+          ),
+          transport: client,
+        ),
+      );
+      try {
+        final service = WoolPhotoService(database, supportDirectory: directory);
+        final file = await service.download(
+          session,
+          recordId: recordId,
+          photoIndex: 0,
+          variant: 'preview',
+        );
+        expect(await file.readAsBytes(), bytes);
+        final index = await database.listPhotos(scope, recordId);
+        expect(index.single.downloadState, 'cached');
+        expect(index.single.sha256, upperDigest.toLowerCase());
+      } finally {
+        await session.close();
+        await database.close();
+        await directory.delete(recursive: true);
+      }
+    },
+  );
 }
 
 Object capturePhotoValidationFailure(

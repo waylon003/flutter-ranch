@@ -119,12 +119,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('profile-language-row')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Simplified Chinese'));
+    await tester.tap(find.text('简体中文 · Chinese'));
     await tester.pumpAndSettle();
     expect(find.text('我的'), findsNWidgets(2));
     await tester.tap(find.byKey(const ValueKey('profile-language-row')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('英语（澳大利亚）'));
+    await tester.tap(find.text('英语 · English (AU)'));
     await tester.pumpAndSettle();
     expect(find.text('Profile'), findsNWidgets(2));
     await tester.pumpWidget(const SizedBox.shrink());

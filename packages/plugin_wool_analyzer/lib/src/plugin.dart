@@ -467,24 +467,12 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
                   MoxtonAdaptiveHeader(
                     title: Row(
                       children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: isReady
-                                ? MoxtonColors.surfaceSelected
-                                : MoxtonColors.surfaceRaised,
-                            borderRadius: BorderRadius.circular(
-                              MoxtonRadius.control,
-                            ),
-                          ),
-                          child: Icon(
-                            Icons.sensors_outlined,
-                            color: isReady
-                                ? MoxtonColors.accentBright
-                                : MoxtonColors.textSecondary,
-                            size: MoxtonIconSize.prominent,
-                          ),
+                        Icon(
+                          Icons.sensors_outlined,
+                          color: isReady
+                              ? MoxtonColors.accentBright
+                              : MoxtonColors.textSecondary,
+                          size: MoxtonIconSize.prominent,
                         ),
                         const SizedBox(width: MoxtonSpacing.tight),
                         Expanded(
@@ -492,48 +480,54 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                _deviceName,
+                                _deviceSn,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.titleMedium,
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(
+                                      fontFeatures: MoxtonType.figures,
+                                    ),
                               ),
-                              const SizedBox(height: MoxtonSpacing.inline),
-                              Text(
-                                _deviceSn == _deviceName
-                                    ? strings.text('woolAnalyzer')
-                                    : _deviceSn,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
+                              if (_deviceSn == _deviceName) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  strings.text('woolAnalyzer'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
                             ],
                           ),
                         ),
                       ],
                     ),
-                    status: MoxtonStatusBadge(
-                      label: badgeLabel,
-                      color: badgeColor,
-                      icon: badgeIcon,
-                    ),
+                    status: isReady || isInterrupted
+                        ? MoxtonStatusBadge(
+                            label: badgeLabel,
+                            color: badgeColor,
+                            icon: badgeIcon,
+                          )
+                        : Text(
+                            badgeLabel,
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(color: MoxtonColors.textMuted),
+                          ),
                   ),
-                  const SizedBox(height: MoxtonSpacing.regular),
+                  const SizedBox(height: MoxtonSpacing.tight),
                   if (!isConnected) ...[
-                    Text(
-                      canImport
-                          ? strings.text('woolConnectHint')
-                          : strings.text('homeDeviceViewOnly'),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    if (canImport && widget.onConnectScan != null) ...[
-                      const SizedBox(height: MoxtonSpacing.regular),
+                    if (!canImport)
+                      Text(
+                        strings.text('homeDeviceViewOnly'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      )
+                    else if (widget.onConnectScan != null)
                       MoxtonButton(
                         loading: _connecting,
                         onPressed: _connect,
                         icon: Icons.qr_code_scanner,
                         label: strings.text('woolConnectScanAction'),
                       ),
-                    ],
                   ] else ...[
                     if (_includeDelivered) ...[
                       Padding(
@@ -669,58 +663,43 @@ class _WoolDevicePageState extends ConsumerState<WoolDevicePage> {
                   );
                 },
               ),
-              const SizedBox(height: MoxtonSpacing.regular),
-              MoxtonCard(
-                child: MoxtonTopProgressBar(
-                  visible: _cloudBusy,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      MoxtonSectionTitle(
-                        title: strings.text('woolCloudBackupTitle'),
-                        subtitle: strings.text(
-                          'uiDeviceACKAndCloudBackupAreTrackedfaaba2',
+              const SizedBox(height: MoxtonSpacing.tight),
+              MoxtonTopProgressBar(
+                visible: _cloudBusy,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _cloudBusy ? null : () => _cloudSync(),
+                        icon: const Icon(
+                          Icons.cloud_sync_outlined,
+                          size: MoxtonIconSize.small,
+                        ),
+                        label: Text(
+                          strings.text('cloudSyncNow'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      const SizedBox(height: MoxtonSpacing.tight),
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final stack =
-                              constraints.maxWidth < 340 ||
-                              MediaQuery.textScalerOf(context).scale(16) > 19;
-                          final syncButton = OutlinedButton.icon(
-                            onPressed: _cloudBusy ? null : () => _cloudSync(),
-                            icon: const Icon(Icons.cloud_sync_outlined),
-                            label: Text(strings.text('cloudSyncNow')),
-                          );
-                          final photoButton = OutlinedButton.icon(
-                            onPressed: _cloudBusy
-                                ? null
-                                : () => _cloudSync(photos: true),
-                            icon: const Icon(Icons.cloud_upload_outlined),
-                            label: Text(strings.text('backupPhotos')),
-                          );
-                          if (stack) {
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                syncButton,
-                                const SizedBox(height: MoxtonSpacing.tight),
-                                photoButton,
-                              ],
-                            );
-                          }
-                          return Row(
-                            children: [
-                              Expanded(child: syncButton),
-                              const SizedBox(width: MoxtonSpacing.tight),
-                              Expanded(child: photoButton),
-                            ],
-                          );
-                        },
+                    ),
+                    const SizedBox(width: MoxtonSpacing.iconGap),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _cloudBusy
+                            ? null
+                            : () => _cloudSync(photos: true),
+                        icon: const Icon(
+                          Icons.cloud_upload_outlined,
+                          size: MoxtonIconSize.small,
+                        ),
+                        label: Text(
+                          strings.text('backupPhotos'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ],

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'moxton_flat_layout.dart';
 import 'moxton_haptics.dart';
 import 'moxton_theme.dart';
 
@@ -53,10 +54,10 @@ class MoxtonDirectionPillToggle extends StatelessWidget {
 
     return Container(
       constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: MoxtonColors.surfaceRaised,
-        borderRadius: BorderRadius.circular(MoxtonRadius.pill),
+        borderRadius: BorderRadius.circular(MoxtonRadius.control),
         border: Border.all(color: MoxtonColors.border),
       ),
       child: LayoutBuilder(
@@ -77,7 +78,9 @@ class MoxtonDirectionPillToggle extends StatelessWidget {
                     width: halfWidth,
                     decoration: BoxDecoration(
                       color: activeBg,
-                      borderRadius: BorderRadius.circular(MoxtonRadius.pill),
+                      borderRadius: BorderRadius.circular(
+                        MoxtonRadius.control - 2,
+                      ),
                       border: Border.all(
                         color: activeColor.withValues(alpha: 0.65),
                       ),
@@ -231,41 +234,13 @@ class MoxtonSemanticAmountField extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  labelText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: MoxtonColors.textSecondary,
-                  ),
-                ),
-              ),
-              if (directionHint != null && directionHint!.isNotEmpty)
-                AnimatedSwitcher(
-                  duration: duration,
-                  child: Container(
-                    key: ValueKey((isIncome, directionHint)),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: MoxtonSpacing.iconGap,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(MoxtonRadius.pill),
-                    ),
-                    child: Text(
-                      directionHint!,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: accent,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+          Text(
+            labelText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: MoxtonColors.textSecondary,
+            ),
           ),
           const SizedBox(height: MoxtonSpacing.iconGap),
           Row(
@@ -296,14 +271,14 @@ class MoxtonSemanticAmountField extends StatelessWidget {
                   child: Text(
                     '$sign$currencySymbol',
                     style: MoxtonType.value.copyWith(
-                      fontSize: 24,
+                      fontSize: 26,
                       color: accent,
                       fontFeatures: MoxtonType.figures,
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: MoxtonSpacing.iconGap),
+              const SizedBox(width: MoxtonSpacing.inline),
               Expanded(
                 child: TextField(
                   controller: controller,
@@ -311,18 +286,23 @@ class MoxtonSemanticAmountField extends StatelessWidget {
                     decimal: true,
                   ),
                   style: MoxtonType.value.copyWith(
-                    fontSize: 26,
+                    fontSize: 30,
                     fontFeatures: MoxtonType.figures,
                   ),
                   onChanged: onChanged,
                   decoration: InputDecoration(
+                    filled: false,
                     hintText: '0.00',
                     errorText: errorText,
                     errorMaxLines: 2,
                     isDense: true,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    errorBorder: InputBorder.none,
+                    focusedErrorBorder: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(
-                      horizontal: MoxtonSpacing.tight,
-                      vertical: MoxtonSpacing.tight,
+                      vertical: MoxtonSpacing.iconGap,
                     ),
                   ),
                 ),
@@ -470,27 +450,32 @@ class _MoxtonCategoryStripPickerState extends State<MoxtonCategoryStripPicker> {
           duration: duration,
           switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeOutCubic,
-          child: SingleChildScrollView(
+          child: MoxtonEdgeFadeScroll(
             key: ValueKey(signature),
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (var i = 0; i < widget.options.length; i++) ...[
-                  if (i > 0) const SizedBox(width: MoxtonSpacing.iconGap),
-                  _CategoryChip(
-                    key: _keyFor(widget.options[i].id),
-                    option: widget.options[i],
-                    selected: widget.options[i].id == widget.selectedId,
-                    accentColor: widget.accentColor,
-                    duration: duration,
-                    onTap: () {
-                      MoxtonHaptics.selection();
-                      widget.onSelected(widget.options[i].id);
-                      _centerSelected(widget.options[i].id);
-                    },
-                  ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsetsDirectional.only(
+                end: MoxtonSpacing.section,
+              ),
+              child: Row(
+                children: [
+                  for (var i = 0; i < widget.options.length; i++) ...[
+                    if (i > 0) const SizedBox(width: MoxtonSpacing.iconGap),
+                    _CategoryChip(
+                      key: _keyFor(widget.options[i].id),
+                      option: widget.options[i],
+                      selected: widget.options[i].id == widget.selectedId,
+                      accentColor: widget.accentColor,
+                      duration: duration,
+                      onTap: () {
+                        MoxtonHaptics.selection();
+                        widget.onSelected(widget.options[i].id);
+                        _centerSelected(widget.options[i].id);
+                      },
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

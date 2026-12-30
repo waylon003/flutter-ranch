@@ -192,30 +192,31 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
           MoxtonSheetTitle(entry.title),
           const SizedBox(height: MoxtonSpacing.regular),
           for (final field in entry.fields.entries)
-            Padding(
-              padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 2,
-                    child: Text(
-                      tr(field.key),
-                      style: Theme.of(sheet).textTheme.bodyMedium,
+            if (field.value.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        tr(field.key),
+                        style: Theme.of(sheet).textTheme.bodyMedium,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: MoxtonSpacing.tight),
-                  Expanded(
-                    flex: 3,
-                    child: Text(
-                      field.value.isEmpty ? '—' : field.value,
-                      textAlign: TextAlign.end,
-                      style: Theme.of(sheet).textTheme.bodyLarge,
+                    const SizedBox(width: MoxtonSpacing.tight),
+                    Expanded(
+                      flex: 3,
+                      child: Text(
+                        field.value,
+                        textAlign: TextAlign.end,
+                        style: Theme.of(sheet).textTheme.bodyLarge,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
         ],
       ),
       footer: tasks
@@ -488,19 +489,24 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
                   onChanged: (next) => setState(() => _viewMode = next),
                 ),
                 const SizedBox(height: MoxtonSpacing.iconGap),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _chip(tr('calendarAll'), null),
-                      for (final type in RanchCalendarType.values)
-                        _chip(
-                          tr(
-                            'calendar${type.name[0].toUpperCase()}${type.name.substring(1)}',
+                MoxtonEdgeFadeScroll(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsetsDirectional.only(
+                      end: MoxtonSpacing.regular,
+                    ),
+                    child: Row(
+                      children: [
+                        _chip(tr('calendarAll'), null),
+                        for (final type in RanchCalendarType.values)
+                          _chip(
+                            tr(
+                              'calendar${type.name[0].toUpperCase()}${type.name.substring(1)}',
+                            ),
+                            type,
                           ),
-                          type,
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -554,56 +560,75 @@ class _RanchCalendarPageState extends ConsumerState<RanchCalendarPage> {
       overflow: TextOverflow.ellipsis,
       style: text.titleSmall?.copyWith(color: MoxtonColors.textPrimary),
     );
-    return MoxtonCard(
+    return InkWell(
       onTap: () => _showDetails(entry),
-      padding: const EdgeInsets.all(MoxtonSpacing.tight),
-      backgroundColor: MoxtonColors.surfaceRaised,
-      borderRadius: MoxtonRadius.control,
-      child: Row(
-        children: [
-          Icon(_icon(type), size: MoxtonIconSize.regular, color: _color(type)),
-          const SizedBox(width: MoxtonSpacing.iconGap),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (type == RanchCalendarType.rainfall && entry.rain.isNotEmpty)
-                  MoxtonMeasurement(
-                    entry.rain,
-                    unit: entry.strings.text('calendarRainUnit'),
-                  )
-                else if (status.isNotEmpty)
-                  Row(
-                    children: [
-                      Expanded(child: title),
-                      const SizedBox(width: MoxtonSpacing.iconGap),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 116),
-                        child: MoxtonStatusBadge(
-                          label: status,
-                          color: entry.statusColor,
-                        ),
-                      ),
-                    ],
-                  )
-                else
-                  title,
-                for (final line in [summary, description])
-                  if (line.isNotEmpty) ...[
-                    const SizedBox(height: MoxtonSpacing.inline),
-                    Text(
-                      line,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.bodySmall,
-                    ),
-                  ],
-              ],
-            ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: MoxtonSpacing.card,
+            vertical: MoxtonSpacing.tight,
           ),
-          const SizedBox(width: MoxtonSpacing.inline),
-          const Icon(Icons.chevron_right, color: MoxtonColors.textMuted),
-        ],
+          child: Row(
+            children: [
+              Icon(
+                _icon(type),
+                size: MoxtonIconSize.regular,
+                color: _color(type),
+              ),
+              const SizedBox(width: MoxtonSpacing.tight),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (type == RanchCalendarType.rainfall &&
+                        entry.rain.isNotEmpty)
+                      MoxtonMeasurement(
+                        entry.rain,
+                        unit: entry.strings.text('calendarRainUnit'),
+                      )
+                    else if (status.isNotEmpty)
+                      Row(
+                        children: [
+                          Expanded(child: title),
+                          const SizedBox(width: MoxtonSpacing.iconGap),
+                          if (entry.value('status') == 'DONE')
+                            Text(
+                              status,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.labelSmall?.copyWith(
+                                color: MoxtonColors.textMuted,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            )
+                          else
+                            MoxtonStatusBadge(
+                              label: status,
+                              color: entry.statusColor,
+                            ),
+                        ],
+                      )
+                    else
+                      title,
+                    for (final line in [summary, description])
+                      if (line.isNotEmpty) ...[
+                        const SizedBox(height: MoxtonSpacing.inline),
+                        Text(
+                          line,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodySmall,
+                        ),
+                      ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: MoxtonSpacing.inline),
+              const Icon(Icons.chevron_right, color: MoxtonColors.textMuted),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -832,21 +857,28 @@ class _CalendarEntryFormState extends State<_CalendarEntryForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        MoxtonSelectField<RanchCalendarType>(
-          label: tr('calendarType'),
-          value: _type,
-          items: const [
-            RanchCalendarType.note,
-            RanchCalendarType.leave,
-            RanchCalendarType.rainfall,
+        SegmentedButton<RanchCalendarType>(
+          showSelectedIcon: false,
+          segments: [
+            for (final t in const [
+              RanchCalendarType.note,
+              RanchCalendarType.leave,
+              RanchCalendarType.rainfall,
+            ])
+              ButtonSegment<RanchCalendarType>(
+                value: t,
+                label: Text(
+                  tr(
+                    'calendar${t.name[0].toUpperCase()}${t.name.substring(1)}',
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
           ],
-          itemDetail: (t) => tr(
-            'calendar${t.name[0].toUpperCase()}${t.name.substring(1)}Hint',
-          ),
-          itemLabel: (t) =>
-              tr('calendar${t.name[0].toUpperCase()}${t.name.substring(1)}'),
-          onChanged: (v) => setState(() {
-            _type = v ?? _type;
+          selected: {_type},
+          onSelectionChanged: (v) => setState(() {
+            _type = v.first;
             _error = null;
           }),
         ),
@@ -880,13 +912,19 @@ class _CalendarEntryFormState extends State<_CalendarEntryForm> {
         ],
         TextField(
           controller: _title,
-          decoration: InputDecoration(labelText: tr('calendarTitleField')),
+          decoration: InputDecoration(
+            labelText: tr('calendarTitleField'),
+            counterText: '',
+          ),
           maxLength: 120,
         ),
         const SizedBox(height: MoxtonSpacing.tight),
         TextField(
           controller: _content,
-          decoration: InputDecoration(labelText: tr('calendarContent')),
+          decoration: InputDecoration(
+            labelText: tr('calendarContent'),
+            counterText: '',
+          ),
           maxLength: 500,
           maxLines: 3,
         ),

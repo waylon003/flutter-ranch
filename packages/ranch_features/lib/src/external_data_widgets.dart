@@ -247,7 +247,7 @@ String _formatTempRange(double? low, double? high) {
   if (low == null && high == null) return '—';
   final lo = low == null ? '—' : '${low.round()}°';
   final hi = high == null ? '—' : '${high.round()}°';
-  return '$lo / $hi';
+  return '$lo/$hi';
 }
 
 String _formatRainSummary(RanchWeatherDay day) {
@@ -293,11 +293,113 @@ final mlaMarketIndicatorsProvider = FutureProvider.autoDispose
       }
     });
 
+void _openRanchWeatherForecastSheet(
+  BuildContext context, {
+  required RanchWeatherSnapshot snapshot,
+  required String language,
+  required String Function(String, [Map<String, Object>]) tr,
+  required String condition,
+  required int warningCount,
+}) {
+  final current = snapshot.current;
+  final metrics = <String>[
+    if (current?.feelsLikeC != null)
+      tr('weatherFeelsLike', {'temp': _formatTemp(current!.feelsLikeC)}),
+    if (current?.humidityPercent != null)
+      tr('weatherHumidity', {'percent': current!.humidityPercent!.round()}),
+    if (current?.windSpeedKph != null)
+      tr('weatherWind', {'kph': current!.windSpeedKph!.round()}),
+  ];
+
+  final days = [
+    for (final day in snapshot.forecast)
+      MoxtonWeatherDayItem(
+        dateLabel: _formatDateByLocale(day.date, language),
+        tempRangeLabel: _formatTempRange(day.lowC, day.highC),
+        rainSummary: _formatRainSummary(day),
+        rainWarning: day.rainWarning,
+        lowC: day.lowC,
+        highC: day.highC,
+      ),
+  ];
+
+  showMoxtonSheet<void>(
+    context,
+    (_) => MoxtonWeatherForecastSheetContent(
+      currentTemperature: _formatTemp(current?.temperatureC),
+      currentCondition: condition,
+      metricsSummary: metrics.join(' · '),
+      forecastHeader: tr('weatherForecastHeader'),
+      rainAlertTag: tr('weatherRainAlert'),
+      rainBannerText: warningCount > 0
+          ? tr('weatherRainAlertBanner', {'count': warningCount})
+          : null,
+      days: days,
+    ),
+    title: tr('weatherTitle'),
+  );
+}
+
+/// 首页顶栏右侧的紧凑天气胶囊（图标 + 温度）；离线或不可用时静默隐藏。
+class RanchWeatherTopAction extends ConsumerWidget {
+  const RanchWeatherTopAction({required this.scope, super.key});
+
+  final RanchScope scope;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final snapshot = ref.watch(ranchWeatherProvider(scope)).valueOrNull;
+    if (snapshot == null || !snapshot.hasDisplayData) {
+      return const SizedBox.shrink();
+    }
+    final tr = RanchStrings.of(context).text;
+    final language = Localizations.localeOf(context).languageCode;
+    final current = snapshot.current;
+    final warningDays = snapshot.forecast
+        .where((day) => day.rainWarning)
+        .toList();
+    final hasRainWarning = warningDays.isNotEmpty;
+    final condition = _weatherConditionLabel(current, tr);
+    final tempText = _formatTemp(
+      current?.temperatureC ?? snapshot.forecast.firstOrNull?.highC,
+    );
+    final tooltipParts = <String>[
+      tempText,
+      if (condition.isNotEmpty) condition,
+      if (hasRainWarning) tr('weatherRainAlert'),
+    ];
+    final tooltip = tooltipParts.join(' · ');
+
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: MoxtonSpacing.inline),
+      child: MoxtonWeatherCompactChip(
+        key: const ValueKey('home-top-weather-btn'),
+        temperatureText: tempText,
+        icon: _weatherIcon(
+          current?.conditionCode ?? '',
+          hasRainWarning: hasRainWarning,
+        ),
+        hasRainWarning: hasRainWarning,
+        tooltip: tooltip,
+        semanticLabel: tooltip,
+        onTap: () => _openRanchWeatherForecastSheet(
+          context,
+          snapshot: snapshot,
+          language: language,
+          tr: tr,
+          condition: condition,
+          warningCount: warningDays.length,
+        ),
+      ),
+    );
+  }
+}
+
 /// 首页顶部的天气胶囊区块；不可用时静默隐藏（零占位、零报错）。
 class RanchWeatherPillSection extends ConsumerWidget {
   const RanchWeatherPillSection({
     required this.scope,
-    this.bottomSpacing = MoxtonSpacing.tight,
+    this.bottomSpacing = MoxtonSpacing.iconGap,
     super.key,
   });
 
@@ -322,15 +424,11 @@ class RanchWeatherPillSection extends ConsumerWidget {
     final subtitleParts = <String>[];
     if (snapshot.forecast.isNotEmpty) {
       final first = snapshot.forecast.first;
-      subtitleParts.add(_formatTempRange(first.lowC, first.highC));
-      if (first.precipitationProbability != null) {
-        subtitleParts.add('${first.precipitationProbability!.round()}%');
-      }
+      final range = _formatTempRange(first.lowC, first.highC);
+      if (range != '—') subtitleParts.add(range);
     }
     if (firstWarning == null && current?.windSpeedKph != null) {
-      subtitleParts.add(
-        tr('weatherWind', {'kph': current!.windSpeedKph!.round()}),
-      );
+      subtitleParts.add('${current!.windSpeedKph!.round()} km/h');
     }
 
     final warningLabel = firstWarning == null ? null : tr('weatherRainAlert');
@@ -346,7 +444,7 @@ class RanchWeatherPillSection extends ConsumerWidget {
         ),
         subtitleText: subtitleParts.join(' · '),
         rainWarningLabel: warningLabel,
-        onTap: () => _openForecastSheet(
+        onTap: () => _openRanchWeatherForecastSheet(
           context,
           snapshot: snapshot,
           language: language,
@@ -355,51 +453,6 @@ class RanchWeatherPillSection extends ConsumerWidget {
           warningCount: warningDays.length,
         ),
       ),
-    );
-  }
-
-  void _openForecastSheet(
-    BuildContext context, {
-    required RanchWeatherSnapshot snapshot,
-    required String language,
-    required String Function(String, [Map<String, Object>]) tr,
-    required String condition,
-    required int warningCount,
-  }) {
-    final current = snapshot.current;
-    final metrics = <String>[
-      if (current?.feelsLikeC != null)
-        tr('weatherFeelsLike', {'temp': _formatTemp(current!.feelsLikeC)}),
-      if (current?.humidityPercent != null)
-        tr('weatherHumidity', {'percent': current!.humidityPercent!.round()}),
-      if (current?.windSpeedKph != null)
-        tr('weatherWind', {'kph': current!.windSpeedKph!.round()}),
-    ];
-
-    final days = [
-      for (final day in snapshot.forecast)
-        MoxtonWeatherDayItem(
-          dateLabel: _formatDateByLocale(day.date, language),
-          tempRangeLabel: _formatTempRange(day.lowC, day.highC),
-          rainSummary: _formatRainSummary(day),
-          rainWarning: day.rainWarning,
-        ),
-    ];
-
-    showMoxtonSheet<void>(
-      context,
-      (_) => MoxtonWeatherForecastSheetContent(
-        currentTemperature: _formatTemp(current?.temperatureC),
-        currentCondition: condition,
-        metricsSummary: metrics.join(' · '),
-        forecastHeader: tr('weatherForecastHeader'),
-        rainAlertTag: tr('weatherRainAlert'),
-        rainBannerText: warningCount > 0
-            ? tr('weatherRainAlertBanner', {'count': warningCount})
-            : null,
-        days: days,
-      ),
-      title: tr('weatherTitle'),
     );
   }
 }

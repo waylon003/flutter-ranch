@@ -252,4 +252,63 @@ void main() {
       expect(after.animalId, '000017');
     },
   );
+
+  test(
+    'accepts unknown fields, uppercase payload_sha256 and normalizes um unit',
+    () {
+      final parsed = BoardImport.fromJson(
+        scope: scope,
+        deviceSn: 'WA-007',
+        item: {
+          'batch_name': '批次一',
+          'delivery_state': 'MC_SYNC_PENDING',
+          'payload_sha256': 'ABCDEF' * 10 + '1234',
+          'extra_top': true,
+          'availability': {
+            'details_available': false,
+            'original_count': 0,
+            'extra_avail': 1,
+          },
+          'record': {
+            'record_id': recordId,
+            'batch_id': 7,
+            'animal_id': '000017',
+            'time': '2026-12-10 10:12:15',
+            'measured_at': null,
+            'mode': 0,
+            'source': 0,
+            'unit': 'um',
+            'extra_record': 'ignored',
+            'stats': {
+              'mean': 19.8,
+              'stddev': 3.2,
+              'cv': 16.16,
+              'minimum': 18,
+              'maximum': 22,
+              'median': 20,
+              'points': 1,
+              'bins': List.generate(31, (index) => index == 19 ? 1 : 0),
+              'extra_stats': 0,
+            },
+            'distribution': {
+              'bin_width_um': 2,
+              'bins': List.generate(256, (index) => index == 9 ? 1 : 0),
+              'extra_dist': 0,
+            },
+            'complete': true,
+            'requested': 1,
+            'captured': 1,
+            'analyzed': 1,
+            'light': null,
+            'comparison_id': '',
+            'comparison_round': 0,
+            'retest_group': null,
+            'retest_number': 0,
+          },
+        },
+      );
+      expect(parsed.record['unit'], 'μm');
+      expect(parsed.payloadSha256, 'ABCDEF' * 10 + '1234');
+    },
+  );
 }

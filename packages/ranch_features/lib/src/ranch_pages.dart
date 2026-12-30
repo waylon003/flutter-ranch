@@ -100,13 +100,11 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
 
   void _toggleZoneFilter(String zoneId) {
     setState(() {
-      final next = {..._selectedZoneIds};
-      if (!next.remove(zoneId)) {
-        next.add(zoneId);
-      }
-      _selectedZoneIds = next;
-      if (_selectedZoneIds.isEmpty) {
+      if (_selectedZoneIds.length == 1 && _selectedZoneIds.contains(zoneId)) {
+        _selectedZoneIds = {};
         _fitAllTrigger++;
+      } else {
+        _selectedZoneIds = {zoneId};
       }
     });
   }
@@ -119,9 +117,13 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
   }
 
   void _cyclePanelExpansion() {
+    if (_panelExpansion >= 0.75) {
+      unawaited(_setMapCollapsed(true));
+      return;
+    }
     setState(() {
       _draggingPanel = false;
-      _panelExpansion = _panelExpansion >= 0.75 ? 0.0 : 1.0;
+      _panelExpansion = 1.0;
     });
   }
 
@@ -192,17 +194,25 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
     }
   }
 
-  Future<void> _toggleMap() async {
+  Future<void> _setMapCollapsed(
+    bool collapsed, {
+    double? nextPanelExpansion,
+  }) async {
     final target = scope;
-    final next = !_mapCollapsed;
     _mapPreferenceGeneration++;
-    setState(() => _mapCollapsed = next);
+    setState(() {
+      _draggingPanel = false;
+      _mapCollapsed = collapsed;
+      if (nextPanelExpansion != null) {
+        _panelExpansion = nextPanelExpansion;
+      }
+    });
     final write = _mapPreferenceWrite.catchError((Object _) {}).then((_) async {
       if (!mounted || target != scope) return;
       await ref.read(ranchSecureTokenStoreProvider).cacheJson(
         target.userId,
         'home.map.v1.${target.ranchId}',
-        {'collapsed': next},
+        {'collapsed': collapsed},
       );
     });
     _mapPreferenceWrite = write;
@@ -515,41 +525,10 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                               ),
                             ),
                           ),
-                          Builder(
-                            builder: (context) {
-                              final pending =
-                                  ref
-                                      .watch(ranchLocalSummaryProvider(scope))
-                                      .valueOrNull
-                                      ?.pendingCloudCount ??
-                                  0;
-                              return IconButton(
-                                tooltip: strings.text('cloudQueue'),
-                                onPressed: () =>
-                                    Navigator.of(
-                                      context,
-                                      rootNavigator: true,
-                                    ).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) =>
-                                            RanchCloudQueuePage(scope: scope),
-                                      ),
-                                    ),
-                                icon: Badge(
-                                  isLabelVisible: pending > 0,
-                                  label: Text(
-                                    pending > 99 ? '99+' : '$pending',
-                                  ),
-                                  backgroundColor: MoxtonColors.accentBright,
-                                  textColor: MoxtonColors.accentOn,
-                                  child: const Icon(
-                                    Icons.cloud_queue_outlined,
-                                    size: MoxtonIconSize.prominent,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
+                          if (!editingDevices &&
+                              ref.watch(ranchInternetProvider).valueOrNull ==
+                                  true)
+                            RanchWeatherTopAction(scope: scope),
                           if (_hasAddAction)
                             PopupMenuButton<_HomeAddAction>(
                               tooltip: strings.text('deviceActions'),
@@ -618,6 +597,8 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                             selectedIds: activeZoneIds,
                             onToggle: _toggleZoneFilter,
                             onClearAll: _clearZoneFilters,
+                            showClearAllWhenMultiple: false,
+                            showClearOnSelected: false,
                             items: [
                               for (final zone in zones)
                                 MoxtonFilterChipItem(
@@ -638,13 +619,6 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                           ),
                         ),
                         children: [
-                          if (!editingDevices &&
-                              ref.watch(ranchInternetProvider).valueOrNull ==
-                                  true)
-                            Padding(
-                              padding: MoxtonSpacing.pageSides,
-                              child: RanchWeatherPillSection(scope: scope),
-                            ),
                           Padding(
                             padding: MoxtonSpacing.pageSides,
                             child: AnimatedSize(
@@ -665,7 +639,12 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                                           children: [
                                             Expanded(
                                               child: InkWell(
-                                                onTap: _toggleMap,
+                                                onTap: () => unawaited(
+                                                  _setMapCollapsed(
+                                                    false,
+                                                    nextPanelExpansion: 0.0,
+                                                  ),
+                                                ),
                                                 child: ConstrainedBox(
                                                   constraints: const BoxConstraints(
                                                     minHeight:
@@ -795,7 +774,6 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                                               }
                                             }),
                                             onFitAll: _clearZoneFilters,
-                                            onCollapse: _toggleMap,
                                           ),
                                     ),
                             ),
@@ -805,9 +783,12 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                               padding: MoxtonSpacing.pageSides,
                               child: MoxtonLinkedPanelHandle(
                                 panelExpansion: _panelExpansion,
+                                icon: _panelExpansion >= 0.75
+                                    ? Icons.keyboard_double_arrow_up_rounded
+                                    : Icons.keyboard_arrow_up_rounded,
                                 tooltip: strings.text(
                                   _panelExpansion >= 0.75
-                                      ? 'mapPanelCompact'
+                                      ? 'homeCollapseMap'
                                       : 'mapPanelExpand',
                                 ),
                                 onTap: _cyclePanelExpansion,
@@ -822,16 +803,31 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                                     _panelExpansion =
                                         (_panelExpansion -
                                                 details.delta.dy / travel)
-                                            .clamp(0.0, 1.0);
+                                            .clamp(0.0, 1.45);
                                   });
                                 },
                                 onVerticalDragEnd: (details) {
+                                  final velocityY =
+                                      details.primaryVelocity ?? 0.0;
+                                  if (MoxtonMapCameraMath.shouldCollapseMap(
+                                    currentProgress: _panelExpansion,
+                                    startProgress: _panelDragStart,
+                                    velocityY: velocityY,
+                                  )) {
+                                    MoxtonHaptics.light();
+                                    unawaited(
+                                      _setMapCollapsed(
+                                        true,
+                                        nextPanelExpansion: 0.5,
+                                      ),
+                                    );
+                                    return;
+                                  }
                                   final settled =
                                       MoxtonMapCameraMath.settleDetent(
                                         currentProgress: _panelExpansion,
                                         startProgress: _panelDragStart,
-                                        velocityY:
-                                            details.primaryVelocity ?? 0.0,
+                                        velocityY: velocityY,
                                       );
                                   setState(() {
                                     _draggingPanel = false;
@@ -1169,6 +1165,7 @@ class RanchProfilePage extends ConsumerWidget {
     final user = ref.watch(ranchUserProvider);
     final membership = ref.watch(activeRanchMembershipProvider);
     final summary = ref.watch(ranchLocalSummaryProvider(scope));
+    final attention = ref.watch(ranchSyncAttentionProvider(scope)).valueOrNull;
     final languageCode = Localizations.localeOf(context).languageCode;
     final bottomInset = math.max(
       96.0,
@@ -1205,12 +1202,30 @@ class RanchProfilePage extends ConsumerWidget {
         color: MoxtonColors.error,
       ),
       data: (value) {
-        final pendingTotal = value.pendingCloudCount + value.pendingAckCount;
-        if (pendingTotal == 0) {
+        final pendingUpload = math.max(
+          value.pendingCloudCount,
+          attention?.unresolvedCount ?? 0,
+        );
+        final pendingTotal = pendingUpload + value.pendingAckCount;
+        final failedTotal =
+            (attention?.failedCount ?? 0) + value.failedAckCount;
+        if (failedTotal > 0) {
           return MoxtonStatusBadge(
-            label: strings.text('syncQueueStatusSynced'),
-            color: MoxtonColors.success,
-            icon: Icons.check_circle_outline,
+            label: strings.text('profileSyncFailedCount', {
+              'count': failedTotal,
+            }),
+            color: MoxtonColors.error,
+          );
+        }
+        if (pendingTotal == 0) {
+          return Text(
+            strings.text('syncQueueStatusSynced'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.end,
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(color: MoxtonColors.textMuted),
           );
         }
         return MoxtonStatusBadge(
@@ -1223,282 +1238,254 @@ class RanchProfilePage extends ConsumerWidget {
     );
 
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            MoxtonSpacing.page,
-            MoxtonSpacing.regular,
-            MoxtonSpacing.page,
-            bottomInset,
-          ),
-          children: [
-            Text(
-              strings.text('uiProfilea4cea4'),
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: MoxtonSpacing.regular),
-            MoxtonCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  InkWell(
-                    key: const ValueKey('profile-identity-card'),
-                    onTap: developmentBootstrap
-                        ? null
-                        : () => Navigator.of(context, rootNavigator: true).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const RanchAccountPage(),
+      appBar: AppBar(title: Text(strings.text('uiProfilea4cea4'))),
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(
+          MoxtonSpacing.page,
+          MoxtonSpacing.tight,
+          MoxtonSpacing.page,
+          bottomInset,
+        ),
+        children: [
+          MoxtonCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                InkWell(
+                  key: const ValueKey('profile-identity-card'),
+                  onTap: developmentBootstrap
+                      ? null
+                      : () => Navigator.of(context, rootNavigator: true).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const RanchAccountPage(),
+                          ),
+                        ),
+                  child: Padding(
+                    padding: MoxtonSpacing.cardPadding,
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: MoxtonColors.surfaceSelected,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: MoxtonColors.accent.withValues(
+                                alpha: 0.45,
+                              ),
                             ),
                           ),
+                          child: const Center(
+                            child: Icon(
+                              Icons.person_outline,
+                              color: MoxtonColors.accentBright,
+                              size: MoxtonIconSize.prominent,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: MoxtonSpacing.regular),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                displayTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                              if (showAccountLine) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  accountIdentifier,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                              const SizedBox(height: MoxtonSpacing.inline),
+                              Text(
+                                ranchRoleLine,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: MoxtonSpacing.iconGap),
+                        if (developmentBootstrap)
+                          const MoxtonStatusBadge(
+                            label: 'DEV',
+                            color: MoxtonColors.warning,
+                          )
+                        else
+                          const Icon(
+                            Icons.chevron_right,
+                            color: MoxtonColors.textMuted,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Divider(),
+                InkWell(
+                  key: const ValueKey('profile-switch-ranch-btn'),
+                  onTap: developmentBootstrap
+                      ? null
+                      : () => showRanchSwitcherSheet(context),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: kMinInteractiveDimension,
+                    ),
                     child: Padding(
-                      padding: MoxtonSpacing.cardPadding,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: MoxtonSpacing.card,
+                        vertical: MoxtonSpacing.tight,
+                      ),
                       child: Row(
                         children: [
-                          Container(
-                            width: 52,
-                            height: 52,
-                            decoration: BoxDecoration(
-                              color: MoxtonColors.surfaceSelected,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: MoxtonColors.accent.withValues(
-                                  alpha: 0.45,
-                                ),
-                              ),
-                            ),
-                            child: const Center(
-                              child: Icon(
-                                Icons.person_outline,
-                                color: MoxtonColors.accentBright,
-                                size: MoxtonIconSize.prominent,
-                              ),
-                            ),
+                          Icon(
+                            Icons.swap_horiz_rounded,
+                            size: MoxtonIconSize.regular,
+                            color: developmentBootstrap
+                                ? MoxtonColors.textMuted
+                                : MoxtonColors.accentBright,
                           ),
-                          const SizedBox(width: MoxtonSpacing.regular),
+                          const SizedBox(width: MoxtonSpacing.tight),
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  displayTitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.titleLarge,
-                                ),
-                                if (showAccountLine) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    accountIdentifier,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodySmall,
+                            child: Text(
+                              strings.text('switchRanch'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelLarge
+                                  ?.copyWith(
+                                    color: developmentBootstrap
+                                        ? MoxtonColors.textMuted
+                                        : MoxtonColors.textPrimary,
                                   ),
-                                ],
-                                const SizedBox(height: MoxtonSpacing.inline),
-                                Text(
-                                  ranchRoleLine,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                                if (!developmentBootstrap) ...[
-                                  const SizedBox(height: MoxtonSpacing.inline),
-                                  Text(
-                                    strings.text('profileAccountEntryHint'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(
-                                          color: MoxtonColors.textMuted,
-                                        ),
-                                  ),
-                                ],
-                              ],
                             ),
                           ),
-                          const SizedBox(width: MoxtonSpacing.iconGap),
-                          if (developmentBootstrap)
-                            const MoxtonStatusBadge(
-                              label: 'DEV',
-                              color: MoxtonColors.warning,
-                            )
-                          else
-                            const Icon(
-                              Icons.chevron_right,
-                              color: MoxtonColors.textMuted,
+                          if (membership != null) ...[
+                            const SizedBox(width: MoxtonSpacing.iconGap),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 132),
+                              child: Text(
+                                membership.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.end,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
                             ),
+                          ],
+                          const SizedBox(width: MoxtonSpacing.inline),
+                          const Icon(
+                            Icons.expand_more,
+                            size: MoxtonIconSize.regular,
+                            color: MoxtonColors.textMuted,
+                          ),
                         ],
                       ),
                     ),
                   ),
-                  const Divider(),
-                  InkWell(
-                    key: const ValueKey('profile-switch-ranch-btn'),
-                    onTap: developmentBootstrap
-                        ? null
-                        : () => showRanchSwitcherSheet(context),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minHeight: kMinInteractiveDimension,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: MoxtonSpacing.card,
-                          vertical: MoxtonSpacing.tight,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.swap_horiz_rounded,
-                              size: MoxtonIconSize.regular,
-                              color: developmentBootstrap
-                                  ? MoxtonColors.textMuted
-                                  : MoxtonColors.accentBright,
-                            ),
-                            const SizedBox(width: MoxtonSpacing.tight),
-                            Expanded(
-                              child: Text(
-                                strings.text('switchRanch'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.labelLarge
-                                    ?.copyWith(
-                                      color: developmentBootstrap
-                                          ? MoxtonColors.textMuted
-                                          : MoxtonColors.textPrimary,
-                                    ),
-                              ),
-                            ),
-                            if (membership != null) ...[
-                              const SizedBox(width: MoxtonSpacing.iconGap),
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 132,
-                                ),
-                                child: Text(
-                                  membership.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.end,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ),
-                            ],
-                            const SizedBox(width: MoxtonSpacing.inline),
-                            const Icon(
-                              Icons.expand_more,
-                              size: MoxtonIconSize.regular,
-                              color: MoxtonColors.textMuted,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: MoxtonSpacing.section),
+          _ProfileSectionHeader(strings.text('profileSectionRanchSync')),
+          _ProfileMenuGroup(
+            children: [
+              _ProfileMenuRow(
+                icon: Icons.location_on_outlined,
+                label: strings.text('profileRanchAndMembers'),
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RanchManagementPage(),
                   ),
-                ],
+                ),
               ),
-            ),
-            const SizedBox(height: MoxtonSpacing.section),
-            _ProfileSectionHeader(strings.text('profileSectionRanchSync')),
-            _ProfileMenuGroup(
-              children: [
-                _ProfileMenuRow(
-                  icon: Icons.location_on_outlined,
-                  label: strings.text('profileRanchAndMembers'),
-                  trailingText: membership?.name,
-                  onTap: () => Navigator.of(context, rootNavigator: true).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const RanchManagementPage(),
-                    ),
+              const _ProfileMenuDivider(),
+              _ProfileMenuRow(
+                key: const ValueKey('profile-sync-queue-row'),
+                icon: Icons.sync_rounded,
+                label: strings.text('syncQueueTitle'),
+                trailing: syncTrailing,
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => RanchCloudQueuePage(scope: scope),
                   ),
                 ),
-                const _ProfileMenuDivider(),
-                _ProfileMenuRow(
-                  key: const ValueKey('profile-sync-queue-row'),
-                  icon: Icons.sync_rounded,
-                  label: strings.text('syncQueueTitle'),
-                  trailing: syncTrailing,
-                  onTap: () => Navigator.of(context, rootNavigator: true).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => RanchCloudQueuePage(scope: scope),
-                    ),
-                  ),
+              ),
+            ],
+          ),
+          const SizedBox(height: MoxtonSpacing.section),
+          _ProfileSectionHeader(strings.text('profileSectionPreferences')),
+          _ProfileMenuGroup(
+            children: [
+              _ProfileMenuRow(
+                key: const ValueKey('profile-language-row'),
+                icon: Icons.translate,
+                label: strings.text('uiLanguage3572fe'),
+                trailingText: strings.text(
+                  languageCode == 'zh' ? 'languageChinese' : 'languageEnglish',
                 ),
-              ],
-            ),
-            const SizedBox(height: MoxtonSpacing.section),
-            _ProfileSectionHeader(strings.text('profileSectionPreferences')),
-            _ProfileMenuGroup(
-              children: [
-                _ProfileMenuRow(
-                  key: const ValueKey('profile-language-row'),
-                  icon: Icons.translate,
-                  label: strings.text('uiLanguage3572fe'),
-                  trailingText: strings.text(
-                    languageCode == 'zh'
-                        ? 'languageChinese'
-                        : 'languageEnglish',
-                  ),
-                  onTap: () async {
-                    final current = languageCode == 'zh' ? 'zh' : 'en';
-                    final picked = await showMoxtonPickerSheet<String>(
-                      context,
-                      title: strings.text('uiLanguage3572fe'),
-                      items: const ['zh', 'en'],
-                      selected: current,
-                      label: (code) => strings.text(
-                        code == 'zh' ? 'languageChinese' : 'languageEnglish',
-                      ),
+                onTap: () async {
+                  final current = languageCode == 'zh' ? 'zh' : 'en';
+                  final picked = await showMoxtonPickerSheet<String>(
+                    context,
+                    title: strings.text('uiLanguage3572fe'),
+                    items: const ['zh', 'en'],
+                    selected: current,
+                    label: (code) => strings.text(
+                      code == 'zh' ? 'languageChinese' : 'languageEnglish',
+                    ),
+                  );
+                  if (picked != null && picked != current) {
+                    onLocaleChanged(
+                      picked == 'zh'
+                          ? const Locale('zh', 'CN')
+                          : const Locale('en', 'AU'),
                     );
-                    if (picked != null && picked != current) {
-                      onLocaleChanged(
-                        picked == 'zh'
-                            ? const Locale('zh', 'CN')
-                            : const Locale('en', 'AU'),
-                      );
-                    }
-                  },
-                ),
-                const _ProfileMenuDivider(),
-                _ProfileMenuRow(
-                  icon: Icons.privacy_tip_outlined,
-                  label: strings.text('profileLegalPrivacy'),
-                  onTap: () => Navigator.of(context, rootNavigator: true).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const RanchLegalPage(),
-                    ),
+                  }
+                },
+              ),
+              const _ProfileMenuDivider(),
+              _ProfileMenuRow(
+                icon: Icons.privacy_tip_outlined,
+                label: strings.text('profileLegalPrivacy'),
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RanchLegalPage(),
                   ),
                 ),
-                const _ProfileMenuDivider(),
-                _ProfileMenuRow(
-                  icon: Icons.chat_bubble_outline,
-                  label: strings.text('profileFeedback'),
-                  onTap: () => Navigator.of(context, rootNavigator: true).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const RanchFeedbackPage(),
-                    ),
+              ),
+              const _ProfileMenuDivider(),
+              _ProfileMenuRow(
+                icon: Icons.chat_bubble_outline,
+                label: strings.text('profileFeedback'),
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RanchFeedbackPage(),
                   ),
                 ),
-                const _ProfileMenuDivider(),
-                _ProfileMenuRow(
-                  icon: Icons.system_update_outlined,
-                  label: strings.text('profileVersionInfo'),
-                  onTap: () => Navigator.of(context, rootNavigator: true).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const RanchVersionPage(),
-                    ),
+              ),
+              const _ProfileMenuDivider(),
+              _ProfileMenuRow(
+                icon: Icons.system_update_outlined,
+                label: strings.text('profileVersionInfo'),
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RanchVersionPage(),
                   ),
                 ),
-              ],
-            ),
-          ],
-        ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

@@ -54,6 +54,7 @@ class MoxtonValueConfirmMorph extends StatelessWidget {
     this.loading = false,
     this.destructiveConfirm = false,
     this.showFooter = true,
+    this.showAnchorInEntry = true,
     super.key,
   });
 
@@ -77,6 +78,7 @@ class MoxtonValueConfirmMorph extends StatelessWidget {
   final bool loading;
   final bool destructiveConfirm;
   final bool showFooter;
+  final bool showAnchorInEntry;
   final VoidCallback? onContinue;
   final VoidCallback? onBack;
   final VoidCallback? onConfirm;
@@ -144,34 +146,29 @@ class MoxtonValueConfirmMorph extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: MoxtonSpacing.iconGap,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isConfirm
-                        ? accentColor.withValues(alpha: 0.16)
-                        : MoxtonColors.surfaceRaised,
-                    borderRadius: BorderRadius.circular(MoxtonRadius.pill),
-                    border: Border.all(
-                      color: isConfirm
-                          ? accentColor.withValues(alpha: 0.45)
-                          : MoxtonColors.border,
+                if (isConfirm)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: MoxtonSpacing.iconGap,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: accentColor.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(MoxtonRadius.label),
+                      border: Border.all(
+                        color: accentColor.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      stageBadgeLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: accentColor,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                  child: Text(
-                    stageBadgeLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: isConfirm
-                          ? accentColor
-                          : MoxtonColors.textSecondary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
               ],
             ),
             const SizedBox(height: MoxtonSpacing.iconGap),
@@ -309,15 +306,17 @@ class MoxtonValueConfirmMorph extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        anchor,
-        if (validationError != null && validationError!.isNotEmpty) ...[
+        if (isConfirm || showAnchorInEntry) ...[
+          anchor,
           const SizedBox(height: MoxtonSpacing.tight),
+        ],
+        if (validationError != null && validationError!.isNotEmpty) ...[
           MoxtonInlineAlert(
             type: MoxtonAlertType.error,
             message: validationError,
           ),
+          const SizedBox(height: MoxtonSpacing.tight),
         ],
-        const SizedBox(height: MoxtonSpacing.tight),
         bodyWithSize,
         if (showFooter) ...[
           const SizedBox(height: MoxtonSpacing.regular),

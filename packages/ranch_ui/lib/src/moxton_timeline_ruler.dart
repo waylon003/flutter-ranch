@@ -316,47 +316,24 @@ class _MoxtonTimelineRulerState extends State<MoxtonTimelineRuler> {
                             ),
                           ),
                           const SizedBox(height: 2),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Flexible(
-                                child: MoxtonMeasurement(
-                                  activeStop.primaryValue,
-                                  unit: activeStop.primaryUnit,
-                                ),
-                              ),
-                              if (activeStop.detailText != null &&
-                                  activeStop.detailText!.isNotEmpty) ...[
-                                const SizedBox(width: MoxtonSpacing.iconGap),
-                                Flexible(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: MoxtonSpacing.iconGap,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: MoxtonColors.surfaceRaised,
-                                      borderRadius: BorderRadius.circular(
-                                        MoxtonRadius.pill,
-                                      ),
-                                      border: Border.all(
-                                        color: MoxtonColors.border,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      activeStop.detailText!,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: text.labelSmall?.copyWith(
-                                        fontFeatures: MoxtonType.figures,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
+                          MoxtonMeasurement(
+                            activeStop.primaryValue,
+                            unit: activeStop.primaryUnit,
                           ),
+                          if (activeStop.detailText != null &&
+                              activeStop.detailText!.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              activeStop.detailText!,
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.labelSmall?.copyWith(
+                                color: MoxtonColors.textSecondary,
+                                fontFeatures: MoxtonType.figures,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -385,7 +362,6 @@ class _MoxtonTimelineRulerState extends State<MoxtonTimelineRuler> {
                         borderRadius: BorderRadius.circular(
                           MoxtonRadius.control,
                         ),
-                        border: Border.all(color: MoxtonColors.border),
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: Stack(

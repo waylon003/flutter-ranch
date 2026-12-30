@@ -574,45 +574,32 @@ class _ScrubHeaderBar extends StatelessWidget {
                     unit: meta.primaryUnit,
                   ),
                 ),
-                const SizedBox(width: MoxtonSpacing.iconGap),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: MoxtonSpacing.iconGap,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: hasSelection
-                        ? MoxtonColors.surfaceSelected
-                        : MoxtonColors.surfaceRaised,
-                    borderRadius: BorderRadius.circular(MoxtonRadius.pill),
-                    border: Border.all(
-                      color: hasSelection
-                          ? MoxtonColors.accent
-                          : MoxtonColors.border,
+                if (hasSelection && meta.rangeLabel.isNotEmpty) ...[
+                  const SizedBox(width: MoxtonSpacing.iconGap),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: MoxtonSpacing.iconGap,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: MoxtonColors.surfaceSelected,
+                      borderRadius: BorderRadius.circular(MoxtonRadius.label),
+                      border: Border.all(color: MoxtonColors.accent),
+                    ),
+                    child: Text(
+                      meta.rangeLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.labelSmall?.copyWith(
+                        color: MoxtonColors.accentBright,
+                        fontFeatures: MoxtonType.figures,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                  child: Text(
-                    meta.rangeLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.labelSmall?.copyWith(
-                      color: hasSelection
-                          ? MoxtonColors.accentBright
-                          : MoxtonColors.textSecondary,
-                      fontFeatures: MoxtonType.figures,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
+                ],
               ],
             ),
-            if (!compact && !hasSelection)
-              Text(
-                strings.text('chartScrubHint'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: text.labelSmall?.copyWith(color: MoxtonColors.textMuted),
-              ),
           ],
         ),
       ),
@@ -693,71 +680,73 @@ class _ScrubDetailStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: MoxtonSpacing.tight,
-        vertical: compact ? MoxtonSpacing.inline : MoxtonSpacing.iconGap,
-      ),
-      decoration: BoxDecoration(
-        color: MoxtonColors.surfaceRaised,
-        borderRadius: BorderRadius.circular(MoxtonRadius.control),
-        border: Border.all(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Divider(
           color: active
               ? MoxtonColors.accent.withValues(alpha: 0.45)
               : MoxtonColors.border,
         ),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final columns = constraints.maxWidth < 260 ? 2 : details.length;
-          final cellWidth =
-              (constraints.maxWidth - (columns - 1) * MoxtonSpacing.iconGap) /
-              columns;
-          return Wrap(
-            spacing: MoxtonSpacing.iconGap,
-            runSpacing: MoxtonSpacing.inline,
-            children: [
-              for (final detail in details)
-                SizedBox(
-                  width: cellWidth,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        detail.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.labelSmall,
+        Padding(
+          padding: EdgeInsets.only(
+            top: compact ? MoxtonSpacing.inline : MoxtonSpacing.iconGap,
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth < 260 ? 2 : details.length;
+              final cellWidth =
+                  (constraints.maxWidth -
+                      (columns - 1) * MoxtonSpacing.iconGap) /
+                  columns;
+              return Wrap(
+                spacing: MoxtonSpacing.iconGap,
+                runSpacing: MoxtonSpacing.inline,
+                children: [
+                  for (final detail in details)
+                    SizedBox(
+                      width: cellWidth,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            detail.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.labelSmall,
+                          ),
+                          const SizedBox(height: 2),
+                          Text.rich(
+                            TextSpan(
+                              text: detail.value,
+                              children: [
+                                if (detail.unit != null)
+                                  TextSpan(
+                                    text: ' ${detail.unit}',
+                                    style: text.labelSmall,
+                                  ),
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.labelLarge?.copyWith(
+                              fontFeatures: MoxtonType.figures,
+                              color: detail.highlight
+                                  ? MoxtonColors.accentBright
+                                  : MoxtonColors.textPrimary,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 2),
-                      Text.rich(
-                        TextSpan(
-                          text: detail.value,
-                          children: [
-                            if (detail.unit != null)
-                              TextSpan(
-                                text: ' ${detail.unit}',
-                                style: text.labelSmall,
-                              ),
-                          ],
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.labelLarge?.copyWith(
-                          fontFeatures: MoxtonType.figures,
-                          color: detail.highlight
-                              ? MoxtonColors.accentBright
-                              : MoxtonColors.textPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }

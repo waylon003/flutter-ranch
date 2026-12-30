@@ -216,12 +216,12 @@ void main() {
     expect(contentTop - titleBottom, closeTo(MoxtonSpacing.tight, 0.5));
 
     // 切换到降雨类型，验证日期按钮与降雨量输入框间距同样为 MoxtonSpacing.tight。
-    await tester.tap(find.byType(MoxtonSelectField<RanchCalendarType>));
-    await tester.pumpAndSettle();
-    expect(find.text('牧场事项与提醒'), findsOneWidget);
-    expect(find.text('成员排休与不在场安排'), findsOneWidget);
-    expect(find.text('登记雨量计实测毫米数 (mm)'), findsOneWidget);
-    await tester.tap(find.text('降雨').last);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<RanchCalendarType>),
+        matching: find.text('降雨'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     final rainField = find.widgetWithText(TextField, '降雨量（毫米）');

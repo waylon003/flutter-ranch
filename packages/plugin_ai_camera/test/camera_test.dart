@@ -996,6 +996,8 @@ void main() {
     // 2. 触发连接时展示连接状态弹窗，并在无效 IP 校验失败后回退到失败态并提供网络设置入口。
     await tester.drag(listScroll, const Offset(0, 400));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(strings.text('cameraIp')));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '8.8.8.8');
     await tester.tap(find.text(strings.text('cameraConnect')));
     await tester.pumpAndSettle();

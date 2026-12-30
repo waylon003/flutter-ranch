@@ -180,6 +180,7 @@ class WoolHomeCard extends ConsumerWidget {
                         Wrap(
                           spacing: MoxtonSpacing.section,
                           runSpacing: MoxtonSpacing.tight,
+                          crossAxisAlignment: WrapCrossAlignment.end,
                           children: [
                             _metric(
                               context,
@@ -193,12 +194,14 @@ class WoolHomeCard extends ConsumerWidget {
                               '${stats['cv']}',
                               strings.text('metricPercent'),
                             ),
-                            _metric(
-                              context,
-                              strings.text('homePending'),
-                              '${summary.pending}',
-                              null,
-                            ),
+                            if (summary.pending > 0)
+                              _metric(
+                                context,
+                                strings.text('homePending'),
+                                '${summary.pending}',
+                                null,
+                                highlight: true,
+                              ),
                           ],
                         ),
                       ],
@@ -212,14 +215,40 @@ class WoolHomeCard extends ConsumerWidget {
     BuildContext context,
     String label,
     String value,
-    String? unit,
-  ) => Column(
+    String? unit, {
+    bool highlight = false,
+  }) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(label, style: Theme.of(context).textTheme.bodySmall),
+      Text(
+        label,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: highlight ? MoxtonColors.accentBright : null,
+        ),
+      ),
       const SizedBox(height: MoxtonSpacing.inline),
-      MoxtonMeasurement(value, unit: unit),
+      FittedBox(
+        alignment: AlignmentDirectional.centerStart,
+        fit: BoxFit.scaleDown,
+        child: Text.rich(
+          TextSpan(
+            text: value,
+            children: [
+              if (unit != null)
+                TextSpan(text: ' $unit', style: MoxtonType.unit),
+            ],
+          ),
+          maxLines: 1,
+          style: MoxtonType.count.copyWith(
+            fontSize: 22,
+            fontWeight: FontWeight.w700,
+            color: highlight
+                ? MoxtonColors.accentBright
+                : MoxtonColors.textPrimary,
+          ),
+        ),
+      ),
     ],
   );
 }

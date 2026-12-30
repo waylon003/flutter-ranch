@@ -1,6 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:plugin_wool_analyzer/plugin_wool_analyzer.dart';
 import 'package:ranch_app/home_products.dart';
 import 'package:ranch_app/main.dart';
@@ -140,6 +144,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(MoxtonZoneTab, 'North paddock'));
     await tester.pumpAndSettle();
+    // 地图下方联动手柄：先切到紧凑态，再点击折叠地图。
+    final mapHandle = find.byType(MoxtonLinkedPanelHandle);
+    expect(mapHandle, findsOneWidget);
+    await tester.tap(mapHandle);
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchMapCard), findsOneWidget);
     await tester.tap(find.byTooltip('Collapse map'));
     await tester.pumpAndSettle();
     expect(find.byType(RanchMapCard), findsNothing);
@@ -510,6 +520,10 @@ void main() {
       expect(tester.takeException(), isNull);
 
       final strings = await RanchStrings.loadLocale(locale.languageCode);
+      await tester.tap(find.byType(MoxtonLinkedPanelHandle));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
       await tester.tap(find.byTooltip(strings.text('homeCollapseMap')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -772,7 +786,8 @@ void main() {
       const ValueKey('livestock-reports-entry-btn'),
     );
     expect(reportsBtn, findsOneWidget);
-    expect(find.text('测毛与硬件报告'), findsOneWidget);
+    expect(find.text('报告'), findsOneWidget);
+    expect(find.byTooltip('测毛与硬件报告'), findsOneWidget);
     expect(tester.getSize(reportsBtn).height, greaterThanOrEqualTo(48));
     await tester.tap(reportsBtn);
     await tester.pumpAndSettle();
@@ -944,4 +959,139 @@ void main() {
       },
     );
   }
+
+  testWidgets('顶栏天气胶囊与全局悬浮离线同步胶囊：在线隐藏同步胶囊，离线/待同步/失败跨 Tab 浮现', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final weatherClient = CloudHttpClient(
+      Uri.parse('https://api.example.test'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((request) async {
+        if (request.url.path.endsWith('/weather')) {
+          return http.Response(
+            jsonEncode({
+              'available': true,
+              'current': {
+                'temperature_c': 13,
+                'condition_code': 'LIGHT_RAIN',
+                'description': 'Light rain',
+              },
+              'forecast': [
+                {
+                  'date': '2026-12-30T00:00:00Z',
+                  'high_c': 16,
+                  'low_c': 9,
+                  'precipitation_probability': 70,
+                  'rain_mm': 5.2,
+                  'rain_warning': true,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('[]', 200);
+      }),
+    );
+    addTearDown(weatherClient.close);
+
+    Future<void> mountShell({required bool online}) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appLocaleProvider.overrideWith((_) => const Locale('zh', 'CN')),
+            ranchSecureTokenStoreProvider.overrideWithValue(store),
+            cloudHttpClientProvider.overrideWithValue(weatherClient),
+            appRanchDatabaseProvider.overrideWithValue(db),
+            ranchDatabaseProvider.overrideWithValue(db),
+            woolDatabaseProvider.overrideWithValue(db),
+            ranchInternetProvider.overrideWith((_) => Stream.value(online)),
+            ranchMapsConfiguredProvider.overrideWith((_) async => false),
+            ranchAuthSessionProvider.overrideWith(
+              (_) => RanchAuthSession(
+                userId: scopeA.userId,
+                accessToken: 'token',
+                expiresAt: DateTime.utc(2100),
+              ),
+            ),
+            activeRanchIdProvider.overrideWith((_) => scopeA.ranchId),
+            ranchMembershipsProvider.overrideWith(
+              (_) => const [
+                RanchMembership(
+                  ranch: {'id': 'ranch-a', 'name': 'Moxton Station'},
+                  role: RanchRole.owner,
+                ),
+              ],
+            ),
+          ],
+          child: const MainApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    // 1. 在线且无待同步/异常项时：隐藏全局悬浮同步胶囊，首页顶栏在「+」左侧显示天气胶囊。
+    await mountShell(online: true);
+    expect(find.byKey(const ValueKey('global-sync-queue-pill')), findsNothing);
+    expect(find.byType(MoxtonWeatherPillBar), findsNothing);
+    final weatherBtn = find.byKey(const ValueKey('home-top-weather-btn'));
+    expect(weatherBtn, findsOneWidget);
+    expect(find.text('13°C'), findsOneWidget);
+    expect(find.byTooltip('设备操作'), findsOneWidget);
+    expect(
+      tester.getRect(weatherBtn).right,
+      lessThanOrEqualTo(tester.getRect(find.byTooltip('设备操作')).left + 1),
+    );
+
+    // 2. 离线状态：天气隐藏，左下角浮现全局离线同步胶囊且切 Tab 仍保持可见。
+    await mountShell(online: false);
+    expect(find.byKey(const ValueKey('home-top-weather-btn')), findsNothing);
+    final offlinePill = find.byKey(const ValueKey('global-sync-queue-pill'));
+    expect(offlinePill, findsOneWidget);
+    expect(find.text('离线模式'), findsOneWidget);
+    expect(tester.getSize(offlinePill).height, greaterThanOrEqualTo(48));
+
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    expect(offlinePill, findsOneWidget);
+
+    // 3. 在线但存在待同步/失败队列时：全局悬浮胶囊展示待同步计数与受阻红标，点击抽屉可进入队列页。
+    await db.queueFieldMutation(
+      scopeA,
+      mutationId: 'top-m1',
+      kind: 'farm_note',
+      targetId: 'note-1',
+      clientUuid: 'top-uuid-1',
+      payload: const {'title': 'Water check'},
+    );
+    await mountShell(online: true);
+    expect(
+      find.byKey(const ValueKey('global-sync-queue-pill')),
+      findsOneWidget,
+    );
+    expect(find.text('待同步 · 剩余 1 项'), findsOneWidget);
+
+    await db.finishFieldMutation(
+      scopeA,
+      'top-m1',
+      status: 'failed',
+      errorCode: 'INSUFFICIENT_STOCK',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.sync_problem_rounded), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('global-sync-queue-pill')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('查看完整队列'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchCloudQueuePage), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 }

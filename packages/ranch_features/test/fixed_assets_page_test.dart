@@ -157,7 +157,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(deleteCalls, 1);
 
-    // 5. 切到畜群分段后展示次级 OutlinedButton「记录施用」。
+    // 5. 切到畜群分段后展示动态统计标题、次级 OutlinedButton「记录施用」，移除行尾重复橙色「异动记录」按钮。
     await tester.tap(
       find.descendant(
         of: find.byType(SegmentedButton<String>),
@@ -168,6 +168,93 @@ void main() {
     final applyBtn = find.byKey(const ValueKey('inventory-apply-entry-btn'));
     expect(applyBtn, findsOneWidget);
     expect(find.text('记录施用'), findsOneWidget);
+    expect(find.text('共 1 群 · 120 头'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(MoxtonSectionTitle),
+        matching: find.text('畜群'),
+      ),
+      findsNothing,
+    );
+    expect(find.text('异动记录'), findsNothing);
+    expect(find.byIcon(Icons.history), findsNothing);
+    expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('畜群页在存在休药期畜群时展示完整统计摘要，点击整行可查看异动记录', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var movementCalls = 0;
+    final client = CloudHttpClient(
+      Uri.parse('https://api.example.test'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/flocks')) {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 'f1',
+                'name': 'Merino Ewes',
+                'number': 'FLK-1',
+                'species': 'SHEEP',
+                'quantity': 120,
+                'in_withholding': true,
+                'withholding_until': '2027-01-15',
+              },
+              {
+                'id': 'f2',
+                'name': 'Angus Steers',
+                'number': 'FLK-2',
+                'species': 'CATTLE',
+                'quantity': 80,
+                'in_withholding': false,
+              },
+            ]),
+            200,
+          );
+        }
+        if (path.endsWith('/movements')) {
+          movementCalls++;
+          return http.Response('[]', 200);
+        }
+        return http.Response('[]', 200);
+      }),
+    );
+    addTearDown(client.close);
+
+    await tester.pumpWidget(
+      buildPage(
+        client: client,
+        home: FixedAssetsPage(scope: scope, onOpenReports: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<String>),
+        matching: find.text('畜群'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('共 2 群 · 200 头 · 1 群休药期'), findsOneWidget);
+    expect(find.text('报告'), findsOneWidget);
+    expect(find.byTooltip('测毛与硬件报告'), findsOneWidget);
+    expect(find.text('异动记录'), findsNothing);
+    expect(find.byIcon(Icons.chevron_right), findsNWidgets(2));
+
+    // 点击畜群整行仍能打开异动记录抽屉。
+    await tester.tap(find.text('Merino Ewes'));
+    await tester.pumpAndSettle();
+    expect(movementCalls, 1);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

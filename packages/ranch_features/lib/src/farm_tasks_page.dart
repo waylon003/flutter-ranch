@@ -334,20 +334,22 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
                       style: const TextStyle(color: MoxtonColors.offline),
                     ),
                   ),
-                if (!_closed && member.canOperateTasks && visible.isNotEmpty)
+                if (hidden > 0)
                   Padding(
                     padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                    child: Text(
-                      tr('taskQuickCompleteHint'),
-                      style: Theme.of(context).textTheme.bodySmall,
+                    child: MoxtonInlineAlert(
+                      type: MoxtonAlertType.warning,
+                      message: tr('taskBlocked', {'count': hidden}),
                     ),
                   ),
-                if (hidden > 0)
-                  MoxtonCard(child: Text(tr('taskBlocked', {'count': hidden}))),
                 if (visible.isEmpty && !_loading && hidden == 0)
-                  MoxtonCard(
-                    child: Text(
-                      tr(
+                  Padding(
+                    padding: const EdgeInsets.only(top: MoxtonSpacing.section),
+                    child: RanchEmptyState(
+                      icon: _closed
+                          ? Icons.task_alt_outlined
+                          : Icons.assignment_outlined,
+                      title: tr(
                         _notice != null && allowed.isEmpty
                             ? 'taskNoCache'
                             : _closed
@@ -355,24 +357,44 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
                             : 'taskEmpty',
                       ),
                     ),
-                  ),
-                for (final task in visible)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
-                    child: _card(
-                      task,
-                      changes[task['id']],
-                      !_closed && member.canOperateTasks,
-                      targetName(task),
-                      task['target_type'] == 'ZONE' &&
-                              zones.containsKey(task['target_id'])
-                          ? MoxtonColors.zoneColor(
-                              task['target_id'] as String,
-                              zones.keys,
-                            )
-                          : null,
+                  )
+                else if (_closed)
+                  MoxtonFlatSection(
+                    children: [
+                      for (final task in visible)
+                        _closedRow(
+                          task,
+                          targetName(task),
+                          task['target_type'] == 'ZONE' &&
+                                  zones.containsKey(task['target_id'])
+                              ? MoxtonColors.zoneColor(
+                                  task['target_id'] as String,
+                                  zones.keys,
+                                )
+                              : null,
+                        ),
+                    ],
+                  )
+                else
+                  for (final task in visible)
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        bottom: MoxtonSpacing.tight,
+                      ),
+                      child: _card(
+                        task,
+                        changes[task['id']],
+                        !_closed && member.canOperateTasks,
+                        targetName(task),
+                        task['target_type'] == 'ZONE' &&
+                                zones.containsKey(task['target_id'])
+                            ? MoxtonColors.zoneColor(
+                                task['target_id'] as String,
+                                zones.keys,
+                              )
+                            : null,
+                      ),
                     ),
-                  ),
               ],
             ),
           );
@@ -382,17 +404,36 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
             !mutations.hasError &&
             _notice != 'permissionDenied')
           Padding(
-            padding: MoxtonSpacing.pageSides,
-            child: SegmentedButton<bool>(
+            padding: const EdgeInsets.fromLTRB(
+              MoxtonSpacing.page,
+              0,
+              MoxtonSpacing.page,
+              MoxtonSpacing.inline,
+            ),
+            child: DecoratedBox(
               key: const ValueKey('task-status-segment'),
-              showSelectedIcon: false,
-              segments: [
-                ButtonSegment(value: false, label: Text(tr('taskOpenTab'))),
-                ButtonSegment(value: true, label: Text(tr('taskClosedTab'))),
-              ],
-              selected: {_closed},
-              onSelectionChanged: (values) =>
-                  setState(() => _closed = values.single),
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: MoxtonColors.border)),
+              ),
+              child: Row(
+                children: [
+                  _TaskSubTab(
+                    label: tr('taskOpenTab'),
+                    selected: !_closed,
+                    onTap: () {
+                      if (_closed) setState(() => _closed = false);
+                    },
+                  ),
+                  const SizedBox(width: MoxtonSpacing.regular),
+                  _TaskSubTab(
+                    label: tr('taskClosedTab'),
+                    selected: _closed,
+                    onTap: () {
+                      if (!_closed) setState(() => _closed = true);
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
         Expanded(
@@ -416,6 +457,56 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     );
   }
 
+  int _overdueDays(Map<String, dynamic> task) {
+    final raw = task['planned_date'] as String?;
+    if (raw == null || raw.isEmpty) return 0;
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null) return 0;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final planned = DateTime(parsed.year, parsed.month, parsed.day);
+    return today.isAfter(planned) ? today.difference(planned).inDays : 0;
+  }
+
+  Widget _closedRow(
+    Map<String, dynamic> task,
+    String? target,
+    Color? zoneColor,
+  ) {
+    final tr = RanchStrings.of(context).text;
+    final status = task['status'] as String? ?? 'DONE';
+    final isCancelled = status == 'CANCELLED';
+    final costItems = task['cost_items'] as List?;
+    final result = [
+      if (task['actual_qty'] != null)
+        tr('taskActualSummary', {
+          'qty': task['actual_qty'],
+          'unit': task['qty_unit'] ?? '',
+        }).trim(),
+      if (costItems != null && costItems.isNotEmpty)
+        tr('taskCostCount', {'count': costItems.length}),
+    ].join(' · ');
+    final plan = [
+      if (task['planned_date'] != null) task['planned_date'],
+      ?target,
+      if (result.isNotEmpty) result,
+    ].join(' · ');
+    final notes = (task['notes'] as String? ?? '').trim();
+    return MoxtonFlatListRow(
+      title: task['title'] as String,
+      subtitle: [
+        if (plan.isNotEmpty) plan,
+        if (notes.isNotEmpty) notes,
+      ].join(' · '),
+      trailing: isCancelled
+          ? MoxtonStatusBadge(
+              label: tr('taskStatus_CANCELLED'),
+              color: MoxtonColors.textMuted,
+            )
+          : null,
+    );
+  }
+
   Widget _card(
     Map<String, dynamic> task,
     OfflineFieldQueueData? row,
@@ -431,6 +522,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     final start = status == 'TODO';
     final done = status == 'DONE';
     final failed = row?.status == 'failed';
+    final overdueDays = !done && status != 'CANCELLED' ? _overdueDays(task) : 0;
     final canAct =
         operate &&
         !failed &&
@@ -454,13 +546,33 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
           'unit': task['qty_unit'] ?? '',
         }),
     ].join(' · ');
-    final badgeColor = done
-        ? MoxtonColors.success
-        : status == 'CANCELLED'
-        ? MoxtonColors.textMuted
-        : start
-        ? MoxtonColors.textSecondary
-        : MoxtonColors.info;
+    final statusWidget = overdueDays > 0
+        ? MoxtonStatusBadge(
+            label: tr('taskOverdueDays', {'days': overdueDays}),
+            color: MoxtonColors.error,
+          )
+        : status == 'IN_PROGRESS'
+        ? Text(
+            tr('taskStatus_IN_PROGRESS'),
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: MoxtonColors.info,
+              fontWeight: FontWeight.w600,
+            ),
+          )
+        : done
+        ? Text(
+            tr('taskStatus_DONE'),
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: MoxtonColors.success,
+              fontWeight: FontWeight.w600,
+            ),
+          )
+        : Text(
+            tr('taskStatus_$status'),
+            style: Theme.of(
+              context,
+            ).textTheme.labelMedium?.copyWith(color: MoxtonColors.textMuted),
+          );
     return MoxtonSwipeCheckCard(
       key: ValueKey('task-swipe-${task['id']}'),
       enabled: canAct,
@@ -475,6 +587,9 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         start ? _quickSwipeCommit(task, true) : _advance(task, false),
       ),
       child: MoxtonCard(
+        borderColor: overdueDays > 0
+            ? MoxtonColors.error.withValues(alpha: 0.45)
+            : MoxtonColors.border,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -488,10 +603,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
                   decorationColor: MoxtonColors.textMuted,
                 ),
               ),
-              status: MoxtonStatusBadge(
-                label: tr('taskStatus_$status'),
-                color: badgeColor,
-              ),
+              status: statusWidget,
             ),
             if (target != null || task['weather_sensitive'] == true) ...[
               const SizedBox(height: MoxtonSpacing.iconGap),
@@ -539,6 +651,9 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
               Text(
                 plan,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: overdueDays > 0
+                      ? MoxtonColors.error
+                      : MoxtonColors.textSecondary,
                   fontFeatures: MoxtonType.figures,
                 ),
               ),
@@ -568,8 +683,15 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
             if (operate &&
                 !failed &&
                 const {'TODO', 'IN_PROGRESS'}.contains(status)) ...[
-              const SizedBox(height: MoxtonSpacing.regular),
+              const SizedBox(height: MoxtonSpacing.tight),
               OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: MoxtonColors.surfaceSelected,
+                  foregroundColor: MoxtonColors.accentBright,
+                  side: BorderSide(
+                    color: MoxtonColors.accent.withValues(alpha: 0.65),
+                  ),
+                ),
                 onPressed: _starting.contains(task['id'])
                     ? null
                     : () => _advance(task, start),
@@ -577,6 +699,55 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskSubTab extends StatelessWidget {
+  const _TaskSubTab({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(
+            minHeight: kMinInteractiveDimension,
+          ),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: MoxtonSpacing.inline),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected
+                    ? MoxtonColors.accentBright
+                    : Colors.transparent,
+                width: 2,
+              ),
+            ),
+          ),
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              color: selected
+                  ? MoxtonColors.accentBright
+                  : MoxtonColors.textSecondary,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            ),
+          ),
         ),
       ),
     );

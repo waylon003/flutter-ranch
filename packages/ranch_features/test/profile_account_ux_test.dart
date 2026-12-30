@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -75,7 +77,7 @@ void main() {
 
     expect(find.text('owner@moxton.test'), findsOneWidget);
     expect(find.text('MoxtonStation · 所有者'), findsOneWidget);
-    expect(find.text('查看与编辑账号安全'), findsOneWidget);
+    expect(find.text('查看与编辑账号安全'), findsNothing);
     expect(
       find.byKey(const ValueKey('profile-switch-ranch-btn')),
       findsOneWidget,
@@ -109,17 +111,26 @@ void main() {
     // 点击语言行弹出底部选择器并切换至 English。
     await tester.tap(find.byKey(const ValueKey('profile-language-row')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('英语（澳大利亚）'));
+    await tester.tap(find.text('英语 · English (AU)'));
     await tester.pumpAndSettle();
     expect(switchedLocale, const Locale('en', 'AU'));
 
-    // 点击离线同步队列进入 RanchCloudQueuePage 可查看原 5 项明细。
+    // 点击离线同步队列进入 RanchCloudQueuePage，统一标题且展示全牧场离线同步总览（不再混入测毛专属耳标指标）。
     await tester.tap(find.byKey(const ValueKey('profile-sync-queue-row')));
     await tester.pumpAndSettle();
     expect(find.byType(RanchCloudQueuePage), findsOneWidget);
-    expect(find.text('本机同步摘要'), findsOneWidget);
-    expect(find.text('设备待确认'), findsOneWidget);
-    expect(find.text('待上云'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.text('离线同步队列')),
+      findsOneWidget,
+    );
+    expect(find.text('已全部同步'), findsOneWidget);
+    expect(find.text('没有待处理的同步任务'), findsOneWidget);
+    expect(find.text('待上传'), findsOneWidget);
+    expect(find.text('同步受阻'), findsOneWidget);
+    expect(find.text('待传照片'), findsOneWidget);
+    expect(find.text('本机同步摘要'), findsNothing);
+    expect(find.text('涉及耳标'), findsNothing);
+    expect(find.text('临时样本检测'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
@@ -178,15 +189,61 @@ void main() {
     expect(find.text('已同步'), findsNothing);
     expect(find.text('2 项待处理'), findsOneWidget);
 
+    // 现场离线队列（非测毛记录）也计入「我的」页与队列页的统一待处理口径。
+    await db.queueFieldMutation(
+      scope,
+      mutationId: 'field-m1',
+      kind: 'finance_transaction',
+      targetId: 'tx-1',
+      clientUuid: 'field-u1',
+      payload: const {'direction': 'OUT', 'amount': 55.0},
+      photoPaths: const ['/tmp/receipt.jpg'],
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('3 项待处理'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('profile-sync-queue-row')));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchCloudQueuePage), findsOneWidget);
+    expect(find.text('待同步 · 剩余 2 项'), findsOneWidget);
+    expect(find.text('待上传'), findsOneWidget);
+    expect(find.text('待传照片'), findsOneWidget);
+    expect(find.text('设备待确认'), findsOneWidget);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
 
-  testWidgets('个人资料与账号页仅保留一个主保存按钮，换绑通过底部抽屉完成', (tester) async {
+  testWidgets('个人资料与账号页采用双分组列表，昵称与换绑通过底部抽屉完成，第三方登录合并入同一分组', (tester) async {
+    String? savedDisplayName;
     final client = CloudHttpClient(
       Uri.parse('https://api.moxton.test'),
       credentials: const CloudCredential('token'),
-      transport: MockClient((_) async => http.Response('{}', 200)),
+      transport: MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/auth/social')) {
+          return http.Response(
+            '{"enabled":true,"providers":["google","apple"]}',
+            200,
+          );
+        }
+        if (path.endsWith('/me/identities')) {
+          return http.Response(
+            '[{"id":"id-g","provider":"google","provider_email":"owner@gmail.com","can_unlink":true}]',
+            200,
+          );
+        }
+        if (path.endsWith('/me') && request.method == 'PATCH') {
+          savedDisplayName = request.body;
+          return http.Response.bytes(
+            utf8.encode(
+              '{"id":"user-a","display_name":"新牧场主","email":"owner@moxton.test","phone_e164":null}',
+            ),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      }),
     );
     addTearDown(client.close);
 
@@ -197,6 +254,13 @@ void main() {
           cloudHttpClientProvider.overrideWithValue(client),
           ranchSecureTokenStoreProvider.overrideWithValue(
             RanchSecureTokenStore(storage: _MemStorage()),
+          ),
+          ranchAuthSessionProvider.overrideWith(
+            (_) => RanchAuthSession(
+              userId: 'user-a',
+              accessToken: 'token',
+              expiresAt: DateTime.utc(2100),
+            ),
           ),
           ranchCloudAuthorizedProvider.overrideWith((_) => true),
           ranchUserProvider.overrideWith(
@@ -219,13 +283,56 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 主屏仅 1 个实心主按钮，不出现双「保存」。
-    expect(find.byType(FilledButton), findsOneWidget);
-    expect(find.text('邮箱'), findsOneWidget);
+    // 主屏无常驻不可点「保存」主按钮，仅呈现「基本信息」与「账号与登录」两个圆角分组。
+    expect(find.byType(FilledButton), findsNothing);
+    expect(find.text('基本信息'), findsOneWidget);
+    expect(find.text('账号与登录'), findsOneWidget);
+    expect(find.text('昵称'), findsOneWidget);
+    expect(find.text('牧场主'), findsOneWidget);
+    expect(find.text('修改'), findsOneWidget);
+
+    // 邮箱与 Google/Apple 第三方登录合并在同一个「账号与登录」分组容器内。
+    final signInGroup = find.byKey(const ValueKey('account-signin-group'));
+    expect(signInGroup, findsOneWidget);
+    expect(
+      find.descendant(of: signInGroup, matching: find.text('邮箱')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: signInGroup, matching: find.text('Google')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: signInGroup, matching: find.text('Apple')),
+      findsOneWidget,
+    );
     expect(find.text('手机号'), findsNothing);
     expect(find.text('更换'), findsOneWidget);
-    expect(find.text('绑定'), findsNothing);
 
+    // 点击「修改」弹出轻量昵称编辑 BottomSheet，校验空值并提交保存。
+    await tester.tap(find.byKey(const ValueKey('account-edit-name-btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('修改昵称'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('account-name-input')),
+      '   ',
+    );
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('请输入昵称'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('account-name-input')),
+      '新牧场主',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('account-name-save-btn')));
+    await tester.pumpAndSettle();
+    expect(savedDisplayName, contains('新牧场主'));
+    expect(find.text('修改昵称'), findsNothing);
+
+    // 换绑邮箱仍通过底部抽屉完成。
     await tester.tap(find.text('更换'));
     await tester.pumpAndSettle();
     expect(find.text('更换邮箱'), findsOneWidget);

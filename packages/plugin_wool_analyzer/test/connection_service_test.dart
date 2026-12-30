@@ -172,4 +172,43 @@ void main() {
       expect(requests, 0);
     },
   );
+
+  test(
+    'tolerates offline board clock skew when expires_at is in the past',
+    () async {
+      final credentials = MemoryCredentials();
+      final service = WoolAnalyzerConnectionService(
+        tokenStore: RanchSecureTokenStore(storage: credentials),
+        clientFactory: () => MockClient(
+          (request) async => http.Response(
+            jsonEncode({
+              'session_token': 's' * 48,
+              'expires_at': '2020-01-01T00:00:00Z',
+              'device_sn': 'WA-007',
+              'protocol_version': '1.0',
+              'firmware_version': '2.1.0',
+            }),
+            200,
+            headers: const {'content-type': 'application/json'},
+          ),
+        ),
+      );
+      final target = parseWoolConnectionCode(
+        'http://192.168.1.40:8080/?mode=sync&sn=WA-007&token=${'q' * 48}',
+      )!;
+      final session = await service.connect(
+        target,
+        const DeviceConnectContext(
+          scope: RanchScope(userId: 'account', ranchId: 'ranch'),
+          role: 'operator',
+        ),
+      );
+      final stored = await RanchSecureTokenStore(
+        storage: credentials,
+      ).readDeviceToken(accountId: 'account', deviceSn: 'WA-007');
+      expect(stored?.token, 's' * 48);
+      expect(stored!.expiresAt.isAfter(DateTime.now()), isTrue);
+      await session.close();
+    },
+  );
 }

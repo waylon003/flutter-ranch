@@ -987,7 +987,6 @@ class _CounterPageState extends ConsumerState<CounterPage> {
           }
           final ip = await _archive!.address();
           if (mounted) {
-            _editNetwork = !_simulated && ip == null;
             _host.text = _simulated ? _simHost : ip ?? _host.text;
           }
           await _load(_Source.cloud);
@@ -2585,7 +2584,13 @@ class _CounterPageState extends ConsumerState<CounterPage> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(_t(_album ? 'cameraHistory' : 'sheepCounter')),
+          title: Text(
+            _album
+                ? _t('cameraHistory')
+                : (widget.device?.name ?? _t('sheepCounter')),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           leading: _album
               ? BackButton(onPressed: () => setState(() => _album = false))
               : null,
@@ -2740,6 +2745,9 @@ class _CounterPageState extends ConsumerState<CounterPage> {
                                           ],
                                         ),
                                         if (_editNetwork) ...[
+                                          const SizedBox(
+                                            height: MoxtonSpacing.tight,
+                                          ),
                                           Text(_t('cameraGuide')),
                                           const SizedBox(
                                             height: MoxtonSpacing.tight,

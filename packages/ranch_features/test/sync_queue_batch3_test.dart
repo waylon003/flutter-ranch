@@ -111,6 +111,7 @@ void main() {
             overrides: [
               ranchDatabaseProvider.overrideWithValue(db),
               cloudHttpClientProvider.overrideWithValue(client),
+              ranchInternetProvider.overrideWith((_) => Stream.value(true)),
               ranchAuthSessionProvider.overrideWith(
                 (_) => RanchAuthSession(
                   userId: _scope.userId,
@@ -196,6 +197,84 @@ void main() {
         await tester.tap(find.text(strings.text('syncQueueOpenFull')));
         await tester.pumpAndSettle();
         expect(find.byType(RanchCloudQueuePage), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'RanchSyncQueuePill 离线模式自动浮现（含 0 待同步与待同步态），在线空闲自动隐藏 (${locale.languageCode})',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final db = RanchDatabase.memory();
+        addTearDown(db.close);
+
+        Future<void> mountPill({required bool online}) async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                ranchDatabaseProvider.overrideWithValue(db),
+                ranchInternetProvider.overrideWith((_) => Stream.value(online)),
+              ],
+              child: MaterialApp(
+                theme: moxtonTheme(),
+                locale: locale,
+                supportedLocales: ranchSupportedLocales,
+                localizationsDelegates: ranchLocalizationsDelegates,
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    disableAnimations: true,
+                    textScaler: const TextScaler.linear(1.3),
+                  ),
+                  child: child!,
+                ),
+                home: const Scaffold(
+                  body: Center(child: RanchSyncQueuePill(scope: _scope)),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        // 1. 在线且无待同步/失败项时自动隐藏。
+        await mountPill(online: true);
+        expect(find.byType(MoxtonSyncQueuePill), findsNothing);
+
+        // 2. 纯离线且 0 待同步时浮现紧凑离线模式胶囊（不显示 0/0）。
+        await mountPill(online: false);
+        final offlinePill = find.byKey(
+          const ValueKey('global-sync-queue-pill'),
+        );
+        expect(offlinePill, findsOneWidget);
+        expect(tester.getSize(offlinePill).height, greaterThanOrEqualTo(48));
+        final strings = RanchStrings.of(tester.element(offlinePill));
+        expect(find.text(strings.text('syncQueuePillOffline')), findsOneWidget);
+        expect(find.byIcon(Icons.cloud_off_outlined), findsOneWidget);
+        expect(find.text('0/0'), findsNothing);
+
+        // 3. 离线且存在待同步项时切换为「离线 · 待同步 N 项」并展示进度。
+        await db.queueFieldMutation(
+          _scope,
+          mutationId: 'offline-m1',
+          kind: 'farm_note',
+          targetId: 'note-1',
+          clientUuid: 'offline-uuid-1',
+          payload: const {'title': 'Fence check'},
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            strings.text('syncQueuePillOfflinePending', {'pending': 1}),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('0/1'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

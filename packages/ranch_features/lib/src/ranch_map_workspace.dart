@@ -6,24 +6,38 @@ class _MapAction extends StatelessWidget {
     required this.label,
     this.onPressed,
     this.active = false,
+    this.size = kMinInteractiveDimension,
     super.key,
   });
   final bool active;
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
+  final double size;
   @override
   Widget build(BuildContext context) => MoxtonMapControl(
-    child: IconButton(
-      tooltip: label,
-      onPressed: onPressed,
-      icon: active
-          ? Badge(
-              key: const ValueKey('map-layers-active'),
-              backgroundColor: MoxtonColors.accentBright,
-              child: Icon(icon),
-            )
-          : Icon(icon),
+    child: SizedBox(
+      width: size,
+      height: size,
+      child: IconButton(
+        tooltip: label,
+        onPressed: onPressed,
+        padding: EdgeInsets.zero,
+        constraints: BoxConstraints.tightFor(width: size, height: size),
+        style: IconButton.styleFrom(
+          minimumSize: Size(size, size),
+          fixedSize: Size(size, size),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: EdgeInsets.zero,
+        ),
+        icon: active
+            ? Badge(
+                key: const ValueKey('map-layers-active'),
+                backgroundColor: MoxtonColors.accentBright,
+                child: Icon(icon),
+              )
+            : Icon(icon),
+      ),
     ),
   );
 }
@@ -859,20 +873,21 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                   padding: MoxtonMapCameraMath.unoccludedMapPadding(
                     topChrome: safePadding.top + 72,
                     bottomPanelHeight: selected == null
-                        ? 94
-                        : (_sheetHeight > 0 ? _sheetHeight + 24 : 240),
+                        ? 124
+                        : (_sheetHeight > 0 ? _sheetHeight + 28 : 256),
                     horizontal: 16,
-                    extraBottom: 16,
+                    extraBottom: 24,
                   ),
                   onMapCreated: (controller) {
                     _map = controller;
-                    if (selectedPoints.isNotEmpty || view.camera == null) {
+                    final targets = selectedPoints.isNotEmpty
+                        ? selectedPoints
+                        : boundaries.values.expand((p) => p).toList();
+                    if (targets.isNotEmpty) {
                       unawaited(
                         _fitMap(
                           controller,
-                          selectedPoints.isNotEmpty
-                              ? selectedPoints
-                              : boundaries.values.expand((p) => p),
+                          targets,
                           animate: !MediaQuery.disableAnimationsOf(context),
                         ),
                       );
@@ -1316,31 +1331,29 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                                                     ? MoxtonColors
                                                                           .surfaceSelected
                                                                     : MoxtonColors
-                                                                          .surfaceRaised,
+                                                                          .surface,
                                                                 borderRadius:
                                                                     BorderRadius.circular(
                                                                       MoxtonRadius
                                                                           .control,
                                                                     ),
-                                                                border: Border.all(
-                                                                  color:
-                                                                      highlighted
-                                                                      ? MoxtonColors
-                                                                            .accentBright
-                                                                      : flock
+                                                                border:
+                                                                    highlighted ||
+                                                                        flock
                                                                             .inWithholding
-                                                                      ? MoxtonColors
-                                                                            .error
-                                                                            .withValues(
-                                                                              alpha: 0.6,
-                                                                            )
-                                                                      : MoxtonColors
-                                                                            .border,
-                                                                  width:
-                                                                      highlighted
-                                                                      ? 1.5
-                                                                      : 1,
-                                                                ),
+                                                                    ? Border.all(
+                                                                        color:
+                                                                            highlighted
+                                                                            ? MoxtonColors.accentBright
+                                                                            : MoxtonColors.error.withValues(
+                                                                                alpha: 0.6,
+                                                                              ),
+                                                                        width:
+                                                                            highlighted
+                                                                            ? 1.5
+                                                                            : 1,
+                                                                      )
+                                                                    : null,
                                                               ),
                                                               child: Column(
                                                                 crossAxisAlignment:
@@ -1457,22 +1470,19 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                                             ? MoxtonColors
                                                                   .surfaceSelected
                                                             : MoxtonColors
-                                                                  .surfaceRaised,
+                                                                  .surface,
                                                         borderRadius:
                                                             BorderRadius.circular(
                                                               MoxtonRadius
                                                                   .control,
                                                             ),
-                                                        border: Border.all(
-                                                          color: highlighted
-                                                              ? MoxtonColors
-                                                                    .accentBright
-                                                              : MoxtonColors
-                                                                    .border,
-                                                          width: highlighted
-                                                              ? 1.5
-                                                              : 1,
-                                                        ),
+                                                        border: highlighted
+                                                            ? Border.all(
+                                                                color: MoxtonColors
+                                                                    .accentBright,
+                                                                width: 1.5,
+                                                              )
+                                                            : null,
                                                       ),
                                                       child: Row(
                                                         children: [

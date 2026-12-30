@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -39,11 +42,17 @@ final appCloudHttpClientProvider = Provider<CloudHttpClient>((ref) {
         .pauseAccount(previous.userId, expectedSession: previous),
     isPaused: (account) =>
         ref.read(ranchCloudPausedAccountsProvider).contains(account),
-    onForbidden: (scope) =>
-        ref.read(ranchCloudPausedRanchesProvider.notifier).state = {
-          ...ref.read(ranchCloudPausedRanchesProvider),
-          scope,
-        },
+    onForbidden: (scope) {
+      unawaited(
+        ref
+            .read(privatePhotoCacheProvider)
+            .clear(scope.userId, ranchId: scope.ranchId),
+      );
+      ref.read(ranchCloudPausedRanchesProvider.notifier).state = {
+        ...ref.read(ranchCloudPausedRanchesProvider),
+        scope,
+      };
+    },
   );
   ref.onDispose(client.close);
   return client;
@@ -648,6 +657,13 @@ class _TabShell extends ConsumerWidget {
     final editingDevices =
         shell.currentIndex == 0 && ref.watch(ranchHomeEditingDevicesProvider);
     final activeScope = ref.watch(activeRanchScopeProvider);
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final syncPillMaxWidth = shell.currentIndex == 3
+        ? math.min(200.0, (screenWidth - 176.0).clamp(132.0, 200.0))
+        : math.min(
+            248.0,
+            math.max(160.0, screenWidth - MoxtonSpacing.page * 2),
+          );
     return Scaffold(
       body: Stack(
         children: [
@@ -657,9 +673,10 @@ class _TabShell extends ConsumerWidget {
               start: MoxtonSpacing.page,
               bottom: MoxtonSpacing.tight,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 268),
+                constraints: BoxConstraints(maxWidth: syncPillMaxWidth),
                 child: RanchSyncQueuePill(
                   scope: activeScope,
+                  alignment: AlignmentDirectional.centerStart,
                   padding: EdgeInsets.zero,
                 ),
               ),

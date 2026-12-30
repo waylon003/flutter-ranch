@@ -142,10 +142,10 @@ abstract final class MoxtonType {
 
 abstract final class MoxtonRadius {
   static const bar = BorderRadius.vertical(top: Radius.circular(3));
-  static const label = 8.0;
-  static const control = 14.0;
-  static const card = 20.0;
-  static const large = 26.0;
+  static const label = 6.0;
+  static const control = 10.0;
+  static const card = 14.0;
+  static const large = 20.0;
   static const pill = 999.0;
 }
 

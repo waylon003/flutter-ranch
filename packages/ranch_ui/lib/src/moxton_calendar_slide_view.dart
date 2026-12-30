@@ -54,10 +54,10 @@ class MoxtonCalendarViewToggle extends StatelessWidget {
 
     return Container(
       constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: MoxtonColors.surfaceRaised,
-        borderRadius: BorderRadius.circular(MoxtonRadius.pill),
+        borderRadius: BorderRadius.circular(MoxtonRadius.control),
         border: Border.all(color: MoxtonColors.border),
       ),
       child: LayoutBuilder(
@@ -76,7 +76,9 @@ class MoxtonCalendarViewToggle extends StatelessWidget {
                     width: halfWidth,
                     decoration: BoxDecoration(
                       color: MoxtonColors.surfaceSelected,
-                      borderRadius: BorderRadius.circular(MoxtonRadius.pill),
+                      borderRadius: BorderRadius.circular(
+                        MoxtonRadius.control - 2,
+                      ),
                       border: Border.all(color: MoxtonColors.accent),
                     ),
                   ),
@@ -367,19 +369,24 @@ class MoxtonCalendarDayBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return MoxtonCard(
-      backgroundColor: highlighted
-          ? MoxtonColors.surfaceSelected
-          : MoxtonColors.surface,
-      borderColor: highlighted
-          ? MoxtonColors.accentBright
-          : MoxtonColors.border,
-      padding: const EdgeInsets.all(MoxtonSpacing.tight),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: MoxtonSpacing.iconGap),
+          child: Row(
             children: [
+              if (highlighted) ...[
+                Container(
+                  width: 3,
+                  height: 16,
+                  margin: const EdgeInsetsDirectional.only(end: 8),
+                  decoration: BoxDecoration(
+                    color: MoxtonColors.accentBright,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ],
               Expanded(
                 child: Row(
                   children: [
@@ -388,10 +395,11 @@ class MoxtonCalendarDayBlock extends StatelessWidget {
                         dateLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: text.titleMedium?.copyWith(
+                        style: text.titleSmall?.copyWith(
                           color: highlighted
                               ? MoxtonColors.accentBright
                               : MoxtonColors.textPrimary,
+                          fontWeight: FontWeight.w600,
                           fontFeatures: MoxtonType.figures,
                         ),
                       ),
@@ -402,8 +410,8 @@ class MoxtonCalendarDayBlock extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsetsDirectional.only(end: 4),
                           child: Container(
-                            width: 7,
-                            height: 7,
+                            width: 6,
+                            height: 6,
                             decoration: BoxDecoration(
                               color: color,
                               shape: BoxShape.circle,
@@ -415,32 +423,68 @@ class MoxtonCalendarDayBlock extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: MoxtonSpacing.iconGap),
+              Text(
+                countLabel,
+                style: text.labelSmall?.copyWith(
+                  color: MoxtonColors.textMuted,
+                  fontFeatures: MoxtonType.figures,
+                ),
+              ),
+            ],
+          ),
+        ),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: MoxtonSpacing.iconGap,
-                  vertical: 2,
+                width: 2,
+                margin: const EdgeInsetsDirectional.only(
+                  start: 5,
+                  end: MoxtonSpacing.tight,
+                  top: 4,
+                  bottom: 4,
                 ),
                 decoration: BoxDecoration(
-                  color: MoxtonColors.surfaceRaised,
-                  borderRadius: BorderRadius.circular(MoxtonRadius.pill),
-                  border: Border.all(color: MoxtonColors.border),
+                  color: highlighted
+                      ? MoxtonColors.accent.withValues(alpha: 0.65)
+                      : MoxtonColors.border,
+                  borderRadius: BorderRadius.circular(1),
                 ),
-                child: Text(
-                  countLabel,
-                  style: text.labelSmall?.copyWith(
-                    fontFeatures: MoxtonType.figures,
+              ),
+              Expanded(
+                child: Material(
+                  color: highlighted
+                      ? MoxtonColors.surfaceSelected.withValues(alpha: 0.5)
+                      : MoxtonColors.surface,
+                  clipBehavior: Clip.antiAlias,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(MoxtonRadius.card),
+                    side: BorderSide(
+                      color: highlighted
+                          ? MoxtonColors.accentBright
+                          : MoxtonColors.border,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < children.length; i++) ...[
+                        if (i > 0)
+                          const Divider(
+                            indent: MoxtonSpacing.card,
+                            endIndent: MoxtonSpacing.card,
+                          ),
+                        children[i],
+                      ],
+                    ],
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: MoxtonSpacing.tight),
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(height: MoxtonSpacing.iconGap),
-            children[i],
-          ],
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

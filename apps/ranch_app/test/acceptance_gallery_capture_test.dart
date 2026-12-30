@@ -731,6 +731,16 @@ void main() {
       ],
       home: const FinancePage(scope: _scope),
     );
+    await tester.scrollUntilVisible(
+      find.byType(MoxtonMarketIndicatorCard),
+      200,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
     expect(find.byType(MoxtonMarketIndicatorCard), findsOneWidget);
     await captureBoundary(
       tester,
@@ -982,6 +992,16 @@ void main() {
       tester.element(find.byType(FixedAssetsPage)),
     );
     await tester.tap(find.text(strings.text('livestock')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byType(MoxtonMarketIndicatorCard),
+      200,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first,
+    );
     await tester.pumpAndSettle();
     expect(find.byType(MoxtonMarketIndicatorCard), findsOneWidget);
     await captureBoundary(

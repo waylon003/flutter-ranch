@@ -289,15 +289,15 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
       const SizedBox(height: MoxtonSpacing.iconGap),
       Wrap(
         spacing: MoxtonSpacing.iconGap,
+        runSpacing: MoxtonSpacing.inline,
         children: [
           for (final kind in ['bug', 'hardware', 'feature', 'ux', 'other'])
-            ChoiceChip(
+            MoxtonZoneTab(
+              label: identityText(context, 'feedback_$kind'),
               selected: kind == _category,
-              label: Text(identityText(context, 'feedback_$kind')),
-              onSelected: _busy
-                  ? null
-                  : (_) {
-                      MoxtonHaptics.selection();
+              onTap: _busy
+                  ? () {}
+                  : () {
                       setState(() {
                         _category = kind;
                         _error = null;
@@ -306,21 +306,20 @@ class _RanchFeedbackPageState extends ConsumerState<RanchFeedbackPage> {
             ),
         ],
       ),
-      const SizedBox(height: MoxtonSpacing.tight),
-      MoxtonCard(
-        child: TextField(
-          controller: _message,
-          onChanged: (_) {
-            if (_error != null) setState(() => _error = null);
-          },
-          maxLength: 4000,
-          minLines: 5,
-          maxLines: 12,
-          enabled: !_busy,
-          decoration: InputDecoration(
-            labelText: identityText(context, 'feedbackMessage'),
-            alignLabelWithHint: true,
-          ),
+      const SizedBox(height: MoxtonSpacing.regular),
+      TextField(
+        controller: _message,
+        onChanged: (_) {
+          if (_error != null) setState(() => _error = null);
+        },
+        maxLength: 4000,
+        minLines: 5,
+        maxLines: 12,
+        enabled: !_busy,
+        decoration: InputDecoration(
+          labelText: identityText(context, 'feedbackMessage'),
+          alignLabelWithHint: true,
+          counterText: '',
         ),
       ),
       for (final file in _files)
@@ -370,6 +369,7 @@ class RanchVersionPage extends ConsumerStatefulWidget {
 
 class _RanchVersionPageState extends ConsumerState<RanchVersionPage> {
   Map<String, dynamic>? _version;
+  String? _installedVersion;
   MoxtonFailureNotice? _error;
   bool _busy = false;
   @override
@@ -377,9 +377,15 @@ class _RanchVersionPageState extends ConsumerState<RanchVersionPage> {
     super.initState();
     if (widget._verified) {
       _version = widget.initialVersion;
+      Future.microtask(_loadInstalled);
     } else {
       Future.microtask(_load);
     }
+  }
+
+  Future<void> _loadInstalled() async {
+    final installed = await readInstalledVersion();
+    if (mounted) setState(() => _installedVersion = installed);
   }
 
   Future<void> _load() async {
@@ -388,6 +394,7 @@ class _RanchVersionPageState extends ConsumerState<RanchVersionPage> {
       _error = null;
     });
     try {
+      final installed = await readInstalledVersion();
       final source =
           widget.initialVersion ??
           jsonDecode(
@@ -398,7 +405,12 @@ class _RanchVersionPageState extends ConsumerState<RanchVersionPage> {
               )
               as Map<String, dynamic>;
       final checked = await checkedRanchVersion(source);
-      if (mounted) setState(() => _version = checked);
+      if (mounted) {
+        setState(() {
+          _installedVersion = installed;
+          _version = checked;
+        });
+      }
     } catch (error) {
       if (mounted) setState(() => _error = identityFailure(context, error));
     } finally {
@@ -424,44 +436,61 @@ class _RanchVersionPageState extends ConsumerState<RanchVersionPage> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: _version?['force_update'] != true,
-    child: IdentityScaffold(
-      title: identityText(context, 'version'),
-      busy: _busy,
-      error: _error,
-      children: [
-        if (_version != null)
-          MoxtonCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) {
+    final latest = _version?['latest_version'] as String?;
+    final hasUpdate =
+        latest != null &&
+        (_installedVersion == null ||
+            requiresRanchUpdate(
+              installed: _installedVersion!,
+              latest: latest,
+              forceUpdate: true,
+            ));
+    return PopScope(
+      canPop: _version?['force_update'] != true,
+      child: IdentityScaffold(
+        title: identityText(context, 'version'),
+        busy: _busy,
+        error: _error,
+        children: [
+          if (_version != null) ...[
+            MoxtonFlatSection(
               children: [
-                Text(
-                  identityText(context, 'latestVersion', {
-                    'version': _version!['latest_version'] as String,
+                if (_installedVersion != null)
+                  MoxtonFlatListRow(
+                    title: identityText(context, 'currentAppVersion', {
+                      'version': _installedVersion!,
+                    }),
+                  ),
+                MoxtonFlatListRow(
+                  title: identityText(context, 'latestVersion', {
+                    'version': latest!,
                   }),
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                if (_version!['force_update'] == true) ...[
-                  const SizedBox(height: MoxtonSpacing.regular),
-                  Text(identityText(context, 'forceUpdate')),
-                ],
-                const SizedBox(height: MoxtonSpacing.section),
-                FilledButton(
-                  onPressed: _open,
-                  child: Text(identityText(context, 'openUpdate')),
+                  subtitle: _version!['force_update'] == true
+                      ? identityText(context, 'forceUpdate')
+                      : !hasUpdate
+                      ? identityText(context, 'versionUpToDate')
+                      : null,
                 ),
               ],
             ),
-          ),
-        if (_error != null)
-          OutlinedButton(
-            onPressed: _busy ? null : _load,
-            child: Text(identityText(context, 'retry')),
-          ),
-      ],
-    ),
-  );
+            if (hasUpdate) ...[
+              const SizedBox(height: MoxtonSpacing.section),
+              FilledButton(
+                onPressed: _open,
+                child: Text(identityText(context, 'openUpdate')),
+              ),
+            ],
+          ],
+          if (_error != null)
+            OutlinedButton(
+              onPressed: _busy ? null : _load,
+              child: Text(identityText(context, 'retry')),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// 在线版本检查失败不遮挡离线工作；服务器强制升级时阻止继续使用旧版本。

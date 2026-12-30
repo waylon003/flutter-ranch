@@ -465,12 +465,6 @@ Set<Polygon> _polygons(
     ),
 };
 
-IconData _mapLayerIcon(MapType type) => switch (type) {
-  MapType.satellite => Icons.satellite_alt_outlined,
-  MapType.hybrid => Icons.layers_outlined,
-  _ => Icons.map_outlined,
-};
-
 /// 原生地图仅在联网且平台确认配置密钥后构造；其余状态使用应用自绘轮廓。
 class RanchMapCard extends ConsumerStatefulWidget {
   const RanchMapCard({
@@ -485,7 +479,6 @@ class RanchMapCard extends ConsumerStatefulWidget {
     this.statusToast,
     this.onSelected,
     this.onFitAll,
-    this.onCollapse,
     this.height = 240,
     super.key,
   });
@@ -500,7 +493,6 @@ class RanchMapCard extends ConsumerStatefulWidget {
   final String? statusToast;
   final ValueChanged<String>? onSelected;
   final VoidCallback? onFitAll;
-  final VoidCallback? onCollapse;
   final double height;
   @override
   ConsumerState<RanchMapCard> createState() => _RanchMapCardState();
@@ -948,110 +940,115 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                       ),
                     ),
             ),
-            Positioned(
-              top: MoxtonSpacing.tight,
-              left: MoxtonSpacing.tight,
-              right: showNative
-                  ? MoxtonSpacing.mapActionOffset
-                  : MoxtonSpacing.tight,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: online && configured
-                    ? widget.onCollapse != null
-                          ? _MapAction(
-                              key: const ValueKey('home-map-collapse-btn'),
-                              icon: Icons.expand_less,
-                              label: strings.text('homeCollapseMap'),
-                              onPressed: widget.onCollapse,
-                            )
-                          : _MapAction(
-                              key: const ValueKey('home-map-basemap-btn'),
-                              icon: _mapLayerIcon(view.type),
-                              label: strings.text(_mapLayerKey(view.type)),
-                              onPressed: () => _showMapLayers(
-                                context,
-                                view,
-                                native: true,
-                                count: mapSummary?.recentTransfers.length ?? 0,
-                                updateMap: setState,
-                              ),
-                            )
-                    : MoxtonMapControl(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Padding(
-                                padding: EdgeInsetsDirectional.only(
-                                  start: MoxtonSpacing.tight,
-                                  end: widget.onCollapse == null
-                                      ? MoxtonSpacing.tight
-                                      : MoxtonSpacing.inline,
-                                  top: MoxtonSpacing.iconGap,
-                                  bottom: MoxtonSpacing.iconGap,
-                                ),
-                                child: Text(
-                                  strings.text(
-                                    showNative
-                                        ? 'mapOfflineCached'
-                                        : 'mapOffline',
-                                  ),
-                                  style: Theme.of(context).textTheme.labelSmall,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ),
-                            if (widget.onCollapse != null)
-                              IconButton(
-                                tooltip: strings.text('homeCollapseMap'),
-                                onPressed: widget.onCollapse,
-                                icon: const Icon(Icons.expand_less),
-                              ),
-                          ],
-                        ),
-                      ),
-              ),
-            ),
-            if (showNative)
+            if (!(online && configured))
               Positioned(
                 top: MoxtonSpacing.tight,
-                right: MoxtonSpacing.tight,
-                child: _MapAction(
-                  key: const ValueKey('home-map-layers-btn'),
-                  icon: Icons.layers_outlined,
-                  label: strings.text('mapLayers'),
-                  active:
-                      view.layerMode != RanchMapLayerMode.zone ||
-                      view.showTransfers,
-                  onPressed: () => _showMapLayers(
-                    context,
-                    view,
-                    native: true,
-                    count: mapSummary?.recentTransfers.length ?? 0,
-                    updateMap: setState,
+                left: MoxtonSpacing.tight,
+                right: showNative
+                    ? MoxtonSpacing.mapActionOffset
+                    : MoxtonSpacing.tight,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: MoxtonMapControl(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: MoxtonSpacing.tight,
+                        vertical: MoxtonSpacing.iconGap,
+                      ),
+                      child: Text(
+                        strings.text(
+                          showNative ? 'mapOfflineCached' : 'mapOffline',
+                        ),
+                        style: Theme.of(context).textTheme.labelSmall,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            Positioned(
-              bottom: MoxtonSpacing.tight,
-              right: MoxtonSpacing.tight,
-              child: _MapAction(
-                icon: Icons.fullscreen,
-                label: strings.text('mapExpand'),
-                onPressed: _expand,
-              ),
-            ),
-            if (showNative)
-              Positioned(
-                bottom: MoxtonSpacing.mapActionOffset,
+            () {
+              final double edgePad;
+              final double gap;
+              final double secondarySize;
+              final double coreSize;
+              if (!showNative) {
+                edgePad = MoxtonSpacing.tight;
+                gap = MoxtonSpacing.iconGap;
+                secondarySize = kMinInteractiveDimension;
+                coreSize = kMinInteractiveDimension;
+              } else if (widget.height >= 176) {
+                edgePad = MoxtonSpacing.iconGap;
+                gap = MoxtonSpacing.iconGap;
+                secondarySize = kMinInteractiveDimension;
+                coreSize = kMinInteractiveDimension;
+              } else if (widget.height >= 152) {
+                edgePad = MoxtonSpacing.inline;
+                gap = ((widget.height - 144) / 2).clamp(4.0, 6.0);
+                secondarySize = 44;
+                coreSize = kMinInteractiveDimension;
+              } else {
+                edgePad = 2;
+                gap = 2;
+                secondarySize = 44;
+                coreSize = 44;
+              }
+              final actionColumn = Column(
+                key: const ValueKey('home-map-right-actions'),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (showNative) ...[
+                    _MapAction(
+                      key: const ValueKey('home-map-layers-btn'),
+                      icon: Icons.layers_outlined,
+                      label: strings.text('mapLayers'),
+                      size: secondarySize,
+                      active:
+                          view.layerMode != RanchMapLayerMode.zone ||
+                          view.showTransfers,
+                      onPressed: () => _showMapLayers(
+                        context,
+                        view,
+                        native: true,
+                        count: mapSummary?.recentTransfers.length ?? 0,
+                        updateMap: setState,
+                      ),
+                    ),
+                    SizedBox(height: gap),
+                    _MapAction(
+                      key: const ValueKey('home-map-fit-all-btn'),
+                      icon: Icons.center_focus_strong,
+                      label: strings.text('mapFitAll'),
+                      size: secondarySize,
+                      onPressed: _handleFitAllTap,
+                    ),
+                    SizedBox(height: gap),
+                  ],
+                  _MapAction(
+                    key: const ValueKey('home-map-fullscreen-btn'),
+                    icon: Icons.fullscreen,
+                    label: strings.text('mapExpand'),
+                    size: coreSize,
+                    onPressed: _expand,
+                  ),
+                ],
+              );
+              return Positioned(
+                top: edgePad,
+                bottom: edgePad,
                 right: MoxtonSpacing.tight,
-                child: _MapAction(
-                  icon: Icons.center_focus_strong,
-                  label: strings.text('mapFitAll'),
-                  onPressed: _handleFitAllTap,
+                child: Align(
+                  alignment: Alignment.bottomRight,
+                  child: widget.height < 152 && showNative
+                      ? FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.bottomRight,
+                          child: actionColumn,
+                        )
+                      : actionColumn,
                 ),
-              ),
+              );
+            }(),
             if (!(online && configured) && !internet.isLoading)
               Positioned(
                 bottom: MoxtonSpacing.tight,
@@ -1096,7 +1093,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
               ),
             if (refresh.hasError && online && configured)
               Positioned(
-                top: MoxtonSpacing.mapActionOffset,
+                top: MoxtonSpacing.tight,
                 left: MoxtonSpacing.tight,
                 right: MoxtonSpacing.mapActionOffset,
                 child: MoxtonMapControl(
@@ -1854,25 +1851,27 @@ class _ZoneManagementState extends ConsumerState<RanchZoneManagementPage> {
                         ordered.map((z) => z.zoneId),
                       );
                       final count = deviceCounts[zone.zoneId] ?? 0;
-                      final boundaryLabel = strings.text(
-                        zone.boundaryGeoJson == null
-                            ? 'zoneNoBoundary'
-                            : 'zoneHasBoundary',
-                      );
+                      final missingBoundary = zone.boundaryGeoJson == null;
                       final current = zone.zoneId == widget.selectedZoneId;
-                      return Padding(
+                      return DecoratedBox(
                         key: ValueKey(zone.zoneId),
-                        padding: const EdgeInsets.only(
-                          bottom: MoxtonSpacing.tight,
-                        ),
-                        child: MoxtonCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: MoxtonSpacing.inline,
-                            vertical: MoxtonSpacing.tight,
+                        decoration: BoxDecoration(
+                          color: current
+                              ? MoxtonColors.surface
+                              : Colors.transparent,
+                          border: Border(
+                            top: index == 0
+                                ? const BorderSide(color: MoxtonColors.border)
+                                : BorderSide.none,
+                            bottom: const BorderSide(
+                              color: MoxtonColors.border,
+                            ),
                           ),
-                          borderColor: current
-                              ? zoneColor
-                              : MoxtonColors.border,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: MoxtonSpacing.iconGap,
+                          ),
                           child: Row(
                             children: [
                               ReorderableDragStartListener(
@@ -1885,7 +1884,7 @@ class _ZoneManagementState extends ConsumerState<RanchZoneManagementPage> {
                                     dimension: kMinInteractiveDimension,
                                     child: Icon(
                                       Icons.drag_indicator,
-                                      color: MoxtonColors.textSecondary,
+                                      color: MoxtonColors.textMuted,
                                     ),
                                   ),
                                 ),
@@ -1939,16 +1938,35 @@ class _ZoneManagementState extends ConsumerState<RanchZoneManagementPage> {
                                     const SizedBox(
                                       height: MoxtonSpacing.inline,
                                     ),
-                                    Text(
-                                      strings.text('zoneRowSummary', {
-                                        'devices': count,
-                                        'boundary': boundaryLabel,
-                                      }),
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.bodySmall,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
+                                    Wrap(
+                                      spacing: MoxtonSpacing.iconGap,
+                                      runSpacing: MoxtonSpacing.inline,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          strings.text(
+                                            count == 1
+                                                ? 'homeSingleDevice'
+                                                : 'homeDeviceCount',
+                                            {'count': count},
+                                          ),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                fontFeatures:
+                                                    MoxtonType.figures,
+                                              ),
+                                        ),
+                                        if (missingBoundary)
+                                          MoxtonStatusBadge(
+                                            label: strings.text(
+                                              'zoneBoundaryMissing',
+                                            ),
+                                            color: MoxtonColors.warning,
+                                          ),
+                                      ],
                                     ),
                                   ],
                                 ),

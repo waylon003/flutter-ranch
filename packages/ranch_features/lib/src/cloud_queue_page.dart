@@ -9,6 +9,7 @@ import 'package:ranch_ui/ranch_ui.dart';
 import 'field_mutation_sync.dart';
 import 'identity_feedback.dart';
 import 'ranch_database_provider.dart';
+import 'zone_repository.dart';
 
 class _DriftQueueSnapshot {
   const _DriftQueueSnapshot({
@@ -100,6 +101,7 @@ Stream<List<Object?>> _watchQueueTables(RanchDatabase db) => db
         db.contractCache,
         db.photoIndex,
         db.offlineFieldQueue,
+        db.ackQueue,
       },
     )
     .watch();
@@ -141,7 +143,35 @@ bool _isNetworkErrorCode(String? code) {
       upper.endsWith('_RETRY');
 }
 
-/// 轻量全局离线同步队列胶囊（Shots 1605：去掉装饰图，无待同步/失败项时自动隐藏，点击展开步进明细抽屉）。
+/// 首页顶栏按需展示同步状态的轻量快照。
+class RanchSyncAttentionSummary {
+  const RanchSyncAttentionSummary({
+    required this.unresolvedCount,
+    required this.failedCount,
+  });
+
+  final int unresolvedCount;
+  final int failedCount;
+
+  bool get hasAttention => unresolvedCount > 0 || failedCount > 0;
+}
+
+/// 监听离线同步队列（云端测毛、原图与现场离线变更），供首页顶栏按需浮现同步入口。
+final ranchSyncAttentionProvider = StreamProvider.autoDispose
+    .family<RanchSyncAttentionSummary, RanchScope>((ref, scope) {
+      final db = ref.watch(ranchDatabaseProvider);
+      return _watchQueueTables(db).asyncMap((_) async {
+        final snapshot = await _readQueueSnapshot(db, scope);
+        return RanchSyncAttentionSummary(
+          unresolvedCount: snapshot.unresolvedCount,
+          failedCount: snapshot.failedCount,
+        );
+      });
+    });
+
+/// 轻量全局离线同步队列胶囊：
+/// - 在线且无待同步/失败项时自动隐藏；
+/// - 离线模式（即使 0 待同步）或存在待同步/受阻项时在全局左下角浮现，点击展开步进明细抽屉。
 class RanchSyncQueuePill extends ConsumerWidget {
   const RanchSyncQueuePill({
     required this.scope,
@@ -151,44 +181,66 @@ class RanchSyncQueuePill extends ConsumerWidget {
       MoxtonSpacing.page,
       MoxtonSpacing.iconGap,
     ),
+    this.alignment = Alignment.center,
     this.onRequestAccess,
     super.key,
   });
 
   final RanchScope scope;
   final EdgeInsetsGeometry padding;
+  final AlignmentGeometry alignment;
   final VoidCallback? onRequestAccess;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final db = ref.watch(ranchDatabaseProvider);
     final strings = RanchStrings.of(context);
+    final isOffline = ref.watch(ranchInternetProvider).valueOrNull == false;
+    final failedAckCount =
+        ref
+            .watch(ranchLocalSummaryProvider(scope))
+            .valueOrNull
+            ?.failedAckCount ??
+        0;
     return StreamBuilder(
       stream: _watchQueueTables(db),
       builder: (context, _) => FutureBuilder<_DriftQueueSnapshot>(
         future: _readQueueSnapshot(db, scope),
         builder: (context, snap) {
           final data = snap.data;
-          if (data == null || data.unresolvedCount == 0) {
+          final unresolvedCount = data?.unresolvedCount ?? 0;
+          final failedCount = (data?.failedCount ?? 0) + failedAckCount;
+          final hasQueueWork = unresolvedCount > 0 || failedCount > 0;
+          if (!isOffline && !hasQueueWork) {
             return const SizedBox.shrink();
           }
-          final label = data.failedCount > 0
-              ? strings.text('syncQueuePillAttention', {
-                  'failed': data.failedCount,
+          final label = failedCount > 0
+              ? strings.text('syncQueuePillAttention', {'failed': failedCount})
+              : isOffline && unresolvedCount > 0
+              ? strings.text('syncQueuePillOfflinePending', {
+                  'pending': unresolvedCount,
                 })
-              : strings.text('syncQueuePillPending', {
-                  'pending': data.unresolvedCount,
-                });
+              : unresolvedCount > 0
+              ? strings.text('syncQueuePillPending', {
+                  'pending': unresolvedCount,
+                })
+              : strings.text('syncQueuePillOffline');
+          final showProgress =
+              hasQueueWork && data != null && data.totalCount > 0;
           return Padding(
             padding: padding,
             child: Align(
-              alignment: Alignment.center,
+              alignment: alignment,
+              widthFactor: 1,
+              heightFactor: 1,
               child: MoxtonSyncQueuePill(
+                key: const ValueKey('global-sync-queue-pill'),
                 label: label,
-                doneCount: data.doneCount,
-                totalCount: data.totalCount,
-                failedCount: data.failedCount,
-                photoPendingCount: data.pendingPhotoUploads,
+                offline: isOffline,
+                doneCount: showProgress ? data.doneCount : 0,
+                totalCount: showProgress ? data.totalCount : 0,
+                failedCount: failedCount,
+                photoPendingCount: data?.pendingPhotoUploads ?? 0,
                 onTap: () => showRanchSyncQueueDrawer(
                   context,
                   ref,
@@ -239,7 +291,7 @@ Future<void> showRanchSyncQueueDrawer(
   );
 }
 
-/// 展示一个牧场的同步任务、现场离线变更队列和原图备份状态。
+/// 展示一个牧场的离线同步队列、现场离线变更、原图备份与设备确认状态。
 /// 冲突项只允许查看证据，普通重试不会覆盖本机或云端内容。
 class RanchCloudQueuePage extends ConsumerWidget {
   const RanchCloudQueuePage({
@@ -255,12 +307,10 @@ class RanchCloudQueuePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = RanchStrings.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(strings.text('cloudQueue'))),
+      appBar: AppBar(title: Text(strings.text('syncQueueTitle'))),
       body: ListView(
         padding: MoxtonSpacing.pageInsets(context),
         children: [
-          _CloudQueueLocalSummaryCard(scope: scope),
-          const SizedBox(height: MoxtonSpacing.regular),
           _RanchSyncQueueBody(
             scope: scope,
             compact: false,
@@ -272,112 +322,210 @@ class RanchCloudQueuePage extends ConsumerWidget {
   }
 }
 
-class _CloudQueueLocalSummaryCard extends ConsumerWidget {
-  const _CloudQueueLocalSummaryCard({required this.scope});
+class _SyncQueueOverviewCard extends StatelessWidget {
+  const _SyncQueueOverviewCard({
+    required this.pendingCount,
+    required this.failedCount,
+    required this.photoPendingCount,
+    required this.pendingAckCount,
+    required this.failedAckCount,
+  });
 
-  final RanchScope scope;
+  final int pendingCount;
+  final int failedCount;
+  final int photoPendingCount;
+  final int pendingAckCount;
+  final int failedAckCount;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final strings = RanchStrings.of(context);
-    return ref
-        .watch(ranchLocalSummaryProvider(scope))
-        .when(
-          loading: () => const MoxtonSkeletonCard(),
-          error: (_, _) => const SizedBox.shrink(),
-          data: (value) => MoxtonCard(
-            child: Column(
+    final text = Theme.of(context).textTheme;
+    final blockedTotal = failedCount + failedAckCount;
+    final ackTotal = pendingAckCount + failedAckCount;
+
+    final IconData statusIcon;
+    final Color statusColor;
+    final String headline;
+    final String subtitle;
+    if (blockedTotal > 0) {
+      statusIcon = Icons.sync_problem_rounded;
+      statusColor = MoxtonColors.error;
+      headline = strings.text('syncQueuePillAttention', {
+        'failed': blockedTotal,
+      });
+      subtitle = strings.text('cloudQueueProtectionHint');
+    } else if (pendingCount > 0) {
+      statusIcon = Icons.cloud_upload_outlined;
+      statusColor = MoxtonColors.accentBright;
+      headline = strings.text('syncQueuePillPending', {
+        'pending': pendingCount,
+      });
+      subtitle = strings.text('cloudQueueProtectionHint');
+    } else {
+      statusIcon = Icons.cloud_done_outlined;
+      statusColor = MoxtonColors.success;
+      headline = strings.text('syncQueuePillSynced');
+      subtitle = strings.text('cloudQueueEmpty');
+    }
+
+    return MoxtonCard(
+      key: const ValueKey('sync-queue-overview-card'),
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: MoxtonSpacing.cardPadding,
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                MoxtonSectionTitle(
-                  title: strings.text('uiOnDeviceSyncSummary9835a6'),
-                  trailing: const Icon(
-                    Icons.sync,
-                    color: MoxtonColors.textSecondary,
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: statusColor.withValues(alpha: 0.36),
+                    ),
+                  ),
+                  child: Icon(
+                    statusIcon,
                     size: MoxtonIconSize.regular,
+                    color: statusColor,
                   ),
                 ),
-                const SizedBox(height: MoxtonSpacing.regular),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _metric(
-                        context,
-                        strings.text('profileSyncLocalRecords'),
-                        value.recordCount,
+                const SizedBox(width: MoxtonSpacing.tight),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        headline,
+                        style: text.titleMedium?.copyWith(
+                          color: MoxtonColors.textPrimary,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: MoxtonSpacing.tight),
-                    Expanded(
-                      child: _metric(
-                        context,
-                        strings.text('profileSyncEarTags'),
-                        value.uniqueAnimalCount,
+                      const SizedBox(height: MoxtonSpacing.inline),
+                      Text(
+                        subtitle,
+                        style: text.bodySmall?.copyWith(
+                          color: MoxtonColors.textSecondary,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: MoxtonSpacing.tight),
-                    Expanded(
-                      child: _metric(
-                        context,
-                        strings.text('temporaryTests'),
-                        value.temporaryCount,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: MoxtonSpacing.tight),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _metric(
-                        context,
-                        strings.text('profileSyncDeviceConfirm'),
-                        value.pendingAckCount,
-                        highlight: value.pendingAckCount > 0,
-                      ),
-                    ),
-                    const SizedBox(width: MoxtonSpacing.tight),
-                    Expanded(
-                      child: _metric(
-                        context,
-                        strings.text('profileSyncCloudPending'),
-                        value.pendingCloudCount,
-                        highlight: value.pendingCloudCount > 0,
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-        );
+          const Divider(),
+          _metricRow(
+            context,
+            label: strings.text('syncQueueMetricPending'),
+            value: pendingCount,
+            valueColor: pendingCount > 0 ? MoxtonColors.accentBright : null,
+          ),
+          const Divider(
+            indent: MoxtonSpacing.card,
+            endIndent: MoxtonSpacing.card,
+          ),
+          _metricRow(
+            context,
+            label: strings.text('syncQueueMetricBlocked'),
+            value: blockedTotal,
+            valueColor: blockedTotal > 0 ? MoxtonColors.error : null,
+          ),
+          const Divider(
+            indent: MoxtonSpacing.card,
+            endIndent: MoxtonSpacing.card,
+          ),
+          _metricRow(
+            context,
+            label: strings.text('syncQueueMetricPhotos'),
+            value: photoPendingCount,
+            valueColor: photoPendingCount > 0 ? MoxtonColors.warning : null,
+          ),
+          if (ackTotal > 0) ...[
+            const Divider(
+              indent: MoxtonSpacing.card,
+              endIndent: MoxtonSpacing.card,
+            ),
+            _metricRow(
+              context,
+              label: strings.text('profileSyncDeviceConfirm'),
+              subtitle: pendingAckCount > 0
+                  ? strings.text('syncQueueDeviceAckHint', {
+                      'count': pendingAckCount,
+                    })
+                  : null,
+              value: ackTotal,
+              valueColor: failedAckCount > 0
+                  ? MoxtonColors.error
+                  : MoxtonColors.accentBright,
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
-  Widget _metric(
-    BuildContext context,
-    String label,
-    int count, {
-    bool highlight = false,
-  }) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.bodySmall,
-      ),
-      const SizedBox(height: MoxtonSpacing.inline),
-      Text(
-        '$count',
-        style: MoxtonType.count.copyWith(
-          color: highlight
-              ? MoxtonColors.accentBright
-              : MoxtonColors.textPrimary,
+  Widget _metricRow(
+    BuildContext context, {
+    required String label,
+    required int value,
+    String? subtitle,
+    Color? valueColor,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(
+      horizontal: MoxtonSpacing.card,
+      vertical: MoxtonSpacing.tight,
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: MoxtonColors.textSecondary,
+                ),
+              ),
+              if (subtitle != null && subtitle.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: MoxtonColors.textMuted,
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
-      ),
-    ],
+        const SizedBox(width: MoxtonSpacing.tight),
+        Text(
+          '$value',
+          style: MoxtonType.count.copyWith(
+            fontSize: 16,
+            color:
+                valueColor ??
+                (value == 0
+                    ? MoxtonColors.textMuted
+                    : MoxtonColors.textPrimary),
+          ),
+        ),
+      ],
+    ),
   );
 }
 
@@ -667,11 +815,35 @@ class _RanchSyncQueueBodyState extends ConsumerState<_RanchSyncQueueBody> {
     return _friendlyCloudError(strings, code);
   }
 
+  List<({String title, String category})> _recentSyncedItems(
+    RanchStrings strings,
+    _DriftQueueSnapshot data,
+  ) {
+    final items = <({String title, String category})>[
+      for (final row in data.fieldMutations.reversed)
+        if (row.status == 'synced')
+          (
+            title: _fieldTitle(strings, row),
+            category: _fieldCategoryLabel(strings, row),
+          ),
+      for (final task in data.cloudTasks.reversed)
+        if (task.status == 'synced')
+          (
+            title: _shortRecordRef(task.recordId),
+            category: strings.text('syncQueueKindWool'),
+          ),
+    ];
+    return items.take(8).toList(growable: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final db = ref.watch(ranchDatabaseProvider);
     final strings = RanchStrings.of(context);
     final authorized = ref.watch(ranchCloudAuthorizedProvider);
+    final localSummary = ref
+        .watch(ranchLocalSummaryProvider(scope))
+        .valueOrNull;
     ref.watch(ranchAuthSessionProvider);
     ref.watch(ranchMembershipsProvider);
     ref.watch(ranchCloudPausedRanchesProvider);
@@ -701,11 +873,25 @@ class _RanchSyncQueueBodyState extends ConsumerState<_RanchSyncQueueBody> {
           final canRetryAny =
               (data.hasRetryableCloud && _cloudWriteAllowed) ||
               data.hasRetryableField;
+          final recentSynced = !widget.compact && !hasUnresolved
+              ? _recentSyncedItems(strings, data)
+              : const <({String title, String category})>[];
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (!widget.compact) ...[
+                _SyncQueueOverviewCard(
+                  pendingCount: data.unresolvedCount,
+                  failedCount: data.failedCount,
+                  photoPendingCount: data.pendingPhotoUploads,
+                  pendingAckCount: localSummary?.pendingAckCount ?? 0,
+                  failedAckCount: localSummary?.failedAckCount ?? 0,
+                ),
+                if (hasUnresolved)
+                  const SizedBox(height: MoxtonSpacing.regular),
+              ],
               if (hasUnresolved)
                 MoxtonSyncStepList(
                   items: stepItems,
@@ -731,18 +917,35 @@ class _RanchSyncQueueBodyState extends ConsumerState<_RanchSyncQueueBody> {
                   ),
                 ),
               ],
-              if (!hasUnresolved)
-                Padding(
-                  padding: EdgeInsets.only(
-                    top: widget.compact
-                        ? MoxtonSpacing.tight
-                        : MoxtonSpacing.section,
-                  ),
-                  child: RanchEmptyState(
-                    title: strings.text('cloudQueueEmpty'),
-                    icon: Icons.cloud_done_outlined,
-                  ),
+              if (!hasUnresolved && widget.compact)
+                const Padding(
+                  padding: EdgeInsets.only(top: MoxtonSpacing.tight),
+                  child: _CompactQueueEmptyState(),
                 ),
+              if (recentSynced.isNotEmpty) ...[
+                const SizedBox(height: MoxtonSpacing.section),
+                MoxtonFlatSection(
+                  key: const ValueKey('sync-queue-recent-synced'),
+                  title: strings.text('syncQueueRecentSynced'),
+                  children: [
+                    for (final entry in recentSynced)
+                      MoxtonFlatListRow(
+                        leading: const Icon(
+                          Icons.check_circle_outline_rounded,
+                          size: MoxtonIconSize.regular,
+                          color: MoxtonColors.success,
+                        ),
+                        title: entry.title,
+                        subtitle: entry.category,
+                        trailing: Text(
+                          strings.text('syncQueueStatusSynced'),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: MoxtonColors.textMuted),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
               if (!authorized ||
                   (!canWrite &&
                       data.unresolvedCloud.isNotEmpty &&
@@ -772,6 +975,16 @@ class _RanchSyncQueueBodyState extends ConsumerState<_RanchSyncQueueBody> {
       ),
     );
   }
+}
+
+class _CompactQueueEmptyState extends StatelessWidget {
+  const _CompactQueueEmptyState();
+
+  @override
+  Widget build(BuildContext context) => RanchEmptyState(
+    title: RanchStrings.of(context).text('cloudQueueEmpty'),
+    icon: Icons.cloud_done_outlined,
+  );
 }
 
 class _ConflictEvidenceTile extends ConsumerWidget {

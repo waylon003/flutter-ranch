@@ -332,6 +332,7 @@ class _InventoryFormState extends State<_InventoryForm> {
 
     return MoxtonValueConfirmMorph(
       stage: _stage,
+      showAnchorInEntry: false,
       anchorLabel: tr('inventoryQuantity'),
       anchorValue: qtyDisplay,
       anchorUnit: unit.isNotEmpty ? unit : null,
@@ -386,7 +387,11 @@ class _InventoryFormState extends State<_InventoryForm> {
           ),
           const SizedBox(height: MoxtonSpacing.tight),
           MoxtonSelectField<String>(
-            label: tr('inventoryTitle'),
+            label: tr(
+              _category == 'FEED'
+                  ? 'inventoryChooseFeed'
+                  : 'inventoryChooseMedicine',
+            ),
             value: _inventoryId,
             items: [for (final item in items) item['id'] as String],
             itemLabel: (id) =>
@@ -428,7 +433,7 @@ class _InventoryFormState extends State<_InventoryForm> {
                   if (canSeeSensitive && costPerUnit != null) ...[
                     const SizedBox(height: MoxtonSpacing.inline),
                     Text(
-                      '${tr('inventoryCost')}: ${selected['cost_per_unit']} $unit',
+                      '${tr('inventoryCost')}: ${unit.isNotEmpty ? tr('inventoryCostPerUnit', {'price': '${selected['cost_per_unit']}', 'unit': unit}) : '\$${selected['cost_per_unit']}'}',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontFeatures: MoxtonType.figures,
                       ),
@@ -453,7 +458,7 @@ class _InventoryFormState extends State<_InventoryForm> {
               ButtonSegment(
                 value: 'ZONE',
                 label: Text(
-                  tr('inventoryTarget'),
+                  tr('zone'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -468,7 +473,11 @@ class _InventoryFormState extends State<_InventoryForm> {
           ),
           const SizedBox(height: MoxtonSpacing.tight),
           MoxtonSelectField<String>(
-            label: tr('inventoryTarget'),
+            label: tr(
+              _targetType == 'ZONE'
+                  ? 'inventoryTargetZone'
+                  : 'inventoryTargetFlock',
+            ),
             value: _targetId,
             items: [for (final item in targets) item['id'] as String],
             itemLabel: (id) =>

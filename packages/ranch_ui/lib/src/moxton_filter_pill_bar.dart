@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'moxton_components.dart';
+import 'moxton_flat_layout.dart';
 import 'moxton_haptics.dart';
 import 'moxton_theme.dart';
 import 'ranch_strings.dart';
@@ -34,6 +35,7 @@ class MoxtonExpandableFilterBar extends StatefulWidget {
     required this.onClearAll,
     this.trailing,
     this.showClearAllWhenMultiple = true,
+    this.showClearOnSelected = true,
     super.key,
   });
 
@@ -44,6 +46,7 @@ class MoxtonExpandableFilterBar extends StatefulWidget {
   final VoidCallback onClearAll;
   final Widget? trailing;
   final bool showClearAllWhenMultiple;
+  final bool showClearOnSelected;
 
   @override
   State<MoxtonExpandableFilterBar> createState() =>
@@ -94,69 +97,76 @@ class _MoxtonExpandableFilterBarState extends State<MoxtonExpandableFilterBar> {
     return Row(
       children: [
         Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                KeyedSubtree(
-                  key: _keyFor('__all__'),
-                  child: MoxtonZoneTab(
-                    label: widget.allLabel,
-                    selected: activeCount == 0,
-                    onTap: widget.onClearAll,
+          child: MoxtonEdgeFadeScroll(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsetsDirectional.only(
+                end: MoxtonSpacing.regular,
+              ),
+              child: Row(
+                children: [
+                  KeyedSubtree(
+                    key: _keyFor('__all__'),
+                    child: MoxtonZoneTab(
+                      label: widget.allLabel,
+                      selected: activeCount == 0,
+                      onTap: widget.onClearAll,
+                    ),
                   ),
-                ),
-                if (reduced)
-                  if (showClearAll)
+                  if (reduced)
+                    if (showClearAll)
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          start: MoxtonSpacing.iconGap,
+                        ),
+                        child: _ClearAllFilterPill(
+                          count: activeCount,
+                          label: strings.text('filterClearAll'),
+                          onTap: widget.onClearAll,
+                        ),
+                      )
+                    else
+                      const SizedBox.shrink()
+                  else
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: showClearAll
+                          ? Padding(
+                              padding: const EdgeInsetsDirectional.only(
+                                start: MoxtonSpacing.iconGap,
+                              ),
+                              child: _ClearAllFilterPill(
+                                count: activeCount,
+                                label: strings.text('filterClearAll'),
+                                onTap: widget.onClearAll,
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  for (final item in widget.items)
                     Padding(
                       padding: const EdgeInsetsDirectional.only(
                         start: MoxtonSpacing.iconGap,
                       ),
-                      child: _ClearAllFilterPill(
-                        count: activeCount,
-                        label: strings.text('filterClearAll'),
-                        onTap: widget.onClearAll,
-                      ),
-                    )
-                  else
-                    const SizedBox.shrink()
-                else
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    alignment: AlignmentDirectional.centerStart,
-                    child: showClearAll
-                        ? Padding(
-                            padding: const EdgeInsetsDirectional.only(
-                              start: MoxtonSpacing.iconGap,
-                            ),
-                            child: _ClearAllFilterPill(
-                              count: activeCount,
-                              label: strings.text('filterClearAll'),
-                              onTap: widget.onClearAll,
-                            ),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                for (final item in widget.items)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(
-                      start: MoxtonSpacing.iconGap,
-                    ),
-                    child: KeyedSubtree(
-                      key: _keyFor(item.id),
-                      child: MoxtonZoneTab(
-                        label: item.label,
-                        selected: widget.selectedIds.contains(item.id),
-                        indicatorColor: item.indicatorColor,
-                        count: item.count,
-                        showClearWhenSelected: true,
-                        onClear: () => widget.onToggle(item.id),
-                        onTap: () => widget.onToggle(item.id),
+                      child: KeyedSubtree(
+                        key: _keyFor(item.id),
+                        child: MoxtonZoneTab(
+                          label: item.label,
+                          selected: widget.selectedIds.contains(item.id),
+                          indicatorColor: item.indicatorColor,
+                          count: item.count,
+                          showClearWhenSelected: widget.showClearOnSelected,
+                          onClear: widget.showClearOnSelected
+                              ? () => widget.onToggle(item.id)
+                              : null,
+                          onTap: () => widget.onToggle(item.id),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

@@ -37,7 +37,7 @@ Future<void> showRanchSwitcherSheet(BuildContext context) async {
   final selected = await showMoxtonPickerSheet<RanchMembership>(
     context,
     title: strings.text('switchRanch'),
-    subtitle: strings.text(authorized ? 'switchRanchNotice' : 'sessionPaused'),
+    subtitle: authorized ? null : strings.text('sessionPaused'),
     items: ranches,
     selected: ranches.where((r) => r.id == active).firstOrNull,
     label: (r) => r.name,
@@ -1947,22 +1947,10 @@ class RanchAccountPage extends ConsumerStatefulWidget {
 }
 
 class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
-  final _name = TextEditingController();
   MoxtonFailureNotice? _error;
   final _backupCardKey = GlobalKey();
   List<CloudBackupSummary> _backupSummaries = const [];
   bool _busy = false;
-  @override
-  void initState() {
-    super.initState();
-    _name.text = ref.read(ranchUserProvider)?['display_name'] as String? ?? '';
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
 
   Future<void> _run(Future<void> Function() action) async {
     setState(() {
@@ -1981,6 +1969,17 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openEditDisplayName(String currentName) async {
+    final saved = await showMoxtonSheet<bool>(
+      context,
+      (_) => _EditDisplayNameSheet(initialName: currentName),
+      title: identityText(context, 'accountEditNameTitle'),
+    );
+    if (saved == true && mounted) {
+      identityMessage(context, identityText(context, 'profileSaved'));
     }
   }
 
@@ -2049,9 +2048,11 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
     await controller.signOut(deleteAccount: delete);
     if (mounted) Navigator.popUntil(context, (route) => route.isFirst);
   });
+
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(ranchUserProvider);
+    final displayName = (user?['display_name'] as String?)?.trim() ?? '';
     final email = (user?['email'] as String?)?.trim() ?? '';
     final phone = (user?['phone_e164'] as String?)?.trim() ?? '';
     return IdentityScaffold(
@@ -2093,126 +2094,88 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
           ),
           const SizedBox(height: MoxtonSpacing.regular),
         ],
+        _AccountSectionHeader(identityText(context, 'accountProfileSection')),
         MoxtonCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                identityText(context, 'accountProfileSection'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: MoxtonSpacing.tight),
-              TextField(
-                controller: _name,
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
-                enabled: !_busy,
-                maxLength: 80,
-                decoration: InputDecoration(
-                  labelText: identityText(context, 'displayName'),
-                  prefixIcon: const Icon(Icons.badge_outlined),
-                  counterText: '',
-                ),
-              ),
-              const SizedBox(height: MoxtonSpacing.regular),
-              MoxtonButton(
-                loading: _busy,
-                onPressed: _busy
-                    ? null
-                    : () => _run(() async {
-                        if (_name.text.trim().isEmpty) {
-                          throw const RanchFailure(FailureKind.validation);
-                        }
-                        await ref
-                            .read(ranchIdentityControllerProvider)
-                            .updateProfile(
-                              _name.text.trim(),
-                              identityLocale(context),
-                            );
-                        if (context.mounted) {
-                          identityMessage(
-                            context,
-                            identityText(context, 'profileSaved'),
-                          );
-                        }
-                      }),
-                label: identityText(context, 'save'),
-              ),
-            ],
+          key: const ValueKey('account-profile-group'),
+          padding: EdgeInsets.zero,
+          child: _AccountSettingRow(
+            key: const ValueKey('account-display-name-row'),
+            leading: const Icon(
+              Icons.badge_outlined,
+              size: MoxtonIconSize.regular,
+              color: MoxtonColors.textSecondary,
+            ),
+            title: identityText(context, 'displayName'),
+            value: displayName.isNotEmpty
+                ? displayName
+                : identityText(context, 'unbound'),
+            mutedValue: displayName.isEmpty,
+            actionLabel: identityText(context, 'accountEditAction'),
+            actionKey: const ValueKey('account-edit-name-btn'),
+            onAction: _busy ? null : () => _openEditDisplayName(displayName),
           ),
         ),
-        const SizedBox(height: MoxtonSpacing.regular),
+        const SizedBox(height: MoxtonSpacing.section),
+        _AccountSectionHeader(identityText(context, 'accountContactSection')),
         MoxtonCard(
+          key: const ValueKey('account-signin-group'),
+          padding: EdgeInsets.zero,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                identityText(context, 'accountContactSection'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: MoxtonSpacing.iconGap),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.email_outlined),
-                title: Text(identityText(context, 'accountEmail')),
-                subtitle: Text(
-                  email.isNotEmpty ? email : identityText(context, 'unbound'),
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: email.isNotEmpty
-                        ? MoxtonColors.textPrimary
-                        : MoxtonColors.textMuted,
-                  ),
+              _AccountSettingRow(
+                key: const ValueKey('account-email-row'),
+                leading: const Icon(
+                  Icons.email_outlined,
+                  size: MoxtonIconSize.regular,
+                  color: MoxtonColors.textSecondary,
                 ),
-                trailing: TextButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _openChangeIdentifier(phone: false),
-                  child: Text(
-                    identityText(
-                      context,
-                      email.isNotEmpty
-                          ? 'accountChangeAction'
-                          : 'accountBindAction',
-                    ),
-                  ),
+                title: identityText(context, 'accountEmail'),
+                value: email.isNotEmpty
+                    ? email
+                    : identityText(context, 'unbound'),
+                mutedValue: email.isEmpty,
+                actionLabel: identityText(
+                  context,
+                  email.isNotEmpty
+                      ? 'accountChangeAction'
+                      : 'accountBindAction',
                 ),
+                onAction: _busy
+                    ? null
+                    : () => _openChangeIdentifier(phone: false),
               ),
               if (_smsAuth) ...[
-                const Divider(),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.phone_outlined),
-                  title: Text(identityText(context, 'accountPhone')),
-                  subtitle: Text(
-                    phone.isNotEmpty ? phone : identityText(context, 'unbound'),
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: phone.isNotEmpty
-                          ? MoxtonColors.textPrimary
-                          : MoxtonColors.textMuted,
-                    ),
+                const _AccountGroupDivider(),
+                _AccountSettingRow(
+                  key: const ValueKey('account-phone-row'),
+                  leading: const Icon(
+                    Icons.phone_outlined,
+                    size: MoxtonIconSize.regular,
+                    color: MoxtonColors.textSecondary,
                   ),
-                  trailing: TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () => _openChangeIdentifier(phone: true),
-                    child: Text(
-                      identityText(
-                        context,
-                        phone.isNotEmpty
-                            ? 'accountChangeAction'
-                            : 'accountBindAction',
-                      ),
-                    ),
+                  title: identityText(context, 'accountPhone'),
+                  value: phone.isNotEmpty
+                      ? phone
+                      : identityText(context, 'unbound'),
+                  mutedValue: phone.isEmpty,
+                  actionLabel: identityText(
+                    context,
+                    phone.isNotEmpty
+                        ? 'accountChangeAction'
+                        : 'accountBindAction',
                   ),
+                  onAction: _busy
+                      ? null
+                      : () => _openChangeIdentifier(phone: true),
                 ),
               ],
+              if (email.isNotEmpty && ref.watch(ranchCloudAuthorizedProvider))
+                _SocialSettings(key: ValueKey(email), email: email),
             ],
           ),
         ),
         const SizedBox(height: MoxtonSpacing.section),
-        if (email.isNotEmpty && ref.watch(ranchCloudAuthorizedProvider))
-          _SocialSettings(key: ValueKey(email), email: email),
         OutlinedButton(
           onPressed: _busy ? null : () => _leave(false),
           child: Text(identityText(context, 'signOut')),
@@ -2226,6 +2189,247 @@ class _RanchAccountPageState extends ConsumerState<RanchAccountPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _AccountSectionHeader extends StatelessWidget {
+  const _AccountSectionHeader(this.title);
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(
+      left: MoxtonSpacing.inline,
+      bottom: MoxtonSpacing.iconGap,
+    ),
+    child: Text(
+      title,
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+        color: MoxtonColors.textMuted,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
+}
+
+class _AccountGroupDivider extends StatelessWidget {
+  const _AccountGroupDivider();
+
+  @override
+  Widget build(BuildContext context) => const Divider(
+    indent: MoxtonSpacing.card + 24 + MoxtonSpacing.tight,
+    endIndent: MoxtonSpacing.card,
+  );
+}
+
+class _AccountSettingRow extends StatelessWidget {
+  const _AccountSettingRow({
+    required this.leading,
+    required this.title,
+    required this.actionLabel,
+    this.value,
+    this.mutedValue = false,
+    this.onAction,
+    this.actionKey,
+    super.key,
+  });
+
+  final Widget leading;
+  final String title;
+  final String? value;
+  final bool mutedValue;
+  final String actionLabel;
+  final VoidCallback? onAction;
+  final Key? actionKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return InkWell(
+      onTap: onAction,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(
+            MoxtonSpacing.card,
+            MoxtonSpacing.tight,
+            MoxtonSpacing.iconGap,
+            MoxtonSpacing.tight,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(width: 24, child: Center(child: leading)),
+              const SizedBox(width: MoxtonSpacing.tight),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.titleSmall?.copyWith(
+                        color: MoxtonColors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (value != null && value!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        value!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.bodyMedium?.copyWith(
+                          color: mutedValue
+                              ? MoxtonColors.textMuted
+                              : MoxtonColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: MoxtonSpacing.iconGap),
+              TextButton(
+                key: actionKey,
+                onPressed: onAction,
+                child: Text(actionLabel),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EditDisplayNameSheet extends ConsumerStatefulWidget {
+  const _EditDisplayNameSheet({required this.initialName});
+
+  final String initialName;
+
+  @override
+  ConsumerState<_EditDisplayNameSheet> createState() =>
+      _EditDisplayNameSheetState();
+}
+
+class _EditDisplayNameSheetState extends ConsumerState<_EditDisplayNameSheet> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName,
+  );
+  MoxtonFailureNotice? _error;
+  String? _validationError;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    final next = _controller.text.trim();
+    if (next.isEmpty) {
+      MoxtonHaptics.warning();
+      setState(() {
+        _validationError = identityText(context, 'accountNameRequired');
+        _error = null;
+      });
+      return;
+    }
+    if (next == widget.initialName.trim()) {
+      Navigator.pop(context, false);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _validationError = null;
+    });
+    try {
+      await ref
+          .read(ranchIdentityControllerProvider)
+          .updateProfile(next, identityLocale(context));
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted &&
+          error is RanchFailure &&
+          error.code == 'RECENT_LOGIN_REQUIRED') {
+        await identityReauthenticate(context);
+      } else if (mounted) {
+        setState(() => _error = identityFailure(context, error));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = _controller.text.trim();
+    final canSave =
+        !_busy && trimmed.isNotEmpty && trimmed != widget.initialName.trim();
+    return PopScope(
+      canPop: !_busy,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MoxtonErrorBanner(
+            notice: _error,
+            onDismiss: () => setState(() => _error = null),
+          ),
+          TextField(
+            key: const ValueKey('account-name-input'),
+            controller: _controller,
+            autofocus: true,
+            enabled: !_busy,
+            maxLength: 80,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) {
+              if (_validationError != null || _error != null) {
+                setState(() {
+                  _validationError = null;
+                  _error = null;
+                });
+              } else {
+                setState(() {});
+              }
+            },
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              labelText: identityText(context, 'displayName'),
+              prefixIcon: const Icon(Icons.badge_outlined),
+              errorText: _validationError,
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: MoxtonSpacing.regular),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _busy ? null : () => Navigator.pop(context, false),
+                  child: Text(identityText(context, 'cancel')),
+                ),
+              ),
+              const SizedBox(width: MoxtonSpacing.tight),
+              Expanded(
+                child: MoxtonButton(
+                  key: const ValueKey('account-name-save-btn'),
+                  loading: _busy,
+                  onPressed: canSave ? _submit : null,
+                  label: identityText(context, 'save'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

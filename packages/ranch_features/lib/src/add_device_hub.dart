@@ -703,16 +703,18 @@ class _RanchAddDeviceHubPageState extends ConsumerState<RanchAddDeviceHubPage> {
                                         color: MoxtonColors.textPrimary,
                                       ),
                                     ),
-                                    const SizedBox(
-                                      height: MoxtonSpacing.inline,
-                                    ),
-                                    Text(
-                                      strings.text('addHubNotFoundHint'),
-                                      textAlign: TextAlign.center,
-                                      style: text.bodySmall?.copyWith(
-                                        color: MoxtonColors.accentBright,
+                                    if (!isScanning) ...[
+                                      const SizedBox(
+                                        height: MoxtonSpacing.inline,
                                       ),
-                                    ),
+                                      Text(
+                                        strings.text('addHubNotFoundHint'),
+                                        textAlign: TextAlign.center,
+                                        style: text.bodySmall?.copyWith(
+                                          color: MoxtonColors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
                                   ],
                                 );
                           if (reduced) return stage;

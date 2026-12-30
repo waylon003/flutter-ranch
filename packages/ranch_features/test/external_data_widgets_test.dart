@@ -102,7 +102,8 @@ void main() {
 
         final pill = find.byType(MoxtonWeatherPillBar);
         expect(pill, findsOneWidget);
-        expect(tester.getSize(pill).height, greaterThanOrEqualTo(48));
+        // 1.3x 字号下单行紧凑天气条仍保持紧凑高度且无溢出。
+        expect(tester.getSize(pill).height, lessThanOrEqualTo(48));
         expect(find.text('22°C'), findsOneWidget);
 
         final strings = RanchStrings.of(tester.element(pill));
@@ -116,6 +117,72 @@ void main() {
             ? '26/12/2026'
             : '2026-12-26';
         expect(find.text(expectedDate), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'RanchWeatherTopAction renders compact chip with temp, rain alert and 7-day sheet (${locale.languageCode})',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final client = CloudHttpClient(
+          Uri.parse('https://api.example.test'),
+          credentials: const CloudCredential('token'),
+          transport: MockClient((request) async {
+            expect(request.url.path, '/api/v1/ranches/r-ext/weather');
+            return http.Response(
+              jsonEncode({
+                'available': true,
+                'current': {
+                  'temperature_c': 13.2,
+                  'condition_code': 'LIGHT_RAIN',
+                  'description': 'Light Rain',
+                },
+                'forecast': [
+                  {
+                    'date': '2026-12-29T00:00:00Z',
+                    'high_c': 16.0,
+                    'low_c': 9.0,
+                    'precipitation_probability': 80,
+                    'rain_mm': 8.2,
+                    'rain_warning': true,
+                  },
+                ],
+              }),
+              200,
+            );
+          }),
+        );
+        addTearDown(client.close);
+
+        await tester.pumpWidget(
+          _mount(
+            client: client,
+            locale: locale,
+            child: const Row(
+              children: [
+                Expanded(child: Text('My Ranch')),
+                RanchWeatherTopAction(scope: _scope),
+                IconButton(onPressed: null, icon: Icon(Icons.add)),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final chip = find.byKey(const ValueKey('home-top-weather-btn'));
+        expect(chip, findsOneWidget);
+        expect(tester.getSize(chip).height, greaterThanOrEqualTo(48));
+        expect(find.text('13°C'), findsOneWidget);
+
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(MoxtonWeatherForecastSheetContent), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

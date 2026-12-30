@@ -285,6 +285,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getSize(card('P1')).width, greaterThan(smallWidth));
     expect(tester.getSize(card('C1')).width, greaterThan(smallWidth));
+    // AI 计数相机大卡不展示冗长的常驻 cameraGuide 引导文案，保持紧凑垂直密度。
+    expect(find.textContaining('连接数羊仪热点'), findsNothing);
+    expect(tester.getSize(card('C1')).height, lessThan(160));
 
     await tester.tap(find.text('移到顶部'));
     await tester.pumpAndSettle();

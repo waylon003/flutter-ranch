@@ -351,15 +351,16 @@ void main() {
         );
       }),
     );
-    expect(find.byType(MoxtonWeatherPillBar), findsOneWidget);
+    expect(find.byType(MoxtonWeatherCompactChip), findsOneWidget);
+    expect(find.byType(MoxtonWeatherPillBar), findsNothing);
     expect(tester.takeException(), isNull);
     network.add(false);
     await tester.pumpAndSettle();
-    expect(find.byType(RanchWeatherPillSection), findsNothing);
+    expect(find.byType(RanchWeatherTopAction), findsNothing);
     network.add(true);
     await tester.pumpAndSettle();
     expect(weatherRequests, 2);
-    expect(find.byType(MoxtonWeatherPillBar), findsNothing);
+    expect(find.byType(MoxtonWeatherCompactChip), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -374,6 +375,8 @@ void main() {
       repositoryFactory: (db, client) =>
           repo = CachedZonesRepository(db, client),
     );
+    await tester.tap(find.byType(MoxtonLinkedPanelHandle));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Collapse map'));
     await tester.pumpAndSettle();
     expect(find.byType(RanchMapCard), findsNothing);
@@ -516,11 +519,20 @@ void main() {
     expect(calls, ['mapsConfigured']);
     debugDefaultTargetPlatformOverride = null;
   });
-  testWidgets('viewer首页扫码禁用，云同步详情仍可访问', (tester) async {
+  testWidgets('viewer首页扫码禁用，离线全局同步悬浮胶囊可打开队列详情', (tester) async {
     var scans = 0;
     await mount(
       tester,
-      RanchHomePage(scope: scope, onScan: () => scans++),
+      Stack(
+        children: [
+          RanchHomePage(scope: scope, onScan: () => scans++),
+          const PositionedDirectional(
+            start: MoxtonSpacing.page,
+            bottom: MoxtonSpacing.tight,
+            child: RanchSyncQueuePill(scope: scope, padding: EdgeInsets.zero),
+          ),
+        ],
+      ),
       role: RanchRole.viewer,
     );
     final scan = tester.widget<IconButton>(
@@ -531,19 +543,11 @@ void main() {
     );
     expect(scan.onPressed, isNull);
     expect(scans, 0);
-    expect(
-      tester
-          .widget<IconButton>(
-            find.byWidgetPredicate(
-              (widget) =>
-                  widget is IconButton &&
-                  widget.tooltip == 'Cloud sync and conflicts',
-            ),
-          )
-          .onPressed,
-      isNotNull,
-    );
-    await tester.tap(find.byTooltip('Cloud sync and conflicts'));
+    final syncPill = find.byKey(const ValueKey('global-sync-queue-pill'));
+    expect(syncPill, findsOneWidget);
+    await tester.tap(syncPill);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open full queue'));
     await tester.pumpAndSettle();
     expect(find.byType(RanchCloudQueuePage), findsOneWidget);
   });
@@ -743,7 +747,7 @@ void main() {
       },
     );
 
-    // 1. 地图 ↔ 设备面板联动手柄满足 >= 48dp 并同步调整地图高度。
+    // 1. 地图 ↔ 设备面板联动手柄满足 >= 48dp，点击按「展开/平衡 -> 紧凑 -> 折叠 -> 展开」循环，且支持上滑折叠。
     final handle = find.byType(MoxtonLinkedPanelHandle);
     expect(handle, findsOneWidget);
     expect(tester.getSize(handle).height, greaterThanOrEqualTo(48));
@@ -754,30 +758,42 @@ void main() {
     expect(compactHeight, lessThan(restingHeight));
     await tester.tap(handle);
     await tester.pumpAndSettle();
+    expect(find.byType(RanchMapCard), findsNothing);
+    expect(find.textContaining('Show map'), findsOneWidget);
+    await tester.tap(find.textContaining('Show map'));
+    await tester.pumpAndSettle();
     final expandedHeight = tester.getSize(find.byType(RanchMapCard)).height;
     expect(expandedHeight, greaterThan(restingHeight));
 
-    // 2. 多分区胶囊筛选平滑展开并显示清空胶囊，联动过滤设备卡。
+    // 上滑手柄到底直接触发折叠，再点展开条恢复。
+    await tester.fling(handle, const Offset(0, -260), 1200);
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchMapCard), findsNothing);
+    await tester.tap(find.textContaining('Show map'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RanchMapCard), findsOneWidget);
+
+    // 2. 分区胶囊采用单选切换：选北区聚焦北区，再点南区直接切至南区，再点南区或全部分区恢复全部，不出现「Clear · 2」。
     final northTab = find.widgetWithText(MoxtonZoneTab, 'North paddock');
     final southTab = find.widgetWithText(MoxtonZoneTab, 'South paddock');
-    final initialNorthWidth = tester.getSize(northTab).width;
     await tester.tap(northTab);
     await tester.pumpAndSettle();
-    expect(tester.getSize(northTab).width, greaterThan(initialNorthWidth));
     expect(find.text('Analyzer North'), findsOneWidget);
     expect(find.text('Analyzer South'), findsNothing);
+    expect(find.byIcon(Icons.close_rounded), findsNothing);
 
     await tester.ensureVisible(southTab);
     await tester.tap(southTab);
     await tester.pumpAndSettle();
-    expect(find.text('Clear · 2'), findsOneWidget);
-    expect(find.text('Analyzer North'), findsOneWidget);
+    expect(find.text('Clear · 2'), findsNothing);
+    expect(find.text('Analyzer North'), findsNothing);
     expect(find.text('Analyzer South'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Clear · 2'));
-    await tester.tap(find.text('Clear · 2'));
+    await tester.ensureVisible(southTab);
+    await tester.tap(southTab);
     await tester.pumpAndSettle();
-    expect(find.text('Clear · 2'), findsNothing);
+    expect(find.text('Analyzer North'), findsOneWidget);
+    expect(find.text('Analyzer South'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1692,7 +1708,6 @@ void main() {
 
     final selectedZone = ValueNotifier<String?>(null);
     addTearDown(selectedZone.dispose);
-    var collapsed = false;
     await mount(
       tester,
       Scaffold(
@@ -1705,7 +1720,6 @@ void main() {
               zones: zones,
               selectedZoneId: selectedId,
               height: 192,
-              onCollapse: () => collapsed = true,
             ),
           ),
         ),
@@ -1716,31 +1730,37 @@ void main() {
       repositoryFactory: CachedZonesRepository.new,
     );
 
-    // 1. 顶部无刷新按钮、无「Satellite map」文字标签，仅保留紧凑收起图标按钮（>= 48dp）。
+    // 1. 左上角无折叠按钮、无刷新按钮、无「Satellite map」文字标签；右侧单列收拢图层、全览复位与全屏按钮，零重叠且 >= 48dp。
     final strings = await RanchStrings.loadLocale('en');
     expect(find.byIcon(Icons.refresh), findsNothing);
     expect(find.text(strings.text('mapSatellite')), findsNothing);
     expect(find.text('卫星地图'), findsNothing);
-    final collapseBtn = find.byKey(const ValueKey('home-map-collapse-btn'));
-    expect(collapseBtn, findsOneWidget);
-    expect(tester.getSize(collapseBtn).width, greaterThanOrEqualTo(48));
-    expect(tester.getSize(collapseBtn).height, greaterThanOrEqualTo(48));
-    expect(find.byIcon(Icons.expand_less), findsOneWidget);
-    expect(find.byTooltip(strings.text('homeCollapseMap')), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-map-collapse-btn')), findsNothing);
+    expect(find.byIcon(Icons.expand_less), findsNothing);
 
-    // 保留图层、居中与全屏按钮。
-    expect(find.byIcon(Icons.layers_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.center_focus_strong), findsOneWidget);
-    expect(find.byIcon(Icons.fullscreen), findsOneWidget);
+    final layersBtn = find.byKey(const ValueKey('home-map-layers-btn'));
+    final fitAllBtn = find.byKey(const ValueKey('home-map-fit-all-btn'));
+    final fullBtn = find.byKey(const ValueKey('home-map-fullscreen-btn'));
+    expect(
+      find.byKey(const ValueKey('home-map-right-actions')),
+      findsOneWidget,
+    );
+    expect(layersBtn, findsOneWidget);
+    expect(fitAllBtn, findsOneWidget);
+    expect(fullBtn, findsOneWidget);
+    final layersRect = tester.getRect(layersBtn);
+    final fitAllRect = tester.getRect(fitAllBtn);
+    final fullRect = tester.getRect(fullBtn);
+    expect(layersRect.height, greaterThanOrEqualTo(48));
+    expect(fitAllRect.height, greaterThanOrEqualTo(48));
+    expect(fullRect.height, greaterThanOrEqualTo(48));
+    expect(layersRect.bottom, lessThan(fitAllRect.top));
+    expect(fitAllRect.bottom, lessThan(fullRect.top));
 
     // 2. 6 个分区全部绘制色块边界，但缩略图概览态收起大文字胶囊避免中央堆叠。
     final map = tester.widget<GoogleMap>(find.byType(GoogleMap));
     expect(map.polygons, hasLength(6));
     expect(map.markers, isEmpty);
-
-    await tester.tap(collapseBtn);
-    await tester.pumpAndSettle();
-    expect(collapsed, isTrue);
 
     // 3. 选中单个分区时，仅显示该分区的 1 枚聚焦徽标，避免堆叠。
     selectedZone.value = 'zone-0';
@@ -1756,7 +1776,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('独立缩略图无 onCollapse 时左上角仅显示纯底图图标且无卫星地图文字', (tester) async {
+  testWidgets('紧凑高度地图右侧单一 Column 按钮间距清晰、零重叠且触控区不低于 44dp（全屏保持 48dp）', (
+    tester,
+  ) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
           if (call.method == 'create') return Completer<int>().future;
@@ -1772,7 +1794,7 @@ void main() {
       Scaffold(
         body: Padding(
           padding: const EdgeInsets.all(20),
-          child: RanchMapCard(scope: scope, zones: [cachedZone()], height: 192),
+          child: RanchMapCard(scope: scope, zones: [cachedZone()], height: 152),
         ),
       ),
       online: true,
@@ -1780,16 +1802,20 @@ void main() {
       scale: 1.3,
       repositoryFactory: CachedZonesRepository.new,
     );
-    final strings = await RanchStrings.loadLocale('en');
-    expect(find.byIcon(Icons.refresh), findsNothing);
-    expect(find.text(strings.text('mapSatellite')), findsNothing);
-    expect(find.text('卫星地图'), findsNothing);
-    final basemapBtn = find.byKey(const ValueKey('home-map-basemap-btn'));
-    expect(basemapBtn, findsOneWidget);
-    expect(tester.getSize(basemapBtn).width, greaterThanOrEqualTo(48));
-    expect(tester.getSize(basemapBtn).height, greaterThanOrEqualTo(48));
-    expect(find.byIcon(Icons.satellite_alt_outlined), findsOneWidget);
-    expect(find.byTooltip(strings.text('mapSatellite')), findsOneWidget);
+    final layersRect = tester.getRect(
+      find.byKey(const ValueKey('home-map-layers-btn')),
+    );
+    final fitAllRect = tester.getRect(
+      find.byKey(const ValueKey('home-map-fit-all-btn')),
+    );
+    final fullRect = tester.getRect(
+      find.byKey(const ValueKey('home-map-fullscreen-btn')),
+    );
+    expect(layersRect.shortestSide, greaterThanOrEqualTo(44));
+    expect(fitAllRect.shortestSide, greaterThanOrEqualTo(44));
+    expect(fullRect.shortestSide, greaterThanOrEqualTo(48));
+    expect(fitAllRect.top - layersRect.bottom, greaterThanOrEqualTo(4));
+    expect(fullRect.top - fitAllRect.bottom, greaterThanOrEqualTo(4));
     expect(tester.takeException(), isNull);
   });
 }

@@ -18,16 +18,31 @@ abstract final class MoxtonMapCameraMath {
     required double panelExpansion,
   }) {
     final t = panelExpansion.clamp(0.0, 1.0);
-    final resting = (availableHeight * 0.29).clamp(140.0, 192.0);
-    final expanded = (availableHeight * 0.46).clamp(
-      resting + 44.0,
-      (availableHeight * 0.52).clamp(224.0, 320.0),
+    final compact = (availableHeight * 0.19).clamp(152.0, 156.0);
+    final resting = (availableHeight * 0.22).clamp(176.0, 184.0);
+    final expanded = (availableHeight * 0.36).clamp(
+      resting + 48.0,
+      (availableHeight * 0.44).clamp(232.0, 296.0),
     );
-    final compact = (availableHeight * 0.18).clamp(132.0, 152.0);
     if (t <= 0.5) {
       return lerpDouble(expanded, resting, t / 0.5)!;
     }
     return lerpDouble(resting, compact, (t - 0.5) / 0.5)!;
+  }
+
+  /// 上滑超过紧凑态阈值或从紧凑态快速上抛时，触发首页地图完全折叠。
+  static bool shouldCollapseMap({
+    required double currentProgress,
+    required double startProgress,
+    required double velocityY,
+  }) {
+    if (currentProgress >= 1.24) return true;
+    if (startProgress >= 0.75 &&
+        (velocityY <= -320 || currentProgress >= 1.12)) {
+      return true;
+    }
+    if (velocityY <= -760 && currentProgress >= 0.85) return true;
+    return false;
   }
 
   /// 计算确保地图视野不被顶部悬浮控件或底部面板遮挡的相机边距。
@@ -202,6 +217,7 @@ class MoxtonLinkedPanelHandle extends StatelessWidget {
     required this.panelExpansion,
     required this.tooltip,
     required this.onTap,
+    this.icon,
     this.onVerticalDragStart,
     this.onVerticalDragUpdate,
     this.onVerticalDragEnd,
@@ -211,6 +227,7 @@ class MoxtonLinkedPanelHandle extends StatelessWidget {
   final double panelExpansion;
   final String tooltip;
   final VoidCallback onTap;
+  final IconData? icon;
   final GestureDragStartCallback? onVerticalDragStart;
   final GestureDragUpdateCallback? onVerticalDragUpdate;
   final GestureDragEndCallback? onVerticalDragEnd;
@@ -219,6 +236,13 @@ class MoxtonLinkedPanelHandle extends StatelessWidget {
   Widget build(BuildContext context) {
     final isExpandedPanel = panelExpansion >= 0.75;
     final isExpandedMap = panelExpansion <= 0.25;
+    final isOverPulling = panelExpansion > 1.08;
+    final active = isExpandedPanel || isExpandedMap || isOverPulling;
+    final resolvedIcon =
+        icon ??
+        (isExpandedPanel
+            ? Icons.keyboard_arrow_down_rounded
+            : Icons.keyboard_arrow_up_rounded);
     return Semantics(
       button: true,
       label: tooltip,
@@ -246,10 +270,12 @@ class MoxtonLinkedPanelHandle extends StatelessWidget {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: MoxtonColors.surfaceRaised,
+                    color: isOverPulling
+                        ? MoxtonColors.surfaceSelected
+                        : MoxtonColors.surfaceRaised,
                     borderRadius: BorderRadius.circular(MoxtonRadius.pill),
                     border: Border.all(
-                      color: isExpandedPanel || isExpandedMap
+                      color: active
                           ? MoxtonColors.accent.withValues(alpha: 0.45)
                           : MoxtonColors.border,
                     ),
@@ -258,11 +284,9 @@ class MoxtonLinkedPanelHandle extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        isExpandedPanel
-                            ? Icons.keyboard_arrow_down_rounded
-                            : Icons.keyboard_arrow_up_rounded,
+                        resolvedIcon,
                         size: MoxtonIconSize.small,
-                        color: isExpandedPanel || isExpandedMap
+                        color: active
                             ? MoxtonColors.accentBright
                             : MoxtonColors.textSecondary,
                       ),
@@ -271,7 +295,7 @@ class MoxtonLinkedPanelHandle extends StatelessWidget {
                         width: 28,
                         height: 4,
                         decoration: BoxDecoration(
-                          color: isExpandedPanel || isExpandedMap
+                          color: active
                               ? MoxtonColors.accentBright
                               : MoxtonColors.textMuted,
                           borderRadius: BorderRadius.circular(

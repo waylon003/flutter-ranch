@@ -271,4 +271,66 @@ void main() {
       await session.close();
     },
   );
+
+  test(
+    'ignores unknown fields in sync pages/ACKs and accepts null error on delivered ACK',
+    () async {
+      const firstId = '8e23c140-3cd1-4b6a-ab76-212f1af95328';
+      final extendedItem = item(firstId, '000017')
+        ..['firmware_note'] = 'extra-item-field'
+        ..['payload_sha256'] = 'A' * 64;
+      (extendedItem['record'] as Map<String, dynamic>)['unit'] = 'um';
+      (extendedItem['record'] as Map<String, dynamic>)['extra_record_field'] =
+          123;
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/sync/unsynced') {
+          return jsonResponse({
+            'protocol_version': '1.0',
+            'device_sn': 'WA-007',
+            'firmware_version': '2.1.0',
+            'items': [extendedItem],
+            'next_cursor': null,
+          });
+        }
+        if (request.url.path == '/api/sync/ack') {
+          return jsonResponse({
+            'server_time': '2026-12-24T00:00:00Z',
+            'items': [
+              {
+                'record_id': firstId,
+                'status': 'delivered',
+                'delivery_state': 'MC_SYNC_DELIVERED',
+                'error': null,
+                'extra_ack_field': true,
+              },
+            ],
+          });
+        }
+        return http.Response('not found', 404);
+      });
+      final session = DeviceSession(
+        id: 'tolerant-sync',
+        scope: scope,
+        identity: const DeviceIdentity(
+          productType: DeviceProductType.woolAnalyzer,
+          deviceSn: 'WA-007',
+        ),
+        transport: DeviceLocalHttpClient(
+          Uri.parse('http://192.168.1.40:8080'),
+          credentials: DeviceCredential(
+            'device-session',
+            expiresAt: DateTime.utc(2100),
+          ),
+          transport: client,
+        ),
+      );
+      final result = await WoolAnalyzerSyncService(
+        database,
+      ).synchronize(session);
+      expect(result.imported, 1);
+      expect(await database.pendingAcks(scope, 'WA-007'), isEmpty);
+      expect((await database.readRecord(scope, firstId))!.record['unit'], 'μm');
+      await session.close();
+    },
+  );
 }

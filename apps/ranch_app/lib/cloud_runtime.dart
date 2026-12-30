@@ -150,6 +150,7 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(privatePhotoLifecycleProvider);
     ref.listen(ranchCloudAuthorizedProvider, (_, next) {
       if (next) Future.microtask(_tick);
     });
