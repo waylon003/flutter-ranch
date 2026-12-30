@@ -13,6 +13,13 @@ import IconGlyph from './ranch/IconGlyph.vue'
 
 interface Dashboard {
   inactive_device_count:number;attention_flock_count:number;zone_count: number; sheep_count: number; flock_count: number
+  low_stock_inventory_count: number
+  expiring_inventory_count: number
+  withholding_flock_count: number
+  broken_asset_count: number
+  pending_task_count: number | null
+  overdue_task_count: number | null
+  pending_finance_tx_count: number | null
   active_devices: Record<'wool_analyzer' | 'ai_camera' | 'rfid_printer', number>
   temporary_count_30d:number;animal_count_30d:number;wool_records_30d: number; mean_um_30d: number | null
   wool_trend: { date: string; record_count: number; mean_um: number | null }[]
@@ -34,6 +41,19 @@ const metrics = computed(() => {
     ['zones', 'zones', d.zone_count], ['flocks', 'livestock', d.flock_count],
     ['sheep', 'livestock', d.sheep_count], ['devices', 'devices', Object.values(d.active_devices).reduce((sum, n) => sum + n, 0)],
   ] as const : []
+})
+const alerts = computed(() => {
+  const d = dash.value
+  if (!d) return []
+  return [
+    { id: 'low-stock', label: 'overviewLowStock', count: d.low_stock_inventory_count, to: '/ranch/inventory?category=ALL&stock=LOW_STOCK' },
+    { id: 'expiring', label: 'overviewExpiring', count: d.expiring_inventory_count, to: '/ranch/inventory?category=ALL&stock=EXPIRING' },
+    { id: 'withholding', label: 'overviewWithholding', count: d.withholding_flock_count, to: '/ranch/livestock?tab=flocks&status=active' },
+    { id: 'pending-tasks', label: 'taskStatus_PENDING', count: d.pending_task_count, to: '/ranch/tasks?status=PENDING' },
+    { id: 'overdue-tasks', label: 'taskStatus_OVERDUE', count: d.overdue_task_count, to: '/ranch/tasks?status=OVERDUE' },
+    { id: 'broken-assets', label: 'overviewBrokenAssets', count: d.broken_asset_count, to: '/ranch/assets?status=BROKEN' },
+    { id: 'pending-finance', label: 'overviewPendingFinance', count: d.pending_finance_tx_count, to: '/ranch/finance?tab=transactions&status=PENDING_REVIEW' },
+  ].filter(item => item.count != null)
 })
 const option = computed(() => {
   const today = new Date()
@@ -92,6 +112,21 @@ onUnmounted(() => {
         <small v-if="key==='zones'" class="inline-link"><span><template v-if="hectares!=null">{{ hectares.toLocaleString(locale,{maximumFractionDigits:2}) }} ha · </template>{{t('manageZones')}}</span><IconGlyph name="arrowRight" :size="13" /></small><span v-if="key==='flocks'&&dash.attention_flock_count" class="badge attention">{{t('health_attention')}} · {{dash.attention_flock_count}}</span>
       </router-link>
     </div>
+    <section v-if="alerts.length" class="card overview-alerts" data-testid="dashboard-alerts">
+      <h2>{{ t('overviewAlerts') }}</h2>
+      <div class="cluster alert-links">
+        <router-link
+          v-for="item in alerts"
+          :key="item.id"
+          :to="item.to"
+          :data-testid="'dashboard-' + item.id + '-link'"
+        >
+          <span>{{ t(item.label) }}</span>
+          <b v-if="item.count" class="badge attention">{{ item.count.toLocaleString(locale) }}</b>
+          <span v-else>0</span>
+        </router-link>
+      </div>
+    </section>
     <div class="overview-grid">
       <section class="card">
         <div class="split"><h2>{{ t('woolTrend') }}</h2><small>{{t('utcTrend')}}</small></div>
@@ -125,3 +160,14 @@ onUnmounted(() => {
     </section>
   </template>
 </template>
+
+<style scoped>
+.overview-alerts { margin-bottom: 18px }
+.alert-links { gap: 4px 20px; margin-top: 10px }
+.alert-links a { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; color: var(--text-secondary); font-size: 14px }
+.alert-links a:hover { color: var(--accent-text) }
+@media (max-width: 767px) {
+  .alert-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); row-gap: 8px }
+  .alert-links a { justify-content: space-between; min-height: 44px }
+}
+</style>

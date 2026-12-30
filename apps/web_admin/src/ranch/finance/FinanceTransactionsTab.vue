@@ -13,6 +13,7 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import PhotoField from '../PhotoField.vue'
 import { createPhotoStore, photoKeys } from '../ossPhoto'
 import Choice from '../../Choice.vue'
@@ -61,7 +62,7 @@ const receipts = ref<string[]>([])
 const toast = useMessage()
 const saveAction = useAction()
 
-const statusFilter = ref<TxStatus | ''>('')
+const statusFilter = ref<TxStatus | ''>(useRoute().query.status === 'PENDING_REVIEW' ? 'PENDING_REVIEW' : '')
 const directionFilter = ref<TxDirection | ''>('')
 const exportDrawer = ref<InstanceType<typeof FinanceExportDrawer>>()
 const exportedFilter = ref('')

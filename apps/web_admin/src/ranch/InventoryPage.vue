@@ -150,8 +150,11 @@ const zones = ref<Zone[]>([])
 const applications = ref<InventoryApplication[]>([])
 const restocks = ref<InventoryRestock[]>([])
 
-const activeCategory = ref<InventoryCategory>('LIVESTOCK_TREATMENT')
-const stockFilter = ref<StockAlertFilter>('')
+const categoryTabs = ['ALL', ...CATEGORIES] as const
+type CategoryTab = typeof categoryTabs[number]
+const activeCategory = ref<CategoryTab>('LIVESTOCK_TREATMENT')
+const initialStock = route.query.stock
+const stockFilter = ref<StockAlertFilter>(initialStock === 'LOW_STOCK' || initialStock === 'EXPIRING' ? initialStock : '')
 const searchQuery = ref('')
 
 const modal = ref<'' | 'create' | 'edit' | 'apply' | 'restock' | 'history' | 'delete'>('')
@@ -161,21 +164,22 @@ const applyClientUuid = ref('')
 watch(
   () => route.query.category,
   raw => {
-    const candidate = String(raw || '') as InventoryCategory
-    if (CATEGORIES.includes(candidate)) {
+    const candidate = String(raw || '') as CategoryTab
+    if (categoryTabs.includes(candidate)) {
       activeCategory.value = candidate
     }
   },
   { immediate: true },
 )
 
-function selectCategory(cat: InventoryCategory) {
+function selectCategory(cat: CategoryTab) {
   activeCategory.value = cat
   stockFilter.value = ''
-  void router.replace({ query: { ...route.query, category: cat } })
+  void router.replace({ query: { ...route.query, category: cat, stock: undefined } })
 }
 
-const today = computed(() => todayIso(ranch.time_zone))
+// 总览按数据库的 UTC 日期统计，全分类视图与其保持一致。
+const today = computed(() => todayIso(activeCategory.value === 'ALL' ? 'UTC' : ranch.time_zone))
 const expiryCutoff = computed(() => addDaysIso(today.value, 30))
 
 const canEditCost = computed(() => canReadFinance && canSeeFinanceSensitive)
@@ -247,13 +251,11 @@ function isAdequate(item: FarmInventory): boolean {
   return remaining > 0 && !isLowStock(item) && !isExpiringOrExpired(item)
 }
 
-function categoryCount(cat: InventoryCategory): number {
-  return inventories.value.filter(i => i.category === cat).length
+function itemsForCategory(cat: CategoryTab) {
+  return inventories.value.filter(item => cat === 'ALL' ? item.is_active : item.category === cat)
 }
 
-const categoryItems = computed(() =>
-  inventories.value.filter(item => item.category === activeCategory.value),
-)
+const categoryItems = computed(() => itemsForCategory(activeCategory.value))
 
 const hasFilters = computed(() => Boolean(searchQuery.value.trim() || stockFilter.value))
 
@@ -325,13 +327,14 @@ function clearFilters() {
 }
 
 function blankForm(): InventoryFormState {
+  const category = activeCategory.value === 'ALL' ? 'LIVESTOCK_TREATMENT' : activeCategory.value
   return {
-    category: activeCategory.value,
+    category,
     name: '',
     batch_no: '',
     expiry_date: null,
     container_size: null,
-    unit: activeCategory.value === 'LIVESTOCK_TREATMENT' ? 'ml' : 'kg',
+    unit: category === 'LIVESTOCK_TREATMENT' ? 'ml' : 'kg',
     remaining_qty: 0,
     low_stock_threshold: null,
     cost_per_unit: null,
@@ -953,7 +956,7 @@ onMounted(refresh)
     <template #tabs>
       <div class="tabs inv-tabs">
         <button
-          v-for="cat in CATEGORIES"
+          v-for="cat in categoryTabs"
           :key="cat"
           type="button"
           :data-testid="'inventory-tab-' + cat"
@@ -961,7 +964,7 @@ onMounted(refresh)
           @click="selectCategory(cat)"
         >
           <span>{{ t('invCategory_' + cat) }}</span>
-          <span class="inv-tab-count">{{ categoryCount(cat) }}</span>
+          <span class="inv-tab-count">{{ itemsForCategory(cat).length }}</span>
         </button>
       </div>
     </template>

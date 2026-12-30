@@ -18,9 +18,11 @@ import {
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import Choice from '../../Choice.vue'
-import { MConfirmModal, MFormDrawer, MStatusTag, inputTestAttrs } from '../../components/ui'
+import { MFormDrawer, MStatusTag, inputTestAttrs } from '../../components/ui'
 import IconGlyph from '../IconGlyph.vue'
 import WithholdingBadge from '../WithholdingBadge.vue'
+import SaleWithholdingWarning from '../SaleWithholdingWarning.vue'
+import { useMovementSubmission } from '../useMovementSubmission'
 import { datePickerFormat, formatDisplayDate } from '../date'
 import { byId, useAction, useRanch, type Device, type Enterprise, type Flock, type Zone } from '../workspace'
 import { effectiveDsePerHa, effectiveZoneAreaHa, stockingTierTone } from './coloring'
@@ -294,7 +296,6 @@ function setActiveTab(tab: ZoneDrawerTab) {
 
 // --- Quick Movement Sub-Drawer ---
 const movementModal = ref(false)
-const saleWhpConfirmOpen = ref(false)
 const movementAction = useAction()
 const movementContextZone = ref<Zone | null>(null)
 const movementForm = reactive({
@@ -324,15 +325,12 @@ const selectedMovementFlock = computed<Flock | null>(() =>
     : null,
 )
 
-const selectedMovementWithholding = computed(() =>
-  selectedMovementFlock.value
-    ? flockWithholding(selectedMovementFlock.value)
-    : { inWithholding: false, until: null },
-)
-
-const isSaleWithholdingRisk = computed(
-  () => movementForm.event_type === 'SALE' && selectedMovementWithholding.value.inWithholding,
-)
+const { withholding, confirmOpen, resetMovement, submitMovement } = useMovementSubmission(api, () => ({
+  flockId: movementForm.flock_id,
+  eventType: movementForm.event_type,
+  eventDate: movementForm.event_date,
+  ...(selectedMovementFlock.value && flockWithholding(selectedMovementFlock.value)),
+}))
 
 const movementFlockOptions = computed(() =>
   movementPoolFlocks.value.map(f => ({
@@ -349,7 +347,7 @@ const transferTargetZoneOptions = computed(() =>
 
 function openQuickMovement(flock?: Flock, presetType = 'BIRTH', zoneOverride?: Zone) {
   movementAction.error.value = ''
-  saleWhpConfirmOpen.value = false
+  resetMovement()
   movementContextZone.value = zoneOverride ?? props.zone
   const pool = movementContextZone.value
     ? props.flocks.filter(f => f.zone_id === movementContextZone.value!.id && f.status === 'active')
@@ -377,14 +375,12 @@ const movementSubmitDisabled = computed(() => {
   return false
 })
 
-function executeQuickMovement() {
+function submitQuickMovement(confirmed = false) {
   if (movementSubmitDisabled.value || !movementForm.flock_id) return
   void movementAction.run(async () => {
     const body: Record<string, unknown> = {
       event_type: movementForm.event_type,
       event_date: movementForm.event_date,
-      source_ref_type: 'MANUAL',
-      client_uuid: crypto.randomUUID(),
       notes: movementForm.notes.trim(),
     }
     if (movementForm.event_type === 'TRANSFER') {
@@ -402,22 +398,12 @@ function executeQuickMovement() {
         if (movementForm.total_amount != null) body.total_amount = movementForm.total_amount
       }
     }
-    await api(`/flocks/${movementForm.flock_id}/movements`, 'POST', body)
-    saleWhpConfirmOpen.value = false
+    if (!await submitMovement(body, confirmed)) return
     movementModal.value = false
     toast.success(t('mapQuickMovementSaved'))
     emit('mutated')
     await loadMovements()
   })
-}
-
-function submitQuickMovement() {
-  if (movementSubmitDisabled.value || !movementForm.flock_id) return
-  if (isSaleWithholdingRisk.value) {
-    saleWhpConfirmOpen.value = true
-    return
-  }
-  executeQuickMovement()
 }
 
 // --- Quick Task Dispatch Sub-Drawer ---
@@ -869,9 +855,9 @@ defineExpose({
     :disabled="movementSubmitDisabled"
     @update:show="movementModal = $event"
     @cancel="movementModal = false"
-    @submit="submitQuickMovement"
+    @submit="submitQuickMovement()"
   >
-    <NForm label-placement="top" :show-feedback="false" class="m-form-grid" data-testid="zone-quick-movement-drawer" @submit.prevent="submitQuickMovement">
+    <NForm label-placement="top" :show-feedback="false" class="m-form-grid" data-testid="zone-quick-movement-drawer" @submit.prevent="submitQuickMovement()">
       <NFormItem :label="t('flocks')" class="span-all" required>
         <NSelect
           v-model:value="movementForm.flock_id"
@@ -954,37 +940,20 @@ defineExpose({
         />
       </NFormItem>
 
-      <div
-        v-if="isSaleWithholdingRisk"
-        class="whp-inline-warning span-all"
-        role="alert"
-        data-testid="quick-movement-whp-banner"
-      >
-        <WithholdingBadge :until="selectedMovementWithholding.until" />
-        <span>{{ t('whpSaleWarnInline', { date: formatDisplayDate(selectedMovementWithholding.until, locale) }) }}</span>
-      </div>
+      <SaleWithholdingWarning
+        v-if="withholding.warn"
+        v-model:notes="movementForm.notes"
+        prefix="zone"
+        :flock="selectedMovementFlock"
+        :until="withholding.until"
+        :show="confirmOpen"
+        :busy="movementAction.busy.value"
+        :error="movementAction.error.value"
+        @cancel="confirmOpen = false"
+        @confirm="submitQuickMovement(true)"
+      />
     </NForm>
   </MFormDrawer>
-
-  <!-- SALE Withholding Compliance Warning Modal -->
-  <MConfirmModal
-    :show="saleWhpConfirmOpen"
-    :title="t('whpSaleWarnTitle')"
-    :subject="selectedMovementFlock ? `${selectedMovementFlock.name} · ${selectedMovementFlock.number}` : ''"
-    :description="t('whpSaleWarnDesc', { date: formatDisplayDate(selectedMovementWithholding.until, locale) })"
-    action="whpSaleConfirmAction"
-    danger
-    :busy="movementAction.busy.value"
-    :error="movementAction.error.value"
-    confirm-test-id="zone-sale-whp-confirm-btn"
-    cancel-test-id="zone-sale-whp-cancel-btn"
-    @cancel="saleWhpConfirmOpen = false"
-    @confirm="executeQuickMovement"
-  >
-    <div class="whp-modal-callout" data-testid="zone-sale-whp-modal">
-      <WithholdingBadge :until="selectedMovementWithholding.until" />
-    </div>
-  </MConfirmModal>
 
   <!-- Quick Task Dispatch Sub-Drawer -->
   <MFormDrawer
@@ -1279,24 +1248,6 @@ defineExpose({
 }
 .tabular {
   font-variant-numeric: tabular-nums;
-}
-.whp-inline-warning {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 9px;
-  background: var(--danger-bg);
-  border: 1px solid rgba(194, 53, 43, 0.28);
-  color: var(--danger);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-.whp-modal-callout {
-  margin-top: 12px;
-  display: flex;
-  align-items: center;
 }
 @media (pointer: coarse), (max-width: 1180px) {
   .zone-detail-body :deep(.n-button),

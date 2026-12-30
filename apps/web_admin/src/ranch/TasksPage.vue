@@ -150,7 +150,8 @@ const action = useAction(error => {
 const currentUserId = ref('')
 
 const q = ref('')
-const statusFilter = ref('')
+const initialStatus = route.query.status
+const statusFilter = ref<string>(initialStatus === 'PENDING' || initialStatus === 'OVERDUE' ? initialStatus : '')
 const categoryFilter = ref('')
 const dateFilter = ref('')
 const viewMode = ref<'kanban' | 'table'>('kanban')
@@ -218,16 +219,21 @@ function loadInventory() {
 const zoneColors = computed(() => zoneColorMap(zones.value))
 const hasFilters = computed(() => !!(q.value.trim() || statusFilter.value || categoryFilter.value || dateFilter.value))
 
-const filtered = computed(() =>
-  rows.value.filter(item => {
-    if (statusFilter.value && item.status !== statusFilter.value) return false
+const filtered = computed(() => {
+  const status = statusFilter.value
+  const overdueBefore = status === 'OVERDUE' ? todayIso('UTC') : null
+  const term = q.value.trim().toLowerCase()
+  return rows.value.filter(item => {
+    if (status === 'PENDING' || status === 'OVERDUE') {
+      if (item.status !== 'TODO' && item.status !== 'IN_PROGRESS') return false
+      if (overdueBefore && (!item.planned_date || item.planned_date >= overdueBefore)) return false
+    } else if (status && item.status !== status) return false
     if (categoryFilter.value && item.task_category !== categoryFilter.value) return false
     if (dateFilter.value && item.planned_date !== dateFilter.value) return false
-    const term = q.value.trim().toLowerCase()
     if (!term) return true
     return [item.title, item.activity_code, item.notes].some(v => (v ?? '').toLowerCase().includes(term))
-  }),
-)
+  })
+})
 
 const targetItems = computed(() => {
   if (form.target_type === 'ZONE') return zones.value
@@ -649,7 +655,7 @@ onMounted(refresh)
       <Choice
         v-model="statusFilter"
         data-testid="task-status-filter"
-        :items="['TODO', 'IN_PROGRESS', 'DONE', 'CANCELLED']"
+        :items="['PENDING', 'OVERDUE', 'TODO', 'IN_PROGRESS', 'DONE', 'CANCELLED']"
         prefix="taskStatus_"
         empty="allStatus"
         :aria-label="t('taskStatus')"

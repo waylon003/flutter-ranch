@@ -430,9 +430,58 @@ async function runInventoryChecks(browser, output) {
   // Submit again & Confirm -> POST /movements succeeds with 201
   await moveDrawer.getByTestId('movement-submit-btn').click()
   await owner.getByTestId('livestock-sale-whp-modal').waitFor()
+  await fillInputByTestId(owner, 'livestock-sale-whp-reason-input', '   ')
+  assert.equal(await owner.getByTestId('livestock-sale-whp-confirm-btn').isDisabled(), true)
+  await fillInputByTestId(owner, 'livestock-sale-whp-reason-input', 'NVD checked')
   const livestockSaleRes = responseFor(owner, 'POST', `/flocks/${flock.id}/movements`)
   await owner.getByTestId('livestock-sale-whp-confirm-btn').click()
-  await assertStatus(owner, await livestockSaleRes, 201, 'livestock confirmed SALE')
+  const saleResponse = await livestockSaleRes
+  await assertStatus(owner, saleResponse, 201, 'livestock confirmed SALE')
+  assert.equal(saleResponse.request().postDataJSON().confirm_withholding_override, true)
+  assert.equal((await saleResponse.json()).notes, 'NVD checked')
+  await moveDrawer.waitFor({ state: 'hidden' })
+
+  // 当前仍处于休药期，但预排截止日次日出售无需强制放行。
+  await owner.getByTestId(`flock-movement-audit-${flock.id}`).click()
+  await owner.getByTestId('flock-new-movement-btn').click()
+  await pickByTestId(owner, moveDrawer, 'movement-type-select', 'SALE')
+  await fillDateByTestId(owner, 'movement-date-input', addDaysIso(expectedEsi, 1))
+  const scheduled = responseFor(owner, 'POST', `/flocks/${flock.id}/movements`)
+  await owner.getByTestId('movement-submit-btn').click()
+  const scheduledResponse = await scheduled
+  await assertStatus(owner, scheduledResponse, 201, 'scheduled SALE after cutoff')
+  assert.equal(scheduledResponse.request().postDataJSON().confirm_withholding_override, undefined)
+  await moveDrawer.waitFor({ state: 'hidden' })
+
+  // 当前列表不显示已到期的休药期。补录截止日当天的出售时，依靠 409 重新进入确认流程。
+  const historical = await apiJson(owner, `/api/v1/ranches/${ranchId}/flocks`, 'POST', {
+    number: 'M7-HIST', name: 'Historical Mob', flock_type: 'mixed', breed: 'Merino',
+    zone_id: null, quantity: 10, health_status: 'healthy', status: 'active',
+  })
+  const historicalUntil = addDaysIso(today, -7)
+  await apiJson(owner, `/api/v1/ranches/${ranchId}/inventories/${drench.id}/apply`, 'POST', {
+    target_type: 'FLOCK', target_id: historical.id, applied_date: addDaysIso(today, -21), quantity_used: 1,
+  })
+  await owner.reload()
+  await owner.getByTestId('livestock-view-table-btn').click()
+  await owner.getByTestId(`flock-movement-audit-${historical.id}`).click()
+  await owner.getByTestId('flock-new-movement-btn').click()
+  await pickByTestId(owner, moveDrawer, 'movement-type-select', 'SALE')
+  await fillDateByTestId(owner, 'movement-date-input', historicalUntil)
+  const historicalPath = `/flocks/${historical.id}/movements`
+  const blocked = responseFor(owner, 'POST', historicalPath)
+  await owner.getByTestId('movement-submit-btn').click()
+  const conflict = await blocked
+  await assertStatus(owner, conflict, 409, 'historical SALE on cutoff')
+  assert.equal((await conflict.json()).code, 'FLOCK_IN_WITHHOLDING')
+  await owner.getByTestId('livestock-sale-whp-modal').waitFor()
+  assert.match(await owner.getByTestId('livestock-sale-whp-modal').innerText(), new RegExp(historicalUntil))
+  await fillInputByTestId(owner, 'livestock-sale-whp-reason-input', 'NVD verified for historical sale')
+  const retried = responseFor(owner, 'POST', historicalPath)
+  await owner.getByTestId('livestock-sale-whp-confirm-btn').click()
+  const accepted = await retried
+  await assertStatus(owner, accepted, 201, 'historical SALE override')
+  assert.equal(accepted.request().postDataJSON().client_uuid, conflict.request().postDataJSON().client_uuid)
   await moveDrawer.waitFor({ state: 'hidden' })
 
   // =========================================================================
@@ -483,6 +532,7 @@ async function runInventoryChecks(browser, output) {
   assert.match(await owner.getByTestId('zone-sale-whp-modal').innerText(), new RegExp(expectedEsi))
   owner.off('request', onZoneSaleReq)
 
+  await fillInputByTestId(owner, 'zone-sale-whp-reason-input', 'NVD checked')
   const zoneSaleRes = responseFor(owner, 'POST', `/flocks/${flock.id}/movements`)
   await owner.getByTestId('zone-sale-whp-confirm-btn').click()
   await assertStatus(owner, await zoneSaleRes, 201, 'zone detail confirmed SALE')

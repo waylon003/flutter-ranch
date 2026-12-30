@@ -11,6 +11,7 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import PhotoImage from './PhotoImage.vue'
 import PhotoField from './PhotoField.vue'
 import { createPhotoStore, photoKeys } from './ossPhoto'
@@ -76,7 +77,7 @@ const assets = ref<FixedAsset[]>([])
 const zones = ref<Zone[]>([])
 const q = ref('')
 const groupFilter = ref('')
-const statusFilter = ref('')
+const statusFilter = ref(useRoute().query.status === 'BROKEN' ? 'BROKEN' : '')
 const viewMode = ref<'cards' | 'table'>('cards')
 const modal = ref('')
 const selected = ref<FixedAsset>()

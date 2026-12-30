@@ -36,6 +36,8 @@ import LivestockReconciliationTab from './LivestockReconciliationTab.vue'
 import MlaMarketTicker from './MlaMarketTicker.vue'
 import TablePager from './TablePager.vue'
 import WithholdingBadge from './WithholdingBadge.vue'
+import SaleWithholdingWarning from './SaleWithholdingWarning.vue'
+import { useMovementSubmission } from './useMovementSubmission'
 import { datePickerFormat, endOfTodayTimestamp, formatDisplayDate, todayIso } from './date'
 import { hexAlpha, zoneColorMap } from './zoneColors'
 import {
@@ -158,7 +160,6 @@ watch(rows, () => {
 })
 
 const modal = ref('')
-const saleWhpConfirmOpen = ref(false)
 const movements = ref<Movement[]>([])
 const movementFlock = ref<Flock>()
 const movementForm = ref({
@@ -169,9 +170,13 @@ const movementForm = ref({
   unit_price: null as number | null,
   total_amount: null as number | null,
 })
-const isSaleWithholdingRisk = computed(
-  () => movementForm.value.event_type === 'SALE' && Boolean(movementFlock.value?.in_withholding),
-)
+const { withholding, confirmOpen, resetMovement, submitMovement } = useMovementSubmission(api, () => ({
+  flockId: movementFlock.value?.id,
+  eventType: movementForm.value.event_type,
+  eventDate: movementForm.value.event_date,
+  inWithholding: movementFlock.value?.in_withholding,
+  until: movementFlock.value?.withholding_until,
+}))
 const isCountLocked = ref(false)
 
 const selectedPaddockId = ref<string | null>(null)
@@ -484,7 +489,7 @@ async function showMovements(f: Flock) {
 function openMovement(f?: Flock) {
   if (isHistoricalSnapshot.value) return
   if (f) movementFlock.value = f
-  saleWhpConfirmOpen.value = false
+  resetMovement()
   error.value = ''
   movementForm.value = {
     event_type: 'BIRTH',
@@ -497,29 +502,16 @@ function openMovement(f?: Flock) {
   modal.value = 'newMovement'
 }
 
-async function executeSaveMovement() {
+async function saveMovement(confirmed = false) {
   const signed = ['SALE', 'DEATH'].includes(movementForm.value.event_type)
     ? -Math.abs(movementForm.value.headcount_delta)
     : Math.abs(movementForm.value.headcount_delta)
   await run(async () => {
-    await api('/flocks/' + movementFlock.value!.id + '/movements', 'POST', {
-      ...movementForm.value,
-      headcount_delta: signed,
-      client_uuid: crypto.randomUUID(),
-      source_ref_type: 'MANUAL',
-    })
-    saleWhpConfirmOpen.value = false
+    const saved = await submitMovement({ ...movementForm.value, headcount_delta: signed }, confirmed)
+    if (!saved) return
     modal.value = ''
     await refresh()
   })
-}
-
-async function saveMovement() {
-  if (isSaleWithholdingRisk.value) {
-    saleWhpConfirmOpen.value = true
-    return
-  }
-  await executeSaveMovement()
 }
 
 function changeStatus(f: Flock) {
@@ -1577,9 +1569,9 @@ onMounted(refresh)
     action="save"
     submit-test-id="movement-submit-btn"
     @cancel="modal = ''; error = ''"
-    @submit="saveMovement"
+    @submit="saveMovement()"
   >
-    <NForm label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="saveMovement">
+    <NForm label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="saveMovement()">
       <NFormItem :label="t('movementType')">
         <Choice
           v-model="movementForm.event_type"
@@ -1634,37 +1626,20 @@ onMounted(refresh)
           :input-props="inputTestAttrs('movement-notes-input', { 'aria-label': t('notes') })"
         />
       </NFormItem>
-      <div
-        v-if="isSaleWithholdingRisk"
-        class="whp-inline-warning span-all"
-        role="alert"
-        data-testid="movement-whp-banner"
-      >
-        <WithholdingBadge :until="movementFlock?.withholding_until" />
-        <span>{{ t('whpSaleWarnInline', { date: formatDisplayDate(movementFlock?.withholding_until, locale) }) }}</span>
-      </div>
+      <SaleWithholdingWarning
+        v-if="withholding.warn"
+        v-model:notes="movementForm.notes"
+        prefix="livestock"
+        :flock="movementFlock"
+        :until="withholding.until"
+        :show="confirmOpen"
+        :busy="busy"
+        :error="error"
+        @cancel="confirmOpen = false"
+        @confirm="saveMovement(true)"
+      />
     </NForm>
   </MFormDrawer>
-
-  <!-- SALE Withholding Compliance Warning Modal -->
-  <MConfirmModal
-    :show="saleWhpConfirmOpen"
-    :title="t('whpSaleWarnTitle')"
-    :subject="movementFlock ? `${movementFlock.name} · ${movementFlock.number}` : ''"
-    :description="t('whpSaleWarnDesc', { date: formatDisplayDate(movementFlock?.withholding_until, locale) })"
-    action="whpSaleConfirmAction"
-    danger
-    :busy="busy"
-    :error="error"
-    confirm-test-id="livestock-sale-whp-confirm-btn"
-    cancel-test-id="livestock-sale-whp-cancel-btn"
-    @cancel="saleWhpConfirmOpen = false"
-    @confirm="executeSaveMovement"
-  >
-    <div class="whp-modal-callout" data-testid="livestock-sale-whp-modal">
-      <WithholdingBadge :until="movementFlock?.withholding_until" />
-    </div>
-  </MConfirmModal>
 </template>
 
 <style scoped>
@@ -2130,24 +2105,6 @@ onMounted(refresh)
   box-shadow: var(--focus);
 }
 
-.whp-inline-warning {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 9px;
-  background: var(--danger-bg);
-  border: 1px solid rgba(194, 53, 43, 0.28);
-  color: var(--danger);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-.whp-modal-callout {
-  margin-top: 12px;
-  display: flex;
-  align-items: center;
-}
 .livestock-mla-gap {
   margin-bottom: 12px;
 }

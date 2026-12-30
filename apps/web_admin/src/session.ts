@@ -7,7 +7,7 @@ export interface Credentials {
   refresh_token: string
 }
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code: string) {
+  constructor(readonly status: number, readonly code: string, readonly details?: Record<string, unknown>) {
     super(code)
   }
 }
@@ -39,7 +39,7 @@ async function request<T>(scope: Scope, path: string, method: string, body?: unk
       && ['batch_id', 'source_batch_id', 'session_id', 'source_video_id'].includes(name)) return context?.source ?? String(value)
     return value
   })
-  if (!response.ok) throw new ApiError(response.status, data.code)
+  if (!response.ok) throw new ApiError(response.status, data.code, data.details)
   return data
 }
 
