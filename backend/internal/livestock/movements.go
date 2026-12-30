@@ -2,6 +2,7 @@ package livestock
 
 import (
 	"math"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -80,6 +81,9 @@ func (s *Service) createMovement(r *p.Request) (any, error) {
 	if eventType == "TRANSFER" && b["to_zone_id"] == nil {
 		return nil, p.Validation()
 	}
+	// 放行确认只控制本次写入，不属于已落账异动的幂等比对字段。
+	override := b["confirm_withholding_override"] == true
+	delete(b, "confirm_withholding_override")
 	if old, err := replayMovement(r); err != nil || old != nil {
 		return old, err
 	}
@@ -88,13 +92,29 @@ func (s *Service) createMovement(r *p.Request) (any, error) {
 	flock := r.C.Param("flockId")
 	var quantity *int64
 	var active bool
-	var currentZone *string
-	if err := r.DB.QueryRow(r.Context(), `SELECT quantity,status='active',zone_id::text FROM flocks
-		WHERE ranch_id=$1 AND id=$2 FOR UPDATE`, r.RanchID, flock).Scan(&quantity, &active, &currentZone); err != nil {
+	var currentZone, enterpriseID *string
+	if err := r.DB.QueryRow(r.Context(), `SELECT quantity,status='active',zone_id::text,enterprise_id::text FROM flocks
+		WHERE ranch_id=$1 AND id=$2 FOR UPDATE`, r.RanchID, flock).Scan(&quantity, &active, &currentZone, &enterpriseID); err != nil {
 		return nil, err
 	}
 	if !active {
 		return nil, p.Conflict("FLOCK_INACTIVE")
+	}
+	if eventType == "SALE" {
+		var until *string
+		err := r.DB.QueryRow(r.Context(), `SELECT max(expires_at)::text FROM (
+			SELECT greatest(coalesce(whp_expires_at,'0001-01-01'::date),coalesce(esi_expires_at,'0001-01-01'::date)) AS expires_at
+			FROM inventory_applications WHERE ranch_id=$1 AND target_type='FLOCK' AND target_id=$2
+		) periods WHERE expires_at >= $3::text::date`, r.RanchID, flock, b["event_date"]).Scan(&until)
+		if err != nil {
+			return nil, err
+		}
+		if until != nil && (!override || strings.TrimSpace(p.S(b, "notes")) == "") {
+			conflict := p.Conflict("FLOCK_IN_WITHHOLDING")
+			conflict.Message = "该羊群休药期截至 " + *until + "（含当日），请确认风险并填写强制出栏原因。"
+			conflict.Details = gin.H{"withholding_until": *until}
+			return nil, conflict
+		}
 	}
 	var base int64
 	if quantity != nil {
@@ -168,9 +188,13 @@ func (s *Service) createMovement(r *p.Request) (any, error) {
 		if eventType == "PURCHASE" {
 			direction = "OUT"
 		}
-		_, err = r.DB.Exec(r.Context(), `INSERT INTO finance_transactions(ranch_id,client_uuid,tx_date,direction,amount,status,source_type,source_id,asset_type,asset_id,description,created_by)
-		 SELECT m.ranch_id,m.client_uuid,m.event_date,$3,m.total_amount,'PENDING_REVIEW','LIVESTOCK_MOVEMENT',m.id,'FLOCK',m.flock_id,m.event_type,$4::uuid FROM livestock_movements m WHERE m.ranch_id=$1 AND m.id=$2 AND m.total_amount IS NOT NULL
-		 ON CONFLICT(ranch_id,source_type,source_id) WHERE source_id IS NOT NULL AND deleted_at IS NULL DO NOTHING`, r.RanchID, row["id"], direction, r.Identity.UserID)
+		_, err = r.DB.Exec(r.Context(), `INSERT INTO finance_transactions(
+			ranch_id,client_uuid,tx_date,direction,amount,status,source_type,source_id,asset_type,asset_id,description,created_by,
+			enterprise_id,quantity,unit,unit_price,tax_code,tax_inclusive,gst_amount)
+		 SELECT m.ranch_id,m.client_uuid,m.event_date,$3,m.total_amount,'PENDING_REVIEW','LIVESTOCK_MOVEMENT',m.id,'FLOCK',m.flock_id,m.event_type,m.created_by,
+			$4::uuid,abs(m.headcount_delta::bigint),'head',m.unit_price,'GST_10',true,round(m.total_amount/11,2)
+		 FROM livestock_movements m WHERE m.ranch_id=$1 AND m.id=$2 AND m.total_amount IS NOT NULL
+		 ON CONFLICT(ranch_id,source_type,source_id) WHERE source_id IS NOT NULL AND deleted_at IS NULL DO NOTHING`, r.RanchID, row["id"], direction, enterpriseID)
 	}
 	return row, err
 }

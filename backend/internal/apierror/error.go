@@ -10,10 +10,11 @@ import (
 const contextRequestID = "apierror.request_id"
 
 type Error struct {
-	Status    int    `json:"-"`
-	Code      string `json:"code"`
-	Message   string `json:"message"`
-	RequestID string `json:"request_id"`
+	Status    int            `json:"-"`
+	Code      string         `json:"code"`
+	Message   string         `json:"message"`
+	RequestID string         `json:"request_id"`
+	Details   map[string]any `json:"details,omitempty"`
 }
 
 func (failure *Error) Error() string {
@@ -39,8 +40,9 @@ func Middleware() gin.HandlerFunc {
 		var failure *Error
 		for _, entry := range c.Errors {
 			if errors.As(entry.Err, &failure) {
-				failure = &Error{Status: failure.Status, Code: failure.Code, Message: failure.Message, RequestID: requestID(c)}
-				c.JSON(failure.Status, failure)
+				response := *failure
+				response.RequestID = requestID(c)
+				c.JSON(response.Status, response)
 				return
 			}
 		}

@@ -1478,6 +1478,8 @@ paths:
         登记与存栏累加、版本递增及转区同事务提交。已有畜群以首笔异动之前的登记数量为期初。TRANSFER 必须提供有效 to_zone_id，from_zone_id 缺省时取畜群当前草场。
         存栏未登记时仅允许 COUNT_ADJUST 建账，手工传入初始头数，确认观测则采用场次总数。其他事件返回 409 HEADCOUNT_UNINITIALIZED。
         数羊仪 COUNT_ADJUST/TRANSFER 使用 total-current_quantity 校准，SALE 使用 -total，PURCHASE 使用 +total。SALE 库存不足返回 409 INSUFFICIENT_HEADCOUNT，SALE/PURCHASE 带 total_amount 时自动生成 PENDING_REVIEW 财务流水。
+        流水继承羊群产线，按绝对头数和每头单价登记，默认 GST_10 含税，税额为总额除以 11 后四舍五入到分。
+        SALE 的 event_date 不晚于该羊群最晚 WHP/ESI 截止日时，须确认放行并在 notes 填写非空白原因，否则返回 409 FLOCK_IN_WITHHOLDING，details.withholding_until 为截止日（含当日）。
         传入 to_zone_id 时同步转区，缺省来源取原草场。跨牧场或已删除的草场返回 404。停用畜群返回 409 FLOCK_INACTIVE。
         场次无计数返回 400，设备或场次不属于当前牧场返回 404。同畜群重复确认同一场次、差额不符或复用幂等键提交不同内容返回 409 CONFLICT。
       requestBody:
@@ -4150,6 +4152,10 @@ components:
           examples: [VALIDATION_FAILED, RECORD_CONFLICT, BATCH_CONTEXT_CONFLICT, BATCH_CONTEXT_INVALID, VERSION_CONFLICT, DEVICE_CLAIM_CONFLICT, DEVICE_IN_USE, PHOTO_GONE, SYNC_CURSOR_EXPIRED]
         message: {type: string}
         request_id: {type: string}
+        details:
+          type: object
+          properties:
+            withholding_until: {type: string, format: date, description: 羊群最晚 WHP/ESI 截止日}
         field_errors:
           type: array
           items:
@@ -4493,6 +4499,11 @@ components:
             source_ref_key: {type: string}
     LivestockMovementInput:
       type: object
+      properties:
+        confirm_withholding_override:
+          type: boolean
+          default: false
+          description: 确认休药期内强制出栏，须同时填写 notes 原因。仅控制本次请求，不落表且不参与幂等比对。
       allOf:
         - {$ref: '#/components/schemas/LivestockMovementFields'}
         - if: {properties: {event_type: {const: TRANSFER}}}
@@ -5091,10 +5102,18 @@ components:
     Dashboard:
       type: object
       additionalProperties: false
-      required: [ranch_id, zone_count, active_devices, flock_count, sheep_count, wool_records_30d, animal_count_30d, temporary_count_30d, mean_um_30d, wool_trend, recent_camera_sessions]
+      required: [ranch_id, zone_count, active_devices, flock_count, sheep_count, wool_records_30d, animal_count_30d, temporary_count_30d, mean_um_30d, wool_trend, recent_camera_sessions,
+                 low_stock_inventory_count, expiring_inventory_count, withholding_flock_count, broken_asset_count, pending_task_count, overdue_task_count, pending_finance_tx_count]
       properties:
         inactive_device_count: {type: integer, minimum: 0}
         attention_flock_count: {type: integer, minimum: 0}
+        low_stock_inventory_count: {type: integer, minimum: 0, description: 库存量不高于预警线的启用物资数}
+        expiring_inventory_count: {type: integer, minimum: 0, description: 已过期或未来 30 天内到期的启用物资数}
+        withholding_flock_count: {type: integer, minimum: 0, description: 仍在休药期或出口间隔期内的活跃羊群数（含到期当日）}
+        broken_asset_count: {type: integer, minimum: 0, description: 故障待修的固定资产数}
+        pending_task_count: {type: [integer, 'null'], minimum: 0, description: 当前用户可见的待执行和进行中任务数，无任务读取权限时为 null}
+        overdue_task_count: {type: [integer, 'null'], minimum: 0, description: 可见待办中计划日期早于今日的任务数，无任务读取权限时为 null}
+        pending_finance_tx_count: {type: [integer, 'null'], minimum: 0, description: 可见的待审核流水数，无财务读取权限时为 null，无敏感权限时排除人工科目}
         ranch_id: {$ref: '#/components/schemas/UUID'}
         zone_count: {type: integer, minimum: 0}
         active_devices: {$ref: '#/components/schemas/ActiveDevices'}
