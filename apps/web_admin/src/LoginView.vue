@@ -1,19 +1,16 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { NButton, NInput, useMessage } from 'naive-ui'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ApiError, homePath, loginPath, publicApi, useSession, type Credentials } from './session'
-
-import AdminSignIn from './admin/AdminSignIn.vue'
+import { inputTestAttrs } from './components/ui'
+import { ApiError, homePath, publicApi, useSession, type Credentials } from './session'
 import { useSocial,authorize,socialError,type Ticket,type Provider } from './social'
 import MarkdownText from './MarkdownText.vue'
 import PanelDialog from './ranch/PanelDialog.vue'
 import IconGlyph from './ranch/IconGlyph.vue'
 const toast=useMessage(),reset=ref(false)
 interface Legal { version: string; terms_markdown: string; privacy_markdown: string }
-const admin = useRoute().path === '/admin/login'
-const scope = admin ? 'admin' : 'ranch'
 const { t, locale } = useI18n()
 const router = useRouter()
 const session = useSession()
@@ -29,7 +26,7 @@ function signupOptions(){
     invitation_code: inviteCode.value.trim().toUpperCase() || undefined,
   }
 }
-const enabledProviders=useSocial(!admin),ticket=ref<Ticket>()
+const enabledProviders=useSocial(),ticket=ref<Ticket>()
 const linking=ref(false)
 const pending=computed(()=>!!ticket.value&&!linking.value)
 const consent=computed(()=>register.value||updated.value)
@@ -64,7 +61,6 @@ watch(account, () => { challenge.value = ''; code.value = '' })
 let legalRequest=0
 async function legal() {
   const n=++legalRequest
-  if (admin) return
   const lang = locale.value
   agreed.value = false
   document.value = undefined
@@ -118,7 +114,7 @@ async function social(provider?:Provider){
       action:'login',accepted_legal_version:agreed.value?document.value?.version:undefined,
     })
     session.save('ranch',result)
-    await router.replace(homePath('ranch'))
+    await router.replace(homePath)
   }catch(e){
     if(e instanceof ApiError&&e.code==='LEGAL_VERSION_REQUIRED'){
       updated.value=true
@@ -157,9 +153,9 @@ async function submit() {
       ...(register.value?{...signupOptions(),method:'register',password:password.value,challenge_id:challenge.value,code:code.value}:codeLogin.value ? { method: 'code', sign_in_only:true, challenge_id: challenge.value, code: code.value }
         : { method: 'password', identifier: identifier.value, password: password.value }),
     }
-    const result = await publicApi<Credentials>(scope, '/auth/sessions', body)
-    session.save(scope, result)
-    await router.replace(homePath(scope))
+    const result = await publicApi<Credentials>('ranch', '/auth/sessions', body)
+    session.save('ranch', result)
+    await router.replace(homePath)
   } catch (e) {
     if (e instanceof ApiError && e.code === 'LEGAL_VERSION_REQUIRED') {
       updated.value=true;error.value = 'updated'
@@ -177,53 +173,52 @@ async function submit() {
 <template>
   <main class="login">
     <aside aria-hidden="true" class="landscape">
-      <span>MOXTON &nbsp; / &nbsp; {{ t(scope).toUpperCase() }}</span>
+      <span>MOXTON &nbsp; / &nbsp; {{ t('ranch').toUpperCase() }}</span>
     </aside>
     <section class="form-pane">
-      <AdminSignIn v-if="admin" />
-      <form v-else class="login-form" @submit.prevent="submit">
-        <h1>{{ t(ticket&&linking?'socialBindExisting':reset?'resetPass':register?'createAccount':scope) }}</h1>
+      <form class="login-form" @submit.prevent="submit">
+        <h1>{{ t(ticket&&linking?'socialBindExisting':reset?'resetPass':register?'createAccount':'ranch') }}</h1>
         <template v-if="ticket">
           <p v-if="linking">{{t('socialBindExistingHint')}}</p>
           <p v-else-if="pending&&!updated">{{t('socialSigningIn')}}</p>
-          <button type="button" class="text-btn" :disabled="loading" @click="cancelSocial">{{ t('socialCancel') }}</button>
+          <button data-testid="login-social-cancel-btn" type="button" class="text-btn" :disabled="loading" @click="cancelSocial">{{ t('socialCancel') }}</button>
         </template>
-        <button v-else-if="!reset" type="button" :disabled="loading" class="text-btn mb-4" @click="mode(!register,false,!register)">{{ t(register?'backSignIn':'createAccount') }}</button>
+        <button v-else-if="!reset" data-testid="login-register-toggle-btn" type="button" :disabled="loading" class="text-btn mb-4" @click="mode(!register,false,!register)">{{ t(register?'backSignIn':'createAccount') }}</button>
         <template v-if="!pending">
         <div v-if="!reset&&!register" class="tabs">
-          <button v-for="method in [false, true]" :key="String(method)" type="button" :aria-pressed="codeLogin === method"
+          <button v-for="method in [false, true]" :key="String(method)" :data-testid="method ? 'login-code-tab' : 'login-password-tab'" type="button" :aria-pressed="codeLogin === method"
             @click="mode(method)">{{ t(method ? 'byCode' : 'byPassword') }}</button>
         </div>
         <label for="account">{{ t(sms ? 'loginIdentifier' : 'loginEmail') }}</label>
-        <div data-testid="login-account-field"><n-input v-model:value="account" size="large" :input-props="{ id: 'account', autocomplete: 'username' }"
+        <div data-testid="login-account-field"><n-input v-model:value="account" size="large" :input-props="inputTestAttrs('login-account-input', { id: 'account', autocomplete: 'username' })"
           :placeholder="!sms ? 'name@example.com' : 'name@example.com / +61…'" /></div>
         <template v-if="!codeLogin">
           <label for="password">{{ t('password') }}</label>
           <div data-testid="login-password-field"><n-input v-model:value="password" size="large" type="password" :placeholder="t('enterPass')"
-            show-password-on="click" :input-props="{ id: 'password', autocomplete: 'current-password' }" /></div>
-          <button v-if="!linking" class="text-btn mt-2" type="button" @click="mode(true,true)">{{ t('forgot') }}</button>
+            show-password-on="click" :input-props="inputTestAttrs('login-password-input', { id: 'password', autocomplete: 'current-password' })" /></div>
+          <button v-if="!linking" data-testid="login-forgot-btn" class="text-btn mt-2" type="button" @click="mode(true,true)">{{ t('forgot') }}</button>
         </template>
         <template v-else>
           <label for="code">{{ t('code') }}</label>
           <div class="flex gap-2">
             <n-input v-model:value="code" size="large" :maxlength="6" placeholder="000000"
-              :input-props="{ id: 'code', inputmode: 'numeric', autocomplete: 'one-time-code' }" />
-            <n-button style="min-width:112px;font-variant-numeric:tabular-nums" size="large" :loading="sending" :disabled="!!countdown || !validAccount" @click="send">
+              :input-props="inputTestAttrs('login-code-input', { id: 'code', inputmode: 'numeric', autocomplete: 'one-time-code' })" />
+            <n-button data-testid="login-send-code-btn" style="min-width:112px;font-variant-numeric:tabular-nums" size="large" :loading="sending" :disabled="!!countdown || !validAccount" @click="send">
               {{ countdown ? t('resend', { n: countdown }) : t('send') }}
             </n-button>
           </div>
         </template>
         <template v-if="reset||register">
          <label for="new-password">{{t('newPass')}}</label>
-         <n-input v-model:value="password" type="password" size="large" :maxlength="128" show-password-on="click" :placeholder="t('enterPass')" :input-props="{id:'new-password',autocomplete:'new-password'}"/>
-         <button v-if="reset" class="text-btn mt-2" type="button" @click="mode(false)">{{t('byPassword')}}</button>
+         <n-input v-model:value="password" type="password" size="large" :maxlength="128" show-password-on="click" :placeholder="t('enterPass')" :input-props="inputTestAttrs('login-new-password-input', {id:'new-password',autocomplete:'new-password'})" />
+         <button v-if="reset" data-testid="login-back-btn" class="text-btn mt-2" type="button" @click="mode(false)">{{t('byPassword')}}</button>
         </template>
         </template>
         <div v-if="register||(enabledProviders.length&&!reset&&!linking)" class="mt-2">
-          <button type="button" class="text-btn inline-link" :aria-expanded="showInvite" :disabled="loading"
+          <button type="button" data-testid="login-invite-toggle-btn" class="text-btn inline-link" :aria-expanded="showInvite" :disabled="loading"
             @click="showInvite=!showInvite;if(!showInvite)inviteCode='';error=''"><IconGlyph :name="showInvite ? 'minus' : 'plus'" :size="14" /><span>{{t(showInvite?'hideInviteCode':'haveInvite')}}</span></button>
           <template v-if="showInvite">
-            <n-input v-model:value="inviteCode" size="large" :placeholder="t('inviteCode')" :input-props="{id:'invitation-code',autocomplete:'off','aria-label':t('inviteCode')}" @input="error=''"/>
+            <n-input v-model:value="inviteCode" size="large" :placeholder="t('inviteCode')" :input-props="inputTestAttrs('login-invite-input', {id:'invitation-code',autocomplete:'off','aria-label':t('inviteCode')})" @input="error=''"/>
             <small>{{t('joinOnSignup')}}</small>
           </template>
         </div>
@@ -231,13 +226,13 @@ async function submit() {
           <input v-if="consent" id="accept" data-testid="login-legal-accept" v-model="agreed" type="checkbox" :disabled="!document">
           <div>
             <label v-if="consent" for="accept">{{ t('accept') }} </label>
-            <button type="button" class="link" :disabled="!document" @click="article = 'terms'; reading = true">{{ t('terms') }}</button>
+            <button data-testid="login-terms-btn" type="button" class="link" :disabled="!document" @click="article = 'terms'; reading = true">{{ t('terms') }}</button>
             {{ t('and') }}
-            <button type="button" class="link" :disabled="!document" @click="article = 'privacy'; reading = true">{{ t('privacy') }}</button>
+            <button data-testid="login-privacy-btn" type="button" class="link" :disabled="!document" @click="article = 'privacy'; reading = true">{{ t('privacy') }}</button>
           </div>
         </div>
         <p v-if="error || (consent&&!document)" role="alert" class="error">{{ t(error || 'loading') }}
-          <button v-if="!document" class="link" type="button" @click="error = ''; legal()">{{ t('retry') }}</button>
+          <button v-if="!document" data-testid="login-legal-retry-btn" class="link" type="button" @click="error = ''; legal()">{{ t('retry') }}</button>
         </p>
         <n-button v-if="!pending||consent" data-testid="login-submit-btn" attr-type="submit" type="primary" size="large" block :loading="loading" :disabled="!canSubmit">
           {{ t(reset?'resetPass':register?'createAccount':pending?'socialContinue':linking?'socialConfirm':'signin') }}
@@ -263,7 +258,6 @@ async function submit() {
             </n-button>
           </div>
         </div>
-        <router-link class="switch inline-link" :to="loginPath(admin ? 'ranch' : 'admin')"><span>{{ t(admin ? 'ranchLink' : 'adminLink') }}</span><IconGlyph name="arrowUpRight" :size="12" /></router-link>
       </form>
     </section>
     <PanelDialog v-if="reading" :title="t(article)+' · '+document?.version" @cancel="reading=false">

@@ -10,9 +10,7 @@
     "typecheck": "vue-tsc --noEmit",
     "lint": "eslint src e2e vite.config.ts --max-warnings=0",
     "preview": "vite preview",
-    "e2e": "node e2e/run.mjs",
-    "e2e:admin": "node e2e/run.mjs --admin",
-    "e2e:admin:dist": "pnpm build && node e2e/run.mjs --admin --dist"
+    "e2e": "node e2e/run.mjs"
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^2.1.1",
@@ -23,7 +21,6 @@
     "marked": "^18.4.2",
     "naive-ui": "^2.42.0",
     "pinia": "^3.0.3",
-    "qrcode": "^1.5.4",
     "three": "^0.188.0",
     "three-tile": "^0.12.2",
     "vue": "~3.5.17",
@@ -33,7 +30,6 @@
   "devDependencies": {
     "@types/google.maps": "^3.58.1",
     "@types/node": "^22.15.0",
-    "@types/qrcode": "^1.5.6",
     "@types/three": "^0.188.0",
     "@vitejs/plugin-vue": "^6.0.0",
     "eslint": "^9.30.0",

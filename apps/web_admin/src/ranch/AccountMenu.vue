@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, h, ref } from 'vue'
 import { NDropdown, NForm, NFormItem, NInput, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { inputTestAttrs } from '../components/ui'
@@ -20,7 +20,9 @@ const {busy,error,run}=useAction()
 const mode=ref(''), name=ref(''),category=ref('other'),description=ref(''),files=ref<File[]>([])
 const hint=computed(()=>props.user.email?.replace(/^(.{1,2})[^@]*@/,'$1***@')||props.user.phone_e164?.replace(/^(.{3}).*(.{4})$/,'$1****$2')||'—')
 const social=useSocial()
-const options=computed(()=>['profile',...(social.value.length&&props.user.email?['socialSettings']:[]),'feedbackForm','logout'].map(key=>({label:t(key),key})))
+const options=computed(()=>['profile',...(social.value.length&&props.user.email?['socialSettings']:[]),'feedbackForm','logout'].map(key=>({
+ key, label:()=>h('span',{'data-testid':'account-'+key+'-option'},t(key))
+})))
 function open(key:string){
  if(key==='logout'){emit('logout');return}
  name.value=props.user.display_name;mode.value=key;description.value=error.value='';category.value='other';files.value=[]
@@ -43,7 +45,7 @@ function submit(){
 </script>
 <template>
  <NDropdown :options="options" trigger="click" @select="open">
- <button class="account cluster link" :aria-label="t('profile')" :title="hint">
+ <button data-testid="account-menu-btn" class="account cluster link" :aria-label="t('profile')" :title="hint">
  <b>{{ (user.display_name||hint).slice(0,1).toUpperCase() }}</b><span>{{user.display_name||hint}}<small v-if="user.display_name">{{hint}}</small></span><IconGlyph name="chevronDown" :size="15" class="account-chevron" /></button>
  </NDropdown>
  <LinkedAccounts v-if="mode==='socialSettings'&&user.email" :email="user.email" :providers="social" @close="mode=''"/>

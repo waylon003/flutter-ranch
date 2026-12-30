@@ -13,11 +13,9 @@ import { checkM6CalendarReports } from './m6-calendar-reports.mjs'
 import { checkM7InventoryWhp } from './m7-inventory-whp.mjs'
 
 import { checkPhotos } from './photos.mjs'
-import { checkOperations } from './operations.mjs'
 
-const admin = process.argv.includes('--admin')
 const photos = process.argv.includes('--photos')
-const dist = (admin || photos) && process.argv.includes('--dist')
+const dist = photos && process.argv.includes('--dist')
 const m1Only = process.env.MOXTON_E2E_M1_ONLY === '1'
 const m2Only = process.env.MOXTON_E2E_M2_ONLY === '1'
 const m3Only = process.env.MOXTON_E2E_M3_ONLY === '1'
@@ -45,7 +43,7 @@ try {
       '-t','3','-an','-c:v',encoder,'-pix_fmt','yuv420p','-movflags','+faststart',join(dir,'fixture.mp4')], {windowsHide:true})
   }
   backend = spawn('go', ['test','-tags','web_e2e','-count=1','-timeout=45m','-v','-run','^TestWebWorkspace$','./internal/server'], {
-    cwd:resolve('../../backend'), stdio:'inherit',windowsHide:true,env:{...process.env,MOXTON_WEB_FIXTURE_DIR:dir,MOXTON_WEB_SUITE:admin?'admin':(photos||m1Only||m2Only||m3Only||m6Only||m7Only)?'m1':'ranch'},
+    cwd:resolve('../../backend'), stdio:'inherit',windowsHide:true,env:{...process.env,MOXTON_WEB_FIXTURE_DIR:dir,MOXTON_WEB_SUITE:(photos||m1Only||m2Only||m3Only||m6Only||m7Only)?'m1':'ranch'},
   })
   finished = new Promise(resolve => {
     backend.once('error', () => resolve(1))
@@ -62,8 +60,7 @@ try {
   process.env.MOXTON_WEB_ORIGIN = `http://localhost:${vite.httpServer.address().port}`
   await writeFile(join(dir, 'web.origin'), process.env.MOXTON_WEB_ORIGIN)
   browser = await chromium.launch({channel:'chrome'})
-  if (admin) await checkOperations({browser,output,dir,dist,waitForFile})
-  else if (photos) await checkPhotos({ browser, output })
+  if (photos) await checkPhotos({ browser, output })
   else if (m2Only) await checkM2Tasks({browser,output})
   else if (m3Only) await checkM3Finance({browser,output})
   else if (m6Only) await checkM6CalendarReports({browser,output})

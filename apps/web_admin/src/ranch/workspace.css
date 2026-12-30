@@ -107,12 +107,9 @@
 .work-nav.compact{padding:14px 9px}
 .compact :is(.nav-label,small,.role-summary){display:none}
 .compact nav a{position:relative;justify-content:center;padding:14px 0}
-.compact .ops-count{position:absolute;right:0;top:0}
 .compact nav svg{width:21px;height:21px}
 .work-nav .rail-toggle{margin-top:14px;min-height:44px;border:1px solid var(--line)}
 .compact .rail-toggle{margin-top:auto}
-.ops-nav .rail-toggle{color:white;border-color:var(--chart-slate)}
-.ops-nav .rail-toggle:hover:not(:disabled){background:var(--ops-current)}
 @media(max-width:1199px){
  .workbench .worktop{padding:0 16px;gap:12px}
  .worktop .top-actions{gap:12px}
@@ -121,7 +118,7 @@
  .workbench .card{padding:16px}
 }
 @media(max-width:930px){
- .worktop .account span,.worktop .staff-name{display:none}
+ .worktop .account span{display:none}
 }
 @media(max-width:767px){
  .workbench:has(> .work-nav.compact),.workbench{grid-template-columns:minmax(0,1fr)}
@@ -147,7 +144,6 @@
 @media(max-width: 380px) {
  .workbench .worktop { gap: 6px; padding-inline: 9px }
  .worktop .top-actions { gap: 8px }
- .operations .ops-title { order: 3 }
 }
 
 .panel-dialog { background: var(--bg-surface); font-size:14px; margin:auto }
@@ -166,12 +162,6 @@
 .badge:is(.expired,.revoked,.disabled,.quarantine,.unbound){color:var(--danger);background:var(--danger-bg)}
 .badge:is(.factory,.triaging,.selected){color:var(--info);background:var(--info-bg)}
 .badge.in_progress {color:var(--progress);background:var(--progress-bg)}
-.ops-title {font-size:12px;letter-spacing:.07em;background:var(--ops);color:white;border-radius:6px;padding:5px 10px;font-weight:700}
-.ops-nav {background:var(--ops);border:none}
-.ops-nav a,.ops-nav .role-summary b {color:var(--nav);border-color:var(--chart-slate)}
-.ops-nav small,.ops-nav .role-summary{color:var(--border-strong)}
-.ops-nav a.router-link-active,.ops-nav a:hover {background:var(--ops-current);color:white}
-.ops-nav a.router-link-active svg{color:var(--boundary)}
 .toolbar > .n-select {width:175px;max-width:100%}
 .field:focus,.fields label > :is(input,textarea):focus {outline:none;border-color:var(--brand-accent);box-shadow:var(--focus)}
 input[type=checkbox]{accent-color:var(--action-primary)}
@@ -184,7 +174,6 @@ input[type=checkbox]{accent-color:var(--action-primary)}
 .markdown pre{white-space:pre-wrap}
 .markdown :is(h1,h2,h3){font-weight:650;margin:1em 0 .5em}
 .markdown h1{font-size:23px}
-.login-form .switch{margin-top:64px;font-size:12px}
 .menu-toggle,.overview-meta{display:none}
 .mobile-nav{position:static; height:100%;padding:24px 16px}
 [aria-busy=true]:is(.card,.table-wrap,.load-area){position:relative;min-height:120px}
@@ -206,7 +195,6 @@ input[type=checkbox]{accent-color:var(--action-primary)}
 }
 .choices{width:min(300px,78vw)}.choices .field{width:100%;margin-bottom:8px}.choice-list{max-height:44dvh;overflow:auto}
 .ranch-picker span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1;text-align:left}
-@media(max-width:760px){.ops-title{font-size:10px;padding:4px}.operations .worktop{gap:6px;padding-inline:9px}}
 
 .metric {position:relative;transition:transform .16s}
 .metric:hover{transform:translateY(-1px);border-color:var(--brand-accent)}

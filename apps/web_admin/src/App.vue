@@ -2,7 +2,6 @@
 import { computed, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import AdminShell from './admin/AdminShell.vue'
 import RanchShell from './ranch/RanchShell.vue'
 import { theme } from './styles/theme'
 import { allowExit } from './guard'
@@ -34,21 +33,19 @@ const controls = computed(() => {
   }
 })
 const session = useSession()
-const scope = computed(() => route.path.startsWith('/admin/') ? 'admin' : 'ranch')
-const signedIn = computed(() => !!session.sessions[scope.value])
+const signedIn = computed(() => !!session.sessions.ranch)
 const notice = ref(false)
 watchEffect(() => {
   document.documentElement.lang = locale.value
-  if (!signedIn.value) document.title = t(scope.value) + ' · Moxton Ranch'
+  if (!signedIn.value) document.title = t('ranch') + ' · Moxton Ranch'
   localStorage.setItem('moxton.locale', locale.value)
 })
 async function signOut() {
   if(!await allowExit())return
-  const target = scope.value
   notice.value = false
-  try { await session.logout(target) }
+  try { await session.logout() }
   catch { notice.value = true }
-  await router.replace(loginPath(target))
+  await router.replace(loginPath)
 }
 </script>
 
@@ -56,12 +53,11 @@ async function signOut() {
   <n-config-provider :theme-overrides="theme" :locale="controls" :date-locale="locale==='zh-CN'?dateZhCN:dateEnUS">
     <n-dialog-provider><n-notification-provider placement="top-right" :max="3"><n-message-provider :max="2" :duration="2200">
     <RanchShell v-if="signedIn && route.path.startsWith('/ranch/')" @logout="signOut" />
-    <AdminShell v-else-if="signedIn && route.path.startsWith('/admin/') && route.path !== '/admin/login'" @logout="signOut" />
-    <template v-else-if="route.path === '/login' || route.path === '/admin/login'">
+    <template v-else-if="route.path === loginPath">
     <header class="floating">
       <img class="brand-logo" src="/moxton-logo.png" width="741" height="178" alt="Moxton Robotics">
       <div class="flex items-center gap-5">
-        <button class="link" @click="locale = locale === 'zh-CN' ? 'en-AU' : 'zh-CN'">
+        <button data-testid="locale-toggle-btn" class="link" @click="locale = locale === 'zh-CN' ? 'en-AU' : 'zh-CN'">
           {{ t('switchLanguage') }}
         </button>
       </div>

@@ -5,10 +5,9 @@ export type Provider=typeof providers[number]
 export type Ticket={proof:string;ticket:string}
 export type Identity={provider:Provider;id:string;provider_email:string|null;can_unlink:boolean}
 
-export function useSocial(enabled=true){
+export function useSocial(){
   const available=ref<Provider[]>([])
   onMounted(async()=>{
-    if(!enabled)return
     try{
       const res=await publicApi<{enabled:boolean;providers?:string[]}>('ranch','/auth/social')
       if(Array.isArray(res.providers))available.value=providers.filter(p=>res.providers!.includes(p))

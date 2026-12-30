@@ -36,7 +36,6 @@ h2 { font-size: 18px; margin: 0; font-weight: 600 }
 .login-form > .n-button:is(:hover,:focus-visible):enabled { background: var(--accent-text) }
 .login-form > .n-button:disabled { background: var(--login-disabled); color: var(--login-disabled-text); opacity: 1 }
 .login-form > .n-button :is(.n-button__border,.n-button__state-border) { border-color: transparent }
-.switch { display: block; margin: 28px auto 0; text-align: center; font-weight: 500; font-size: 14px; color: var(--text-secondary) }
 .notice { position: fixed; top: 80px; right: 5%; background: var(--bg-surface); padding: 15px; color: var(--danger) }
 .error { color: var(--danger) }
 .muted, .empty { color: var(--text-secondary); font-size: 14px }
@@ -54,7 +53,6 @@ h2 { font-size: 18px; margin: 0; font-weight: 600 }
   .landscape span, .area { display: none }
   header.floating { height: 66px; background: var(--login-paper); padding: 0 6vw }
   .form-pane { padding: 26px 7vw }
-  .login .login-form .switch { margin-top: 34px }
   .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px }
   h1 { font-size: 26px }
 }

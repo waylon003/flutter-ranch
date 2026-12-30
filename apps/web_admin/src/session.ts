@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-export type Scope = 'ranch' | 'admin'
+type Scope = 'ranch'
 export interface Credentials {
   access_token: string
   refresh_token: string
@@ -12,16 +12,16 @@ export class ApiError extends Error {
   }
 }
 
-const prefix = { ranch: '/api/v1', admin: '/api/admin/v1' }
-const key = (scope: Scope) => 'moxton.' + scope + '.session'
-export const loginPath = (scope: Scope) => scope === 'admin' ? '/admin/login' : '/login'
-export const homePath = (scope: Scope) => scope === 'admin' ? '/admin/device-registry' : '/ranch/overview'
+const prefix = { ranch: '/api/v1' }
+const key = 'moxton.ranch.session'
+export const loginPath = '/login'
+export const homePath = '/ranch/overview'
 
-function read(scope: Scope): Credentials | null {
+function read(): Credentials | null {
   try {
-    const data = JSON.parse(sessionStorage.getItem(key(scope)) ?? 'null')
+    const data = JSON.parse(sessionStorage.getItem(key) ?? 'null')
     if (data?.access_token && data?.refresh_token) return data
-  } catch { sessionStorage.removeItem(key(scope)) }
+  } catch { sessionStorage.removeItem(key) }
   return null
 }
 
@@ -71,14 +71,14 @@ export function publicApi<T>(scope: Scope, path: string, body?: unknown, signal?
 }
 
 export const useSession = defineStore('sessions', () => {
-  const sessions = ref({ ranch: read('ranch'), admin: read('admin') })
-  const refreshing: Partial<Record<Scope, Promise<void>>> = {}
+  const sessions = ref({ ranch: read() })
+  let refreshing: Promise<void> | undefined
 
   function save(scope: Scope, data: Credentials | null) {
     const value = data && { access_token: data.access_token, refresh_token: data.refresh_token }
     sessions.value[scope] = value
-    if (value) sessionStorage.setItem(key(scope), JSON.stringify(value))
-    else sessionStorage.removeItem(key(scope))
+    if (value) sessionStorage.setItem(key, JSON.stringify(value))
+    else sessionStorage.removeItem(key)
   }
 
   async function refresh(scope: Scope, old: Credentials) {
@@ -88,11 +88,11 @@ export const useSession = defineStore('sessions', () => {
     } catch (error) {
       if (error instanceof ApiError && error.status === 401 && sessions.value[scope] === old) {
         save(scope, null)
-        if (location.pathname.startsWith('/' + scope + '/')) location.replace(loginPath(scope))
+        if (location.pathname.startsWith('/ranch/')) location.replace(loginPath)
       }
       throw error
     } finally {
-      delete refreshing[scope]
+      refreshing = undefined
     }
   }
 
@@ -104,8 +104,8 @@ export const useSession = defineStore('sessions', () => {
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error
       if (sessions.value[scope] === current) {
-        refreshing[scope] ??= refresh(scope, current)
-        await refreshing[scope]
+        refreshing ??= refresh(scope, current)
+        await refreshing
       }
       const next = sessions.value[scope]
       if (!next) throw error
@@ -121,8 +121,8 @@ export const useSession = defineStore('sessions', () => {
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error
       if (sessions.value[scope] === current) {
-        refreshing[scope] ??= refresh(scope, current)
-        await refreshing[scope]
+        refreshing ??= refresh(scope, current)
+        await refreshing
       }
       const next = sessions.value[scope]
       if (!next) throw error
@@ -130,11 +130,11 @@ export const useSession = defineStore('sessions', () => {
     }
   }
 
-  async function logout(scope: Scope) {
+  async function logout() {
     try {
-      await api(scope, '/auth/sessions/current', 'DELETE')
+      await api('ranch', '/auth/sessions/current', 'DELETE')
     } finally {
-      save(scope, null)
+      save('ranch', null)
     }
   }
 
