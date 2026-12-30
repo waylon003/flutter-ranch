@@ -8,6 +8,7 @@ import WithholdingBadge from '../WithholdingBadge.vue'
 import { byId, type Device, type Flock, type Zone } from '../workspace'
 import { effectiveDsePerHa, effectiveZoneAreaHa } from './coloring'
 import type { MapSummaryTransfer, MapSummaryZone, MapTaskItem } from './types'
+import { resolveTaskZoneId, type TaskTargets } from './zoneTasks'
 
 const props = defineProps<{
   open: boolean
@@ -19,6 +20,7 @@ const props = defineProps<{
   devices: Device[]
   lockedTransferId: string | null
   tasks: MapTaskItem[]
+  taskTargets: TaskTargets
   recentTransfers: MapSummaryTransfer[]
   selectedZoneId?: string
   canReadTasks: boolean
@@ -27,6 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   'focus-zone': [zone: Zone]
+  'open-tasks': [zone: Zone]
   'hover-transfer': [id: string | null]
   'select-transfer': [transfer: MapSummaryTransfer]
 }>()
@@ -105,19 +108,9 @@ function focusZoneById(zoneId: string | null) {
 }
 
 function focusTask(task: MapTaskItem) {
-  if (task.target_type === 'ZONE' && task.target_id) {
-    focusZoneById(task.target_id)
-    return
-  }
-  if (task.target_type === 'FLOCK' && task.target_id) {
-    const f = props.flocks.find(item => item.id === task.target_id)
-    if (f?.zone_id) focusZoneById(f.zone_id)
-    return
-  }
-  if (task.target_type === 'DEVICE' && task.target_id) {
-    const d = props.devices.find(item => item.id === task.target_id)
-    if (d?.zone_id) focusZoneById(d.zone_id)
-  }
+  const id = resolveTaskZoneId(task, props.taskTargets)
+  const zone = props.zones.find(item => item.id === id)
+  if (zone) emit('open-tasks', zone)
 }
 </script>
 

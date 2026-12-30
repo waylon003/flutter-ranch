@@ -57,6 +57,7 @@ export interface MapFilters {
   landUse: string
   hasFlocksOnly: boolean
   hasDevicesOnly: boolean
+  hasTasksOnly: boolean
   showTransfers: boolean
 }
 
@@ -69,7 +70,13 @@ export interface MapFixedAsset {
   zone_id: string | null
 }
 
-export interface ZoneOverlayData {
+export interface ZoneTaskCounts {
+  openTaskCount: number
+  overdueTaskCount: number
+  inProgressTaskCount: number
+}
+
+export interface ZoneOverlayData extends ZoneTaskCounts {
   zoneId: string
   name: string
   areaHa: number | null

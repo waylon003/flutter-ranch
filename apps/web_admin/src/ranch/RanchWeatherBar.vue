@@ -3,13 +3,14 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { NButton, NPopover, NTag } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import IconGlyph from './IconGlyph.vue'
-import { formatDisplayDate, normalizeIsoDate } from './date'
+import { forecastIsoDate, formatForecastDate } from './date'
+import { useRanchToday } from './useRanchToday'
 import {
+  formatForecastRain,
   formatTemp,
   formatTempRange,
   weatherConditionKey,
   weatherIconName,
-  type ForecastDay,
   type WeatherResponse,
 } from './externalData'
 import { useRanch } from './workspace'
@@ -24,7 +25,8 @@ const props = withDefaults(
 )
 
 const { t, locale } = useI18n()
-const { api } = useRanch()
+const { api, ranch } = useRanch()
+const localToday = useRanchToday(ranch.time_zone)
 
 const data = ref<WeatherResponse | null>(null)
 const loading = ref(false)
@@ -39,7 +41,11 @@ const visible = computed(() => {
   return Boolean(res.current || (res.forecast && res.forecast.length > 0))
 })
 
-const forecastDays = computed<ForecastDay[]>(() => data.value?.forecast ?? [])
+const forecastDays = computed(() => (data.value?.forecast ?? []).slice(0, 7).map(day => ({
+  ...day,
+  date: forecastIsoDate(day.date, ranch.time_zone),
+  rain: formatForecastRain(day, t('weatherDry')),
+})))
 
 const warningDays = computed(() => forecastDays.value.filter(day => day.rain_warning))
 
@@ -59,21 +65,8 @@ const iconName = computed(() =>
 
 const previewDays = computed(() => forecastDays.value.slice(0, props.variant === 'pill' ? 1 : 3))
 
-function formatShortDay(isoRaw: string): string {
-  const iso = normalizeIsoDate(isoRaw)
-  if (!iso) return '—'
-  return formatDisplayDate(iso, locale.value)
-}
-
-function formatRainBrief(day: ForecastDay): string {
-  const parts: string[] = []
-  if (day.precipitation_probability != null && Number.isFinite(day.precipitation_probability)) {
-    parts.push(`${Math.round(day.precipitation_probability)}%`)
-  }
-  if (day.rain_mm != null && Number.isFinite(day.rain_mm) && day.rain_mm > 0) {
-    parts.push(`${day.rain_mm.toFixed(1)} mm`)
-  }
-  return parts.join(' · ')
+function formatShortDay(iso: string): string {
+  return formatForecastDate(iso, localToday.value, locale.value, t)
 }
 
 function clearHoverTimer() {
@@ -281,6 +274,7 @@ onUnmounted(() => {
             quaternary
             :loading="loading"
             data-testid="weather-refresh-btn"
+            :aria-label="t('weatherRefresh')"
             @click="fetchWeather(true)"
           >
             <template #icon><IconGlyph name="refresh" /></template>
@@ -288,31 +282,27 @@ onUnmounted(() => {
         </header>
 
         <div v-if="warningDays.length" class="weather-popover__alert" data-testid="weather-popover-warning">
-          <NTag size="small" round :bordered="false" type="warning">
-            {{ t('weatherRainWarningBanner', { n: warningDays.length }) }}
-          </NTag>
+          {{ t('weatherRainWarningBanner', { n: warningDays.length }) }}
         </div>
 
         <div v-if="forecastDays.length" class="weather-forecast-list">
+          <div class="weather-forecast-head">
+            <span>{{ t('weatherDate') }}</span>
+            <span>{{ t('weatherRain') }}</span>
+            <span>{{ t('weatherRange') }}</span>
+          </div>
           <div
             v-for="day in forecastDays"
             :key="day.date"
             class="weather-forecast-row"
             :class="{ 'is-warning': day.rain_warning }"
-            :data-testid="'weather-forecast-day-' + normalizeIsoDate(day.date)"
+            :data-testid="'weather-forecast-day-' + day.date"
           >
             <span class="weather-forecast-row__date tabular">{{ formatShortDay(day.date) }}</span>
+            <span class="weather-forecast-row__rain tabular" :class="{ 'is-dry': day.rain.dry }">
+              {{ day.rain.text }}
+            </span>
             <span class="weather-forecast-row__temp tabular">{{ formatTempRange(day.low_c, day.high_c) }}</span>
-            <span class="weather-forecast-row__rain tabular">{{ formatRainBrief(day) || '—' }}</span>
-            <NTag
-              v-if="day.rain_warning"
-              size="tiny"
-              round
-              :bordered="false"
-              type="warning"
-            >
-              {{ t('weatherRainWarningShort') }}
-            </NTag>
           </div>
         </div>
       </div>
@@ -461,37 +451,57 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 .weather-popover__alert {
-  display: flex;
-  align-items: center;
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .weather-forecast-list {
   display: grid;
   gap: 4px;
 }
-.weather-forecast-row {
+.weather-forecast-head, .weather-forecast-row {
   display: grid;
-  grid-template-columns: 92px 74px 1fr auto;
+  grid-template-columns: 1fr 1.45fr minmax(max-content, 1fr);
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 7px 10px;
+}
+.weather-forecast-head {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding-block: 0 2px;
+}
+.weather-forecast-head span:last-child, .weather-forecast-row__temp {
+  text-align: right;
+}
+.weather-forecast-row {
   border-radius: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   background: var(--bg-subtle);
 }
 .weather-forecast-row.is-warning {
   background: var(--warning-bg);
+  box-shadow: inset 3px 0 #d97706;
 }
 .weather-forecast-row__date {
   color: var(--ink);
   font-weight: 550;
 }
 .weather-forecast-row__temp {
+  font-family: ui-monospace, Consolas, monospace;
   color: var(--ink);
+  white-space: nowrap;
 }
 .weather-forecast-row__rain {
-  color: var(--text-secondary);
-  text-align: right;
-  white-space: nowrap;
+  color: var(--info);
+  font-weight: 600;
+}
+.weather-forecast-row__rain.is-dry {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.is-warning .weather-forecast-row__rain {
+  color: var(--warning);
 }
 .tabular {
   font-variant-numeric: tabular-nums;

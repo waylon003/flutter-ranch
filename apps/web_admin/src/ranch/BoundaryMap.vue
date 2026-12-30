@@ -7,6 +7,7 @@ import IconGlyph from './IconGlyph.vue'
 import { area, boundaryIssue, distance, project, unproject } from './geometry'
 import { configured, geocode, loadMaps, observeFailure } from './maps'
 import type { MapSummaryTransfer, MapTransferEdge, ZoneOverlayData } from './map/types'
+import ZoneTaskBadge from './map/ZoneTaskBadge.vue'
 import { ZONE_PALETTE, hexAlpha, pointInPolygon, visualCenter, zoneColor } from './zoneColors'
 import type { Point, Zone } from './workspace'
 
@@ -27,6 +28,7 @@ const props = defineProps<{
   commandMode?: boolean
   allZones?: Zone[]
   zoneOverlays?: Record<string, ZoneOverlayData>
+  canReadTasks?: boolean
   transfers?: MapTransferEdge[]
   hoveredTransfer?: string | null
   lockedTransferId?: string | null
@@ -40,6 +42,7 @@ const emit = defineEmits<{
   pin: [point: Point]
   choose: [zone: Zone]
   'choose-device': [zone: Zone]
+  'open-tasks': [zone: Zone]
   'open-flocks': [zone: Zone]
   change: [points: Point[], continuing?: boolean]
   'drop-transfer': [payload: { fromZoneId: string; toZoneId: string }]
@@ -1307,6 +1310,17 @@ onUnmounted(() => {
                 {{ item.overlay.dseText }}
               </span>
             </button>
+
+            <NTooltip v-if="canReadTasks && item.overlay?.openTaskCount" placement="bottom">
+              <template #trigger>
+                <ZoneTaskBadge
+                  :zone="item.overlay"
+                  :data-testid="'map-tasks-' + item.z.id"
+                  @click.stop="emit('open-tasks', item.z)"
+                />
+              </template>
+              {{ t('mapTaskSummary', { open: item.overlay.openTaskCount, overdue: item.overlay.overdueTaskCount }) }}
+            </NTooltip>
 
             <!-- Independent Device Pin Markers (Only when Device Layer toggle is ON) -->
             <div v-if="item.expandDevices && item.overlay?.devices.length" class="zone-device-pins">

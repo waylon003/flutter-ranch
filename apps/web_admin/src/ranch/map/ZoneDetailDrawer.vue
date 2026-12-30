@@ -26,7 +26,7 @@ import { useMovementSubmission } from '../useMovementSubmission'
 import { datePickerFormat, formatDisplayDate } from '../date'
 import { byId, useAction, useRanch, type Device, type Enterprise, type Flock, type Zone } from '../workspace'
 import { effectiveDsePerHa, effectiveZoneAreaHa, stockingTierTone } from './coloring'
-import type { MapFixedAsset, MapMemberItem, MapMovementItem, MapSummaryDevice, MapSummaryTransfer, MapSummaryZone, MapTaskItem } from './types'
+import type { MapFixedAsset, MapMemberItem, MapMovementItem, MapSummaryDevice, MapSummaryTransfer, MapSummaryZone, MapTaskItem, ZoneTaskCounts } from './types'
 
 export type ZoneDrawerTab = 'flocks' | 'devices' | 'assets' | 'activity'
 
@@ -44,6 +44,7 @@ const props = defineProps<{
   summaryDevices: MapSummaryDevice[]
   enterprises: Enterprise[]
   tasks: MapTaskItem[]
+  taskCounts?: ZoneTaskCounts
   members: MapMemberItem[]
   recentTransfers: MapSummaryTransfer[]
   zoneColors: Record<string, string>
@@ -136,22 +137,12 @@ const drawerSubtitle = computed(() => {
   return parts.join(' · ')
 })
 
-const linkedTasks = computed<MapTaskItem[]>(() => {
-  if (!props.zone) return []
-  const zId = props.zone.id
-  const flockIds = new Set(zoneFlocks.value.map(f => f.id))
-  const deviceIds = new Set(zoneDevices.value.map(d => d.id))
-  return props.tasks.filter(
-    task =>
-      (task.target_type === 'ZONE' && task.target_id === zId) ||
-      (task.target_type === 'FLOCK' && !!task.target_id && flockIds.has(task.target_id)) ||
-      (task.target_type === 'DEVICE' && !!task.target_id && deviceIds.has(task.target_id)),
-  )
-})
+const linkedTasks = computed(() => canReadTasks && props.zone ? props.tasks : [])
 
 interface ActivityEntry {
   id: string
   transfer?: MapSummaryTransfer
+  taskId?: string
   kind: 'movement' | 'transfer' | 'task'
   sortKey: string
   dateText: string
@@ -226,10 +217,11 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
     })
   }
 
-  for (const task of linkedTasks.value.slice(0, 10)) {
+  for (const task of linkedTasks.value) {
     const taskDate = task.completed_at ? task.completed_at.slice(0, 10) : task.planned_date || ''
     entries.push({
       id: 'task-' + task.id,
+      taskId: task.id,
       kind: 'task',
       sortKey: `${taskDate || '0000-00-00'}T${task.completed_at || ''}`,
       dateText: formatDisplayDate(taskDate, locale.value),
@@ -239,7 +231,7 @@ const activityTimeline = computed<ActivityEntry[]>(() => {
     })
   }
 
-  return entries.sort((a, b) => b.sortKey.localeCompare(a.sortKey)).slice(0, 20)
+  return entries.sort((a, b) => b.sortKey.localeCompare(a.sortKey))
 })
 
 function memberName(userId: string | null): string {
@@ -431,7 +423,7 @@ const activeMemberOptions = computed(() =>
 )
 
 function openQuickTask() {
-  if (!props.zone) return
+  if (!canCreateTasks || !props.zone) return
   taskAction.error.value = ''
   taskForm.title = ''
   taskForm.task_category = 'PADDOCK'
@@ -454,7 +446,7 @@ function handleTaskTargetTypeChange(nextType: string) {
 }
 
 function submitQuickTask() {
-  if (!taskForm.title.trim() || !taskForm.target_id) return
+  if (!canCreateTasks || !taskForm.title.trim() || !taskForm.target_id) return
   void taskAction.run(async () => {
     const body: Record<string, unknown> = {
       title: taskForm.title.trim(),
@@ -765,8 +757,13 @@ defineExpose({
             <span data-testid="zone-activity-tab">{{ t('mapTabActivityShort') }} ({{ activityTimeline.length }})</span>
           </template>
           <div class="tab-panel" data-testid="zone-tab-activity">
-            <div v-if="canCreateTasks" class="tab-toolbar">
+            <div v-if="canReadTasks && (taskCounts?.openTaskCount || canCreateTasks)" class="tab-toolbar">
+              <span v-if="taskCounts?.openTaskCount" class="tabular" data-testid="zone-activity-task-summary">
+                {{ t('mapTaskSummary', { open: taskCounts.openTaskCount, overdue: taskCounts.overdueTaskCount }) }}
+                · {{ t('mapTaskInProgress', { n: taskCounts.inProgressTaskCount }) }}
+              </span>
               <NButton
+                v-if="canCreateTasks"
                 size="tiny"
                 data-testid="zone-tab-quick-task-btn"
                 @click="openQuickTask()"
@@ -777,8 +774,10 @@ defineExpose({
             </div>
             <NSkeleton v-if="movementsLoading" :repeat="3" height="46px" :sharp="false" />
             <div v-else-if="activityTimeline.length" class="timeline-list">
-              <article
+              <component
                 v-for="entry in activityTimeline"
+                :is="entry.taskId ? RouterLink : 'article'"
+                :to="entry.taskId ? { path: '/ranch/tasks', query: { task_id: entry.taskId } } : undefined"
                 :key="entry.id"
                 class="timeline-row"
                 :class="{ 'is-locked': entry.transfer?.id === lockedTransferId, 'is-transfer': !!entry.transfer }"
@@ -827,11 +826,11 @@ defineExpose({
                     <IconGlyph name="arrowUpRight" :size="13" />
                   </RouterLink>
                 </div>
-              </article>
+              </component>
             </div>
             <p v-else class="tab-empty">{{ t('mapNoActivityInZone') }}</p>
             <div v-if="canReadTasks" class="tab-footer-link">
-              <RouterLink to="/ranch/tasks" class="accent inline-link">
+              <RouterLink to="/ranch/tasks" class="accent inline-link" data-testid="zone-all-tasks">
                 <span>{{ t('nav_tasks') }} · {{ linkedTasks.length }}</span>
                 <IconGlyph name="arrowUpRight" :size="13" />
               </RouterLink>
@@ -1187,6 +1186,14 @@ defineExpose({
 }
 .timeline-row.is-transfer {
   cursor: pointer;
+}
+a.timeline-row {
+  color: inherit;
+  text-decoration: none;
+}
+a.timeline-row:hover, a.timeline-row:focus-visible {
+  background: var(--brand-accent-soft);
+  color: var(--brand-accent);
 }
 .timeline-row.is-locked {
   background: var(--brand-accent-soft);

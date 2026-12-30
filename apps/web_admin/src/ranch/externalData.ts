@@ -75,6 +75,16 @@ export function weatherIconName(code?: string | null, hasRainWarning = false): s
   return 'sun'
 }
 
+export function formatForecastRain(day: ForecastDay, dryLabel: string) {
+  const probability = day.precipitation_probability
+  const amount = day.rain_mm
+  const parts: string[] = []
+  if (probability != null && Number.isFinite(probability)) parts.push(Math.round(probability) + '%')
+  if (amount != null && Number.isFinite(amount)) parts.push(amount.toFixed(1) + ' mm')
+  const dry = !day.rain_warning && parts.length > 0 && !probability && !amount
+  return { dry, text: dry ? dryLabel : parts.join(' · ') || '—' }
+}
+
 export function formatTemp(val: number | null | undefined): string {
   if (val == null || !Number.isFinite(val)) return '—'
   return `${Math.round(val)}°C`

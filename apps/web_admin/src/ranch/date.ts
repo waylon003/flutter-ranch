@@ -35,7 +35,7 @@ export function toIsoDate(date: Date): string {
   return `${y}-${m}-${d}`
 }
 
-export function todayIso(timeZone?: string): string {
+export function todayIso(timeZone?: string, now = new Date()): string {
   if (timeZone) {
     try {
       const parts = new Intl.DateTimeFormat('en-CA', {
@@ -43,14 +43,31 @@ export function todayIso(timeZone?: string): string {
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
-      }).formatToParts(new Date())
+      }).formatToParts(now)
       const map = Object.fromEntries(parts.map(p => [p.type, p.value]))
       if (map.year && map.month && map.day) return `${map.year}-${map.month}-${map.day}`
     } catch {
       // Fallback to local date if timeZone is invalid
     }
   }
-  return toIsoDate(new Date())
+  return toIsoDate(now)
+}
+
+export function forecastIsoDate(raw: string, timeZone: string): string {
+  const iso = normalizeIsoDate(raw)
+  if (!iso || !/T.*(?:Z|[+-]\d\d:\d\d)$/i.test(raw)) return iso
+  // 天气接口的 interval.startTime 可能是前一天的 UTC 时间。
+  const instant = new Date(raw)
+  return Number.isFinite(instant.getTime()) ? todayIso(timeZone, instant) : ''
+}
+
+export function formatForecastDate(iso: string, today: string, locale: string, t: (key: string) => string): string {
+  if (!iso) return '—'
+  if (iso === today) return t('day0')
+  if (iso === addDaysIso(today, 1)) return t('weatherTomorrow')
+  const [, month, day] = iso.split('-')
+  const weekday = t('calendarWeekday_' + weekdayIndexMon0(iso))
+  return weekday + ' ' + (isEnAuLocale(locale) ? day + '/' + month : month + '/' + day)
 }
 
 export function parseIsoDate(iso: string): Date {

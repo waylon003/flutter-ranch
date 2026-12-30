@@ -24,7 +24,9 @@ import RanchWeatherBar from './RanchWeatherBar.vue'
 import MapOverviewDrawer from './map/MapOverviewDrawer.vue'
 import TransferConfirmModal from './map/TransferConfirmModal.vue'
 import TransferDetailModal from './map/TransferDetailModal.vue'
-import ZoneDetailDrawer from './map/ZoneDetailDrawer.vue'
+import ZoneDetailDrawer, { type ZoneDrawerTab } from './map/ZoneDetailDrawer.vue'
+import { indexTaskTargets, matchesZoneFilters, summarizeZoneTasks } from './map/zoneTasks'
+import { useRanchToday } from './useRanchToday'
 import ZoneFlocksModal from './map/ZoneFlocksModal.vue'
 import {
   buildColorLegend,
@@ -80,6 +82,7 @@ const notification = useNotification()
 const zones = ref<Zone[]>([])
 const devices = ref<Device[]>([])
 const fixedAssets = ref<MapFixedAsset[]>([])
+const activeAssets = computed(() => fixedAssets.value.filter(asset => asset.status !== 'DISPOSED'))
 const flocks = ref<Flock[]>([])
 const enterprises = ref<Enterprise[]>([])
 const tasks = ref<MapTaskItem[]>([])
@@ -105,6 +108,7 @@ const filters = reactive<MapFilters>({
   landUse: '',
   hasFlocksOnly: false,
   hasDevicesOnly: false,
+  hasTasksOnly: false,
   showTransfers: true,
 })
 
@@ -146,6 +150,9 @@ const lightingMode = ref<LightingSelection>('auto')
 function switchView(mode: '2d' | '3d') {
   map.value?.closeLayer()
   clearTransferLock()
+  if (viewMode.value === '3d' && mode === '2d' && detailOpen.value && selectedZone.value) {
+    map.value?.fitZone(selectedZone.value)
+  }
   viewMode.value = mode
 }
 function fitZone(zone: Zone) {
@@ -157,13 +164,7 @@ const detailDrawerRef = ref<InstanceType<typeof ZoneDetailDrawer>>()
 const home: Point = [ranch.longitude ?? 133.7751, ranch.latitude ?? -25.2744]
 const number = (n: number, maxDigits = 3) => n.toLocaleString(locale.value, { maximumFractionDigits: maxDigits })
 
-function localToday(): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: ranch.time_zone }).format(new Date())
-  } catch {
-    return new Date().toISOString().slice(0, 10)
-  }
-}
+const localToday = useRanchToday(ranch.time_zone)
 
 const selectedZone = computed<Zone | null>(() =>
   selectedZoneId.value ? zones.value.find(z => z.id === selectedZoneId.value) ?? null : null,
@@ -256,12 +257,17 @@ const hasSecondaryAttrOverride = computed(
   () => landUse.value !== 'PASTURE' || enterpriseId.value !== null,
 )
 
+const taskTargets = computed(() => indexTaskTargets(flocks.value, fixedAssets.value, devices.value))
+const zoneTasks = computed(() => summarizeZoneTasks(canReadTasks ? tasks.value : [], taskTargets.value, localToday.value))
+const selectedTaskGroup = computed(() => selectedZoneId.value ? zoneTasks.value.get(selectedZoneId.value) : undefined)
+
 const activeFilterCount = computed(() => {
   let count = 0
   if (filters.enterpriseId) count += 1
   if (filters.landUse) count += 1
   if (filters.hasFlocksOnly) count += 1
   if (filters.hasDevicesOnly) count += 1
+  if (filters.hasTasksOnly) count += 1
   if (!filters.showTransfers) count += 1
   return count
 })
@@ -269,12 +275,10 @@ const activeFilterCount = computed(() => {
 const filteredZoneIds = computed<Set<string>>(() => {
   const ids = new Set<string>()
   for (const z of zones.value) {
-    if (filters.enterpriseId && z.enterprise_id !== filters.enterpriseId) continue
-    if (filters.landUse && (z.land_use || 'PASTURE') !== filters.landUse) continue
-    const summary = summaryByZone.value[z.id]
-    if (filters.hasFlocksOnly && !(summary && summary.flocks.length > 0)) continue
-    if (filters.hasDevicesOnly && !(devicesByZone.value[z.id]?.length)) continue
-    ids.add(z.id)
+    if (matchesZoneFilters(
+      z, filters, summaryByZone.value[z.id]?.flocks.length ?? 0,
+      devicesByZone.value[z.id]?.length ?? 0, zoneTasks.value.get(z.id)?.counts.openTaskCount ?? 0,
+    )) ids.add(z.id)
   }
   return ids
 })
@@ -302,11 +306,11 @@ const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
   const out: Record<string, ZoneOverlayData> = {}
   const activeIds = filteredZoneIds.value
   const assetCounts = new Map<string, number>()
-  for (const asset of fixedAssets.value) {
+  for (const asset of activeAssets.value) {
     if (asset.zone_id) assetCounts.set(asset.zone_id, (assetCounts.get(asset.zone_id) ?? 0) + 1)
   }
   const rotation = colorMode.value === 'zone' || colorMode.value === 'stocking'
-  const resting = restDaysByZone(effectiveSummary.value.recent_transfers, localToday())
+  const resting = restDaysByZone(effectiveSummary.value.recent_transfers, localToday.value)
   for (const z of zones.value) {
     const summary = summaryByZone.value[z.id]
     const areaHaVal = effectiveZoneAreaHa(z, summary)
@@ -343,6 +347,7 @@ const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
       maxWithholdingUntil,
       devices: zDevices,
       assetCount: assetCounts.get(z.id) ?? 0,
+      ...(zoneTasks.value.get(z.id)?.counts ?? { openTaskCount: 0, overdueTaskCount: 0, inProgressTaskCount: 0 }),
       dimmed: !activeIds.has(z.id),
     }
   }
@@ -378,6 +383,7 @@ const transferEdges = computed<MapTransferEdge[]>(() => {
       tr.from_zone_id &&
       tr.to_zone_id &&
       tr.from_zone_id !== tr.to_zone_id &&
+      (!filters.hasTasksOnly || (filteredZoneIds.value.has(tr.from_zone_id) && filteredZoneIds.value.has(tr.to_zone_id))) &&
       centers.has(tr.from_zone_id) &&
       centers.has(tr.to_zone_id),
   )
@@ -558,7 +564,7 @@ const pendingTargetZones = computed(() =>
 )
 
 // --- Search & Navigation ---
-function selectZoneFromMap(zone: Zone) {
+function selectZoneFromMap(zone: Zone, tab: ZoneDrawerTab = 'flocks') {
   if (editMode.value) return
   clearTransferLock()
   overviewOpen.value = false
@@ -566,18 +572,15 @@ function selectZoneFromMap(zone: Zone) {
   highlightFlockId.value = null
   selectedZoneId.value = zone.id
   detailOpen.value = true
-  void nextTick(() => detailDrawerRef.value?.setActiveTab('flocks'))
+  void nextTick(() => detailDrawerRef.value?.setActiveTab(tab))
 }
 
 function openZoneDevicesFromMap(zone: Zone) {
-  if (editMode.value) return
-  clearTransferLock()
-  overviewOpen.value = false
-  flocksModalOpen.value = false
-  highlightFlockId.value = null
-  selectedZoneId.value = zone.id
-  detailOpen.value = true
-  void nextTick(() => detailDrawerRef.value?.setActiveTab('devices'))
+  selectZoneFromMap(zone, 'devices')
+}
+
+function openZoneTasks(zone: Zone) {
+  if (canReadTasks && !editMode.value) focusAndOpenZone(zone, 'activity')
 }
 
 function openFlocksModalFromMap(zone: Zone, targetFlockId: string | null = null) {
@@ -618,11 +621,11 @@ function handleQuickCountFromModal(payload: { zone: Zone; flock: Flock }) {
   detailDrawerRef.value?.openQuickMovement(payload.flock, 'COUNT_ADJUST', payload.zone)
 }
 
-function focusAndOpenZone(zone: Zone) {
+function focusAndOpenZone(zone: Zone, tab: ZoneDrawerTab = 'flocks') {
   searchFocused.value = false
   searchQuery.value = ''
   if (!editMode.value) {
-    selectZoneFromMap(zone)
+    selectZoneFromMap(zone, tab)
     void nextTick(() => fitZone(zone))
   } else {
     void loadZoneIntoEditor(zone)
@@ -686,6 +689,7 @@ function clearFilters() {
   filters.landUse = ''
   filters.hasFlocksOnly = false
   filters.hasDevicesOnly = false
+  filters.hasTasksOnly = false
   filters.showTransfers = true
 }
 
@@ -1020,7 +1024,7 @@ function confirmPendingTransfer() {
   void transferAction.run(async () => {
     await api(`/flocks/${req.flockId}/movements`, 'POST', {
       event_type: 'TRANSFER',
-      event_date: localToday(),
+      event_date: localToday.value,
       from_zone_id: req.fromZoneId,
       to_zone_id: req.toZoneId,
       source_ref_type: 'MANUAL',
@@ -1196,9 +1200,21 @@ function handleFocusZoneById(zoneId: string) {
   focusAndOpenZone(z)
 }
 
-watch(() => route.query.zone_id, id => {
-  if (typeof id === 'string' && !editMode.value) handleFocusZoneById(id)
-})
+function applyMapRoute() {
+  if (editMode.value) return
+  const { view, zone_id, tab } = route.query
+  const mode = view === '3d' ? '3d' : '2d'
+  if (mode !== viewMode.value) switchView(mode)
+  const zone = zones.value.find(item => item.id === zone_id)
+  if (zone) {
+    activeTransferDetail.value = null
+    focusAndOpenZone(zone, tab === 'activity' ? 'activity' : 'flocks')
+  } else {
+    map.value?.fit()
+  }
+}
+
+watch([() => route.query.zone_id, () => route.query.view, () => route.query.tab], applyMapRoute)
 
 onMounted(() => {
   window.addEventListener('resize', updateViewport)
@@ -1221,20 +1237,14 @@ onMounted(() => {
     enterprises.value = entList
     tasks.value = taskList
     members.value = memberList
-    fixedAssets.value = assetList.filter(asset => asset.status !== 'DISPOSED')
+    fixedAssets.value = assetList
     if (summaryData) {
       mapSummary.value = summaryData
       captureSnapshot(summaryData)
     }
 
-    const queryZoneId = typeof route.query.zone_id === 'string' ? route.query.zone_id : ''
-    const deepLinked = queryZoneId ? zoneList.find(z => z.id === queryZoneId) : null
     await nextTick()
-    if (deepLinked) {
-      focusAndOpenZone(deepLinked)
-    } else {
-      map.value?.fit()
-    }
+    applyMapRoute()
     startPolling()
   })
 })
@@ -1256,6 +1266,7 @@ onUnmounted(() => {
     :selected-zone="editMode ? editingZone : (selectedZone ?? undefined)"
     :zone-colors="zoneColors"
     :zone-overlays="zoneOverlays"
+    :can-read-tasks="canReadTasks"
     :transfers="filters.showTransfers ? transferEdges : []"
     :hovered-transfer="hoveredTransfer"
     :locked-transfer-id="lockedTransferId"
@@ -1277,6 +1288,7 @@ onUnmounted(() => {
     @change="changePoints"
     @choose="selectZoneFromMap"
     @choose-device="openZoneDevicesFromMap"
+    @open-tasks="openZoneTasks"
     @open-flocks="z => openFlocksModalFromMap(z, null)"
     @drag-transfer-start="handleDragTransferStart"
     @drop-transfer="handleDropTransfer"
@@ -1296,10 +1308,12 @@ onUnmounted(() => {
         :home="home"
         :zone-colors="zoneColors"
         :zone-overlays="zoneOverlays"
+        :can-read-tasks="canReadTasks"
         :selected-zone-id="selectedZoneId"
         :filtered-zone-ids="filteredZoneIds"
         :transfers="filters.showTransfers ? transferEdges : []"
         @choose-zone="selectZoneFromMap"
+        @open-tasks="openZoneTasks"
         @open-flocks="openFlocksModalFromMap"
         @open-transfer="toggleTransferLock($event)"
         @blank-click="handleBlankMapClick"
@@ -1364,6 +1378,9 @@ onUnmounted(() => {
                 </NCheckbox>
                 <NCheckbox v-model:checked="filters.hasDevicesOnly" data-testid="map-filter-has-devices">
                   {{ t('mapFilterHasDevices') }}
+                </NCheckbox>
+                <NCheckbox v-if="canReadTasks" v-model:checked="filters.hasTasksOnly" data-testid="map-filter-has-tasks">
+                  {{ t('mapFilterHasTasks') }}
                 </NCheckbox>
                 <NCheckbox v-model:checked="filters.showTransfers" data-testid="map-filter-show-transfers">
                   {{ t('mapFilterShowTransfers') }}
@@ -1520,6 +1537,8 @@ onUnmounted(() => {
         :flocks="flocks"
         :devices="devices"
         :tasks="tasks"
+        :task-targets="taskTargets"
+        @open-tasks="openZoneTasks"
         :recent-transfers="effectiveSummary.recent_transfers"
         :locked-transfer-id="lockedTransferId"
         :selected-zone-id="selectedZoneId ?? undefined"
@@ -1706,9 +1725,10 @@ onUnmounted(() => {
     :locked-transfer-id="lockedTransferId"
     :width="detailWidth"
     :summary-devices="effectiveSummary.devices"
-    :fixed-assets="fixedAssets"
+    :fixed-assets="activeAssets"
     :enterprises="enterprises"
-    :tasks="tasks"
+    :tasks="selectedTaskGroup?.tasks ?? []"
+    :task-counts="selectedTaskGroup?.counts"
     :members="members"
     :recent-transfers="effectiveSummary.recent_transfers"
     :zone-colors="zoneColors"

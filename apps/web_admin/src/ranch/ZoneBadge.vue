@@ -9,6 +9,7 @@ defineProps<{
   zoneId: string | null | undefined
   label: string
   color?: string
+  tab?: 'activity'
 }>()
 </script>
 
@@ -16,7 +17,7 @@ defineProps<{
   <RouterLink
     v-if="zoneId"
     class="zone-badge"
-    :to="{ path: '/ranch/zones', query: { zone_id: zoneId } }"
+    :to="{ path: '/ranch/zones', query: { zone_id: zoneId, tab } }"
     @click.stop
     @keydown.stop
     :title="t('openZoneMap') + ' · ' + label"

@@ -14,6 +14,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import IconGlyph from '../IconGlyph.vue'
 import type { Point, Zone } from '../workspace'
 import type { MapTransferEdge, ZoneOverlayData } from '../map/types'
+import ZoneTaskBadge from '../map/ZoneTaskBadge.vue'
 import { cameraDistance, createProjection, fieldOfView } from './projection'
 import { buildScene } from './sceneBuilder'
 import { lightingPresets, ranchClock, transitionLighting, type LightingSelection } from './lighting'
@@ -24,6 +25,7 @@ const props = defineProps<{
   zones: Zone[]
   zoneColors: Record<string, string>
   zoneOverlays: Record<string, ZoneOverlayData>
+  canReadTasks: boolean
   selectedZoneId: string | null
   showDevices: boolean
   home: Point
@@ -35,6 +37,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   'choose-zone': [zone: Zone]
+  'open-tasks': [zone: Zone]
   'open-flocks': [zone: Zone]
   'open-transfer': [id: string]
   'blank-click': []
@@ -455,11 +458,19 @@ function move(e: PointerEvent) {
   const target = pick(e)
   hoveredRoute.value = world?.routeAt(camera, pointer.x, pointer.y, !target?.flock) ?? null
   hover.value = hoveredRoute.value ? null : (target?.zone.id ?? null)
-  if (hover.value || hoveredRoute.value)
-    cardPosition.value = {
-      left: Math.max(4, Math.min(width - 212, e.offsetX + 15)) + 'px',
-      top: Math.max(4, Math.min(height - 126, e.offsetY + 15)) + 'px',
-    }
+  if (hover.value || hoveredRoute.value) positionCard(e)
+}
+function positionCard(e: PointerEvent, zoneId?: string) {
+  if (!canvas.value || flight) return
+  if (zoneId) {
+    hover.value = zoneId
+    hoveredRoute.value = null
+  }
+  const rect = canvas.value.getBoundingClientRect()
+  cardPosition.value = {
+    left: Math.max(4, Math.min(width - 220, e.clientX - rect.left + 15)) + 'px',
+    top: Math.max(4, Math.min(height - 140, e.clientY - rect.top + 15)) + 'px',
+  }
 }
 function end(e: PointerEvent) {
   if (!down || down.id !== e.pointerId) return
@@ -560,6 +571,8 @@ onUnmounted(dispose)
           :class="{ chosen: zone.id === selectedZoneId }"
           :style="{ '--tone': zoneColors[zone.id] }"
           :data-testid="'map3d-label-' + zone.id"
+          @pointermove="positionCard($event, zone.id)"
+          @pointerleave="clearHover"
         >
           <button type="button" :data-testid="'map3d-zone-' + zone.id" @click="emit('choose-zone', zone)">
             <span>{{ zone.name }}</span>
@@ -577,6 +590,12 @@ onUnmounted(dispose)
           >
             {{ zoneOverlays[zone.id].totalHead.toLocaleString() }} {{ t('headUnit') }}
           </button>
+          <ZoneTaskBadge
+            v-if="canReadTasks && zoneOverlays[zone.id].openTaskCount > 0"
+            :zone="zoneOverlays[zone.id]"
+            :data-testid="'map3d-tasks-' + zone.id"
+            @click.stop="emit('open-tasks', zone)"
+          />
         </div>
       </template>
       <template v-for="edge in visibleTransfers" :key="'tr-' + edge.id">
@@ -629,6 +648,9 @@ onUnmounted(dispose)
             card.restDays != null ? t('mapRestDays', { n: card.restDays }) : card.totalHead + ' ' + t('headUnit')
           }}</span
         >
+        <span v-if="canReadTasks && card.openTaskCount > 0" :class="{ overdue: card.overdueTaskCount > 0 }">
+          {{ t('mapTaskSummary', { open: card.openTaskCount, overdue: card.overdueTaskCount }) }}
+        </span>
         <span v-if="card.hasWithholding"
           ><b>{{ t('map3dWarning') }}</b> {{ t('mapFlockColWhp') }}</span
         >
@@ -788,6 +810,13 @@ button:hover {
 }
 .tag button:hover {
   background: none;
+}
+.tag .zone-task-badge {
+  padding: 0 3px 0 0;
+}
+.tip .overdue {
+  color: var(--warning);
+  font-weight: 600;
 }
 .credits {
   position: absolute;

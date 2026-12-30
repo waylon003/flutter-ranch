@@ -14,7 +14,7 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import PhotoField from './PhotoField.vue'
 import { createPhotoStore } from './ossPhoto'
 import Choice from '../Choice.vue'
@@ -30,9 +30,11 @@ import {
   type PageKpiItem,
 } from '../components/ui'
 import { ApiError, useSession } from '../session'
-import { datePickerFormat, formatDisplayDate, todayIso } from './date'
+import { datePickerFormat, formatDisplayDate } from './date'
+import { useRanchToday } from './useRanchToday'
 import IconGlyph from './IconGlyph.vue'
 import ZoneBadge from './ZoneBadge.vue'
+import { indexTaskTargets, isTaskOverdue, resolveTaskZoneId } from './map/zoneTasks'
 import { zoneColorMap } from './zoneColors'
 import {
   byId,
@@ -113,12 +115,14 @@ interface Member {
 interface Asset {
   id: string
   name: string
+  zone_id: string | null
   deleted_at?: string | null
 }
 
 const { t, locale } = useI18n()
 const route = useRoute()
 const { api, effectivePerms, ranch, canOperateAssets } = useRanch()
+const localToday = useRanchToday(ranch.time_zone)
 const store = createPhotoStore(api, 'tasks', ranch.id)
 const editField = ref<InstanceType<typeof PhotoField>>()
 const completeField = ref<InstanceType<typeof PhotoField>>()
@@ -205,7 +209,7 @@ function addApplication() {
     quantity_used: null,
     target_type: task.target_type === 'ZONE' ? 'ZONE' : 'FLOCK',
     target_id: ['FLOCK', 'ZONE'].includes(task.target_type) ? task.target_id : null,
-    applied_date: todayIso(ranch.time_zone),
+    applied_date: localToday.value,
     notes: '',
   })
 }
@@ -217,16 +221,22 @@ function loadInventory() {
 }
 
 const zoneColors = computed(() => zoneColorMap(zones.value))
+const taskTargets = computed(() => indexTaskTargets(flocks.value, assets.value, devices.value))
+const selectedZone = computed(() => {
+  if (!selected.value) return
+  const id = resolveTaskZoneId(selected.value, taskTargets.value)
+  return zones.value.find(zone => zone.id === id)
+})
 const hasFilters = computed(() => !!(q.value.trim() || statusFilter.value || categoryFilter.value || dateFilter.value))
 
 const filtered = computed(() => {
   const status = statusFilter.value
-  const overdueBefore = status === 'OVERDUE' ? todayIso('UTC') : null
+  const overdueBefore = status === 'OVERDUE' ? localToday.value : null
   const term = q.value.trim().toLowerCase()
   return rows.value.filter(item => {
     if (status === 'PENDING' || status === 'OVERDUE') {
       if (item.status !== 'TODO' && item.status !== 'IN_PROGRESS') return false
-      if (overdueBefore && (!item.planned_date || item.planned_date >= overdueBefore)) return false
+      if (overdueBefore && !isTaskOverdue(item, overdueBefore)) return false
     } else if (status && item.status !== status) return false
     if (categoryFilter.value && item.task_category !== categoryFilter.value) return false
     if (dateFilter.value && item.planned_date !== dateFilter.value) return false
@@ -1009,13 +1019,17 @@ onMounted(refresh)
         <div><span>{{ t('plannedDate') }}</span><b class="m-cell-num">{{ formatDisplayDate(selected.planned_date, locale) }}</b></div>
         <div>
           <span>{{ t('taskTarget') }}</span>
-          <ZoneBadge
-            v-if="selected.target_type === 'ZONE' && selected.target_id"
-            :zone-id="selected.target_id"
-            :label="targetName(selected)"
-            :color="zoneColors[selected.target_id]"
-          />
-          <b v-else>{{ targetName(selected) }}</b>
+          <b v-if="selected.target_type !== 'ZONE' || !selectedZone">{{ targetName(selected) }}</b>
+          <div v-if="selectedZone" class="task-map-links">
+            <ZoneBadge :zone-id="selectedZone.id" :label="selectedZone.name" :color="zoneColors[selectedZone.id]" tab="activity" />
+            <RouterLink
+              class="accent inline-link"
+              data-testid="task-locate-3d"
+              :to="{ path: '/ranch/zones', query: { zone_id: selectedZone.id, view: '3d', tab: 'activity' } }"
+            >
+              {{ t('taskLocate3d') }} <IconGlyph name="arrowUpRight" :size="14" />
+            </RouterLink>
+          </div>
         </div>
         <div><span>{{ t('taskAssignee') }}</span><b>{{ memberName(selected.assignee_user_id) }}</b></div>
         <div v-if="selected.enterprise_id"><span>{{ t('enterprise') }}</span><b>{{ byId(enterprises, selected.enterprise_id) }}</b></div>
@@ -1498,6 +1512,12 @@ onMounted(refresh)
 .task-detail-body {
   display: grid;
   gap: 18px;
+}
+.task-map-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
 }
 .task-detail-actions {
   display: flex;
