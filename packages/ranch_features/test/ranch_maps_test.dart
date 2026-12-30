@@ -158,6 +158,7 @@ void main() {
             RanchMembership(
               ranch: {'id': scope.ranchId, 'name': 'Moxton station'},
               role: role,
+              effectivePerms: defaultRanchPermissions(role),
             ),
           ],
         ),
@@ -1094,8 +1095,6 @@ void main() {
       zoneLandUses: {'zone-a': 'FODDER'},
       zoneEnterpriseIds: {'zone-a': 'ent-1'},
       enterpriseCategories: {'ent-1': 'SHEEP'},
-      pendingTasksByZone: {'zone-a': 2},
-      pendingTasksByFlock: {'flock-1': 1},
     );
 
     final container = await mount(
@@ -1112,6 +1111,18 @@ void main() {
         mapContext: v2Context,
       ),
       seed: (db) async {
+        await db.saveTasks(scope, [
+          for (var i = 0; i < 3; i++)
+            {
+              'id': 't$i',
+              'ranch_id': scope.ranchId,
+              'title': 'Inspect $i',
+              'version': 1,
+              'target_type': i < 2 ? 'ZONE' : 'FLOCK',
+              'target_id': i < 2 ? 'zone-a' : 'flock-1',
+              'status': 'TODO',
+            },
+        ]);
         await db.customStatement(
           'INSERT INTO local_zones (account_id,ranch_id,zone_id,name,boundary_geo_json,version,updated_at) VALUES (?,?,?,?,?,2,0)',
           [
@@ -1251,6 +1262,164 @@ void main() {
           .rolls,
       isEmpty,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('分区待办排除已完工、他人和其他分区，逾期可跳转本牧场任务中心', (tester) async {
+    final records = [
+      for (final id in ['overdue', 'other', 'closed', 'south'])
+        {
+          'id': id,
+          'title': id,
+          'version': 1,
+          'ranch_id': scope.ranchId,
+          'target_type': 'ZONE',
+          'target_id': id == 'south' ? 'zone-b' : 'zone-a',
+          'status': id == 'closed' ? 'DONE' : 'IN_PROGRESS',
+          'assignee_user_id': id == 'other' ? 'another' : scope.userId,
+          'planned_date': '2000-01-01',
+        },
+    ];
+    await mount(
+      tester,
+      const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
+      role: RanchRole.operator,
+      scale: 1.3,
+      repositoryFactory: (db, client) => CachedZonesRepository(db, client),
+      seed: (db) async {
+        await db.into(db.localZones).insert(cachedZone());
+      },
+      transport: MockClient(
+        (req) async => http.Response(jsonEncode(records), 200),
+      ),
+    );
+    final badge = find.byKey(const ValueKey('map-zone-pending-tasks-badge'));
+    expect(find.text('1 open · 1 overdue'), findsOneWidget);
+    expect(
+      tester
+          .widget<MoxtonStatusBadge>(
+            find.descendant(
+              of: badge,
+              matching: find.byType(MoxtonStatusBadge),
+            ),
+          )
+          .color,
+      MoxtonColors.error,
+    );
+    expect(tester.getSize(badge).height, greaterThanOrEqualTo(48));
+    expect(find.byKey(const ValueKey('map-zone-create-task')), findsNothing);
+    await tester.tap(badge);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<FarmTasksPage>(find.byType(FarmTasksPage)).scope,
+      scope,
+    );
+    expect(find.text('overdue'), findsOneWidget);
+    expect(find.text('other'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('任务管理员从空分区预填新任务，校验标题并保存后更新待办', (tester) async {
+    final posts = <Map<String, dynamic>>[];
+    await mount(
+      tester,
+      const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
+      scale: 1.3,
+      online: true,
+      size: const Size(360, 800),
+      repositoryFactory: (db, client) => CachedZonesRepository(db, client),
+      seed: (db) async {
+        await db.into(db.localZones).insert(cachedZone());
+      },
+      transport: MockClient((req) async {
+        if (req.method == 'GET') return http.Response('[]', 200);
+        expect(req.method, 'POST');
+        expect(req.url.path, '/api/v1/ranches/ranch-a/tasks');
+        posts.add(jsonDecode(req.body) as Map<String, dynamic>);
+        return http.Response(
+          jsonEncode({
+            ...posts.last,
+            'id': 'created',
+            'ranch_id': scope.ranchId,
+            'version': 1,
+            'status': 'TODO',
+          }),
+          201,
+        );
+      }),
+    );
+    await tester.tap(find.byKey(const ValueKey('map-zone-create-task')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MoxtonSheetStackSurface),
+        matching: find.text('North paddock'),
+      ),
+      findsOneWidget,
+    );
+    final submit = find.byKey(const ValueKey('map-zone-task-submit'));
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(posts, isEmpty);
+    expect(find.text('Enter a task title'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('map-zone-task-title')),
+      '  Fix gate ',
+    );
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(posts.single['title'], 'Fix gate');
+    expect(posts.single['target_type'], 'ZONE');
+    expect(posts.single['target_id'], 'zone-a');
+    expect(
+      find.byKey(const ValueKey('map-zone-pending-tasks-badge')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('分区新建任务离线保留标题，权限撤销后关闭入口', (tester) async {
+    final container = await mount(
+      tester,
+      const RanchMapWorkspacePage(scope: scope, selectedZoneId: 'zone-a'),
+      scale: 1.3,
+      size: const Size(360, 640),
+      repositoryFactory: (db, client) => CachedZonesRepository(db, client),
+      seed: (db) async {
+        await db.into(db.localZones).insert(cachedZone());
+      },
+      transport: MockClient(
+        (request) async => throw http.ClientException('offline'),
+      ),
+    );
+    final create = find.byKey(const ValueKey('map-zone-create-task'));
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('map-zone-task-title')),
+      'Repair gate',
+    );
+    final submit = find.byKey(const ValueKey('map-zone-task-submit'));
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(find.text('Repair gate'), findsOneWidget);
+    expect(find.text('This action requires internet access'), findsOneWidget);
+    expect(
+      await container.read(ranchDatabaseProvider).cachedTasks(scope),
+      isEmpty,
+    );
+    container.read(ranchMembershipsProvider.notifier).state = [
+      RanchMembership(
+        ranch: {'id': scope.ranchId, 'name': 'Moxton station'},
+        role: RanchRole.owner,
+        effectivePerms: const {
+          'task': {'level': 'none'},
+        },
+      ),
+    ];
+    await tester.pumpAndSettle();
+    expect(create, findsNothing);
+    expect(submit, findsNothing);
     expect(tester.takeException(), isNull);
   });
 

@@ -89,6 +89,11 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         ranchDatabaseProvider.overrideWithValue(db),
+        ranchInternetProvider.overrideWith((ref) => Stream.value(false)),
+        ranchMapsConfiguredProvider.overrideWith((ref) async => false),
+        ranchZoneMapRefreshProvider.overrideWith(
+          (ref, scope) => const Stream<int>.empty(),
+        ),
         cloudHttpClientProvider.overrideWithValue(client),
         activeRanchScopeProvider.overrideWithValue(scope),
         activeRanchMembershipProvider.overrideWithValue(
@@ -246,7 +251,7 @@ void main() {
     );
     expect(find.text('West hill'), findsOneWidget);
     expect(
-      tester.widget<Icon>(find.byIcon(Icons.circle)).color,
+      tester.widget<MoxtonZoneBadge>(find.byType(MoxtonZoneBadge)).color,
       MoxtonColors.zonePalette.first,
     );
     expect(find.text('Weather sensitive'), findsOneWidget);
@@ -303,6 +308,99 @@ void main() {
     expect(find.text('Wind pump'), findsOneWidget);
   });
 
+  for (final type in ['ZONE', 'FLOCK', 'FIXED_ASSET', 'DEVICE']) {
+    testWidgets('$type 任务卡片和详情离线定位同一牧场的分区', (tester) async {
+      await mount(
+        tester,
+        level: 'read',
+        offline: true,
+        tasks: [
+          {
+            ...mine,
+            'title': 'Inspect',
+            'target_type': type,
+            'target_id': type == 'ZONE' ? 'z' : 'target',
+          },
+        ],
+        seed: (db) async {
+          await db
+              .into(db.localZones)
+              .insert(
+                LocalZone(
+                  accountId: 'a',
+                  ranchId: 'r',
+                  zoneId: 'z',
+                  name: 'Hill',
+                  version: 1,
+                  updatedAt: DateTime.utc(2026),
+                ),
+              );
+          await db
+              .into(db.localFlocks)
+              .insert(
+                const LocalFlock(
+                  accountId: 'a',
+                  ranchId: 'r',
+                  flockId: 'target',
+                  zoneId: 'z',
+                  number: '2',
+                  name: 'Ewes',
+                  status: 'active',
+                  version: 1,
+                ),
+              );
+          await db.saveAssets(
+            scope,
+            const AssetSnapshot(
+              [
+                {'id': 'target', 'zone_id': 'z', 'name': 'Wind pump'},
+              ],
+              [],
+              [],
+              [],
+            ),
+          );
+          await db.cacheDevices(scope, [
+            {
+              'id': 'target',
+              'device_sn': 'SN',
+              'zone_id': 'z',
+              'name': 'Scale',
+              'product_type': 'wool_analyzer',
+              'status': 'active',
+            },
+          ]);
+        },
+      );
+      for (final detail in [false, true]) {
+        if (detail) {
+          await tester.tap(find.text('Inspect'));
+          await tester.pumpAndSettle();
+          expect(find.text('Task details'), findsOneWidget);
+        }
+        final badge = find.byKey(
+          ValueKey(detail ? 'task-detail-zone-t' : 'task-zone-t'),
+        );
+        expect(tester.getSize(badge).shortestSide, greaterThanOrEqualTo(48));
+        await tester.tap(badge);
+        await tester.pumpAndSettle();
+        final page = tester.widget<RanchMapWorkspacePage>(
+          find.byType(RanchMapWorkspacePage),
+        );
+        expect(page.scope, scope);
+        expect(page.selectedZoneId, 'z');
+        expect(find.byType(RanchOfflineOutline), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('map-zone-create-task')),
+          findsNothing,
+        );
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
+
   testWidgets('未命中缓存及无目标时不暴露目标 ID', (tester) async {
     const missing = '4c5c104a-ce97-490b-8f16-e8778de31de2';
     await mount(
@@ -321,6 +419,7 @@ void main() {
     );
     expect(find.text('NONE'), findsOneWidget);
     expect(find.textContaining(missing), findsNothing);
+    expect(find.byType(MoxtonZoneBadge), findsNothing);
     expect(find.text('Weather sensitive'), findsNothing);
   });
 

@@ -291,23 +291,11 @@ class ZoneMapContext {
     this.zoneEnterpriseIds = const {},
     this.zoneLandUses = const {},
     this.enterpriseCategories = const {},
-    this.pendingTasksByZone = const {},
-    this.pendingTasksByFlock = const {},
   });
 
   final Map<String, String> zoneEnterpriseIds;
   final Map<String, String> zoneLandUses;
   final Map<String, String> enterpriseCategories;
-  final Map<String, int> pendingTasksByZone;
-  final Map<String, int> pendingTasksByFlock;
-
-  int pendingTasksForZone(String zoneId, Iterable<String> flockIds) {
-    var total = pendingTasksByZone[zoneId] ?? 0;
-    for (final flockId in flockIds) {
-      total += pendingTasksByFlock[flockId] ?? 0;
-    }
-    return total;
-  }
 }
 
 final ranchZoneMapContextProvider = FutureProvider.autoDispose
@@ -607,9 +595,6 @@ class RanchZoneRepository {
       'zone-enterprise-meta:${scope.ranchId}';
   static String _mapEnterprisesKey(RanchScope scope) =>
       'zone-map-enterprises:${scope.ranchId}';
-  static String _mapTasksKey(RanchScope scope) =>
-      'zone-map-tasks:${scope.ranchId}';
-
   Future<ZoneMapContext> loadMapContext(RanchScope scope) async {
     final zoneMetaRaw = await database.readCloudCache(
       scope,
@@ -652,29 +637,6 @@ class RanchZoneRepository {
       }
     }
 
-    List<Map<String, dynamic>> tasks = const [];
-    try {
-      final res = await client.request(
-        'GET',
-        '/ranches/${scope.ranchId}/tasks',
-        scope: scope,
-      );
-      final parsed = (jsonDecode(res.body) as List)
-          .whereType<Map>()
-          .map((e) => e.cast<String, dynamic>())
-          .toList(growable: false);
-      tasks = parsed;
-      await database.putCloudCache(scope, _mapTasksKey(scope), parsed);
-    } on Object {
-      final cached = await database.readCloudCache(scope, _mapTasksKey(scope));
-      if (cached is List) {
-        tasks = cached
-            .whereType<Map>()
-            .map((e) => e.cast<String, dynamic>())
-            .toList(growable: false);
-      }
-    }
-
     final enterpriseCategories = <String, String>{};
     for (final enterprise in enterprises) {
       final id = enterprise['id'] as String?;
@@ -684,28 +646,10 @@ class RanchZoneRepository {
       }
     }
 
-    final pendingTasksByZone = <String, int>{};
-    final pendingTasksByFlock = <String, int>{};
-    for (final task in tasks) {
-      final status = (task['status'] as String? ?? '').toUpperCase();
-      if (status != 'TODO' && status != 'IN_PROGRESS') continue;
-      final targetType = (task['target_type'] as String? ?? '').toUpperCase();
-      final targetId = task['target_id'] as String?;
-      if (targetId == null || targetId.isEmpty) continue;
-      if (targetType == 'ZONE') {
-        pendingTasksByZone[targetId] = (pendingTasksByZone[targetId] ?? 0) + 1;
-      } else if (targetType == 'FLOCK') {
-        pendingTasksByFlock[targetId] =
-            (pendingTasksByFlock[targetId] ?? 0) + 1;
-      }
-    }
-
     return ZoneMapContext(
       zoneEnterpriseIds: zoneEnterpriseIds,
       zoneLandUses: await _readLandUses(scope),
       enterpriseCategories: enterpriseCategories,
-      pendingTasksByZone: pendingTasksByZone,
-      pendingTasksByFlock: pendingTasksByFlock,
     );
   }
 

@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
+import 'ranch_day.dart';
+
 class RanchWeatherCurrent {
   const RanchWeatherCurrent({
     this.temperatureC,
@@ -86,6 +88,7 @@ class RanchWeatherSnapshot {
             (day) =>
                 day.highC != null ||
                 day.lowC != null ||
+                day.rainMm != null ||
                 day.precipitationProbability != null ||
                 day.rainWarning,
           ));
@@ -100,6 +103,7 @@ class RanchWeatherSnapshot {
       for (final item in raw['forecast'] as List) {
         final day = RanchWeatherDay.tryParse(item);
         if (day != null) forecast.add(day);
+        if (forecast.length == 7) break;
       }
     }
     final snapshot = RanchWeatherSnapshot(
@@ -250,15 +254,67 @@ String _formatTempRange(double? low, double? high) {
   return '$lo/$hi';
 }
 
-String _formatRainSummary(RanchWeatherDay day) {
-  final parts = <String>[];
-  if (day.precipitationProbability != null) {
-    parts.add('${day.precipitationProbability!.round()}%');
-  }
-  if (day.rainMm != null && day.rainMm! > 0) {
-    parts.add('${day.rainMm!.toStringAsFixed(1)}mm');
-  }
-  return parts.isEmpty ? '—' : parts.join(' · ');
+String weatherDateLabel(
+  String raw, {
+  required DateTime now,
+  required String? timeZone,
+  required RanchStrings strings,
+}) {
+  final parsed = DateTime.tryParse(raw.trim());
+  if (parsed == null) return '—';
+  // 带偏移的预报区间是时间点，纯日期和无偏移日期已是当地日历日。
+  final date = parsed.isUtc
+      ? ranchDay(parsed, timeZone)
+      : DateTime.utc(parsed.year, parsed.month, parsed.day);
+  return switch (date.difference(ranchDay(now, timeZone)).inDays) {
+    0 => strings.text('weatherToday'),
+    1 => strings.text('weatherTomorrow'),
+    _ => strings.text('weatherDay', {
+      'weekday': strings.text('weatherWeekday${date.weekday}'),
+      'day': date.day.toString().padLeft(2, '0'),
+      'month': date.month.toString().padLeft(2, '0'),
+    }),
+  };
+}
+
+MoxtonWeatherDayItem _forecastItem(
+  RanchWeatherDay day,
+  RanchStrings strings,
+  DateTime now,
+  String? timeZone,
+) {
+  final chance = day.precipitationProbability;
+  final amount = day.rainMm;
+  final dry =
+      !day.rainWarning &&
+      (amount == null || amount == 0) &&
+      (chance == null ? amount == 0 : chance <= 10);
+  final rain = [
+    if (chance != null)
+      strings.text('weatherRainChance', {'chance': chance.round()}),
+    if (amount != null && amount > 0)
+      strings.text('weatherRainAmount', {'amount': amount.toStringAsFixed(1)}),
+  ];
+  String degrees(double? value) => value == null ? '—' : '${value.round()}°';
+  return MoxtonWeatherDayItem(
+    dateLabel: weatherDateLabel(
+      day.date,
+      now: now,
+      timeZone: timeZone,
+      strings: strings,
+    ),
+    tempRangeLabel: strings.text('weatherLowHigh', {
+      'low': degrees(day.lowC),
+      'high': degrees(day.highC),
+    }),
+    rainSummary: dry
+        ? strings.text('weatherDry')
+        : rain.isEmpty
+        ? '—'
+        : rain.join(' · '),
+    rainWarning: day.rainWarning,
+    dry: dry,
+  );
 }
 
 /// 静默获取牧场天气；离线、失败或 available=false 时返回 null。
@@ -296,11 +352,12 @@ final mlaMarketIndicatorsProvider = FutureProvider.autoDispose
 void _openRanchWeatherForecastSheet(
   BuildContext context, {
   required RanchWeatherSnapshot snapshot,
-  required String language,
-  required String Function(String, [Map<String, Object>]) tr,
+  required String? timeZone,
   required String condition,
   required int warningCount,
 }) {
+  final strings = RanchStrings.of(context);
+  final tr = strings.text;
   final current = snapshot.current;
   final metrics = <String>[
     if (current?.feelsLikeC != null)
@@ -311,16 +368,10 @@ void _openRanchWeatherForecastSheet(
       tr('weatherWind', {'kph': current!.windSpeedKph!.round()}),
   ];
 
+  final now = DateTime.now();
   final days = [
     for (final day in snapshot.forecast)
-      MoxtonWeatherDayItem(
-        dateLabel: _formatDateByLocale(day.date, language),
-        tempRangeLabel: _formatTempRange(day.lowC, day.highC),
-        rainSummary: _formatRainSummary(day),
-        rainWarning: day.rainWarning,
-        lowC: day.lowC,
-        highC: day.highC,
-      ),
+      _forecastItem(day, strings, now, timeZone),
   ];
 
   showMoxtonSheet<void>(
@@ -328,7 +379,7 @@ void _openRanchWeatherForecastSheet(
     (_) => MoxtonWeatherForecastSheetContent(
       currentTemperature: _formatTemp(current?.temperatureC),
       currentCondition: condition,
-      metricsSummary: metrics.join(' · '),
+      metrics: metrics,
       forecastHeader: tr('weatherForecastHeader'),
       rainAlertTag: tr('weatherRainAlert'),
       rainBannerText: warningCount > 0
@@ -353,7 +404,7 @@ class RanchWeatherTopAction extends ConsumerWidget {
       return const SizedBox.shrink();
     }
     final tr = RanchStrings.of(context).text;
-    final language = Localizations.localeOf(context).languageCode;
+    final member = ref.watch(activeRanchMembershipProvider);
     final current = snapshot.current;
     final warningDays = snapshot.forecast
         .where((day) => day.rainWarning)
@@ -385,8 +436,9 @@ class RanchWeatherTopAction extends ConsumerWidget {
         onTap: () => _openRanchWeatherForecastSheet(
           context,
           snapshot: snapshot,
-          language: language,
-          tr: tr,
+          timeZone: member?.id == scope.ranchId
+              ? member?.ranch['time_zone'] as String?
+              : null,
           condition: condition,
           warningCount: warningDays.length,
         ),
@@ -413,7 +465,7 @@ class RanchWeatherPillSection extends ConsumerWidget {
       return const SizedBox.shrink();
     }
     final tr = RanchStrings.of(context).text;
-    final language = Localizations.localeOf(context).languageCode;
+    final member = ref.watch(activeRanchMembershipProvider);
     final current = snapshot.current;
     final warningDays = snapshot.forecast
         .where((day) => day.rainWarning)
@@ -447,8 +499,9 @@ class RanchWeatherPillSection extends ConsumerWidget {
         onTap: () => _openRanchWeatherForecastSheet(
           context,
           snapshot: snapshot,
-          language: language,
-          tr: tr,
+          timeZone: member?.id == scope.ranchId
+              ? member?.ranch['time_zone'] as String?
+              : null,
           condition: condition,
           warningCount: warningDays.length,
         ),

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_features/ranch_features.dart';
+import 'package:ranch_features/src/ranch_day.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
 const _scope = RanchScope(userId: 'u-ext', ranchId: 'r-ext');
@@ -41,7 +42,41 @@ Widget _mount({
 );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('牧场日期支持澳新跨年、夏令时切换和半小时时差', () {
+    final midnight = DateTime.utc(2026, 12, 31, 13, 30);
+    expect(ranchDay(midnight, 'Australia/Sydney'), DateTime.utc(2027));
+    expect(
+      ranchDay(midnight, 'Australia/Brisbane'),
+      DateTime.utc(2026, 12, 31),
+    );
+    expect(ranchDay(midnight, 'Australia/Adelaide'), DateTime.utc(2027));
+    expect(
+      ranchDay(DateTime.utc(2026, 7, 1, 13, 30), 'Australia/Sydney'),
+      DateTime.utc(2026, 7, 1),
+    );
+    expect(
+      ranchDay(DateTime.utc(2026, 12, 31, 11), 'Pacific/Auckland'),
+      DateTime.utc(2027),
+    );
+  });
   for (final locale in const [Locale('zh', 'CN'), Locale('en', 'AU')]) {
+    test('按牧场当地日历区分今天、明天和星期，纯日期不偏移 ${locale.languageCode}', () async {
+      final strings = await RanchStrings.loadLocale(locale.languageCode);
+      final en = locale.languageCode == 'en';
+      String label(String raw) => weatherDateLabel(
+        raw,
+        now: DateTime.utc(2026, 12, 28, 14),
+        timeZone: 'Australia/Sydney',
+        strings: strings,
+      );
+      expect(label('2026-12-28T13:00:00Z'), en ? 'Today' : '今天');
+      expect(label('2026-12-30'), en ? 'Tomorrow' : '明天');
+      expect(label('2026-12-30T15:00:00Z'), en ? 'Thu 31/12' : '周四 12/31');
+      expect(label('2027-01-01T00:00:00+11:00'), en ? 'Fri 01/01' : '周五 01/01');
+      expect(label(''), '—');
+    });
+
     testWidgets(
       'RanchWeatherPillSection shows temp, rain warning badge and 7-day sheet (${locale.languageCode})',
       (tester) async {
@@ -68,7 +103,7 @@ void main() {
                 },
                 'forecast': [
                   {
-                    'date': '2026-12-26T00:00:00Z',
+                    'date': '2020-12-26T00:00:00Z',
                     'high_c': 25.0,
                     'low_c': 13.0,
                     'precipitation_probability': 75,
@@ -76,13 +111,23 @@ void main() {
                     'rain_warning': true,
                   },
                   {
-                    'date': '2026-12-27T00:00:00Z',
+                    'date': '2020-12-27T00:00:00Z',
                     'high_c': 27.0,
                     'low_c': 14.0,
-                    'precipitation_probability': 15,
+                    'precipitation_probability': 5,
                     'rain_mm': 0.0,
                     'rain_warning': false,
                   },
+                  {
+                    'date': '2020-12-28',
+                    'rain_mm': 0.4,
+                    'precipitation_probability': 5,
+                  },
+                  {'date': '2020-12-29', 'high_c': 20},
+                  {'date': '2020-12-30', 'rain_warning': true},
+                  {'date': '2020-12-31', 'rain_mm': 0},
+                  {'date': '2021-01-01', 'precipitation_probability': 40},
+                  {'date': '2021-01-02', 'rain_warning': true},
                 ],
               }),
               200,
@@ -112,11 +157,47 @@ void main() {
         await tester.tap(pill);
         await tester.pumpAndSettle();
 
-        expect(find.byType(MoxtonWeatherForecastSheetContent), findsOneWidget);
-        final expectedDate = locale.languageCode == 'en'
-            ? '26/12/2026'
-            : '2026-12-26';
-        expect(find.text(expectedDate), findsOneWidget);
+        final sheet = find.byType(MoxtonWeatherForecastSheetContent);
+        expect(sheet, findsOneWidget);
+        final en = locale.languageCode == 'en';
+        final date = find.text(en ? 'Sat 26/12' : '周六 12/26');
+        final rain = find.text('75% · 12.4 mm');
+        final temp = find.text('13° / 25°');
+        final model = tester.widget<MoxtonWeatherForecastSheetContent>(sheet);
+        expect(model.days, hasLength(7));
+        expect(
+          model.rainBannerText,
+          strings.text('weatherRainAlertBanner', {'count': 2}),
+        );
+        expect(model.metrics.join(), contains('62%'));
+        expect(model.metrics.join(), contains('18'));
+        expect(model.metrics.join(), contains('22°C'));
+        expect(
+          tester.getCenter(date).dy,
+          closeTo(tester.getCenter(rain).dy, 1),
+        );
+        expect(
+          tester.getCenter(rain).dy,
+          closeTo(tester.getCenter(temp).dy, 1),
+        );
+        expect(tester.getCenter(date).dx, lessThan(tester.getCenter(rain).dx));
+        expect(tester.getCenter(rain).dx, lessThan(tester.getCenter(temp).dx));
+        expect(tester.widget<Text>(rain).style?.color, MoxtonColors.warning);
+        expect(
+          tester.widget<Text>(temp).style?.fontFeatures,
+          MoxtonType.figures,
+        );
+        expect(
+          find.descendant(
+            of: sheet,
+            matching: find.byIcon(Icons.water_drop_outlined),
+          ),
+          findsNWidgets(5),
+        );
+        expect(find.text(en ? 'Dry' : '无雨'), findsNWidgets(2));
+        expect(find.text('5% · 0.4 mm'), findsOneWidget);
+        expect(find.text('—'), findsOneWidget);
+        expect(find.text('40%'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -124,7 +205,7 @@ void main() {
     testWidgets(
       'RanchWeatherTopAction renders compact chip with temp, rain alert and 7-day sheet (${locale.languageCode})',
       (tester) async {
-        tester.view.physicalSize = const Size(360, 800);
+        tester.view.physicalSize = const Size(320, 640);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
@@ -272,6 +353,31 @@ void main() {
       },
     );
   }
+
+  testWidgets('离线时两个天气入口均不占位', (tester) async {
+    final client = CloudHttpClient(
+      Uri.parse('https://api.example.test'),
+      credentials: const CloudCredential('token'),
+      transport: MockClient((_) async => throw http.ClientException('offline')),
+    );
+    addTearDown(client.close);
+    await tester.pumpWidget(
+      _mount(
+        client: client,
+        locale: const Locale('en', 'AU'),
+        child: const Column(
+          children: [
+            RanchWeatherTopAction(scope: _scope),
+            RanchWeatherPillSection(scope: _scope),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(RanchWeatherPillSection)), Size.zero);
+    expect(tester.getSize(find.byType(RanchWeatherTopAction)), Size.zero);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'Silently hides weather and MLA sections when available=false or offline',

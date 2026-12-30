@@ -1197,6 +1197,7 @@ class MoxtonZoneBadge extends StatelessWidget {
     final badge = ConstrainedBox(
       constraints: BoxConstraints(
         minHeight: onTap == null ? 32 : kMinInteractiveDimension,
+        minWidth: onTap == null ? 0 : kMinInteractiveDimension,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

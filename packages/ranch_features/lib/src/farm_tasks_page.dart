@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ranch_core/ranch_core.dart';
@@ -13,71 +12,21 @@ import 'package:ranch_ui/ranch_ui.dart';
 import 'field_mutation_sync.dart';
 import 'field_photo.dart';
 import 'ranch_database_provider.dart';
+import 'ranch_day.dart';
+import 'ranch_maps.dart';
+import 'task_targets.dart';
 
-final _tasksProvider = StreamProvider.autoDispose
-    .family<List<Map<String, dynamic>>, RanchScope>(
-      (ref, scope) => ref.watch(ranchDatabaseProvider).watchTasks(scope),
-    );
 final _changesProvider = StreamProvider.autoDispose
     .family<List<OfflineFieldQueueData>, RanchScope>(
       (ref, scope) => ref.watch(ranchDatabaseProvider).watchTaskChanges(scope),
     );
 
-final _flockNames = StreamProvider.autoDispose
-    .family<Map<String, String>, RanchScope>((ref, scope) {
-      final db = ref.watch(ranchDatabaseProvider);
-      return (db.select(db.localFlocks)..where(
-            (f) =>
-                f.accountId.equals(scope.userId) &
-                f.ranchId.equals(scope.ranchId),
-          ))
-          .watch()
-          .map((rows) => {for (final f in rows) f.flockId: f.name});
-    });
-
-// 设备任务保存的是云端 ID，本地设备表以序列号为键。只订阅目标相关的缓存。
-final _targetCache = StreamProvider.autoDispose
-    .family<Map<(String, String), String>, RanchScope>((ref, scope) {
-      final db = ref.watch(ranchDatabaseProvider);
-      return (db.select(db.contractCache)..where(
-            (r) =>
-                r.accountId.equals(scope.userId) &
-                r.ranchId.equals(scope.ranchId) &
-                r.cacheKey.isIn(const [
-                  'cloud:devices',
-                  'cloud:flocks',
-                  'cloud:fixed-assets',
-                  'cloud:fixed_assets',
-                ]),
-          ))
-          .watch()
-          .map((rows) {
-            final values = <(String, String), String>{};
-            for (final row in rows) {
-              final type = switch (row.cacheKey) {
-                'cloud:devices' => 'DEVICE',
-                'cloud:flocks' => 'FLOCK',
-                _ => 'FIXED_ASSET',
-              };
-              final items = jsonDecode(row.json);
-              if (items is! List) continue;
-              for (final item in items.whereType<Map>()) {
-                final id = item['id'];
-                final value = item[type == 'DEVICE' ? 'device_sn' : 'name'];
-                if (id is String &&
-                    value is String &&
-                    value.trim().isNotEmpty) {
-                  values[(type, id)] = value.trim();
-                }
-              }
-            }
-            return values;
-          });
-    });
-
 DateTime? _historyDate(Map<String, dynamic> task) =>
     DateTime.tryParse(task['completed_at'] as String? ?? '') ??
     DateTime.tryParse(task['planned_date'] as String? ?? '');
+
+typedef _TaskZone = ({String id, String name, Color color});
+typedef _TaskLocation = ({String? target, _TaskZone? zone});
 
 class FarmTasksPage extends ConsumerStatefulWidget {
   const FarmTasksPage({
@@ -228,7 +177,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
       final denied = Center(child: Text(tr('permissionDenied')));
       return widget.embedded ? denied : Scaffold(body: denied);
     }
-    final tasks = ref.watch(_tasksProvider(scope));
+    final tasks = ref.watch(farmTasksProvider(scope));
     final mutations = ref.watch(_changesProvider(scope));
     final changes = <String, OfflineFieldQueueData>{};
     for (final row in mutations.valueOrNull ?? <OfflineFieldQueueData>[]) {
@@ -259,39 +208,36 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         : changes.keys.toSet().difference({
             for (final t in allowed) t['id'] as String,
           }).length;
-    final types = visible.map((t) => t['target_type']).toSet();
-    final zones = <String, String>{
-      if (types.contains('ZONE'))
-        for (final z
-            in ref.watch(ranchCachedZonesProvider(scope)).valueOrNull ??
-                const <LocalZone>[])
-          z.zoneId: z.name,
+    final targets = ref.watch(taskTargetsProvider(scope));
+    final zones = {
+      for (final z
+          in ref.watch(ranchCachedZonesProvider(scope)).valueOrNull ??
+              const <LocalZone>[])
+        z.zoneId: z.name,
     };
-    final devices = <String, String>{
-      if (types.contains('DEVICE'))
-        for (final d
-            in ref.watch(ranchCachedDevicesProvider(scope)).valueOrNull ??
-                const <LocalDevice>[])
-          d.deviceSn: d.name,
-    };
-    final flocks = types.contains('FLOCK')
-        ? ref.watch(_flockNames(scope)).valueOrNull
-        : null;
-    final cache = types.any(const {'DEVICE', 'FLOCK', 'FIXED_ASSET'}.contains)
-        ? ref.watch(_targetCache(scope)).valueOrNull
-        : null;
-    String? targetName(Map<String, dynamic> task) {
-      final type = task['target_type'] as String? ?? 'NONE';
-      final id = task['target_id'] as String? ?? '';
-      final cached = cache?[(type, id)];
-      final name = switch (type) {
-        'ZONE' => zones[id],
-        'FLOCK' => flocks?[id] ?? cached,
-        'DEVICE' => devices[cached ?? id],
-        'FIXED_ASSET' => cached ?? tr('taskFixedAsset'),
-        _ => null,
-      };
-      return name == null || name.trim().isEmpty || name == id ? null : name;
+    final today = ranchDay(
+      DateTime.now(),
+      member.ranch['time_zone'] as String?,
+    );
+    _TaskLocation location(Map<String, dynamic> task) {
+      final target = targets[task['id']];
+      final name = target?.name?.trim();
+      final zoneId = target?.zoneId;
+      final zone = zones[zoneId];
+      return (
+        target: name != null && name.isNotEmpty && name != task['target_id']
+            ? name
+            : task['target_type'] == 'FIXED_ASSET'
+            ? tr('taskFixedAsset')
+            : null,
+        zone: zoneId == null || zone == null || zone.isEmpty || zone == zoneId
+            ? null
+            : (
+                id: zoneId,
+                name: zone,
+                color: MoxtonColors.zoneColor(zoneId, zones.keys),
+              ),
+      );
     }
 
     final bottomInset = math.max(
@@ -365,17 +311,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
                   MoxtonFlatSection(
                     children: [
                       for (final task in visible)
-                        _closedRow(
-                          task,
-                          targetName(task),
-                          task['target_type'] == 'ZONE' &&
-                                  zones.containsKey(task['target_id'])
-                              ? MoxtonColors.zoneColor(
-                                  task['target_id'] as String,
-                                  zones.keys,
-                                )
-                              : null,
-                        ),
+                        _closedRow(task, location(task)),
                     ],
                   )
                 else
@@ -388,14 +324,8 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
                         task,
                         changes[task['id']],
                         !_closed && member.canOperateTasks,
-                        targetName(task),
-                        task['target_type'] == 'ZONE' &&
-                                zones.containsKey(task['target_id'])
-                            ? MoxtonColors.zoneColor(
-                                task['target_id'] as String,
-                                zones.keys,
-                              )
-                            : null,
+                        location(task),
+                        today,
                       ),
                     ),
               ],
@@ -460,22 +390,77 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     );
   }
 
-  int _overdueDays(Map<String, dynamic> task) {
-    final raw = task['planned_date'] as String?;
-    if (raw == null || raw.isEmpty) return 0;
-    final parsed = DateTime.tryParse(raw);
-    if (parsed == null) return 0;
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final planned = DateTime(parsed.year, parsed.month, parsed.day);
-    return today.isAfter(planned) ? today.difference(planned).inDays : 0;
+  Widget _zoneBadge(
+    Map<String, dynamic> task,
+    _TaskZone zone, {
+    bool detail = false,
+  }) {
+    final current = scope;
+    return Tooltip(
+      message: RanchStrings.of(
+        context,
+      ).text('taskShowZone', {'zone': zone.name}),
+      child: MoxtonZoneBadge(
+        key: ValueKey('task-${detail ? "detail-" : ""}zone-${task['id']}'),
+        label: zone.name,
+        color: zone.color,
+        onTap: () {
+          if (ref.read(activeRanchScopeProvider) != current ||
+              ref
+                      .read(activeRanchMembershipProvider)
+                      ?.canSeeTask(current, task) !=
+                  true) {
+            return;
+          }
+          Navigator.of(context, rootNavigator: true).push<String>(
+            MaterialPageRoute<String>(
+              builder: (_) => RanchMapWorkspacePage(
+                scope: current,
+                selectedZoneId: zone.id,
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
-  Widget _closedRow(
+  void _showDetails(
     Map<String, dynamic> task,
-    String? target,
-    Color? zoneColor,
+    _TaskLocation location,
+    String plan,
+    Widget status,
   ) {
+    final notes = (task['notes'] as String? ?? '').trim();
+    final tr = RanchStrings.of(context).text;
+    showMoxtonSheet<void>(
+      context,
+      (_) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            task['title'] as String,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: MoxtonSpacing.iconGap),
+          status,
+          if (location.target case final name?) Text(name),
+          if (location.zone case final zone?)
+            _zoneBadge(task, zone, detail: true),
+          if (plan.isNotEmpty) Text(plan),
+          if (task['weather_sensitive'] == true)
+            Text(tr('taskWeatherSensitive')),
+          if (notes.isNotEmpty) ...[
+            const SizedBox(height: MoxtonSpacing.iconGap),
+            Text(notes),
+          ],
+        ],
+      ),
+      title: tr('taskDetail'),
+    );
+  }
+
+  Widget _closedRow(Map<String, dynamic> task, _TaskLocation location) {
     final tr = RanchStrings.of(context).text;
     final status = task['status'] as String? ?? 'DONE';
     final isCancelled = status == 'CANCELLED';
@@ -491,11 +476,18 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     ].join(' · ');
     final plan = [
       if (task['planned_date'] != null) task['planned_date'],
-      ?target,
+      ?location.target,
       if (result.isNotEmpty) result,
     ].join(' · ');
     final notes = (task['notes'] as String? ?? '').trim();
     return MoxtonFlatListRow(
+      onTap: () => _showDetails(
+        task,
+        (target: null, zone: location.zone),
+        plan,
+        Text(tr('taskStatus_$status')),
+      ),
+      meta: location.zone == null ? null : _zoneBadge(task, location.zone!),
       title: task['title'] as String,
       subtitle: [
         if (plan.isNotEmpty) plan,
@@ -514,9 +506,10 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     Map<String, dynamic> task,
     OfflineFieldQueueData? row,
     bool operate,
-    String? target,
-    Color? zoneColor,
+    _TaskLocation location,
+    DateTime today,
   ) {
+    final target = location.target;
     final tr = RanchStrings.of(context).text;
     final pending = row?.status == 'pending';
     final status = pending
@@ -525,7 +518,9 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     final start = status == 'TODO';
     final done = status == 'DONE';
     final failed = row?.status == 'failed';
-    final overdueDays = !done && status != 'CANCELLED' ? _overdueDays(task) : 0;
+    final overdueDays = !done && status != 'CANCELLED'
+        ? taskOverdueDays(task, today)
+        : 0;
     final canAct =
         operate &&
         !failed &&
@@ -590,6 +585,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         start ? _quickSwipeCommit(task, true) : _advance(task, false),
       ),
       child: MoxtonCard(
+        onTap: () => _showDetails(task, location, plan, statusWidget),
         borderColor: overdueDays > 0
             ? MoxtonColors.error.withValues(alpha: 0.45)
             : MoxtonColors.border,
@@ -608,28 +604,28 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
               ),
               status: statusWidget,
             ),
-            if (target != null || task['weather_sensitive'] == true) ...[
+            if (location.zone != null ||
+                target != null ||
+                task['weather_sensitive'] == true) ...[
               const SizedBox(height: MoxtonSpacing.iconGap),
               Wrap(
                 spacing: MoxtonSpacing.iconGap,
                 runSpacing: MoxtonSpacing.inline,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (location.zone case final zone?) _zoneBadge(task, zone),
                   if (target != null)
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
                           switch (task['target_type']) {
-                            'ZONE' => Icons.circle,
                             'FLOCK' => Icons.pets_outlined,
                             'DEVICE' => Icons.sensors_outlined,
                             _ => Icons.inventory_2_outlined,
                           },
-                          color: zoneColor ?? MoxtonColors.textSecondary,
-                          size: zoneColor == null
-                              ? MoxtonIconSize.small
-                              : MoxtonSpacing.iconGap,
+                          color: MoxtonColors.textSecondary,
+                          size: MoxtonIconSize.small,
                         ),
                         const SizedBox(width: MoxtonSpacing.iconGap),
                         Flexible(

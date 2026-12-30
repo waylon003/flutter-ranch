@@ -12,6 +12,7 @@ import 'package:ranch_core/ranch_core.dart';
 import 'package:ranch_data/ranch_data.dart';
 import 'package:ranch_ui/ranch_ui.dart';
 
+import 'farm_tasks_page.dart';
 import 'field_mutation_feedback.dart';
 import 'field_mutation_sync.dart';
 import 'field_photo.dart';
@@ -19,6 +20,8 @@ import 'identity_pages.dart';
 import 'inventory_application_sheet.dart';
 import 'ranch_database_provider.dart';
 import 'ranch_pages.dart';
+import 'ranch_day.dart';
+import 'task_targets.dart';
 import 'zone_geometry.dart';
 import 'zone_repository.dart';
 import 'map_interaction.dart';

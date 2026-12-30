@@ -502,6 +502,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
       await repository.refresh(widget.scope);
       if (!mounted) return;
       ref.invalidate(ranchZoneMapContextProvider(widget.scope));
+      if (showSpinner) ref.invalidate(_mapTaskRefresh(widget.scope));
       await repository.refreshMapSummary(widget.scope);
       if (!mounted) return;
       ref.invalidate(ranchZoneMapSummaryProvider(widget.scope));
@@ -792,6 +793,53 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
     }
   }
 
+  Widget _taskBadge(RanchScope scope, ({int open, int overdue}) counts) {
+    final tr = RanchStrings.of(context).text;
+    final hasOverdue = counts.overdue > 0;
+    return Semantics(
+      button: true,
+      hint: tr('farmTasks'),
+      child: InkWell(
+        key: const ValueKey('map-zone-pending-tasks-badge'),
+        onTap: () => Navigator.of(context, rootNavigator: true).push<void>(
+          MaterialPageRoute<void>(builder: (_) => FarmTasksPage(scope: scope)),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: kMinInteractiveDimension,
+          ),
+          child: Center(
+            widthFactor: 1,
+            child: MoxtonStatusBadge(
+              label: tr(
+                hasOverdue
+                    ? 'mapZoneOverdueTasks'
+                    : counts.open == 1
+                    ? 'mapZonePendingTask'
+                    : 'mapZonePendingTasks',
+                {'count': counts.open, 'overdue': counts.overdue},
+              ),
+              color: hasOverdue ? MoxtonColors.error : MoxtonColors.warning,
+              icon: hasOverdue ? Icons.schedule : Icons.task_alt_outlined,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _createTask(LocalZone zone) async {
+    final scope = widget.scope;
+    final saved = await showMoxtonSheet<bool>(
+      context,
+      (_) => _ZoneTaskForm(scope: scope, zone: zone),
+      title: RanchStrings.of(context).text('taskCreate'),
+    );
+    if (saved == true && mounted && widget.scope == scope) {
+      identityMessage(context, RanchStrings.of(context).text('taskCreated'));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context), scope = widget.scope;
@@ -880,12 +928,19 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
         (selectedSummary?.areaHa != null && selectedSummary!.areaHa! > 0)
         ? selectedSummary.areaHa!
         : ZoneDrawing(selectedPoints).hectares;
-    final selectedPendingTasks = selected == null
-        ? 0
-        : mapContext.pendingTasksForZone(
+    final member = ref.watch(activeRanchScopeProvider) == scope
+        ? ref.watch(activeRanchMembershipProvider)
+        : null;
+    final taskCounts = selected != null && member != null && member.canReadTasks
+        ? _zoneTasks(
+            ref,
+            scope,
+            member,
             selected.zoneId,
-            selectedFlocks.map((f) => f.id),
-          );
+            selectedSummary,
+            mapSummary,
+          )
+        : (open: 0, overdue: 0);
     final nextNewZoneColor = MoxtonColors
         .zonePalette[zones.length % MoxtonColors.zonePalette.length];
     final safePadding = MediaQuery.paddingOf(context);
@@ -984,7 +1039,9 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                         (_error != null ? 140.0 : 0.0) +
                         128.0;
                     final drawerContentMaxHeight = math.max(
-                      kMinInteractiveDimension * 2,
+                      // 分区标题、摘要和待办按钮在小屏离线提示上方仍能完整显示。
+                      kMinInteractiveDimension * 2 +
+                          (taskCounts.open > 0 ? MoxtonSpacing.card * 2 : 0),
                       constraints.maxHeight - reservedHeight,
                     );
                     return Column(
@@ -1275,6 +1332,20 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                                 overflow: TextOverflow.ellipsis,
                                               ),
                                             ),
+                                            if (_canCreateTask(member))
+                                              IconButton(
+                                                key: const ValueKey(
+                                                  'map-zone-create-task',
+                                                ),
+                                                tooltip: strings.text(
+                                                  'taskCreate',
+                                                ),
+                                                icon: const Icon(
+                                                  Icons.add_task,
+                                                ),
+                                                onPressed: () =>
+                                                    _createTask(selected),
+                                              ),
                                             IconButton(
                                               tooltip: strings.text(
                                                 'mapCloseDetails',
@@ -1300,7 +1371,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                                     MoxtonType.figures,
                                               ),
                                         ),
-                                        if (selectedPendingTasks > 0 ||
+                                        if (taskCounts.open > 0 ||
                                             selectedSummary?.dsePerHa !=
                                                 null) ...[
                                           const SizedBox(
@@ -1310,21 +1381,8 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                             spacing: MoxtonSpacing.iconGap,
                                             runSpacing: MoxtonSpacing.inline,
                                             children: [
-                                              if (selectedPendingTasks > 0)
-                                                MoxtonStatusBadge(
-                                                  key: const ValueKey(
-                                                    'map-zone-pending-tasks-badge',
-                                                  ),
-                                                  label: strings.text(
-                                                    'mapZonePendingTasks',
-                                                    {
-                                                      'count':
-                                                          selectedPendingTasks,
-                                                    },
-                                                  ),
-                                                  color: MoxtonColors.warning,
-                                                  icon: Icons.task_alt_outlined,
-                                                ),
+                                              if (taskCounts.open > 0)
+                                                _taskBadge(scope, taskCounts),
                                               if (selectedSummary?.dsePerHa !=
                                                   null)
                                                 MoxtonStatusBadge(
@@ -2031,6 +2089,186 @@ class _ZoneTransferSheetState extends State<_ZoneTransferSheet> {
               ),
             ),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+// 仅在选中分区时刷新；离线时保留与任务中心相同的可见清单。
+final _mapTaskRefresh = FutureProvider.autoDispose.family<void, RanchScope>((
+  ref,
+  scope,
+) async {
+  ref.watch(ranchZoneMapRefreshProvider(scope));
+  final member = ref.watch(activeRanchMembershipProvider);
+  if (member == null ||
+      !member.canReadTasks ||
+      ref.watch(activeRanchScopeProvider) != scope) {
+    return;
+  }
+  await ref.watch(ranchFieldMutationSyncProvider).refreshTasks(scope, member);
+});
+
+({int open, int overdue}) _zoneTasks(
+  WidgetRef ref,
+  RanchScope scope,
+  RanchMembership member,
+  String zoneId,
+  ZoneMapZoneSummary? zone,
+  ZoneMapSummary? summary,
+) {
+  ref.watch(_mapTaskRefresh(scope));
+  final tasks = ref.watch(farmTasksProvider(scope)).valueOrNull ?? const [];
+  final targets = ref.watch(taskTargetsProvider(scope));
+  final today = ranchDay(DateTime.now(), member.ranch['time_zone'] as String?);
+  final flockIds = zone?.flocks.map((f) => f.id).toSet();
+  final deviceIds = summary?.devices
+      .where((d) => d.zoneId == zoneId)
+      .map((d) => d.id)
+      .toSet();
+  var open = 0, overdue = 0;
+  for (final task in tasks) {
+    if (!member.canSeeTask(scope, task) ||
+        !const {'TODO', 'IN_PROGRESS'}.contains(task['status'])) {
+      continue;
+    }
+    // 地图汇总含尚未同步的整群转场，优先按当前地图归属统计。
+    final matches = switch (task['target_type']) {
+      'FLOCK' when flockIds != null => flockIds.contains(task['target_id']),
+      'DEVICE' when summary?.devices.isNotEmpty == true => deviceIds!.contains(
+        task['target_id'],
+      ),
+      _ => targets[task['id']]?.zoneId == zoneId,
+    };
+    if (!matches) continue;
+    open++;
+    if (taskOverdueDays(task, today) > 0) overdue++;
+  }
+  return (open: open, overdue: overdue);
+}
+
+bool _canCreateTask(RanchMembership? member) =>
+    switch (member?.effectivePerms['task']) {
+      {'level': 'admin'} => true,
+      _ => false,
+    };
+
+class _ZoneTaskForm extends ConsumerStatefulWidget {
+  const _ZoneTaskForm({required this.scope, required this.zone});
+  final RanchScope scope;
+  final LocalZone zone;
+
+  @override
+  ConsumerState<_ZoneTaskForm> createState() => _ZoneTaskFormState();
+}
+
+class _ZoneTaskFormState extends ConsumerState<_ZoneTaskForm> {
+  final _title = TextEditingController();
+  final _uuid = newFieldUuid();
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final scope = widget.scope;
+    final member = ref.read(activeRanchMembershipProvider);
+    if (_saving ||
+        ref.read(activeRanchScopeProvider) != scope ||
+        !_canCreateTask(member)) {
+      return;
+    }
+    final title = _title.text.trim();
+    if (title.isEmpty) {
+      setState(() => _error = 'taskTitleRequired');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final response = await ref
+          .read(cloudHttpClientProvider)
+          .request(
+            'POST',
+            '/ranches/${Uri.encodeComponent(scope.ranchId)}/tasks',
+            scope: scope,
+            body: {
+              'title': title,
+              'client_uuid': _uuid,
+              'target_type': 'ZONE',
+              'target_id': widget.zone.zoneId,
+              if (member!.effectivePerms['task']['scope'] == 'assigned_only')
+                'assignee_user_id': scope.userId,
+            },
+          );
+      if (!mounted || ref.read(activeRanchScopeProvider) != scope) return;
+      // 创建已成功。缓存写入失败只刷新清单，不让用户重复提交。
+      try {
+        final task =
+            jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+        if (ref.read(activeRanchMembershipProvider)?.canSeeTask(scope, task) ==
+            true) {
+          final db = ref.read(ranchDatabaseProvider);
+          await db.transaction(() async {
+            final tasks = await db.cachedTasks(scope);
+            await db.saveTasks(scope, [
+              task,
+              ...tasks.where((t) => t['id'] != task['id']),
+            ]);
+          });
+        }
+      } on Object {
+        if (mounted) ref.invalidate(_mapTaskRefresh(scope));
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = switch (error) {
+            RanchFailure(kind: FailureKind.forbidden) => 'permissionDenied',
+            RanchFailure(kind: FailureKind.network) => 'onlineRequired',
+            _ => 'failureGeneric',
+          };
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tr = RanchStrings.of(context).text;
+    if (ref.watch(activeRanchScopeProvider) != widget.scope ||
+        !_canCreateTask(ref.watch(activeRanchMembershipProvider))) {
+      return Text(tr('permissionDenied'));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MoxtonZoneBadge(label: widget.zone.name),
+        const SizedBox(height: MoxtonSpacing.iconGap),
+        TextFormField(
+          key: const ValueKey('map-zone-task-title'),
+          controller: _title,
+          maxLength: 120,
+          enabled: !_saving,
+          decoration: InputDecoration(labelText: tr('taskTitle')),
+          onFieldSubmitted: (_) => _save(),
+        ),
+        if (_error != null)
+          Text(tr(_error!), style: const TextStyle(color: MoxtonColors.error)),
+        const SizedBox(height: MoxtonSpacing.tight),
+        FilledButton(
+          key: const ValueKey('map-zone-task-submit'),
+          onPressed: _saving ? null : _save,
+          child: Text(tr('save')),
         ),
       ],
     );

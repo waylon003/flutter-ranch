@@ -11,16 +11,14 @@ class MoxtonWeatherDayItem {
     required this.tempRangeLabel,
     required this.rainSummary,
     required this.rainWarning,
-    this.lowC,
-    this.highC,
+    this.dry = false,
   });
 
   final String dateLabel;
   final String tempRangeLabel;
   final String rainSummary;
   final bool rainWarning;
-  final double? lowC;
-  final double? highC;
+  final bool dry;
 }
 
 /// 首页顶栏紧凑天气胶囊（图标 + 温度，降雨预警时以琥珀色点缀，点击展开 7 日预报）。
@@ -303,7 +301,7 @@ class MoxtonWeatherForecastSheetContent extends StatelessWidget {
   const MoxtonWeatherForecastSheetContent({
     required this.currentTemperature,
     required this.currentCondition,
-    required this.metricsSummary,
+    required this.metrics,
     required this.forecastHeader,
     required this.rainAlertTag,
     required this.days,
@@ -313,7 +311,7 @@ class MoxtonWeatherForecastSheetContent extends StatelessWidget {
 
   final String currentTemperature;
   final String currentCondition;
-  final String metricsSummary;
+  final List<String> metrics;
   final String forecastHeader;
   final String rainAlertTag;
   final String? rainBannerText;
@@ -322,21 +320,6 @@ class MoxtonWeatherForecastSheetContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final lows = [
-      for (final d in days)
-        if (d.lowC != null) d.lowC!,
-    ];
-    final highs = [
-      for (final d in days)
-        if (d.highC != null) d.highC!,
-    ];
-    final hasTempScale = lows.isNotEmpty && highs.isNotEmpty;
-    final minWeek = hasTempScale ? lows.reduce((a, b) => a < b ? a : b) : 0.0;
-    final maxWeek = hasTempScale ? highs.reduce((a, b) => a > b ? a : b) : 1.0;
-    final tempSpan = (maxWeek - minWeek).abs() < 0.5
-        ? 1.0
-        : (maxWeek - minWeek);
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -356,8 +339,6 @@ class MoxtonWeatherForecastSheetContent extends StatelessWidget {
                     Expanded(
                       child: Text(
                         currentCondition,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: text.titleMedium?.copyWith(
                           color: MoxtonColors.textSecondary,
                         ),
@@ -366,14 +347,21 @@ class MoxtonWeatherForecastSheetContent extends StatelessWidget {
                   ],
                 ],
               ),
-              if (metricsSummary.isNotEmpty) ...[
+              if (metrics.isNotEmpty) ...[
                 const SizedBox(height: MoxtonSpacing.inline),
-                Text(
-                  metricsSummary,
-                  style: text.bodySmall?.copyWith(
-                    color: MoxtonColors.textMuted,
-                    fontFeatures: MoxtonType.figures,
-                  ),
+                Wrap(
+                  spacing: MoxtonSpacing.tight,
+                  runSpacing: MoxtonSpacing.inline,
+                  children: [
+                    for (final metric in metrics)
+                      Text(
+                        metric,
+                        style: text.bodySmall?.copyWith(
+                          color: MoxtonColors.textMuted,
+                          fontFeatures: MoxtonType.figures,
+                        ),
+                      ),
+                  ],
                 ),
               ],
             ],
@@ -400,194 +388,94 @@ class MoxtonWeatherForecastSheetContent extends StatelessWidget {
           const SizedBox(height: MoxtonSpacing.iconGap),
           for (var i = 0; i < days.length; i++) ...[
             if (i > 0) const Divider(),
-            Builder(
-              builder: (context) {
-                final day = days[i];
-                final hasRain =
-                    day.rainSummary.trim().isNotEmpty &&
-                    day.rainSummary.trim() != '—';
-                final showBar =
-                    hasTempScale && day.lowC != null && day.highC != null;
-                final startFrac = showBar
-                    ? ((day.lowC! - minWeek) / tempSpan).clamp(0.0, 0.92)
-                    : 0.0;
-                final endFrac = showBar
-                    ? ((day.highC! - minWeek) / tempSpan).clamp(
-                        startFrac + 0.08,
-                        1.0,
-                      )
-                    : 1.0;
-                final scale = MediaQuery.textScalerOf(context).scale(13);
-                final dateWidth = scale > 15.5 ? 102.0 : 84.0;
-                final tempWidth = scale > 15.5 ? 38.0 : 32.0;
-
-                Widget buildTempBar() => LayoutBuilder(
-                  builder: (context, barBox) {
-                    final w = barBox.maxWidth;
-                    if (!w.isFinite || w <= 0) {
-                      return const SizedBox(height: 6);
-                    }
-                    final minBar = w < 6.0 ? w : 6.0;
-                    final left = (w * startFrac).clamp(
-                      0.0,
-                      (w - minBar).clamp(0.0, w),
-                    );
-                    final maxBar = (w - left).clamp(minBar, w);
-                    final barWidth = (w * (endFrac - startFrac)).clamp(
-                      minBar,
-                      maxBar,
-                    );
-                    return SizedBox(
-                      height: 6,
-                      child: Stack(
-                        children: [
-                          Container(
-                            decoration: BoxDecoration(
-                              color: MoxtonColors.surface,
-                              borderRadius: BorderRadius.circular(
-                                MoxtonRadius.pill,
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            left: left,
-                            width: barWidth,
-                            top: 0,
-                            bottom: 0,
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: day.rainWarning
-                                    ? MoxtonColors.warning
-                                    : MoxtonColors.accentBright,
-                                borderRadius: BorderRadius.circular(
-                                  MoxtonRadius.pill,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                );
-
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (showBar)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            SizedBox(
-                              width: dateWidth,
-                              child: Text(
-                                day.dateLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: text.bodySmall?.copyWith(
-                                  color: MoxtonColors.textPrimary,
-                                  fontWeight: FontWeight.w600,
-                                  fontFeatures: MoxtonType.figures,
-                                ),
-                              ),
-                            ),
-                            SizedBox(
-                              width: tempWidth,
-                              child: Text(
-                                '${day.lowC!.round()}°',
-                                maxLines: 1,
-                                textAlign: TextAlign.end,
-                                style: text.bodySmall?.copyWith(
-                                  color: MoxtonColors.textSecondary,
-                                  fontFeatures: MoxtonType.figures,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: MoxtonSpacing.iconGap),
-                            Expanded(child: buildTempBar()),
-                            const SizedBox(width: MoxtonSpacing.iconGap),
-                            SizedBox(
-                              width: tempWidth,
-                              child: Text(
-                                '${day.highC!.round()}°',
-                                maxLines: 1,
-                                textAlign: TextAlign.end,
-                                style: text.bodySmall?.copyWith(
-                                  color: MoxtonColors.textPrimary,
-                                  fontWeight: FontWeight.w600,
-                                  fontFeatures: MoxtonType.figures,
-                                ),
-                              ),
-                            ),
-                          ],
-                        )
-                      else
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                day.dateLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: text.bodySmall?.copyWith(
-                                  color: MoxtonColors.textPrimary,
-                                  fontWeight: FontWeight.w600,
-                                  fontFeatures: MoxtonType.figures,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: MoxtonSpacing.tight),
-                            Text(
-                              day.tempRangeLabel,
-                              maxLines: 1,
-                              style: text.bodySmall?.copyWith(
-                                color: MoxtonColors.textPrimary,
-                                fontFeatures: MoxtonType.figures,
-                              ),
-                            ),
-                          ],
-                        ),
-                      if (hasRain || day.rainWarning) ...[
-                        const SizedBox(height: MoxtonSpacing.inline),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Icon(
-                              Icons.water_drop_outlined,
-                              size: 12,
-                              color: day.rainWarning
-                                  ? MoxtonColors.warning
-                                  : MoxtonColors.info,
-                            ),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                hasRain ? day.rainSummary : rainAlertTag,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: text.labelSmall?.copyWith(
-                                  color: day.rainWarning
-                                      ? MoxtonColors.warning
-                                      : MoxtonColors.info,
-                                  fontWeight: FontWeight.w600,
-                                  fontFeatures: MoxtonType.figures,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                );
-              },
-            ),
+            _WeatherRow(day: days[i], rainAlertTag: rainAlertTag),
           ],
         ],
       ],
+    );
+  }
+}
+
+class _WeatherRow extends StatelessWidget {
+  const _WeatherRow({required this.day, required this.rainAlertTag});
+
+  final MoxtonWeatherDayItem day;
+  final String rainAlertTag;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final missing = day.rainSummary.isEmpty || day.rainSummary == '—';
+    final muted = !day.rainWarning && (day.dry || missing);
+    final color = day.rainWarning
+        ? MoxtonColors.warning
+        : muted
+        ? MoxtonColors.textMuted
+        : MoxtonColors.info;
+    final rain = missing && day.rainWarning ? rainAlertTag : day.rainSummary;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: MoxtonSpacing.iconGap),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 30,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(day.dateLabel, style: text.bodySmall),
+            ),
+          ),
+          const SizedBox(width: MoxtonSpacing.inline),
+          Expanded(
+            flex: 44,
+            child: Row(
+              children: [
+                if (!muted) ...[
+                  Icon(
+                    Icons.water_drop_outlined,
+                    size: MoxtonIconSize.small,
+                    color: color,
+                  ),
+                  const SizedBox(width: MoxtonSpacing.inline),
+                ],
+                Flexible(
+                  child: Semantics(
+                    label: day.rainWarning && !missing ? rainAlertTag : null,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        rain,
+                        style: text.bodyMedium?.copyWith(
+                          fontFeatures: MoxtonType.figures,
+                          color: color,
+                          fontWeight: muted
+                              ? FontWeight.normal
+                              : FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: MoxtonSpacing.inline),
+          Expanded(
+            flex: 26,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerEnd,
+              child: Text(
+                day.tempRangeLabel,
+                style: text.bodySmall?.copyWith(
+                  fontFeatures: MoxtonType.figures,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
