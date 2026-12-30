@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -29,6 +30,12 @@ type ObjectStorage interface {
 	Put(context.Context, string, io.Reader, int64, string) error
 	PresignGet(context.Context, string, time.Duration) (string, error)
 }
+
+// 可选能力。普通对象存储无需实现图片处理。
+type ThumbnailStorage interface {
+	PresignThumbnail(context.Context, string, time.Duration) (string, error)
+}
+
 type S3Config struct {
 	Endpoint, AccessKey, SecretKey, SessionToken, Region, Bucket string
 	Secure, PathStyle                                            bool
@@ -36,6 +43,7 @@ type S3Config struct {
 type S3Storage struct {
 	client *minio.Client
 	bucket string
+	oss    bool
 }
 
 func NewS3(cfg S3Config) (*S3Storage, error) {
@@ -50,7 +58,9 @@ func NewS3(cfg S3Config) (*S3Storage, error) {
 	if err != nil {
 		return nil, errors.New("invalid S3 configuration")
 	}
-	return &S3Storage{client, cfg.Bucket}, nil
+	host := strings.ToLower(client.EndpointURL().Hostname())
+	oss := strings.HasPrefix(host, "oss-") && strings.HasSuffix(host, ".aliyuncs.com")
+	return &S3Storage{client: client, bucket: cfg.Bucket, oss: oss}, nil
 }
 func (s *S3Storage) PresignPut(ctx context.Context, key, contentType string, size int64, hash string, ttl time.Duration) (string, map[string]string, error) {
 	raw, err := hex.DecodeString(hash)
@@ -85,7 +95,19 @@ func (s *S3Storage) Put(ctx context.Context, key string, r io.Reader, size int64
 	return err
 }
 func (s *S3Storage) PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error) {
-	u, err := s.client.PresignedGetObject(ctx, s.bucket, key, ttl, nil)
+	return s.presign(ctx, key, ttl, nil)
+}
+
+func (s *S3Storage) PresignThumbnail(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if !s.oss {
+		return s.PresignGet(ctx, key, ttl)
+	}
+	// 处理参数必须在签名前传入，不能追加到已签发的 URL。
+	return s.presign(ctx, key, ttl, url.Values{"x-oss-process": {"image/resize,m_fill,w_168,h_168/quality,q_80"}})
+}
+
+func (s *S3Storage) presign(ctx context.Context, key string, ttl time.Duration, params url.Values) (string, error) {
+	u, err := s.client.PresignedGetObject(ctx, s.bucket, key, ttl, params)
 	if err != nil {
 		return "", err
 	}

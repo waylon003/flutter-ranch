@@ -236,6 +236,13 @@ func TestFixedAssetPrivatePhotos(t *testing.T) {
 	h.put(up, data)
 	h.call("POST", path+"/photo-uploads/"+id+"/complete", worker.token, gin.H{"completion_token": up["completion_token"]}, 200)
 	signed := h.call("GET", path+download, viewer.token, nil, 200)
+	h.download(path+download+"?variant=original", viewer.token, data)
+	h.download(path+download+"?variant=thumb", viewer.token, data)
+	for _, query := range []string{"?variant=preview", "?variant=", "?variant=thumb&variant=original"} {
+		if failure := h.call("GET", path+download+query, viewer.token, nil, 400); failure["code"] != "INVALID_PHOTO_VARIANT" {
+			t.Fatal(failure)
+		}
+	}
 	resp, err := http.Get(p.S(signed, "download_url"))
 	if err != nil {
 		t.Fatal(err)
@@ -251,6 +258,7 @@ func TestFixedAssetPrivatePhotos(t *testing.T) {
 	h.call("DELETE", path+photo, worker.token, nil, 403)
 	h.call("PATCH", root(ranch)+"/members/"+member, owner.token, gin.H{"module_perms": gin.H{"asset": gin.H{"level": "none"}}}, 200)
 	h.call("GET", path+download, viewer.token, nil, 403)
+	h.call("GET", path+download+"?variant=thumb", viewer.token, nil, 403)
 	removed := h.call("DELETE", path+photo, owner.token, nil, 200)
 	if string(p.JSON(removed["photos"])) != `["old.jpg"]` || p.I(removed, "version") != 2 {
 		t.Fatal(removed)
