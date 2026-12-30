@@ -224,6 +224,13 @@ func (s *UploadService) SubmitFeedback(r *Request) (any, error) {
 
 // SignPhotoDownload 仅接受业务层按当前资源构造并核对过归属的私有对象键。
 func (a *App) SignPhotoDownload(r *Request, key string) (any, error) {
+	variant := "original"
+	if values, ok := r.C.GetQueryArray("variant"); ok {
+		if len(values) != 1 || (values[0] != "original" && values[0] != "thumb") {
+			return nil, apierror.New(400, "INVALID_PHOTO_VARIANT", "variant 仅允许 original 或 thumb。")
+		}
+		variant = values[0]
+	}
 	if a.Storage == nil {
 		return nil, apierror.New(503, "OBJECT_STORAGE_UNAVAILABLE", "对象存储未配置。")
 	}
@@ -232,9 +239,14 @@ func (a *App) SignPhotoDownload(r *Request, key string) (any, error) {
 		return nil, NotFound()
 	}
 	_ = body.Close()
-	url, err := a.Storage.PresignGet(r.Context(), key, 5*time.Minute)
+	sign := a.Storage.PresignGet
+	if thumbnails, ok := a.Storage.(ThumbnailStorage); ok && variant == "thumb" {
+		sign = thumbnails.PresignThumbnail
+	}
+	const ttl = 5 * time.Minute
+	url, err := sign(r.Context(), key, ttl)
 	if err != nil {
 		return nil, err
 	}
-	return gin.H{"download_url": url, "expires_at": a.Now().Add(5 * time.Minute).UTC()}, nil
+	return gin.H{"download_url": url, "expires_at": a.Now().Add(ttl).UTC()}, nil
 }

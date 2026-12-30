@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -39,11 +41,17 @@ final appCloudHttpClientProvider = Provider<CloudHttpClient>((ref) {
         .pauseAccount(previous.userId, expectedSession: previous),
     isPaused: (account) =>
         ref.read(ranchCloudPausedAccountsProvider).contains(account),
-    onForbidden: (scope) =>
-        ref.read(ranchCloudPausedRanchesProvider.notifier).state = {
-          ...ref.read(ranchCloudPausedRanchesProvider),
-          scope,
-        },
+    onForbidden: (scope) {
+      unawaited(
+        ref
+            .read(privatePhotoCacheProvider)
+            .clear(scope.userId, ranchId: scope.ranchId),
+      );
+      ref.read(ranchCloudPausedRanchesProvider.notifier).state = {
+        ...ref.read(ranchCloudPausedRanchesProvider),
+        scope,
+      };
+    },
   );
   ref.onDispose(client.close);
   return client;

@@ -1376,6 +1376,7 @@ paths:
     get:
       tags: [固定资产]
       operationId: signFixedAssetPhotoDownload
+      parameters: [{$ref: '#/components/parameters/PhotoVariant'}]
       summary: asset:read 为资产已关联且存在的私有照片签发 5 分钟下载链接
       responses:
         '200':
@@ -3271,6 +3272,7 @@ paths:
     get:
       tags: [任务]
       operationId: signFarmTaskPhotoDownload
+      parameters: [{$ref: '#/components/parameters/PhotoVariant'}]
       summary: task:read 为当前可见任务的已确认照片签发 5 分钟下载链接
       responses:
         '200':
@@ -3566,6 +3568,7 @@ paths:
     get:
       tags: [财务]
       operationId: signFinanceReceiptDownload
+      parameters: [{$ref: '#/components/parameters/PhotoVariant'}]
       summary: 为流水中已关联的私有收据签发短时下载地址
       responses: {'200': {description: 私有对象下载签名, content: {application/json: {schema: {type: object, required: [download_url, expires_at], properties: {download_url: {type: string, format: uri}, expires_at: {type: string, format: date-time}}}}}}, default: {$ref: '#/components/responses/Error'}}
 components:
@@ -3584,6 +3587,12 @@ components:
       name: X-Device-Session
       description: POST /api/sync/session 兑换的设备本地短时会话，不赋予云端设备所有权
   parameters:
+    PhotoVariant:
+      name: variant
+      in: query
+      required: false
+      description: 缺省为原图。thumb 返回 168×168 居中裁切的缩略图，不支持处理的存储回退为原图。链接有效期 5 分钟。非法值返回 400 INVALID_PHOTO_VARIANT。
+      schema: {type: string, enum: [original, thumb], default: original}
     RanchId:
       in: path
       name: ranchId

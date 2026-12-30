@@ -60,6 +60,8 @@ func TestFinanceReceiptUploadCompleteReplayAndPrivateDownload(t *testing.T) {
 	downPath := base + "/transactions/" + p.S(tx, "id") + "/receipts/" + photoID + "/download"
 	h.call("GET", base+"/transactions/"+p.ID()+"/receipts/"+photoID+"/download", viewer.token, nil, 404)
 	downloadResponse := h.request("GET", downPath, viewer.token, nil, nil)
+	h.download(downPath+"?variant=thumb", viewer.token, photo)
+	h.call("GET", downPath+"?variant=invalid", viewer.token, nil, 400)
 	if downloadResponse.Code != 200 {
 		t.Fatalf("download rejected: %s", downloadResponse.Body.String())
 	}

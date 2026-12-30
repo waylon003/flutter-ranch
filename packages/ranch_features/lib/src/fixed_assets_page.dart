@@ -14,6 +14,8 @@ import 'field_mutation_sync.dart';
 import 'field_photo.dart';
 import 'inventory_application_sheet.dart';
 import 'ranch_maps.dart';
+import 'private_photo.dart';
+import 'zone_repository.dart';
 
 typedef FixedAssetPhotoPicker =
     Future<String?> Function(RanchScope scope, ImageSource source);
@@ -45,6 +47,9 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
   String _tab = 'assets';
   String _group = '', _status = '';
   bool _loading = false;
+  bool _offline = false;
+  bool _hasSnapshot = false;
+  int _revision = 0;
   String? _error;
   RanchScope get scope => widget.scope;
   RanchStrings get strings => RanchStrings.of(context);
@@ -101,39 +106,113 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
         .toList(growable: false);
   }
 
+  @override
+  void didUpdateWidget(FixedAssetsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != scope) {
+      _reset();
+      Future.microtask(_load);
+    }
+  }
+
+  void _reset() {
+    _revision++;
+    _assets = [];
+    _flocks = [];
+    _zones = [];
+    _enterprises = [];
+    _queue = [];
+    _loading = _offline = _hasSnapshot = false;
+    _error = null;
+  }
+
+  void _display(AssetSnapshot snapshot, {required bool offline}) {
+    _assets = snapshot.assets;
+    _flocks = snapshot.flocks;
+    _zones = snapshot.zones;
+    _enterprises = snapshot.enterprises;
+    _hasSnapshot = true;
+    _offline = offline;
+  }
+
   Future<void> _load() async {
-    if (!_canRead) return;
-    ref.invalidate(mlaMarketIndicatorsProvider(scope));
+    if (!mounted || !_canRead || scope != ref.read(activeRanchScopeProvider)) {
+      return;
+    }
+    final current = scope;
+    final revision = ++_revision;
+    bool valid() =>
+        mounted &&
+        revision == _revision &&
+        current == ref.read(activeRanchScopeProvider) &&
+        _canRead;
+    final db = ref.read(ranchDatabaseProvider);
+    ref.invalidate(mlaMarketIndicatorsProvider(current));
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final assets = await _list('/fixed-assets');
-      final flocks = await _list('/flocks');
-      final zones = await _list('/zones');
-      final enterprises = await _list(
-        '/enterprises',
-      ).catchError((_) => <Map<String, dynamic>>[]);
-      final queue = await ref
-          .read(ranchDatabaseProvider)
-          .fieldMutationHistory(scope);
-      if (!mounted || scope != ref.read(activeRanchScopeProvider)) return;
-      setState(() {
-        _assets = assets;
-        _flocks = flocks;
-        _zones = zones;
-        _enterprises = enterprises;
-        _queue = queue
+      if (!_hasSnapshot) {
+        final cached = await db.readAssets(current).catchError((_) => null);
+        if (!valid()) return;
+        if (cached != null) setState(() => _display(cached, offline: true));
+      }
+      final queue = await db.fieldMutationHistory(current);
+      if (!valid()) return;
+      setState(
+        () => _queue = queue
             .where(
               (item) => item.kind != 'task_update' && item.status != 'synced',
             )
-            .toList();
-      });
-    } on RanchFailure catch (failure) {
-      if (mounted) setState(() => _error = failure.code);
+            .toList(),
+      );
+      if (ref.read(ranchInternetProvider).valueOrNull == false) {
+        setState(() => _offline = true);
+        return;
+      }
+      final assets = await _list('/fixed-assets');
+      if (!valid()) return;
+      final flocks = await _list('/flocks');
+      if (!valid()) return;
+      final zones = await _list('/zones');
+      if (!valid()) return;
+      final enterprises = await _list(
+        '/enterprises',
+      ).catchError((_) => <Map<String, dynamic>>[]);
+      if (!valid()) return;
+      final snapshot = AssetSnapshot(assets, flocks, zones, enterprises);
+      setState(() => _display(snapshot, offline: false));
+      try {
+        await db.saveAssets(current, snapshot);
+      } on Object {
+        // 本机存储不可用时仍保留本次在线结果。
+      }
+    } on Object catch (error) {
+      if (!valid()) return;
+      if (error is RanchFailure && error.kind == FailureKind.forbidden) {
+        setState(() {
+          _reset();
+          _error = 'assetPermissionDenied';
+        });
+        await Future.wait([
+          db.clearAssets(current.userId, ranchId: current.ranchId),
+          ref
+              .read(privatePhotoCacheProvider)
+              .clear(current.userId, ranchId: current.ranchId),
+        ]);
+      } else {
+        setState(() {
+          _offline = true;
+          if (!_hasSnapshot) {
+            _error = error is RanchFailure
+                ? error.code ?? 'loadError'
+                : 'loadError';
+          }
+        });
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && revision == _revision) setState(() => _loading = false);
     }
   }
 
@@ -151,6 +230,60 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
     'PLANT' => Icons.agriculture_outlined,
     _ => Icons.construction_outlined,
   };
+
+  Future<void> _preview(
+    Map<String, dynamic> asset,
+    List<String> photos,
+    String metadata,
+  ) {
+    final zone = asset['zone_id'];
+    final current = scope;
+    return showMoxtonSheet<void>(
+      context,
+      (sheet) => Consumer(
+        builder: (context, ref, _) {
+          ref.watch(activeRanchMembershipProvider);
+          if (!mounted ||
+              ref.watch(activeRanchScopeProvider) != current ||
+              !_canRead) {
+            return const SizedBox.shrink();
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(metadata, style: Theme.of(context).textTheme.bodyMedium),
+              if (zone != null) MoxtonZoneBadge(label: _zoneName(zone)),
+              if (photos.isNotEmpty) ...[
+                const SizedBox(height: MoxtonSpacing.tight),
+                if (photos.length > 1)
+                  Text(tr('assetPhotoCount', {'count': photos.length})),
+                AspectRatio(
+                  aspectRatio: 1,
+                  child: PageView.builder(
+                    itemCount: photos.length,
+                    itemBuilder: (_, index) => InteractiveViewer(
+                      child: _AssetImage(
+                        scope: current,
+                        assetId: asset['id'] as String,
+                        value: photos[index],
+                        fit: BoxFit.contain,
+                        placeholder: Icon(
+                          _assetIcon(asset['asset_group']),
+                          size: MoxtonIconSize.empty,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+      title: asset['name'] as String?,
+      subtitle: tr('assetStatus_${asset['status'] ?? 'ACTIVE'}'),
+    );
+  }
 
   Future<void> _openZoneMap(String zoneId) async {
     await Navigator.of(context, rootNavigator: true).push<void>(
@@ -558,7 +691,15 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_canRead) {
+    ref.watch(activeRanchMembershipProvider);
+    ref.listen(ranchInternetProvider, (before, after) {
+      if (after.valueOrNull == true &&
+          !_loading &&
+          (_offline || before?.valueOrNull == false)) {
+        _load();
+      }
+    });
+    if (ref.watch(activeRanchScopeProvider) != scope || !_canRead) {
       return Scaffold(
         backgroundColor: MoxtonColors.canvas,
         body: Center(child: Text(tr('assetPermissionDenied'))),
@@ -613,12 +754,12 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
           ),
         ],
       ),
-      body: _loading && _assets.isEmpty && _flocks.isEmpty
+      body: _loading && !_hasSnapshot
           ? Padding(
               padding: MoxtonSpacing.pageInsets(context),
               child: const MoxtonSkeletonList(count: 3),
             )
-          : _error != null && _assets.isEmpty && _flocks.isEmpty
+          : _error != null && !_hasSnapshot
           ? RanchStateView(
               state: RanchViewState.error,
               title: tr(_error!),
@@ -661,6 +802,13 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                     onSelectionChanged: (value) =>
                         setState(() => _tab = value.first),
                   ),
+                  if (_offline && _error == null) ...[
+                    const SizedBox(height: MoxtonSpacing.tight),
+                    MoxtonInlineAlert(
+                      type: MoxtonAlertType.offline,
+                      message: tr(_hasSnapshot ? 'offline' : 'failureNetwork'),
+                    ),
+                  ],
                   if (pendingCount > 0) ...[
                     const SizedBox(height: MoxtonSpacing.tight),
                     MoxtonStatusBadge(
@@ -740,117 +888,184 @@ class _FixedAssetsPageState extends ConsumerState<FixedAssetsPage> {
                     ),
                     const SizedBox(height: MoxtonSpacing.regular),
                     if (visibleAssets.isEmpty)
-                      MoxtonCard(child: Text(tr('noAssets')))
+                      RanchEmptyState(
+                        title: tr('noAssets'),
+                        icon: Icons.home_work_outlined,
+                      )
                     else
-                      for (final asset in visibleAssets) ...[
-                        MoxtonCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(
-                                    _assetIcon(asset['asset_group']),
-                                    size: MoxtonIconSize.regular,
-                                    color: MoxtonColors.textSecondary,
-                                  ),
-                                  const SizedBox(width: MoxtonSpacing.iconGap),
-                                  Expanded(
-                                    child: Text(
-                                      asset['name'] as String? ?? '',
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.titleMedium,
-                                    ),
-                                  ),
-                                  MoxtonStatusBadge(
-                                    label: tr('assetStatus_${asset['status']}'),
-                                    color: asset['status'] == 'BROKEN'
-                                        ? MoxtonColors.error
-                                        : MoxtonColors.info,
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: MoxtonSpacing.tight),
-                              Text(
-                                '${tr('assetType_${asset['asset_group']}')} · ${asset['identifier'] ?? '—'}',
-                                maxLines: 2,
-                              ),
-                              const SizedBox(height: MoxtonSpacing.inline),
-                              Builder(
-                                builder: (context) {
-                                  final zoneId = asset['zone_id'] as String?;
-                                  final zoneIds = _zones
-                                      .map((zone) => zone['id'] as String)
-                                      .toList(growable: false);
-                                  return MoxtonZoneBadge(
-                                    label: _zoneName(zoneId),
-                                    assigned: zoneId != null,
-                                    color: zoneId == null
-                                        ? null
-                                        : MoxtonColors.zoneColor(
-                                            zoneId,
-                                            zoneIds,
+                      MoxtonFlatSection(
+                        children: [
+                          for (final asset in visibleAssets)
+                            () {
+                              final status =
+                                  asset['status'] as String? ?? 'ACTIVE';
+                              final isAbnormal = status != 'ACTIVE';
+                              final statusColor = switch (status) {
+                                'BROKEN' => MoxtonColors.error,
+                                'MAINTENANCE' => MoxtonColors.warning,
+                                _ => MoxtonColors.textMuted,
+                              };
+                              final identifier =
+                                  (asset['identifier'] as String?)?.trim() ??
+                                  '';
+                              final photos =
+                                  (asset['photos'] as List? ?? const [])
+                                      .map(photoObjectKey)
+                                      .whereType<String>()
+                                      .toList();
+                              final meta = <String>[
+                                if (identifier.isNotEmpty) identifier,
+                                tr('assetType_${asset['asset_group']}'),
+                                if (_canSeeCost &&
+                                    asset['purchase_cost'] != null)
+                                  '${tr('purchaseCost')} ${asset['purchase_cost']}',
+                              ].join(' · ');
+                              final zoneId = asset['zone_id'] as String?;
+                              final zoneIds = _zones
+                                  .map((zone) => zone['id'] as String)
+                                  .toList(growable: false);
+                              final icon = Icon(
+                                _assetIcon(asset['asset_group']),
+                                size: MoxtonIconSize.prominent,
+                                color: MoxtonColors.textSecondary,
+                              );
+                              return Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  MoxtonSpacing.card,
+                                  MoxtonSpacing.tight,
+                                  MoxtonSpacing.card,
+                                  MoxtonSpacing.iconGap,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    MoxtonFlatListRow(
+                                      key: ValueKey('asset-row-${asset['id']}'),
+                                      padding: EdgeInsets.zero,
+                                      onTap: () =>
+                                          _preview(asset, photos, meta),
+                                      leading: SizedBox.square(
+                                        key: ValueKey(
+                                          'asset-cover-${asset['id']}',
+                                        ),
+                                        dimension: 56,
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            MoxtonRadius.control,
                                           ),
-                                    onTap: zoneId == null
-                                        ? null
-                                        : () => _openZoneMap(zoneId),
-                                  );
-                                },
-                              ),
-                              if (_canSeeCost &&
-                                  asset['purchase_cost'] != null) ...[
-                                const SizedBox(height: MoxtonSpacing.tight),
-                                Text(
-                                  '${tr('purchaseCost')} · ${asset['purchase_cost']}',
-                                ),
-                              ],
-                              if ((asset['photos'] as List?)?.isNotEmpty ==
-                                  true) ...[
-                                const SizedBox(height: MoxtonSpacing.iconGap),
-                                Align(
-                                  alignment: AlignmentDirectional.centerStart,
-                                  child: MoxtonStatusBadge(
-                                    label: tr('assetPhotoCount', {
-                                      'count': (asset['photos'] as List).length,
-                                    }),
-                                    color: MoxtonColors.info,
-                                    icon: Icons.photo_library_outlined,
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: MoxtonSpacing.tight),
-                              Wrap(
-                                spacing: MoxtonSpacing.inline,
-                                runSpacing: MoxtonSpacing.inline,
-                                children: [
-                                  if (_canOperate &&
-                                      asset['status'] != 'DISPOSED')
-                                    OutlinedButton.icon(
-                                      onPressed: () => _reportIssue(asset),
-                                      icon: const Icon(Icons.build_outlined),
-                                      label: Text(tr('assetReportIssue')),
-                                    ),
-                                  if (_canAdmin) ...[
-                                    OutlinedButton(
-                                      onPressed: () => _editAsset(asset),
-                                      child: Text(tr('edit')),
-                                    ),
-                                    TextButton(
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: MoxtonColors.error,
+                                          child: ColoredBox(
+                                            color: MoxtonColors.surfaceRaised,
+                                            child: photos.isEmpty
+                                                ? icon
+                                                : _AssetImage(
+                                                    scope: scope,
+                                                    assetId:
+                                                        asset['id'] as String,
+                                                    value: photos.first,
+                                                    variant: PhotoVariant.thumb,
+                                                    allowNetwork: !_offline,
+                                                    placeholder: icon,
+                                                  ),
+                                          ),
+                                        ),
                                       ),
-                                      onPressed: () => _deleteAsset(asset),
-                                      child: Text(tr('delete')),
+                                      title: asset['name'] as String? ?? '',
+                                      subtitle: meta,
+                                      meta: Wrap(
+                                        spacing: MoxtonSpacing.iconGap,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          if (isAbnormal)
+                                            MoxtonStatusBadge(
+                                              label: tr('assetStatus_$status'),
+                                              color: statusColor,
+                                            )
+                                          else
+                                            Text(
+                                              tr('assetStatus_$status'),
+                                              style: Theme.of(
+                                                context,
+                                              ).textTheme.labelMedium,
+                                            ),
+                                          if (zoneId != null)
+                                            MoxtonZoneBadge(
+                                              label: _zoneName(zoneId),
+                                              color: MoxtonColors.zoneColor(
+                                                zoneId,
+                                                zoneIds,
+                                              ),
+                                              onTap: () => _openZoneMap(zoneId),
+                                            ),
+                                        ],
+                                      ),
                                     ),
+                                    if ((_canOperate && status != 'DISPOSED') ||
+                                        _canAdmin)
+                                      Wrap(
+                                        spacing: MoxtonSpacing.iconGap,
+                                        children: [
+                                          if (_canOperate &&
+                                              status != 'DISPOSED')
+                                            TextButton.icon(
+                                              style: TextButton.styleFrom(
+                                                foregroundColor:
+                                                    MoxtonColors.textPrimary,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal:
+                                                          MoxtonSpacing.iconGap,
+                                                    ),
+                                              ),
+                                              onPressed: () =>
+                                                  _reportIssue(asset),
+                                              icon: const Icon(
+                                                Icons.build_outlined,
+                                                size: MoxtonIconSize.small,
+                                              ),
+                                              label: Text(
+                                                tr('assetReportIssue'),
+                                              ),
+                                            ),
+                                          if (_canAdmin) ...[
+                                            TextButton(
+                                              style: TextButton.styleFrom(
+                                                foregroundColor:
+                                                    MoxtonColors.textSecondary,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal:
+                                                          MoxtonSpacing.iconGap,
+                                                    ),
+                                              ),
+                                              onPressed: () =>
+                                                  _editAsset(asset),
+                                              child: Text(tr('edit')),
+                                            ),
+                                            TextButton(
+                                              style: TextButton.styleFrom(
+                                                foregroundColor:
+                                                    MoxtonColors.error,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal:
+                                                          MoxtonSpacing.iconGap,
+                                                    ),
+                                              ),
+                                              onPressed: () =>
+                                                  _deleteAsset(asset),
+                                              child: Text(tr('delete')),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
                                   ],
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: MoxtonSpacing.tight),
-                      ],
+                                ),
+                              );
+                            }(),
+                        ],
+                      ),
                   ] else ...[
                     MlaMarketSection(scope: scope),
                     MoxtonSectionTitle(
@@ -1032,16 +1247,11 @@ class _FixedAssetFormPageState extends ConsumerState<FixedAssetFormPage> {
     _status = asset?['status'] as String? ?? 'ACTIVE';
     _zoneId = asset?['zone_id'] as String?;
     _meter = asset?['meter_type'] as String? ?? 'NONE';
-    for (final raw in (asset?['photos'] as List? ?? const [])) {
-      if (raw is String && raw.isNotEmpty) {
-        _existingPhotos.add(raw);
-      } else if (raw is Map) {
-        final candidate = raw['object_key'] ?? raw['url'];
-        if (candidate is String && candidate.isNotEmpty) {
-          _existingPhotos.add(candidate);
-        }
-      }
-    }
+    _existingPhotos.addAll(
+      (asset?['photos'] as List? ?? const [])
+          .map(photoObjectKey)
+          .whereType<String>(),
+    );
   }
 
   @override
@@ -1465,13 +1675,12 @@ class _FixedAssetFormPageState extends ConsumerState<FixedAssetFormPage> {
                             : _localPhotoPaths[index - _existingPhotos.length];
                         return _AssetPhotoTile(
                           key: ValueKey('asset-photo-tile-$index'),
+                          scope: widget.scope,
+                          assetId:
+                              _createdAssetId ?? widget.asset?['id'] as String?,
                           isRemote: isRemote,
                           value: value,
-                          badgeLabel: tr(
-                            isRemote
-                                ? 'assetPhotoUploadedTag'
-                                : 'assetPhotoPendingTag',
-                          ),
+                          badgeLabel: tr('assetPhotoPendingTag'),
                           removeTooltip: tr('assetPhotoRemoveTooltip'),
                           enabled: !_saving,
                           onRemove: () => setState(() {
@@ -1537,8 +1746,54 @@ class _FixedAssetFormPageState extends ConsumerState<FixedAssetFormPage> {
   }
 }
 
+class _AssetImage extends StatelessWidget {
+  const _AssetImage({
+    required this.scope,
+    required this.assetId,
+    required this.value,
+    required this.placeholder,
+    this.variant = PhotoVariant.original,
+    this.fit = BoxFit.cover,
+    this.allowNetwork = true,
+  });
+  final RanchScope scope;
+  final String? assetId;
+  final String value;
+  final Widget placeholder;
+  final PhotoVariant variant;
+  final BoxFit fit;
+  final bool allowNetwork;
+
+  @override
+  Widget build(BuildContext context) {
+    if (value.startsWith('http://') || value.startsWith('https://')) {
+      return allowNetwork
+          ? Image.network(
+              value,
+              fit: fit,
+              errorBuilder: (_, _, _) => placeholder,
+            )
+          : placeholder;
+    }
+    if (assetId == null ||
+        !value.startsWith('verified/fixed-assets/$assetId/')) {
+      return placeholder;
+    }
+    return PrivatePhoto(
+      scope: scope,
+      objectKey: value,
+      variant: variant,
+      fit: fit,
+      placeholder: placeholder,
+      allowNetwork: allowNetwork,
+    );
+  }
+}
+
 class _AssetPhotoTile extends StatelessWidget {
   const _AssetPhotoTile({
+    required this.scope,
+    required this.assetId,
     required this.isRemote,
     required this.value,
     required this.badgeLabel,
@@ -1548,6 +1803,8 @@ class _AssetPhotoTile extends StatelessWidget {
     super.key,
   });
 
+  final RanchScope scope;
+  final String? assetId;
   final bool isRemote;
   final String value;
   final String badgeLabel;
@@ -1557,16 +1814,14 @@ class _AssetPhotoTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isHttpUrl =
-        value.startsWith('http://') || value.startsWith('https://');
     final preview = isRemote
-        ? (isHttpUrl
-              ? Image.network(
-                  value,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => _placeholder(context),
-                )
-              : _placeholder(context))
+        ? _AssetImage(
+            scope: scope,
+            assetId: assetId,
+            value: value,
+            allowNetwork: enabled && ModalRoute.isCurrentOf(context) != false,
+            placeholder: _placeholder(context),
+          )
         : Image.file(
             File(value),
             fit: BoxFit.cover,
@@ -1585,27 +1840,28 @@ class _AssetPhotoTile extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             preview,
-            Positioned(
-              left: 4,
-              bottom: 4,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: MoxtonColors.overlay,
-                  borderRadius: BorderRadius.circular(MoxtonRadius.label),
-                ),
-                child: Text(
-                  badgeLabel,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: isRemote
-                        ? MoxtonColors.success
-                        : MoxtonColors.accentBright,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
+            if (!isRemote)
+              Positioned(
+                left: MoxtonSpacing.inline,
+                bottom: 4,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: MoxtonColors.overlay,
+                    borderRadius: BorderRadius.circular(MoxtonRadius.label),
+                  ),
+                  child: Text(
+                    badgeLabel,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: MoxtonColors.accentBright,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ),
-            ),
             PositionedDirectional(
               top: 0,
               end: 0,

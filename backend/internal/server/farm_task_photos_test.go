@@ -72,6 +72,8 @@ func TestFarmTaskPrivatePhotos(t *testing.T) {
 	h.call("POST", sign, worker.token, input, 409)
 	h.call("POST", path+complete, worker.token, token, 200)
 	signed := h.call("GET", path+download, viewer.token, nil, 200)
+	h.download(path+download+"?variant=thumb", viewer.token, data)
+	h.call("GET", path+download+"?variant=invalid", viewer.token, nil, 400)
 	response, err := http.Get(p.S(signed, "download_url"))
 	if err != nil {
 		t.Fatal(err)
