@@ -790,7 +790,7 @@ const unsubscribe = observeFailure(() => fail('auth'))
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
   const updateSize = () => {
-    if (topbar.value) view.value?.style.setProperty('--controls-top', `${topbar.value.offsetHeight + 20}px`)
+    if (topbar.value) topbar.value.parentElement?.style.setProperty('--controls-top', `${topbar.value.offsetHeight + 20}px`)
     const previousWidth = width.value
     width.value = view.value!.clientWidth
     height.value = view.value!.clientHeight

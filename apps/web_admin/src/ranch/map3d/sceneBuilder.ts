@@ -40,17 +40,12 @@ import type { Point, Zone } from '../workspace'
 import { pointInPolygon } from '../zoneColors'
 import { cachedRunner, loadModel, type ModelName, type ModelPart } from './assets'
 import { gateClearance, planGates, tripMs, type Gap } from './farmGates'
+import { lightingPresets, type Lighting } from './lighting'
 import type { createProjection } from './projection'
 import { makeTerrain, type Survey, type Terrain } from './terrain'
 
-export type LightingMode = 'day' | 'dusk' | 'night'
+export type { LightingMode } from './lighting'
 type Projection = ReturnType<typeof createProjection>
-
-const skies = {
-  day: { sky: '#589fe2', fog: '#daeaff', sun: '#fff6e5', power: 2.5, elevation: 1.2, fill: 1.54 },
-  dusk: { sky: '#76628c', fog: '#f5ac76', sun: '#ff9d49', power: 3.2, elevation: 0.36, fill: 1.03 },
-  night: { sky: '#050d24', fog: '#1c3152', sun: '#c8dcff', power: 1.68, elevation: 1.24, fill: 1.02 },
-}
 
 function skyDome() {
   const material = new ShaderMaterial({
@@ -665,12 +660,13 @@ function transferTeam(
     group.add(body)
     return { body, material, model: null as ModelPart | null }
   })
-  let night = false
-  function light(dark: boolean) {
+  const animalGlow = new Color(cow ? 0x161d2b : 0x121824)
+  let night = 0
+  function light(dark: number) {
     night = dark
     // 调低平涂自发光，让冷月主光与反向轮廓光清晰刻画牛羊体积感。
     for (const member of members) {
-      member.material.emissive.set(dark ? (cow ? 0x161d2b : 0x121824) : 0x000000)
+      member.material.emissive.copy(animalGlow).multiplyScalar(dark)
     }
   }
   void cachedRunner(name).then((part) => {
@@ -834,11 +830,11 @@ function flock(
   const root = new Group()
   const updates: Array<(time: number, overviewScale: number) => void> = []
   const materials: Array<{ material: MeshStandardMaterial; cow: boolean }> = []
-  let night = false
-  function light(dark: boolean) {
+  let night = 0
+  function light(dark: number) {
     night = dark
     for (const { material, cow } of materials) {
-      material.emissive.set(dark ? (cow ? 0x151c29 : 0x101622) : 0x000000)
+      material.emissive.set(cow ? 0x151c29 : 0x101622).multiplyScalar(dark)
     }
   }
   for (const name of ['yang', 'niu'] as const) {
@@ -972,7 +968,7 @@ function shearingShed(ring: Point[], origin: Point, scale: number, terrain: Terr
   // 檐下暖黄灯具与短半径无阴影点光源，夜间点亮剪毛棚门前场地形成冷月暖灯层次。
   const lampRig = new Group()
   const lanternBody = new MeshStandardMaterial({ color: '#3b352f', roughness: 0.7 })
-  const warmGlow = new MeshBasicMaterial({ color: '#ffcb7a', toneMapped: false })
+  const warmGlow = new MeshBasicMaterial({ color: '#ffcb7a', toneMapped: false, transparent: true })
   const warmHalo = new MeshBasicMaterial({
     color: '#ffbe63',
     transparent: true,
@@ -1014,19 +1010,19 @@ function shearingShed(ring: Point[], origin: Point, scale: number, terrain: Terr
 
   const nightLampPower = Math.pow(Math.max(4, unit), 1.45) * 1.45
   let modelMaterial: MeshStandardMaterial | null = null
-  let currentMode: LightingMode = 'day'
-
-  function setLighting(mode: LightingMode) {
-    currentMode = mode
-    const lit = mode !== 'day'
-    const dark = mode === 'night'
-    windowLight.emissive.set(lit ? 0xffcb7a : 0x000000)
-    windowLight.emissiveIntensity = dark ? 1.85 : 1.15
-    roof.emissive.set(dark ? 0x0d1422 : 0x000000)
-    if (modelMaterial) modelMaterial.emissive.set(dark ? 0x0e1624 : 0x000000)
-    for (const bulb of bulbs) bulb.visible = lit
-    for (const halo of halos) halo.visible = dark
-    yardLight.intensity = dark ? nightLampPower : mode === 'dusk' ? nightLampPower * 0.42 : 0
+  let current = lightingPresets.day
+  windowLight.emissive.set(0xffcb7a)
+  roof.emissive.set(0x0d1422)
+  function setLighting(state: Lighting) {
+    current = state
+    windowLight.emissiveIntensity = 1.15 * state.bulbs + 0.7 * state.night
+    roof.emissiveIntensity = state.night
+    if (modelMaterial) modelMaterial.emissiveIntensity = state.night
+    warmGlow.opacity = state.bulbs
+    warmHalo.opacity = 0.28 * state.night
+    for (const bulb of bulbs) bulb.visible = state.bulbs > 0
+    for (const halo of halos) halo.visible = state.night > 0
+    yardLight.intensity = nightLampPower * state.yard
   }
 
   upgrade('yangmaopeng', ([part]) => {
@@ -1042,13 +1038,14 @@ function shearingShed(ring: Point[], origin: Point, scale: number, terrain: Terr
       0,
     )
     modelMaterial = part.material.clone()
+    modelMaterial.emissive.set(0x0e1624)
     const model = solid(group, part.geometry, modelMaterial, 0, 0, 0)
     model.rotation.y = Math.PI / 2
     model.scale.setScalar(1.5)
     // 贴合写实剪毛棚的门廊与檐口高度重新挂回暖灯组。
     lampRig.position.set(0, 0.06, 0)
     group.add(lampRig)
-    setLighting(currentMode)
+    setLighting(current)
   })
   return { group, setLighting }
 }
@@ -1107,10 +1104,13 @@ function waterStation() {
   beaconHalo.visible = false
   group.add(beaconHalo)
 
-  function setNight(dark: boolean) {
-    beacon.scale.setScalar(dark ? 1.38 : 0.9)
-    beaconMat.color.set(dark ? '#7affea' : '#4ec9b5')
-    beaconHalo.visible = dark
+  const dayColor = new Color('#4ec9b5')
+  const nightColor = new Color('#7affea')
+  function setNight(night: number) {
+    beacon.scale.setScalar(MathUtils.lerp(0.9, 1.38, night))
+    beaconMat.color.lerpColors(dayColor, nightColor, night)
+    beaconHalo.material.opacity = 0.42 * night
+    beaconHalo.visible = night > 0
   }
   return { group, setNight }
 }
@@ -1398,11 +1398,15 @@ function hardware(device: ZoneOverlayData['devices'][number]) {
   }
   halo.position.copy(lamp.position)
   group.add(lamp, halo)
-  function setNight(isNight: boolean) {
-    lamp.scale.setScalar(isNight ? 1.45 : 1)
-    lampMat.color.set(isNight ? (device.online ? '#7affea' : '#ffe08a') : lampColor)
-    halo.visible = isNight
-    panel.emissive.set(isNight ? (device.online ? 0x164c66 : 0x4a3618) : 0x000000)
+  const dayColor = lampMat.color.clone()
+  const nightColor = new Color(device.online ? '#7affea' : '#ffe08a')
+  panel.emissive.set(device.online ? 0x164c66 : 0x4a3618)
+  function setNight(night: number) {
+    lamp.scale.setScalar(MathUtils.lerp(1, 1.45, night))
+    lampMat.color.lerpColors(dayColor, nightColor, night)
+    halo.visible = night > 0
+    halo.material.opacity = 0.46 * night
+    panel.emissiveIntensity = night
   }
   return { group, setNight }
 }
@@ -1723,8 +1727,8 @@ function buildPlot(
   group.add(facilityGroup)
   const facilityPoints: Point[] = []
   let facilityRadius = 0
-  let waterNightHook: ((dark: boolean) => void) | null = null
-  let isNightMode = false
+  let waterNightHook: ((night: number) => void) | null = null
+  let night = 0
 
   function populateFacility(extraCorridors: Array<[Point, Point]> = [], extraGates: Point[] = []) {
     disposeTree(facilityGroup)
@@ -1753,7 +1757,7 @@ function buildPlot(
       station.group.rotation.y = Math.atan2(-spot.tz, spot.tx)
       place(facilityGroup, station.group, spot.x, spot.z, size, 1.05)
       waterNightHook = station.setNight
-      waterNightHook(isNightMode)
+      waterNightHook(night)
       facilityPoints.push([spot.x, spot.z])
     } else if (zone.land_use === 'YARD' || zone.land_use === 'FODDER') {
       const size = Math.min(unit * 0.62, 1.95)
@@ -1787,7 +1791,7 @@ function buildPlot(
 
   const beacons = new Group()
   group.add(beacons)
-  const deviceNightHooks: Array<(dark: boolean) => void> = []
+  const deviceNightHooks: Array<(night: number) => void> = []
   data.devices.forEach((device) => {
     const devRadius = Math.max(1.2, unit * 0.65)
     const spot = pickFacilitySpot(
@@ -1809,12 +1813,12 @@ function buildPlot(
   const cluster = data.flockCount && space > 0 ? flock(ring, center, data, terrain, obstacles, upgrade) : null
   if (cluster) group.add(cluster.root)
 
-  function setLighting(mode: LightingMode) {
-    isNightMode = mode === 'night'
-    cluster?.light(isNightMode)
-    shed?.setLighting(mode)
-    waterNightHook?.(isNightMode)
-    for (const hook of deviceNightHooks) hook(isNightMode)
+  function setLighting(state: Lighting) {
+    shed?.setLighting(state)
+    night = state.night
+    cluster?.light(night)
+    waterNightHook?.(night)
+    for (const hook of deviceNightHooks) hook(night)
   }
 
   // 动态轮询新增非相邻转场路线时，若路径逼近设施则自动重排到安全区。
@@ -1867,6 +1871,8 @@ export function buildScene(
   const { radius } = projection
   const terrain = makeTerrain(projection, survey, anisotropy)
   const scene = new Scene()
+  const fog = new FogExp2(lightingPresets.day.horizon)
+  scene.fog = fog
   const dome = skyDome()
   const sun = new DirectionalLight()
   sun.castShadow = true
@@ -1889,6 +1895,7 @@ export function buildScene(
   // 夜晚专属冷银反向轮廓光，不投射阴影以保持 60 FPS。
   const rim = new DirectionalLight('#b7d0ff', 0)
   rim.castShadow = false
+  rim.position.set(2.1 * radius, radius * 1.1, -1.6 * radius)
   scene.add(dome, sun, rim, sky, terrain.mesh)
   let disposed = false
   const upgrade: Upgrade = (name, apply) => {
@@ -1912,7 +1919,7 @@ export function buildScene(
   let gates: ReturnType<typeof planGates>['gates'] = []
   const viewport = new Vector2(1, 1)
   let lastRoutes = ''
-  let night = false
+  let night = 0
   function showTransfers(edges: MapTransferEdge[], active: Set<string>) {
     const visible = edges.flatMap((edge) => {
       const start = anchors.get(edge.fromZoneId),
@@ -2051,25 +2058,32 @@ export function buildScene(
     }
   }
 
-  function light(mode: LightingMode) {
-    const preset = skies[mode]
-    night = mode === 'night'
+  const nightGlows: (typeof plots)[number]['boundary']['glow'][] = []
+  function updateNightGlows() {
+    for (const glow of nightGlows) {
+      glow.visible = night > 0
+      glow.material.opacity = 0.36 * night
+    }
+  }
+  function light(state: Lighting) {
+    night = state.night
     for (const team of paths) team.light(night)
     const uniforms = dome.material.uniforms
-    uniforms.zenith.value.set(preset.sky)
-    uniforms.horizon.value.set(preset.fog)
-    uniforms.stars.value = night ? 1 : 0
-    scene.fog = new FogExp2(preset.fog, (night ? 0.065 : mode === 'day' ? 0.078 : 0.1) / radius)
-    sun.color.set(preset.sun)
-    sun.position.set(-2 * radius, radius * 2 * preset.elevation, radius)
-    sun.intensity = preset.power
+    uniforms.zenith.value.copy(state.zenith)
+    uniforms.horizon.value.copy(state.horizon)
+    uniforms.stars.value = night
+    fog.color.copy(state.horizon)
+    fog.density = state.density / radius
+    sun.color.copy(state.sun)
+    sun.position.set(-2 * radius, radius * 2 * state.elevation, radius)
+    sun.intensity = state.power
     sun.shadow.needsUpdate = true
-    rim.position.set(2.1 * radius, radius * 1.1, -1.6 * radius)
-    rim.intensity = night ? 0.68 : 0
-    sky.color.set(night ? '#84a8e6' : mode === 'day' ? '#d2eaff' : '#ffd4bc')
-    sky.groundColor.set(night ? '#4a5970' : '#bd9d71')
-    sky.intensity = preset.fill
-    for (const plot of plots) plot.setLighting(mode)
+    rim.intensity = night * 0.68
+    sky.color.copy(state.sky)
+    sky.groundColor.copy(state.ground)
+    sky.intensity = state.fill
+    for (const plot of plots) plot.setLighting(state)
+    updateNightGlows()
   }
   function style(
     colors: Record<string, string>,
@@ -2078,6 +2092,7 @@ export function buildScene(
     selected: string | null,
     hover: string | null,
   ) {
+    nightGlows.length = 0
     for (const {
       zone,
       tint,
@@ -2093,7 +2108,8 @@ export function buildScene(
       if (!wall) line.material.color.lerp(new Color('#ffffff'), 0.36)
       line.material.transparent = true
       line.material.opacity = dim ? 0.23 : 1
-      glow.visible = highlighted || ((night || !!wall) && !dim)
+      glow.visible = highlighted || (!!wall && !dim)
+      if (!highlighted && !wall && !dim) nightGlows.push(glow)
       glow.material.opacity = highlighted ? 0.75 : 0.36
       glow.material.color.copy(line.material.color)
       if (wall) wall.visible = !dim
@@ -2104,6 +2120,7 @@ export function buildScene(
       if (beacons.visible !== (devices && !dim)) sun.shadow.needsUpdate = true
       beacons.visible = devices && !dim
     }
+    updateNightGlows()
   }
   let lastShadow = 0
   const hasFlocks = plots.some((plot) => plot.cluster)
