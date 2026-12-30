@@ -299,14 +299,32 @@ async function checkSandbox(page) {
     .some(entry => /\/three[._-]/i.test(entry.name))), 'Three.js should load on demand')
   assert.match(await id('map3d-label-zone-north').innerText(), /W.*470/s)
   assert.equal(await id('map-grid-background').isVisible(), false)
+  async function checkAutoLighting() {
+    const auto = id('map3d-lighting-auto')
+    assert.equal(await auto.getAttribute('aria-pressed'), 'true')
+    const time = (await auto.getAttribute('title'))?.match(/\d{2}:\d{2}/)?.[0]
+    assert.ok(time)
+    const expected = time >= '06:00' && time < '17:30' ? 'day'
+      : time >= '17:30' && time < '19:30' ? 'dusk' : 'night'
+    assert.equal(await id('map3d-view').getAttribute('data-lighting'), expected)
+  }
+  await checkAutoLighting()
+  async function selectLighting(mode) {
+    const button = id('map3d-lighting-' + mode)
+    await button.click()
+    assert.equal(await button.getAttribute('aria-pressed'), 'true')
+    // 等待 700 ms 过渡后的首个渲染帧，避免截图留在上一档。
+    await page.evaluate(() => new Promise(done => setTimeout(() => requestAnimationFrame(done), 700)))
+  }
   async function lightingShots(device) {
     for (const mode of ['day','dusk','night']) {
-      await id('map3d-lighting-' + mode).click()
+      await selectLighting(mode)
       assert.equal(await id('map3d-view').getAttribute('data-lighting'), mode)
-      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
       await page.screenshot({ path: resolve(output, 'map3d-' + (satellite ? 'satellite-' : 'offline-') + device + '-' + mode + '.png') })
     }
-    await id('map3d-lighting-day').click()
+    await selectLighting('auto')
+    await checkAutoLighting()
+    await selectLighting('day')
   }
   await lightingShots('desktop')
   const measureFps = async device => console.log('3D',device,await canvas.getAttribute('data-terrain'),'fps', await page.evaluate(async () => {
@@ -402,7 +420,7 @@ async function checkSandbox(page) {
   await finishFlight()
   await id('map3d-zone-zone-south').waitFor()
   for (const key of ['map-view-2d','map-view-3d','weather-forecast-trigger','map-color-mode-select','map-paddock-search-input',
-    'map3d-lighting-day','map3d-lighting-dusk','map3d-lighting-night',
+    'map3d-lighting-auto','map3d-lighting-day','map3d-lighting-dusk','map3d-lighting-night',
     'map3d-reset-btn','map3d-fullscreen-btn','map3d-devices-btn','map3d-zone-zone-south','map3d-flocks-zone-north','map-edit-mode-btn']) {
     const box = await id(key).boundingBox()
     assert.ok(box && box.width >= 40 && box.height >= 40 && box.x + box.width <= 1024, key + ' touch target')

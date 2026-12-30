@@ -15,7 +15,8 @@ import IconGlyph from '../IconGlyph.vue'
 import type { Point, Zone } from '../workspace'
 import type { MapTransferEdge, ZoneOverlayData } from '../map/types'
 import { cameraDistance, createProjection, fieldOfView } from './projection'
-import { buildScene, type LightingMode } from './sceneBuilder'
+import { buildScene } from './sceneBuilder'
+import { lightingPresets, ranchClock, transitionLighting, type LightingSelection } from './lighting'
 import { loadSurvey, type Survey } from './terrain'
 import { pointInPolygon } from '../zoneColors'
 
@@ -27,7 +28,8 @@ const props = defineProps<{
   showDevices: boolean
   home: Point
   filteredZoneIds: Set<string>
-  lightingMode: LightingMode
+  lightingMode: LightingSelection
+  timeZone: string
   screenAction: 'fullscreen' | 'exitFullscreen'
   transfers?: MapTransferEdge[]
 }>()
@@ -36,20 +38,41 @@ const emit = defineEmits<{
   'open-flocks': [zone: Zone]
   'open-transfer': [id: string]
   'blank-click': []
-  'update:lightingMode': [mode: LightingMode]
+  'update:lightingMode': [mode: LightingSelection]
   'update:showDevices': [show: boolean]
   'toggle-fullscreen': []
   fallback: []
 }>()
 const { t } = useI18n()
-const modes = ['day', 'dusk', 'night'] as const
+const modes = ['auto', 'day', 'dusk', 'night'] as const
 const canvas = ref<HTMLCanvasElement>()
 const failed = ref(false)
 const ready = ref(false)
 const terrainMode = ref<'loading' | 'satellite' | 'offline'>('loading')
 let request: AbortController | undefined
 let survey: Survey | null = null
-const exposure = { day: 1.05, dusk: 1.12, night: 0.95 }
+const now = ref(new Date())
+const clock = computed(() => ranchClock(props.timeZone, now.value))
+const effectiveMode = computed(() => props.lightingMode === 'auto' ? clock.value.mode : props.lightingMode)
+const clockHint = computed(() => t(clock.value.local ? 'map3dLocalTime' : 'map3dFarmTime', {
+  time: clock.value.time,
+  mode: t('map3d_' + clock.value.mode),
+}))
+function refreshClock() {
+  now.value = new Date()
+}
+watch(
+  () => props.lightingMode === 'auto' && !failed.value,
+  (automatic, _, onCleanup) => {
+    if (!automatic) return
+    refreshClock()
+    const timer = window.setInterval(refreshClock, 60_000)
+    onCleanup(() => window.clearInterval(timer))
+  },
+  { immediate: true },
+)
+let lighting = lightingPresets[effectiveMode.value]
+let transition: ReturnType<typeof transitionLighting> | undefined
 const flying = ref(false)
 const hover = ref<string | null>(null)
 const hoveredRoute = ref<string | null>(null)
@@ -202,8 +225,8 @@ function build() {
   world?.dispose()
   world = next
   labelsDirty = true
-  renderer.toneMappingExposure = exposure[props.lightingMode]
-  world.light(props.lightingMode)
+  renderer.toneMappingExposure = lighting.exposure
+  world.light(lighting)
   updateRoutes()
   if (first) resize()
 }
@@ -260,14 +283,11 @@ watch([projection, entities], ([next], [previous]) => {
     resize()
   } else build()
 })
-watch(
-  () => props.lightingMode,
-  (mode) => {
-    if (renderer) renderer.toneMappingExposure = exposure[mode]
-    world?.light(mode)
-    stylePlots()
-  },
-)
+watch(effectiveMode, (mode) => {
+  const target = lightingPresets[mode]
+  if (!world) lighting = target
+  else transition = transitionLighting(lighting, target, performance.now())
+})
 watch(
   [
     () => props.zoneColors,
@@ -366,6 +386,12 @@ function projectLabels() {
 
 function draw(time: number) {
   if (!renderer || !controls || !world) return
+  if (transition) {
+    lighting = transition(time)
+    world.light(lighting)
+    renderer.toneMappingExposure = lighting.exposure
+    if (lighting === lightingPresets[effectiveMode.value]) transition = undefined
+  }
   if (flight) {
     const f = flight
     const progress = Math.min(1, (time - f.start) / 650)
@@ -502,7 +528,7 @@ onUnmounted(dispose)
 </script>
 
 <template>
-  <section class="sandbox" data-testid="map3d-view" :data-lighting="lightingMode">
+  <section class="sandbox" data-testid="map3d-view" :data-lighting="effectiveMode">
     <div v-if="failed" class="unavailable float-panel" data-testid="map3d-unavailable" role="status">
       {{ t('map3dUnavailable') }}
       <button type="button" data-testid="map3d-fallback-btn" @click="emit('fallback')">
@@ -608,19 +634,27 @@ onUnmounted(dispose)
         >
       </aside>
       <small class="credits" data-testid="map3d-source">{{ t('map3dSource_' + terrainMode) }}</small>
+      <div
+        class="tools lighting float-panel"
+        role="group"
+        data-testid="map3d-lighting-toggle"
+        :aria-label="t('map3dLighting')"
+        @mouseenter="refreshClock"
+        @focusin="refreshClock"
+      >
+        <button
+          v-for="mode in modes"
+          :key="mode"
+          type="button"
+          :data-testid="'map3d-lighting-' + mode"
+          :aria-pressed="lightingMode === mode"
+          :title="mode === 'auto' ? clockHint : undefined"
+          @click="emit('update:lightingMode', mode)"
+        >
+          {{ t('map3d_' + mode) }}
+        </button>
+      </div>
       <div class="tools float-panel">
-        <div role="group" data-testid="map3d-lighting-toggle" :aria-label="t('map3dLighting')">
-          <button
-            v-for="mode in modes"
-            :key="mode"
-            type="button"
-            :data-testid="'map3d-lighting-' + mode"
-            :aria-pressed="lightingMode === mode"
-            @click="emit('update:lightingMode', mode)"
-          >
-            {{ t('map3d_' + mode) }}
-          </button>
-        </div>
         <button
           type="button"
           data-testid="map3d-devices-btn"
@@ -693,7 +727,6 @@ button {
   font-weight: 600;
 }
 .tools,
-.tools > div,
 .tag {
   display: flex;
   align-items: center;
@@ -711,9 +744,12 @@ button {
   padding: 4px;
   gap: 4px;
 }
-.tools > div {
-  border-right: 1px solid var(--border-default);
-  padding-right: 4px;
+.tools.lighting {
+  top: var(--controls-top, 72px);
+  right: 12px;
+  bottom: auto;
+  gap: 0;
+  z-index: 3;
 }
 button:hover {
   background: var(--brand-accent-soft);

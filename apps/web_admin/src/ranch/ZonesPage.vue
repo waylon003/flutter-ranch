@@ -17,7 +17,7 @@ import Choice from '../Choice.vue'
 import { MConfirmModal, inputTestAttrs } from '../components/ui'
 import { useDirty } from '../guard'
 import BoundaryMap from './BoundaryMap.vue'
-import type { LightingMode } from './map3d/sceneBuilder'
+import type { LightingSelection } from './map3d/lighting'
 import { area, boundaryIssue } from './geometry'
 import IconGlyph from './IconGlyph.vue'
 import RanchWeatherBar from './RanchWeatherBar.vue'
@@ -142,7 +142,7 @@ const transferAction = useAction()
 const map = ref<InstanceType<typeof BoundaryMap>>()
 const sandbox = ref<InstanceType<typeof RanchSandbox3D>>()
 const viewMode = ref<'2d' | '3d'>('2d')
-const lightingMode = ref<LightingMode>('day')
+const lightingMode = ref<LightingSelection>('auto')
 function switchView(mode: '2d' | '3d') {
   map.value?.closeLayer()
   clearTransferLock()
@@ -1290,6 +1290,7 @@ onUnmounted(() => {
         :screen-action="screenAction"
         @toggle-fullscreen="toggleFullscreen"
         v-model:lighting-mode="lightingMode"
+        :time-zone="ranch.time_zone"
         v-model:show-devices="showDevicesLayer"
         :zones="zones"
         :home="home"
