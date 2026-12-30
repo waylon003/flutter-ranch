@@ -29,6 +29,7 @@ import {
   SRGBColorSpace,
   Scene,
   ShaderMaterial,
+  SkinnedMesh,
   SphereGeometry,
   Texture,
   TorusGeometry,
@@ -38,8 +39,18 @@ import {
 import type { MapTransferEdge, ZoneOverlayData } from '../map/types'
 import type { Point, Zone } from '../workspace'
 import { pointInPolygon } from '../zoneColors'
-import { cachedRunner, loadModel, type ModelName, type ModelPart } from './assets'
-import { gateClearance, planGates, tripMs, type Gap } from './farmGates'
+import {
+  AnimatedAnimal,
+  loadAnimatedModel,
+  loadModel,
+  strideSpeed,
+  type AnimatedModel,
+  type Behaviour,
+  type ModelName,
+  type ModelPart,
+  type Species,
+} from './assets'
+import { gateClearance, planGates, type Gap } from './farmGates'
 import { lightingPresets, type Lighting } from './lighting'
 import type { createProjection } from './projection'
 import { makeTerrain, type Survey, type Terrain } from './terrain'
@@ -469,14 +480,24 @@ function transferSpecies(edge: MapTransferEdge, overlays: Record<string, ZoneOve
 const bodyLength = { yang: 1.5, niu: 2.6 }
 const maxOverviewScale = 1.8
 
-// 以身长为单位的前后间距和侧向偏移。领头先进入，队尾离开后整队才进入下一轮。
-const formation = [
-  [0, 0],
-  [1.12, -0.55],
-  [1.48, 0.51],
-  [2.33, -0.39],
-  [2.69, 0.67],
-] as const
+// 以身长为单位的前后间距、侧向偏移、个体体型比例与扬尘相位。领头先进入，队尾离开后整队才进入下一轮。
+type FormationSlot = readonly [lag: number, lateral: number, scale: number, phaseOffset: number]
+const sheepFormation: readonly FormationSlot[] = [
+  [0, 0, 1.06, 0.0],
+  [1.15, -0.54, 0.96, 1.7],
+  [1.48, 0.5, 1.02, 3.4],
+  [2.38, -0.22, 0.91, 4.9],
+  [2.74, 0.58, 1.04, 0.9],
+  [3.62, -0.48, 0.95, 2.6],
+  [3.96, 0.32, 0.98, 4.1],
+]
+const cattleFormation: readonly FormationSlot[] = [
+  [0, 0, 1.05, 0.0],
+  [1.14, -0.54, 0.97, 1.9],
+  [1.48, 0.5, 1.02, 3.7],
+  [2.34, -0.38, 0.94, 5.1],
+  [2.7, 0.62, 1.0, 1.1],
+]
 const maxTeams = 8
 
 // 贴地虚线迁徙轨迹与起止标环，让管理者一眼识别跨区转场方向与出入口。
@@ -626,40 +647,89 @@ function routeGuide(
   return { group, setFocus, pulse }
 }
 
+function alignToGround(body: Object3D, terrain: Terrain, x: number, z: number, yaw: number, size: number) {
+  const h = terrain.sampleTerrainHeight
+  const dx = Math.sin(yaw) * size * 0.5
+  const dz = Math.cos(yaw) * size * 0.5
+  const forward = h(x + dx, z + dz) - h(x - dx, z - dz)
+  const lateral = h(x + dz, z - dx) - h(x - dz, z + dx)
+  body.rotation.set(-Math.atan2(forward, size), yaw, Math.atan2(lateral, size), 'YXZ')
+}
+
 function transferTeam(
   edge: MapTransferEdge,
   path: ReturnType<typeof trail>,
   name: 'yang' | 'niu',
   terrain: Terrain,
   radius: number,
-  index: number,
-  total: number,
+  queue: { period: number; phase: number },
 ) {
   const group = new Group()
   const cow = name === 'niu'
+  const slots = cow ? cattleFormation : sheepFormation
   const limit = Math.min(path.distance * 0.043, path.gateWidth / (2 * gateClearance))
   const length = Math.min(bodyLength[name], limit)
-  const tail = formation[formation.length - 1][0] * length
+  // 编队间距固定，缩放镜头或靠近门时只调整显示体长，不改变个体轨迹。
+  const spacing = Math.min(limit, length * maxOverviewScale)
+  const tail = slots[slots.length - 1][0] * spacing
+  const speed = length * strideSpeed[name] * 1.8
+  const tripMs = ((path.distance + tail) / speed) * 1000
+  const start = queue.period
+  if (!start) queue.phase *= tripMs
+  queue.period += tripMs
+  function elapsed(time: number) {
+    return MathUtils.euclideanModulo(time + queue.phase - start, queue.period)
+  }
   const gateRanges: Gap[] = []
   const guide = routeGuide(path, edge, terrain, radius)
   group.add(guide.group)
-  const { contact, shadow, shade, alphaAttr } = contactShadows(formation.length, terrain)
+  const { contact, shadow, shade, alphaAttr } = contactShadows(slots.length, terrain)
   contact.frustumCulled = false
   group.add(contact)
-  const members = formation.map(() => {
+
+  // 轻量化蹄下扬尘（单次合批 InstancedMesh，无阴影，零额外光照开销）。
+  const puffsPerAnimal = 2
+  const dustMaterial = new MeshBasicMaterial({
+    color: '#d4c7ac',
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+  })
+  const dust = new InstancedMesh(new IcosahedronGeometry(1, 0), dustMaterial, slots.length * puffsPerAnimal)
+  dust.castShadow = false
+  dust.receiveShadow = false
+  dust.frustumCulled = false
+  dust.raycast = () => {}
+  const dustDummy = new Object3D()
+  const dustZero = new Object3D()
+  dustZero.scale.setScalar(0.0001)
+  dustZero.updateMatrix()
+  for (let i = 0; i < slots.length * puffsPerAnimal; i++) dust.setMatrixAt(i, dustZero.matrix)
+  dust.instanceMatrix.needsUpdate = true
+  group.add(dust)
+
+  const members = slots.map((slot) => {
     const body = new Group()
     const material = new MeshStandardMaterial({ color: cow ? '#342e2b' : '#f8f0da', transparent: true })
     solid(body, new IcosahedronGeometry(1, 1), material, 0, 0.38, -0.06).scale.set(0.21, 0.24, 0.44)
     solid(body, new IcosahedronGeometry(0.15, 1), material, 0, 0.48, 0.36)
-    for (const x of [-0.12, 0.12])
-      for (const z of [-0.31, 0.21])
+    for (const z of [0.21, -0.31])
+      for (const x of [0.12, -0.12])
         solid(body, new CylinderGeometry(0.045, 0.032, 0.28, 5), material, x, 0.14, z)
     body.traverse((part) => {
       part.castShadow = false
     })
     group.add(body)
-    return { body, material, model: null as ModelPart | null }
+    return {
+      slot,
+      body,
+      material,
+      rig: null as AnimatedAnimal | null,
+      positioned: false,
+    }
   })
+  const dustDay = new Color('#d4c7ac')
+  const dustNight = new Color('#5f7189')
   const animalGlow = new Color(cow ? 0x161d2b : 0x121824)
   let night = 0
   function light(dark: number) {
@@ -668,27 +738,31 @@ function transferTeam(
     for (const member of members) {
       member.material.emissive.copy(animalGlow).multiplyScalar(dark)
     }
+    dustMaterial.color.lerpColors(dustDay, dustNight, dark)
+    dustMaterial.opacity = MathUtils.lerp(0.24, 0.14, dark) * opacity
   }
-  void cachedRunner(name).then((part) => {
-    if (!part || !group.parent?.parent) return
+  let template: AnimatedModel | null = null
+  void loadAnimatedModel(name).then(async (model) => {
+    if (!group.parent?.parent) return
+    if (model) {
+      template = model
+      return
+    }
+    const parts = await loadModel(name)
+    if (!parts || !group.parent?.parent) return
+    const [part] = parts
     for (const member of members) {
       disposeTree(member.body)
       member.material = part.material.clone()
       member.material.transparent = true
-      member.model = new Mesh(part.geometry, member.material)
-      member.model.receiveShadow = true
-      member.body.add(member.model)
+      const mesh = new Mesh(part.geometry, member.material)
+      mesh.receiveShadow = true
+      mesh.renderOrder = 3
+      member.body.add(mesh)
     }
     light(night)
   })
 
-  const slot = index % maxTeams
-  const turns = Math.ceil((total - slot) / maxTeams)
-  const turn = Math.floor(index / maxTeams)
-  const period = turns * tripMs
-  function elapsed(time: number) {
-    return (((time + (slot * 0.382 - turn) * tripMs) % period) + period) % period
-  }
   const centre = new Vector3(),
     before = new Vector3(),
     after = new Vector3()
@@ -698,33 +772,44 @@ function transferTeam(
   function focus(state: 'normal' | 'active' | 'dim') {
     opacity = state === 'dim' ? 0.28 : 1
     contact.material.opacity = opacity
+    dustMaterial.opacity = MathUtils.lerp(0.24, 0.14, night) * opacity
     guide.setFocus(state)
   }
-  function animate(time: number, overviewScale: number) {
+  function animate(time: number, overviewScale: number, delta: number) {
     guide.pulse(time)
     const t = elapsed(time)
     const moving = t < tripMs
     contact.visible = moving
+    dust.visible = moving
     if (!moving) {
-      for (let i = 0; i < members.length; i++) members[i].body.visible = false
+      // 同一轮换队列只保留出发队伍的骨架，最多 8 队 × 7 只。
+      for (const member of members) {
+        member.positioned = false
+        member.body.visible = false
+        if (member.rig) {
+          disposeTree(member.body, false)
+          member.rig = null
+        }
+      }
       return
     }
     const progress = (t / tripMs) * (path.distance + tail)
-    // 门前收回远景放大，队尾离门后再展开。里程、门宽和开关时刻只使用真实体长。
-    let spacing = length
-    if (overviewScale > 1 && length < limit) {
-      let room = path.distance + tail - progress
-      for (let i = 0; i < gateRanges.length; i++) {
-        const range = gateRanges[i]
-        room = Math.min(room, Math.max(range[0] - progress, progress - range[1]))
-      }
-      const expanded = Math.min(limit, length * overviewScale)
-      spacing = MathUtils.lerp(length, expanded, MathUtils.smoothstep(room, 0, 3 * tail))
+    // 门前收回远景放大，队尾离门后再自然散开。
+    let gateRoom = path.distance + tail - progress
+    for (let i = 0; i < gateRanges.length; i++) {
+      const range = gateRanges[i]
+      gateRoom = Math.min(gateRoom, Math.max(range[0] - progress, progress - range[1]))
     }
+    const scale = MathUtils.lerp(
+      length,
+      Math.min(spacing, length * overviewScale),
+      MathUtils.smoothstep(gateRoom, 0, 3 * tail),
+    )
     for (let i = 0; i < members.length; i++) {
       const member = members[i]
+      const [lag, baseLat, scaleFactor, phaseOffset] = member.slot
       const body = member.body
-      const rawAt = progress - formation[i][0] * spacing
+      const rawAt = progress - lag * spacing
       const at = MathUtils.clamp(rawAt, 0, path.distance)
       // 保持完整真实体长，仅用透明度柔和进出起终点，彻底避免 0→1 缩放造成的“从地里钻出”观感。
       const fade =
@@ -734,32 +819,76 @@ function transferTeam(
       const alpha = fade * opacity
       body.visible = alpha > 0.02
       if (!body.visible) {
+        member.positioned = false
         shadow(i, path.points[0].x, path.points[0].z, 0.01, 0)
+        for (let p = 0; p < puffsPerAnimal; p++) dust.setMatrixAt(i * puffsPerAnimal + p, dustZero.matrix)
         continue
       }
       path.sample(at, centre)
-      path.sample(Math.max(0, at - length * 0.4), before)
-      path.sample(Math.min(path.distance, at + length * 0.4), after)
+      path.sample(Math.max(0, at - length * 0.45), before)
+      path.sample(Math.min(path.distance, at + length * 0.45), after)
       const yaw = Math.atan2(after.x - before.x, after.z - before.z)
-      const stride = time * 0.014 + i * 2.4
-      const sway = Math.sin(stride)
-      const size = spacing
-      // 领头始终走在中心线上，确保经过共用围栏的门中点。
-      const lateral = i === 0 ? 0 : (formation[i][1] + 0.035 * sway) * size
-      const x = centre.x + Math.cos(yaw) * lateral,
-        z = centre.z - Math.sin(yaw) * lateral
+      const fx = Math.sin(yaw),
+        fz = Math.cos(yaw)
+      const rx = Math.cos(yaw),
+        rz = -Math.sin(yaw)
+
+      const size = scale * scaleFactor
+      const lateral = baseLat * length
+      const x = centre.x + rx * lateral
+      const z = centre.z + rz * lateral
+      const groundY = h(x, z)
+      if (template && !member.rig) {
+        disposeTree(body, false)
+        const rig = new AnimatedAnimal(template, true)
+        member.rig = rig
+        member.material = rig.material
+        member.material.emissive.copy(animalGlow).multiplyScalar(night)
+        body.add(rig)
+      }
       member.material.opacity = alpha
-      body.position.set(x, h(x, z), z)
-      const dx = h(x + length * 0.5, z) - h(x - length * 0.5, z)
-      const dz = h(x, z + length * 0.5) - h(x, z - length * 0.5)
-      body.rotation.set(-Math.atan2(dz, length), yaw, Math.atan2(dx, length) + sway * 0.045, 'ZXY')
-      // 从蹄底向上起伏，保持接地点不跳离坡面。
-      body.scale.set(size, size * (1 + 0.065 * Math.cos(stride * 2)), size)
-      if (member.model) member.model.morphTargetInfluences![0] = 0.5 + 0.5 * sway
-      shadow(i, x, z, size * 0.52, fade)
+      // 使用个体在弯道、坡面和门口收队时实际走过的三维距离。
+      const previous = body.position
+      const velocity =
+        member.positioned && delta > 0
+          ? Math.hypot(x - previous.x, groundY - previous.y, z - previous.z) / delta
+          : speed
+      body.position.set(x, groundY, z)
+      body.scale.setScalar(size)
+      alignToGround(body, terrain, x, z, yaw, size)
+      let cycleBase = (phaseOffset + time * 0.001) % 1
+      if (member.rig) {
+        const walk = member.rig.play('Walk')
+        walk.timeScale = MathUtils.clamp(velocity / (size * strideSpeed[name]), 0.6, 2.4)
+        member.rig.advance(delta, false)
+        cycleBase = walk.time / walk.getClip().duration
+      }
+      member.positioned = true
+      shadow(i, x, z, size * 0.5, fade)
+
+      // 扬尘跟随实际步态相位。
+      for (let p = 0; p < puffsPerAnimal; p++) {
+        const life = (cycleBase + p * 0.5) % 1
+        const puffScale = Math.sin(life * Math.PI) * fade * size * (cow ? 0.15 : 0.13)
+        if (puffScale < 0.015) {
+          dust.setMatrixAt(i * puffsPerAnimal + p, dustZero.matrix)
+          continue
+        }
+        const backDist = size * (0.42 + life * 0.85)
+        const sideJit = (p === 0 ? -0.14 : 0.14) * size * (0.6 + life)
+        const px = x - fx * backDist + rx * sideJit
+        const pz = z - fz * backDist + rz * sideJit
+        const py = h(px, pz) + size * (0.07 + life * 0.28)
+        dustDummy.position.set(px, py, pz)
+        dustDummy.rotation.set(life * 2.1, phaseOffset + p * 1.9, life * 1.4)
+        dustDummy.scale.set(puffScale * 1.15, puffScale * 0.78, puffScale * 1.15)
+        dustDummy.updateMatrix()
+        dust.setMatrixAt(i * puffsPerAnimal + p, dustDummy.matrix)
+      }
     }
     shade.needsUpdate = true
     alphaAttr.needsUpdate = true
+    dust.instanceMatrix.needsUpdate = true
   }
   return {
     edge,
@@ -771,12 +900,97 @@ function transferTeam(
     length,
     tail,
     elapsed,
-    period,
+    tripMs,
+    get period() {
+      return queue.period
+    },
     group,
     members,
     animate,
     focus,
     light,
+  }
+}
+
+const localLength = 2.12 // 简模中一体长对应的局部单位
+const maxPastureRigs = 48
+
+function walkTarget(a: Animal, ring: Point[], obstacles: Footprint[], size: number) {
+  const start: Point = [a.x, a.z]
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const angle = a.angle + (Math.random() - 0.5) * (attempt < 6 ? Math.PI : 2 * Math.PI)
+    const distance = size * (2 + Math.random() * 4)
+    const dx = Math.sin(angle) * distance
+    const dz = Math.cos(angle) * distance
+    const end: Point = [a.x + dx, a.z + dz]
+    if (!pointInPolygon(end, ring)) continue
+    if (obstacles.some((o) => o !== a && pointToSegmentDist([o.x, o.z], start, end) < a.radius + o.radius))
+      continue
+    // 凹多边形需要检查整段。半个采样间隔不超过预留的漂移量，覆盖采样点之间的足迹。
+    const steps = Math.ceil(distance / (2 * a.stride))
+    let safe = true
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps
+      if (clearance([a.x + dx * t, a.z + dz * t], ring) < a.radius) {
+        safe = false
+        break
+      }
+    }
+    if (safe) return { angle, distance }
+  }
+  return null
+}
+
+function pastureAnimal(
+  a: Animal,
+  rig: AnimatedAnimal,
+  name: Species,
+  ring: Point[],
+  obstacles: Footprint[],
+  terrain: Terrain,
+) {
+  let state: Behaviour = 'Idle'
+  let target: ReturnType<typeof walkTarget> = null
+  let remaining = 0
+
+  function choose(size: number) {
+    // 行走结束先停留。找不到安全路径时也留在原地。
+    const roll = Math.random() * (state === 'Walk' ? 0.75 : 1)
+    target = roll >= 0.75 ? walkTarget(a, ring, obstacles, size) : null
+    state = target ? 'Walk' : roll < 0.45 ? 'Graze' : 'Idle'
+    remaining = target ? 32 : 4 + Math.random() * 7
+    rig.play(state)
+  }
+
+  return (delta: number, overviewScale: number) => {
+    const size = a.unit * localLength * overviewScale
+    remaining -= delta
+    if (remaining <= 0) choose(size)
+    if (target) {
+      const turn = target.angle - a.angle
+      const limit = delta * 2.8
+      a.angle += MathUtils.clamp(turn, -limit, limit)
+      // 转身期间放慢步态，朝向对齐后按原生步幅前进。
+      const pace = Math.abs(turn) > limit ? 0.35 : 1
+      rig.play('Walk').timeScale = pace
+      if (pace === 1) {
+        const step = Math.min(target.distance, size * strideSpeed[name] * delta)
+        const x = a.x + Math.sin(a.angle) * step
+        const z = a.z + Math.cos(a.angle) * step
+        if (obstacles.some((o) => o !== a && Math.hypot(x - o.x, z - o.z) < a.radius + o.radius)) {
+          choose(size)
+        } else {
+          a.x = x
+          a.z = z
+          target.distance -= step
+          if (target.distance <= 0) choose(size)
+        }
+      }
+    }
+    rig.position.set(a.x, terrain.sampleTerrainHeight(a.x, a.z), a.z)
+    rig.scale.setScalar(size)
+    alignToGround(rig, terrain, a.x, a.z, a.angle, size)
+    rig.advance(delta, overviewScale > 1.6)
   }
 }
 
@@ -787,6 +1001,7 @@ function flock(
   terrain: Terrain,
   obstacles: Footprint[],
   upgrade: Upgrade,
+  budget: number,
 ) {
   const count = Math.min(40, Math.max(5, Math.round(Math.log10(data.totalHead + 1) * 11)))
   let cattle = 0,
@@ -804,8 +1019,6 @@ function flock(
         : 0
   const random = randomSource()
   const space = clearance(center, ring)
-  // 简模以 2.12 个局部单位近似一身长，分布范围与模型大小分开计算。
-  const localLength = 2.12
   const spread = Math.min(18, space * 0.6)
   let placed = 0
   const batches: Record<'yang' | 'niu', Animal[]> = { yang: [], niu: [] }
@@ -828,7 +1041,7 @@ function flock(
   }
 
   const root = new Group()
-  const updates: Array<(time: number, overviewScale: number) => void> = []
+  const updates: Array<(time: number, overviewScale: number, delta: number) => void> = []
   const materials: Array<{ material: MeshStandardMaterial; cow: boolean }> = []
   let night = 0
   function light(dark: number) {
@@ -837,74 +1050,110 @@ function flock(
       material.emissive.set(cow ? 0x151c29 : 0x101622).multiplyScalar(dark)
     }
   }
-  for (const name of ['yang', 'niu'] as const) {
-    const animals = batches[name]
-    if (!animals.length) continue
+  function addBatch(name: Species, animals: Animal[], animated: boolean) {
+    if (!animals.length) return
     const fallback = fallbackFlock(animals, terrain)
     root.add(fallback)
     const { contact, shadow, shade, shadows } = contactShadows(animals.length, terrain)
     animals.forEach((a, i) => shadow(i, a.x, a.z, a.unit))
     root.add(contact)
 
-    upgrade(name, ([part]) => {
-      const mesh = new InstancedMesh(part.geometry, part.material.clone(), animals.length)
-      mesh.instanceMatrix.setUsage(DynamicDrawUsage)
-      mesh.castShadow = mesh.receiveShadow = true
-      materials.push({ material: mesh.material, cow: name === 'niu' })
-      light(night)
-      const dummy = new Object3D()
-      const h = terrain.sampleTerrainHeight
-      function move(time: number, overviewScale: number) {
-        const t = time * 0.001
-        for (let i = 0; i < animals.length; i++) {
-          const a = animals[i]
-          const drift = a.stride * Math.sin(t * 0.094 + a.phase)
-          const x = a.x + Math.sin(a.angle) * drift,
-            z = a.z + Math.cos(a.angle) * drift
-          dummy.position.set(x, h(x, z), z)
-          const dx = h(x + a.unit, z) - h(x - a.unit, z)
-          const dz = h(x, z + a.unit) - h(x, z - a.unit)
-          dummy.rotation.set(
-            -Math.atan2(dz, 2 * a.unit),
-            a.angle + Math.sin(t * 0.57 + a.phase) * 0.14,
-            Math.atan2(dx, 2 * a.unit),
-            'ZXY',
-          )
-          dummy.scale.setScalar(a.unit * localLength * overviewScale)
-          dummy.updateMatrix()
-          mesh.setMatrixAt(i, dummy.matrix)
-          part.morphTargetInfluences![0] = 0.5 + 0.5 * Math.sin(t * 0.73 + a.phase)
-          mesh.setMorphAt(i, part)
-          shadow(i, x, z, a.unit * overviewScale)
+    if (animated) {
+      void loadAnimatedModel(name).then((model) => {
+        if (!root.parent?.parent) return
+        if (!model) return useStatic()
+        const movers = animals.map((animal) => {
+          const rig = new AnimatedAnimal(model)
+          materials.push({ material: rig.material, cow: name === 'niu' })
+          root.add(rig)
+          return pastureAnimal(animal, rig, name, ring, obstacles, terrain)
+        })
+        contact.frustumCulled = false
+        updates.push((_, overviewScale, delta) => {
+          for (let i = 0; i < movers.length; i++) {
+            movers[i](delta, overviewScale)
+            const a = animals[i]
+            shadow(i, a.x, a.z, a.unit * overviewScale)
+          }
+          shade.needsUpdate = true
+        })
+        light(night)
+        root.remove(fallback)
+        disposeTree(fallback)
+      })
+    } else useStatic()
+
+    function useStatic() {
+      upgrade(name, ([part]) => {
+        const mesh = new InstancedMesh(part.geometry, part.material.clone(), animals.length)
+        mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+        mesh.castShadow = mesh.receiveShadow = true
+        materials.push({ material: mesh.material, cow: name === 'niu' })
+        light(night)
+        const dummy = new Object3D()
+        const h = terrain.sampleTerrainHeight
+        function move(time: number, overviewScale: number) {
+          const t = time * 0.001
+          for (let i = 0; i < animals.length; i++) {
+            const a = animals[i]
+            const drift = a.stride * Math.sin(t * 0.094 + a.phase)
+            const x = a.x + Math.sin(a.angle) * drift,
+              z = a.z + Math.cos(a.angle) * drift
+            dummy.position.set(x, h(x, z), z)
+            const dx = h(x + a.unit, z) - h(x - a.unit, z)
+            const dz = h(x, z + a.unit) - h(x, z - a.unit)
+            dummy.rotation.set(
+              -Math.atan2(dz, 2 * a.unit),
+              a.angle + Math.sin(t * 0.57 + a.phase) * 0.14,
+              Math.atan2(dx, 2 * a.unit),
+              'ZXY',
+            )
+            dummy.scale.setScalar(a.unit * localLength * overviewScale)
+            dummy.updateMatrix()
+            mesh.setMatrixAt(i, dummy.matrix)
+            part.morphTargetInfluences![0] = 0.5 + 0.5 * Math.sin(t * 0.73 + a.phase)
+            mesh.setMorphAt(i, part)
+            shadow(i, x, z, a.unit * overviewScale)
+          }
+          mesh.instanceMatrix.needsUpdate = true
+          mesh.morphTexture!.needsUpdate = true
+          shade.needsUpdate = true
         }
-        mesh.instanceMatrix.needsUpdate = true
-        mesh.morphTexture!.needsUpdate = true
-        shade.needsUpdate = true
-      }
-      move(performance.now(), maxOverviewScale)
-      const driftMargin = animals[0].unit * 2
-      mesh.computeBoundingSphere()
-      mesh.boundingSphere!.radius += driftMargin
-      shadows.computeBoundingSphere()
-      shadows.boundingSphere!.radius += driftMargin
-      updates.push(move)
-      root.remove(fallback)
-      disposeTree(fallback)
-      root.add(mesh)
-    })
+        move(0, maxOverviewScale)
+        const driftMargin = animals[0].unit * 2
+        mesh.computeBoundingSphere()
+        mesh.boundingSphere!.radius += driftMargin
+        shadows.computeBoundingSphere()
+        shadows.boundingSphere!.radius += driftMargin
+        updates.push(move)
+        root.remove(fallback)
+        disposeTree(fallback)
+        root.add(mesh)
+      })
+    }
   }
-  function animate(time: number, overviewScale: number) {
-    if (root.visible) for (let i = 0; i < updates.length; i++) updates[i](time, overviewScale)
+  const quota = Math.min(placed, budget)
+  const sheepQuota = Math.round((quota * batches.yang.length) / Math.max(1, placed))
+  for (const name of ['yang', 'niu'] as const) {
+    const limit = name === 'yang' ? sheepQuota : quota - sheepQuota
+    addBatch(name, batches[name].slice(0, limit), true)
+    addBatch(name, batches[name].slice(limit), false)
   }
-  return { root, animate, light }
+  function animate(time: number, overviewScale: number, delta: number) {
+    if (root.visible) for (let i = 0; i < updates.length; i++) updates[i](time, overviewScale, delta)
+  }
+  return { root, animate, light, quota }
 }
 
 function disposeTree(root: Object3D, disposeTextures = true) {
   const materials = new Set<MeshStandardMaterial | MeshBasicMaterial | LineBasicMaterial | ShaderMaterial>()
   root.traverse((obj) => {
+    if (obj instanceof AnimatedAnimal) obj.dispose()
+    if (obj instanceof SkinnedMesh) obj.skeleton.dispose()
     if (obj instanceof InstancedMesh) obj.dispose()
     if (obj instanceof Mesh || obj instanceof LineSegments) {
-      obj.geometry.dispose()
+      // 路线轮换时骨架和材质独立释放，共享的蒙皮几何与贴图随场景释放。
+      if (disposeTextures || !(obj instanceof SkinnedMesh)) obj.geometry.dispose()
       for (const material of [obj.material].flat()) materials.add(material)
     }
   })
@@ -1687,6 +1936,7 @@ function buildPlot(
   data: ZoneOverlayData,
   transfers: MapTransferEdge[],
   upgrade: Upgrade,
+  budget: number,
 ) {
   const ring = projection.rings.get(zone.id)!
   const center = projection.getZoneCenter(zone)
@@ -1810,7 +2060,8 @@ function buildPlot(
     place(beacons, item.group, spot.x, spot.z, unit, 0.9)
     deviceNightHooks.push(item.setNight)
   })
-  const cluster = data.flockCount && space > 0 ? flock(ring, center, data, terrain, obstacles, upgrade) : null
+  const cluster =
+    data.flockCount && space > 0 ? flock(ring, center, data, terrain, obstacles, upgrade, budget) : null
   if (cluster) group.add(cluster.root)
 
   function setLighting(state: Lighting) {
@@ -1906,9 +2157,17 @@ export function buildScene(
     })
   }
   shelterBelt(scene, projection, terrain, upgrade)
-  const plots = zones
-    .filter((zone) => projection.rings.has(zone.id))
-    .map((zone) => buildPlot(zone, projection, terrain, overlays[zone.id], initialTransfers, upgrade))
+  const mapped = zones.filter((zone) => projection.rings.has(zone.id))
+  let remaining = maxPastureRigs
+  let groups = mapped.filter((zone) => overlays[zone.id].flockCount).length
+  const plots = mapped.map((zone) => {
+    const data = overlays[zone.id]
+    const budget = data.flockCount ? Math.ceil(remaining / groups) : 0
+    const plot = buildPlot(zone, projection, terrain, data, initialTransfers, upgrade, budget)
+    if (data.flockCount) groups--
+    remaining -= plot.cluster?.quota ?? 0
+    return plot
+  })
   for (const plot of plots) scene.add(plot.group)
   const routes = new Group()
   scene.add(routes)
@@ -1953,11 +2212,16 @@ export function buildScene(
     disposeTree(routes, false)
     paths.length = 0
     transferAnchors.length = 0
+    // 各路线行程时长不同，同一队列按实际时长串行轮换，初始进度错开。
+    const queues = Array.from({ length: maxTeams }, (_, i) => ({
+      period: 0,
+      phase: 0.22 + ((i * 0.382) % 0.56),
+    }))
     for (const [index, { edge, start, end, name }] of visible.entries()) {
       const fromOffset = (shedRadii.get(edge.fromZoneId) ?? 0) * 1.12
       const toOffset = (shedRadii.get(edge.toZoneId) ?? 0) * 1.12
       const path = trail(edge, start, end, terrain, projection, fromOffset, toOffset)
-      const team = transferTeam(edge, path, name, terrain, radius, index, visible.length)
+      const team = transferTeam(edge, path, name, terrain, radius, queues[index % maxTeams])
       team.light(night)
       paths.push(team)
       transferAnchors.push({ edge, anchor: team.anchor, ahead: team.ahead })
@@ -2126,7 +2390,13 @@ export function buildScene(
   const hasFlocks = plots.some((plot) => plot.cluster)
   // 最大放大距离为半径的 0.12 倍，近景始终保持原尺寸。
   const near = Math.max(100, radius * 0.5)
-  function animate(time: number, width: number, height: number, distance: number) {
+  let previous: number | undefined
+  let time = 0
+  function animate(now: number, width: number, height: number, distance: number) {
+    // 门、队形和骨骼共用限幅时钟，切回前台后不跳过一段路线。
+    const delta = MathUtils.clamp((now - (previous ?? now)) / 1000, 0, 0.08)
+    previous = now
+    time += delta * 1000
     viewport.set(width, height)
     const overviewScale = MathUtils.lerp(1, maxOverviewScale, MathUtils.smoothstep(distance, near, near * 3))
     // 软阴影逐帧跟随，较昂贵的太阳投影仅随缓慢位移间歇刷新。
@@ -2136,10 +2406,10 @@ export function buildScene(
     }
     for (let i = 0; i < plots.length; i++) {
       const plot = plots[i]
-      plot.cluster?.animate(time, overviewScale)
+      plot.cluster?.animate(time, overviewScale, delta)
       if (plot.boundary.wall) plot.boundary.wall.material.opacity = 0.82 + 0.17 * Math.sin(time * 0.0027)
     }
-    for (let i = 0; i < paths.length; i++) paths[i].animate(time, overviewScale)
+    for (let i = 0; i < paths.length; i++) paths[i].animate(time, overviewScale, delta)
     for (let i = 0; i < gates.length; i++) gates[i].animate(time)
   }
   function dispose() {

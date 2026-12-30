@@ -11,7 +11,6 @@ import {
 import type { Point } from '../workspace'
 import type { Terrain } from './terrain'
 
-export const tripMs = 8500
 // 半门宽覆盖编队最外侧的横移、摆动、半个身长和门柱余量。
 export const gateClearance = 1.38
 
@@ -21,6 +20,7 @@ type Passage = {
   length: number
   tail: number
   gateRanges: Gap[]
+  tripMs: number
   period: number
   elapsed: (time: number) => number
 }
@@ -72,7 +72,7 @@ function crossings(axis: FenceAxis, team: Passage, openings: Opening[]) {
   const { points, lengths, length, tail } = team
   const { x, z, dx, dz } = axis
   const clearance = length * gateClearance
-  const ms = tripMs / (lengths[lengths.length - 1] + tail)
+  const ms = team.tripMs / (lengths[lengths.length - 1] + tail)
   let first = Infinity,
     last = 0,
     low = Infinity,

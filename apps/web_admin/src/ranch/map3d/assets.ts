@@ -1,47 +1,121 @@
 import {
+  type AnimationAction,
+  AnimationMixer,
   Box3,
   type BufferGeometry,
   CanvasTexture,
   DoubleSide,
   Float32BufferAttribute,
+  Group,
   MathUtils,
   Mesh,
   MeshStandardMaterial,
+  SkinnedMesh,
   Vector3,
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 
-export type ModelName = 'yang' | 'niu' | 'yangmaopeng' | 'tree'
+export type Species = 'yang' | 'niu'
+export type ModelName = Species | 'yangmaopeng' | 'tree'
 export type ModelPart = Mesh<BufferGeometry, MeshStandardMaterial>
 const loader = new GLTFLoader()
 const cache = new Map<ModelName, Promise<ModelPart[] | null>>()
 
-const runners = new WeakMap<ModelPart, ModelPart>()
+export type Behaviour = 'Idle' | 'Graze' | 'Walk'
+export const strideSpeed = { yang: 0.278, niu: 0.224 } // 正常播放时每秒前进的体长
 
-// 仅订阅现有草场请求。独立的步态几何体在各队间共享，不改变草场的低头形态。
-export async function cachedRunner(name: 'yang' | 'niu') {
-  const parts = await cache.get(name)
-  if (!parts) return
-  const source = parts[0]
-  const ready = runners.get(source)
-  if (ready) return ready
-  const geometry = source.geometry.clone()
-  const p = geometry.getAttribute('position')
-  const stride = new Float32BufferAttribute(new Float32Array(p.count * 3), 3)
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i),
-      y = p.getY(i),
-      z = p.getZ(i)
-    const leg = 1 - MathUtils.smoothstep(y, 0, name === 'niu' ? 0.22 : 0.28)
-    const step = (x * z > 0 ? 1 : -1) * 0.075 * leg
-    p.setZ(i, z - step)
-    stride.setXYZ(i, x, y, z + step)
+async function loadAnimated(name: Species) {
+  const { scene, animations } = await loader.loadAsync('/models/' + name + '_animated.glb')
+  function clip(name: Behaviour) {
+    const found = animations.find((a) => a.name === name)
+    if (!found?.tracks.length || !(found.duration > 0)) throw new Error('缺少动画 ' + name)
+    return found
   }
-  geometry.morphAttributes.position = [stride]
-  geometry.computeBoundingSphere()
-  const runner = new Mesh(geometry, source.material)
-  runners.set(source, runner)
-  return runner
+  const clips = { Idle: clip('Idle'), Walk: clip('Walk'), Graze: clip('Graze') }
+  const skin = scene.getObjectByProperty('isSkinnedMesh', true)
+  if (!(skin instanceof SkinnedMesh) || !(skin.material instanceof MeshStandardMaterial))
+    throw new Error('无效的牲畜蒙皮模型')
+  skin.material.roughness = Math.max(0.85, skin.material.roughness)
+  skin.material.metalness = 0
+  scene.updateMatrixWorld(true)
+  const box = new Box3().setFromObject(scene, true)
+  const length = box.max.z - box.min.z
+  if (!(length > 0 && Number.isFinite(length))) throw new Error('无效的牲畜体长')
+  // 两份资源均为 +Z 朝前。仅变换绑定层级外的容器，保留骨骼及吃草校正形态键。
+  const root = new Group()
+  root.add(scene)
+  root.scale.setScalar(1 / length)
+  box
+    .getCenter(root.position)
+    .setY(box.min.y)
+    .multiplyScalar(-1 / length)
+  // 同一物种共享包围球，避免每只首次渲染时遍历所有蒙皮顶点。
+  skin.computeBoundingSphere()
+  skin.boundingSphere!.radius *= 1.3
+  return { root, clips }
+}
+
+export type AnimatedModel = Awaited<ReturnType<typeof loadAnimated>>
+const animated = new Map<Species, Promise<AnimatedModel | null>>()
+
+export function loadAnimatedModel(name: Species) {
+  let pending = animated.get(name)
+  if (!pending) {
+    pending = loadAnimated(name).catch(() => {
+      animated.delete(name)
+      return null
+    })
+    animated.set(name, pending)
+  }
+  return pending
+}
+
+export class AnimatedAnimal extends Group {
+  readonly mixer = new AnimationMixer(this)
+  readonly material: MeshStandardMaterial
+  private current?: AnimationAction
+  private pending = 0
+
+  constructor(
+    private readonly model: AnimatedModel,
+    transfer = false,
+  ) {
+    super()
+    const clone = SkeletonUtils.clone(model.root)
+    const skin = clone.getObjectByProperty('isSkinnedMesh', true) as SkinnedMesh
+    this.material = (skin.material as MeshStandardMaterial).clone()
+    this.material.transparent = transfer
+    skin.material = this.material
+    skin.receiveShadow = true
+    skin.castShadow = !transfer
+    // 透明转场个体排在路线之后，避免半透明指示带盖住蹄子。
+    if (transfer) skin.renderOrder = 3
+    this.add(clone)
+  }
+
+  play(state: Behaviour) {
+    const clip = this.model.clips[state]
+    if (this.current?.getClip() === clip) return this.current
+    const action = this.mixer.clipAction(clip)
+    action.reset().play()
+    action.time = Math.random() * clip.duration
+    this.current?.crossFadeTo(action, 0.42, false)
+    this.current = action
+    return action
+  }
+
+  advance(delta: number, distant: boolean) {
+    this.pending += delta
+    if (distant && this.pending < 1 / 15) return
+    this.mixer.update(this.pending)
+    this.pending = 0
+  }
+
+  dispose() {
+    this.mixer.stopAllAction()
+    this.mixer.uncacheRoot(this)
+  }
 }
 
 // tree.glb 的叶片贴图是黑底 JPEG，缺失原始透明通道。仅在解码时恢复一次遮罩。
@@ -82,7 +156,7 @@ function prepareLeaves(material: MeshStandardMaterial) {
   material.color.multiplyScalar(2.1)
 }
 
-// 两个牲畜模型均面向 +Z，且没有骨骼。预计算颈部弯曲形态，运行时只改变实例权重。
+// 静态回退模型预计算低头形态，运行时只改变实例权重。
 function grazingPose(geometry: BufferGeometry, height: number) {
   const position = geometry.getAttribute('position')
   const pose = new Float32BufferAttribute(new Float32Array(position.count * 3), 3)
