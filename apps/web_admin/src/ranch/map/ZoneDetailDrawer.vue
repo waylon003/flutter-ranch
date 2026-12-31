@@ -20,6 +20,8 @@ import { RouterLink } from 'vue-router'
 import Choice from '../../Choice.vue'
 import { MFormDrawer, MStatusTag, inputTestAttrs } from '../../components/ui'
 import IconGlyph from '../IconGlyph.vue'
+import TaskTemplatePicker from '../TaskTemplatePicker.vue'
+import { applyTaskTemplate, taskCategories } from '../taskTemplates'
 import WithholdingBadge from '../WithholdingBadge.vue'
 import SaleWithholdingWarning from '../SaleWithholdingWarning.vue'
 import { useMovementSubmission } from '../useMovementSubmission'
@@ -404,6 +406,7 @@ const taskAction = useAction()
 const taskForm = reactive({
   title: '',
   task_category: 'PADDOCK',
+  activity_code: '',
   target_type: 'ZONE' as 'ZONE' | 'FLOCK',
   target_id: null as string | null,
   enterprise_id: null as string | null,
@@ -427,6 +430,7 @@ function openQuickTask() {
   taskAction.error.value = ''
   taskForm.title = ''
   taskForm.task_category = 'PADDOCK'
+  taskForm.activity_code = ''
   taskForm.target_type = 'ZONE'
   taskForm.target_id = props.zone.id
   taskForm.enterprise_id = props.zone.enterprise_id ?? null
@@ -451,6 +455,7 @@ function submitQuickTask() {
     const body: Record<string, unknown> = {
       title: taskForm.title.trim(),
       task_category: taskForm.task_category,
+      activity_code: taskForm.activity_code.trim(),
       target_type: taskForm.target_type,
       target_id: taskForm.target_id,
       weather_sensitive: taskForm.weather_sensitive,
@@ -970,6 +975,7 @@ defineExpose({
     @submit="submitQuickTask"
   >
     <NForm label-placement="top" :show-feedback="false" class="m-form-grid" data-testid="zone-quick-task-drawer" @submit.prevent="submitQuickTask">
+      <TaskTemplatePicker @apply="applyTaskTemplate(taskForm, $event, t, 'zone')" />
       <NFormItem :label="t('taskTitle')" class="span-all" required>
         <NInput
           v-model:value="taskForm.title"
@@ -981,9 +987,16 @@ defineExpose({
       <NFormItem :label="t('taskCategory')">
         <Choice
           v-model="taskForm.task_category"
-          :items="['PADDOCK', 'LIVESTOCK', 'MAINTENANCE', 'GENERAL']"
+          :items="taskCategories"
           prefix="taskCategory_"
           data-testid="quick-task-category-select"
+        />
+      </NFormItem>
+      <NFormItem :label="t('taskActivityCode')">
+        <NInput
+          v-model:value="taskForm.activity_code"
+          :maxlength="40"
+          :input-props="inputTestAttrs('quick-task-activity-code-input', { 'aria-label': t('taskActivityCode') })"
         />
       </NFormItem>
       <NFormItem :label="t('plannedDate')">
@@ -1015,7 +1028,7 @@ defineExpose({
         />
       </NFormItem>
       <NFormItem v-else :label="t('taskTarget')">
-        <NInput :value="zone?.name ?? ''" disabled />
+        <NInput :value="zone?.name ?? ''" disabled :input-props="inputTestAttrs('quick-task-zone-input')" />
       </NFormItem>
       <NFormItem :label="t('taskAssignee')">
         <NSelect

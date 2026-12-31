@@ -259,6 +259,7 @@ class MoxtonZoneTab extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.icon,
     this.indicatorColor,
     this.count,
     this.showClearWhenSelected = false,
@@ -268,6 +269,7 @@ class MoxtonZoneTab extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final IconData? icon;
   final Color? indicatorColor;
   final int? count;
   final bool showClearWhenSelected;
@@ -342,6 +344,14 @@ class MoxtonZoneTab extends StatelessWidget {
                             color: indicatorColor,
                             shape: BoxShape.circle,
                           ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (icon != null) ...[
+                        Icon(
+                          icon,
+                          size: MoxtonIconSize.small,
+                          color: selected ? accent : MoxtonColors.textSecondary,
                         ),
                         const SizedBox(width: 6),
                       ],

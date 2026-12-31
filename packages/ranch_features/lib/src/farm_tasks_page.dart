@@ -15,6 +15,7 @@ import 'ranch_database_provider.dart';
 import 'ranch_day.dart';
 import 'ranch_maps.dart';
 import 'task_targets.dart';
+import 'task_templates.dart';
 
 final _changesProvider = StreamProvider.autoDispose
     .family<List<OfflineFieldQueueData>, RanchScope>(
@@ -33,11 +34,13 @@ class FarmTasksPage extends ConsumerStatefulWidget {
     required this.scope,
     this.embedded = false,
     this.refreshToken = 0,
+    this.addToken = 0,
     super.key,
   });
   final RanchScope scope;
   final bool embedded;
   final int refreshToken;
+  final int addToken;
   @override
   ConsumerState<FarmTasksPage> createState() => _FarmTasksPageState();
 }
@@ -64,6 +67,32 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         oldWidget.refreshToken != widget.refreshToken) {
       Future.microtask(_refresh);
     }
+    if (oldWidget.addToken != widget.addToken) {
+      Future.microtask(_openTaskForm);
+    }
+  }
+
+  Future<void> _openTaskForm([Map<String, dynamic>? existingTask]) async {
+    if (!mounted || ref.read(activeRanchScopeProvider) != scope) return;
+    final member = ref.read(activeRanchMembershipProvider);
+    if (!canCreateFarmTask(member)) return;
+    final saved = await showFarmTaskFormSheet(
+      context,
+      scope: scope,
+      existingTask: existingTask,
+    );
+    if (saved == null ||
+        !mounted ||
+        ref.read(activeRanchScopeProvider) != scope) {
+      return;
+    }
+    _topToast.show(
+      RanchStrings.of(
+        context,
+      ).text(existingTask == null ? 'taskCreated' : 'taskUpdated'),
+      type: MoxtonToastType.success,
+    );
+    unawaited(_refresh());
   }
 
   @override
@@ -379,6 +408,13 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
       appBar: AppBar(
         title: Text(tr('farmTasks')),
         actions: [
+          if (canCreateFarmTask(member))
+            IconButton(
+              key: const ValueKey('task-create-btn'),
+              tooltip: tr('taskCreate'),
+              onPressed: _openTaskForm,
+              icon: const Icon(Icons.add),
+            ),
           IconButton(
             tooltip: tr('refresh'),
             onPressed: _loading ? null : _refresh,
@@ -425,15 +461,18 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
     );
   }
 
-  void _showDetails(
+  Future<void> _showDetails(
     Map<String, dynamic> task,
     _TaskLocation location,
     String plan,
     Widget status,
-  ) {
+  ) async {
     final notes = (task['notes'] as String? ?? '').trim();
     final tr = RanchStrings.of(context).text;
-    showMoxtonSheet<void>(
+    final canEdit =
+        canCreateFarmTask(ref.read(activeRanchMembershipProvider)) &&
+        const {'TODO', 'IN_PROGRESS'}.contains(task['status']);
+    final editRequested = await showMoxtonSheet<bool>(
       context,
       (_) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -457,7 +496,18 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         ],
       ),
       title: tr('taskDetail'),
+      footer: canEdit
+          ? (sheet) => OutlinedButton.icon(
+              key: const ValueKey('task-edit-btn'),
+              onPressed: () => Navigator.of(sheet).pop(true),
+              icon: const Icon(Icons.edit_outlined),
+              label: Text(tr('taskEdit')),
+            )
+          : null,
     );
+    if (editRequested == true && mounted) {
+      await _openTaskForm(task);
+    }
   }
 
   Widget _closedRow(Map<String, dynamic> task, _TaskLocation location) {

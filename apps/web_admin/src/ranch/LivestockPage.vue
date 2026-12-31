@@ -8,6 +8,7 @@ import {
   NFormItem,
   NInput,
   NInputNumber,
+  NSelect,
   NSkeleton,
   NTag,
   useMessage,
@@ -15,6 +16,7 @@ import {
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { breeds, livestockClasses, selectOptions } from './formPresets'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import RowActions from '../RowActions.vue'
@@ -548,7 +550,14 @@ function move(s: Sheep) {
   modal.value = 'changeFlock'
 }
 
+const flockSubmitDisabled = computed(() =>
+  modal.value === 'changeFlock' || modal.value === 'bulkMove'
+    ? moving.value.every(s => s.flock_id === assigned.value)
+    : !form.value.breed.trim(),
+)
+
 function save() {
+  if ((modal.value === 'addFlock' || modal.value === 'editFlock') && flockSubmitDisabled.value) return
   void run(async () => {
     if (modal.value === 'bulkMove') {
       await submitBulk()
@@ -1388,7 +1397,7 @@ onMounted(refresh)
     :error="error"
     action="save"
     submit-test-id="flock-drawer-submit-btn"
-    :disabled="(modal === 'changeFlock' || modal === 'bulkMove') && moving.every(s => s.flock_id === assigned)"
+    :disabled="flockSubmitDisabled"
     @cancel="modal = ''; error = ''"
     @submit="save"
   >
@@ -1446,12 +1455,14 @@ onMounted(refresh)
         <Choice v-model="form.flock_type" :items="types" tag data-testid="flock-type-select" />
       </NFormItem>
       <NFormItem :label="t('breed')" required>
-        <NInput
-          v-model:value="form.breed"
-          clearable
-          :maxlength="80"
+        <NSelect
+          :value="form.breed || null"
+          filterable tag
+          :options="selectOptions(breeds[form.species ?? ''])"
           :placeholder="t('breedExample')"
-          :input-props="inputTestAttrs('flock-breed-input', { required: true, 'aria-label': t('breed') })"
+          data-testid="flock-breed-select"
+          :input-props="inputTestAttrs('flock-breed-input', { maxlength: 80, 'aria-label': t('breed'), 'aria-required': true, required: !form.breed })"
+          @update:value="value => { form.breed = value ?? '' }"
         />
       </NFormItem>
       <NFormItem :label="t('paddockLabel')">
@@ -1461,11 +1472,13 @@ onMounted(refresh)
         <Choice v-model="form.species" :items="['SHEEP', 'CATTLE', 'OTHER']" prefix="species_" data-testid="flock-species-select" />
       </NFormItem>
       <NFormItem :label="t('livestockClass')">
-        <NInput
-          v-model:value="form.livestock_class"
-          clearable
-          :maxlength="40"
-          :input-props="inputTestAttrs('flock-class-input', { 'aria-label': t('livestockClass') })"
+        <NSelect
+          :value="form.livestock_class || null"
+          filterable tag clearable
+          :options="selectOptions(livestockClasses[form.species ?? ''])"
+          data-testid="flock-class-select"
+          :input-props="inputTestAttrs('flock-class-input', { maxlength: 40, 'aria-label': t('livestockClass') })"
+          @update:value="value => { form.livestock_class = value ?? '' }"
         />
       </NFormItem>
       <NFormItem :label="t('enterprise')">

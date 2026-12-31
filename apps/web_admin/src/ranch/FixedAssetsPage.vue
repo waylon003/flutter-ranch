@@ -7,6 +7,7 @@ import {
   NFormItem,
   NInput,
   NInputNumber,
+  NSelect,
   NSkeleton,
   type DataTableColumns,
 } from 'naive-ui'
@@ -15,6 +16,7 @@ import { useRoute } from 'vue-router'
 import PhotoImage from './PhotoImage.vue'
 import PhotoField from './PhotoField.vue'
 import { createPhotoStore, photoKeys } from './ossPhoto'
+import { assetSubTypes, selectOptions } from './formPresets'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import RowActions from '../RowActions.vue'
@@ -147,7 +149,7 @@ function edit(asset?: FixedAsset) {
         purchase_date: asset.purchase_date,
         purchase_cost: asset.purchase_cost ?? null,
         meter_type: asset.meter_type,
-        meter_reading: asset.meter_reading,
+        meter_reading: asset.meter_type === 'NONE' ? null : asset.meter_reading,
         photos: photoKeys(asset.photos),
         extra_json: asset.extra_json,
       }
@@ -718,11 +720,13 @@ onMounted(refresh)
         />
       </NFormItem>
       <NFormItem :label="t('assetSubType')">
-        <NInput
-          v-model:value="form.sub_type"
-          clearable
-          :maxlength="40"
-          :input-props="inputTestAttrs('asset-subtype-input', { 'aria-label': t('assetSubType') })"
+        <NSelect
+          :value="form.sub_type || null"
+          filterable tag clearable
+          :options="selectOptions(assetSubTypes[form.asset_group])"
+          data-testid="asset-subtype-select"
+          :input-props="inputTestAttrs('asset-subtype-input', { maxlength: 40, 'aria-label': t('assetSubType') })"
+          @update:value="value => { form.sub_type = value ?? '' }"
         />
       </NFormItem>
       <NFormItem :label="t('identifier')">
@@ -765,9 +769,15 @@ onMounted(refresh)
         />
       </NFormItem>
       <NFormItem :label="t('meterType')">
-        <Choice v-model="form.meter_type" data-testid="asset-meter-type-select" :items="['NONE', 'KM', 'HOURS']" prefix="meterType_" />
+        <Choice
+          v-model="form.meter_type"
+          data-testid="asset-meter-type-select"
+          :items="['NONE', 'KM', 'HOURS']"
+          prefix="meterType_"
+          @change="value => { if (value === 'NONE') form.meter_reading = null }"
+        />
       </NFormItem>
-      <NFormItem :label="t('meterReading')">
+      <NFormItem v-if="form.meter_type !== 'NONE'" :label="t('meterReading')">
         <NInputNumber
           v-model:value="form.meter_reading"
           :show-button="false"

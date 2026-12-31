@@ -5,6 +5,7 @@ import 'package:ranch_ui/ranch_ui.dart';
 
 import 'farm_tasks_page.dart';
 import 'ranch_calendar_page.dart';
+import 'task_templates.dart';
 
 enum RanchOperationsSegment { tasks, calendar }
 
@@ -33,6 +34,7 @@ class _RanchOperationsPageState extends ConsumerState<RanchOperationsPage> {
   late bool _calendarVisited =
       widget.initialSegment == RanchOperationsSegment.calendar;
   int _taskRefreshToken = 0;
+  int _taskAddToken = 0;
   int _calendarAddToken = 0;
 
   @override
@@ -69,19 +71,27 @@ class _RanchOperationsPageState extends ConsumerState<RanchOperationsPage> {
     }
 
     final tr = RanchStrings.of(context).text;
+    final canAddTask = canCreateFarmTask(member);
     final canAddCalendar = canCreateRanchCalendarEntry(member);
 
     return Scaffold(
       appBar: AppBar(
         title: Text(tr('operationsTabTitle')),
         actions: [
-          if (_segment == RanchOperationsSegment.tasks)
+          if (_segment == RanchOperationsSegment.tasks) ...[
+            if (canAddTask)
+              IconButton(
+                key: const ValueKey('task-create-btn'),
+                tooltip: tr('taskCreate'),
+                onPressed: () => setState(() => _taskAddToken++),
+                icon: const Icon(Icons.add),
+              ),
             IconButton(
               tooltip: tr('refresh'),
               onPressed: () => setState(() => _taskRefreshToken++),
               icon: const Icon(Icons.refresh),
-            )
-          else if (canAddCalendar)
+            ),
+          ] else if (canAddCalendar)
             IconButton(
               tooltip: tr('calendarAdd'),
               onPressed: () => setState(() => _calendarAddToken++),
@@ -147,6 +157,7 @@ class _RanchOperationsPageState extends ConsumerState<RanchOperationsPage> {
                     scope: widget.scope,
                     embedded: true,
                     refreshToken: _taskRefreshToken,
+                    addToken: _taskAddToken,
                   )
                 else
                   const SizedBox.shrink(),

@@ -16,6 +16,7 @@ import {
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { changeInventoryCategory, inventoryCategories as CATEGORIES, inventoryUnits, type InventoryCategory, selectOptions } from './formPresets'
 import Choice from '../Choice.vue'
 import RowActions from '../RowActions.vue'
 import {
@@ -35,15 +36,8 @@ import IconGlyph from './IconGlyph.vue'
 import { roundHalfUp2 } from './finance'
 import { byId, errorKey, useAction, useRanch, type Flock, type Zone } from './workspace'
 
-type InventoryCategory = 'LIVESTOCK_TREATMENT' | 'FEED' | 'PADDOCK_INPUT'
 type StockAlertFilter = '' | 'ADEQUATE' | 'LOW_STOCK' | 'EXPIRING'
 type TargetType = 'FLOCK' | 'ZONE'
-
-const CATEGORIES: readonly InventoryCategory[] = [
-  'LIVESTOCK_TREATMENT',
-  'FEED',
-  'PADDOCK_INPUT',
-]
 
 interface FarmInventory {
   id: string
@@ -334,7 +328,7 @@ function blankForm(): InventoryFormState {
     batch_no: '',
     expiry_date: null,
     container_size: null,
-    unit: category === 'LIVESTOCK_TREATMENT' ? 'ml' : 'kg',
+    unit: inventoryUnits[category][0],
     remaining_qty: 0,
     low_stock_threshold: null,
     cost_per_unit: null,
@@ -424,7 +418,7 @@ const applyPreviewEstimatedCost = computed<number | null>(() => {
 })
 
 const formSubmitDisabled = computed(() => {
-  if (!form.value.name.trim() || !form.value.unit.trim()) return true
+  if (!form.value.name.trim() || !form.value.unit.trim() || form.value.unit.length > 16) return true
   if (form.value.remaining_qty === null || form.value.remaining_qty < 0) return true
   return false
 })
@@ -1052,7 +1046,8 @@ onMounted(refresh)
       </NFormItem>
       <NFormItem :label="t('enterpriseCategory')" required>
         <Choice
-          v-model="form.category"
+          :model-value="form.category"
+          @update:model-value="changeInventoryCategory(form, $event)"
           :items="CATEGORIES"
           prefix="invCategory_"
           data-testid="inventory-category-select"
@@ -1087,12 +1082,14 @@ onMounted(refresh)
         />
       </NFormItem>
       <NFormItem :label="t('invUnit')" required>
-        <NInput
-          v-model:value="form.unit"
-          clearable
-          :maxlength="16"
+        <NSelect
+          :value="form.unit || null"
+          filterable tag clearable
+          :options="selectOptions(inventoryUnits[form.category])"
           :placeholder="t('invUnitPlaceholder')"
-          :input-props="inputTestAttrs('inventory-unit-input', { required: true, 'aria-label': t('invUnit') })"
+          data-testid="inventory-unit-select"
+          :input-props="inputTestAttrs('inventory-unit-input', { maxlength: 16, 'aria-label': t('invUnit'), 'aria-required': true, required: !form.unit })"
+          @update:value="value => { form.unit = value ?? '' }"
         />
       </NFormItem>
       <NFormItem :label="t('invContainerSize')">

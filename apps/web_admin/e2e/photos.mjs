@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { ranchEn } from '../src/ranch/translations.ts'
 import { fillInputByTestId } from './controls.mjs'
 
 export async function checkPhotos({ browser, output }) {
@@ -267,8 +268,10 @@ async function checkTouch(browser, output, photo, errors) {
     await page.waitForURL('**/ranch/overview')
     await page.goto(process.env.MOXTON_WEB_ORIGIN + '/ranch/assets')
     await byId('asset-create-btn').tap()
-    assert.match(await byId('asset-photo-choose').innerText(), /Click or drag photos/)
-    await byId('asset-photo-input').setInputFiles([photo, photo])
+    const choose = byId('asset-photo-choose')
+    assert.ok((await choose.innerText()).includes(ranchEn.photoDrop))
+    const [picker] = await Promise.all([page.waitForEvent('filechooser'), choose.tap()])
+    await picker.setFiles([photo, photo])
     const field = byId('asset-photo-field')
     await field.scrollIntoViewIfNeeded()
     await byId('asset-photo-pending-0').evaluate(el => el.decode())

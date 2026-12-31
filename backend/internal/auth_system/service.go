@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -366,16 +368,27 @@ func (s *Service) newSession(r *p.Request, uid string) (any, error) {
 		return nil, err
 	}
 	now := s.App.Now()
+	clientID := p.S(r.Body, "client_id")
 	for id, state := range u.Sessions {
-		if !state.RefreshExpires.After(now) {
+		if !state.RefreshExpires.After(now) || (clientID != "" && state.ClientID == clientID) {
 			delete(u.Sessions, id)
 		}
 	}
-	if len(u.Sessions) >= 20 {
-		return nil, apierror.New(429, "SESSION_LIMIT", "有效会话数量已达上限。")
+	const maxSessions = 20
+	if len(u.Sessions) >= maxSessions {
+		// 为本次登录留一个位置，历史数据超限时一次清理到位。
+		ids := slices.SortedFunc(maps.Keys(u.Sessions), func(a, b string) int {
+			if order := u.Sessions[a].RefreshExpires.Compare(u.Sessions[b].RefreshExpires); order != 0 {
+				return order
+			}
+			return strings.Compare(a, b)
+		})
+		for _, id := range ids[:len(ids)-maxSessions+1] {
+			delete(u.Sessions, id)
+		}
 	}
 	sid := p.ID()
-	state := session{ClientID: p.S(r.Body, "client_id"), RecentExpires: now.Add(5 * time.Minute)}
+	state := session{ClientID: clientID, RecentExpires: now.Add(5 * time.Minute)}
 	return s.rotate(r, uid, sid, state, u)
 }
 

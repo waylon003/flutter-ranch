@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref } from 'vue'
+import { cloneVNode, computed, h, onMounted, reactive, ref, type VNode } from 'vue'
 import {
   NButton,
   NCheckbox,
@@ -12,11 +12,16 @@ import {
   NSkeleton,
   NTag,
   type DataTableColumns,
+  type SelectOption,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import PhotoField from './PhotoField.vue'
+import TaskInventoryDrawer, { type InventoryItem } from './TaskInventoryDrawer.vue'
+import TaskTemplatePicker from './TaskTemplatePicker.vue'
+import { applyTaskTemplate, taskCategories, taskTemplates, type TaskTargetType as TargetType } from './taskTemplates'
 import { createPhotoStore } from './ossPhoto'
+import { taskUnits, selectOptions } from './formPresets'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import {
@@ -48,17 +53,7 @@ import {
   type Zone,
 } from './workspace'
 
-type TargetType = 'ZONE' | 'FLOCK' | 'FIXED_ASSET' | 'DEVICE' | 'NONE'
 type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'
-
-interface InventoryItem {
-  id: string
-  name: string
-  batch_no: string | null
-  remaining_qty: number
-  unit: string
-  is_active: boolean
-}
 
 interface TaskApplication {
   client_uuid: string
@@ -121,7 +116,7 @@ interface Asset {
 
 const { t, locale } = useI18n()
 const route = useRoute()
-const { api, effectivePerms, ranch, canOperateAssets } = useRanch()
+const { api, effectivePerms, ranch, canOperateAssets, canAdminAssets } = useRanch()
 const localToday = useRanchToday(ranch.time_zone)
 const store = createPhotoStore(api, 'tasks', ranch.id)
 const editField = ref<InstanceType<typeof PhotoField>>()
@@ -165,7 +160,6 @@ const selected = ref<FarmTask>()
 const showCancel = ref(false)
 const canUploadPhotos = computed(() => !!selected.value && canAct(selected.value)
   && ['TODO', 'IN_PROGRESS'].includes(selected.value.status))
-const categories = ['LIVESTOCK', 'PADDOCK', 'MAINTENANCE', 'GENERAL']
 const targetTypes: TargetType[] = ['ZONE', 'FLOCK', 'FIXED_ASSET', 'DEVICE', 'NONE']
 
 const blank = () => ({
@@ -186,6 +180,7 @@ const form = reactive(blank())
 const actualQty = ref<number | null>(null)
 const costs = ref<CostItem[]>([])
 const applications = ref<TaskApplication[]>([])
+const quickInventory = ref<{ row?: TaskApplication }>()
 const inventory = ref<InventoryItem[]>([])
 const inventoryAction = useAction()
 const inventoryOptions = computed(() =>
@@ -201,11 +196,11 @@ const applicationsIncomplete = computed(() =>
   ),
 )
 
-function addApplication() {
+function addApplication(inventoryId: string | null = null) {
   const task = selected.value!
   applications.value.push({
     client_uuid: crypto.randomUUID(),
-    inventory_id: null,
+    inventory_id: inventoryId,
     quantity_used: null,
     target_type: task.target_type === 'ZONE' ? 'ZONE' : 'FLOCK',
     target_id: ['FLOCK', 'ZONE'].includes(task.target_type) ? task.target_id : null,
@@ -218,6 +213,16 @@ function loadInventory() {
   return inventoryAction.run(async () => {
     inventory.value = await api<InventoryItem[]>('/inventories')
   })
+}
+
+function onInventoryCreated(item: InventoryItem) {
+  const row = quickInventory.value?.row
+  if (row) row.inventory_id = item.id
+  else addApplication(item.id)
+  quickInventory.value = undefined
+  // 即使刷新失败，也保留已创建的选项，避免用户重复入库。
+  inventory.value.push(item)
+  void loadInventory()
 }
 
 const zoneColors = computed(() => zoneColorMap(zones.value))
@@ -261,6 +266,10 @@ const assigneeOptions = computed(() =>
   })),
 )
 const targetSelectOptions = computed(() => targetItems.value.map(item => ({ label: item.name, value: item.id })))
+function renderTargetOption({ node, option }: { node: VNode; option: SelectOption }) {
+  return cloneVNode(node, { 'data-testid': 'task-target-option-' + String(option.value) })
+}
+
 const titleText = computed(() => t(dialog.value === 'detail' ? 'taskDetail' : selected.value ? 'taskEdit' : 'taskCreate'))
 
 const kpis = computed<PageKpiItem[]>(() => [
@@ -441,7 +450,11 @@ function changeTargetType() {
   form.target_id = null
 }
 
+const activityCodes = taskTemplates.map(item => item.activity_code)
+const saveDisabled = computed(() => !form.title.trim() || form.qty_unit.length > 16 || (form.target_type !== 'NONE' && !form.target_id))
+
 function save() {
+  if (saveDisabled.value) return
   void action.run(async () => {
     const body: Record<string, unknown> = {
       ...form,
@@ -673,7 +686,7 @@ onMounted(refresh)
       <Choice
         v-model="categoryFilter"
         data-testid="task-category-filter"
-        :items="categories"
+        :items="taskCategories"
         prefix="taskCategory_"
         empty="taskAllCategories"
         :aria-label="t('taskCategory')"
@@ -880,11 +893,12 @@ onMounted(refresh)
     :error="action.error.value"
     action="save"
     submit-test-id="task-dialog-save-btn"
-    :disabled="!form.title.trim() || (form.target_type !== 'NONE' && !form.target_id)"
+    :disabled="saveDisabled"
     @cancel="dialog = ''"
     @submit="save"
   >
     <NForm label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="save">
+      <TaskTemplatePicker v-if="!selected" @apply="applyTaskTemplate(form, $event, t, 'tasks')" />
       <NFormItem :label="t('taskTitle')" class="span-all" required>
         <NInput
           v-model:value="form.title"
@@ -906,16 +920,18 @@ onMounted(refresh)
         <Choice
           v-model="form.task_category"
           data-testid="task-category-select"
-          :items="categories"
+          :items="taskCategories"
           prefix="taskCategory_"
         />
       </NFormItem>
       <NFormItem :label="t('taskActivityCode')">
-        <NInput
-          v-model:value="form.activity_code"
-          clearable
-          :maxlength="40"
-          :input-props="inputTestAttrs('task-activity-code-input', { 'aria-label': t('taskActivityCode') })"
+        <NSelect
+          :value="form.activity_code || null"
+          filterable tag clearable
+          :options="selectOptions(activityCodes)"
+          data-testid="task-activity-code-select"
+          :input-props="inputTestAttrs('task-activity-code-input', { maxlength: 40, 'aria-label': t('taskActivityCode') })"
+          @update:value="value => { form.activity_code = value ?? '' }"
         />
       </NFormItem>
       <NFormItem :label="t('taskTargetType')">
@@ -933,9 +949,9 @@ onMounted(refresh)
           filterable
           clearable
           :options="targetSelectOptions"
+          :render-option="renderTargetOption"
           :placeholder="t('taskSelectTarget')"
           data-testid="task-target-select"
-          @clear="form.target_type = 'NONE'"
         />
       </NFormItem>
       <NFormItem :label="t('taskAssignee')">
@@ -970,11 +986,13 @@ onMounted(refresh)
         />
       </NFormItem>
       <NFormItem :label="t('quantityUnit')">
-        <NInput
-          v-model:value="form.qty_unit"
-          clearable
-          :maxlength="16"
-          :input-props="inputTestAttrs('task-qty-unit-input', { 'aria-label': t('quantityUnit') })"
+        <NSelect
+          :value="form.qty_unit || null"
+          filterable tag clearable
+          :options="selectOptions(taskUnits)"
+          data-testid="task-qty-unit-select"
+          :input-props="inputTestAttrs('task-qty-unit-input', { maxlength: 16, 'aria-label': t('quantityUnit') })"
+          @update:value="value => { form.qty_unit = value ?? '' }"
         />
       </NFormItem>
       <NFormItem :label="t('notes')" class="span-all">
@@ -1004,7 +1022,7 @@ onMounted(refresh)
     :title="titleText"
     :subtitle="selected?.title"
     wide
-    :close-on-esc="!showCancel"
+    :close-on-esc="!showCancel && !quickInventory"
     :busy="action.busy.value"
     :error="showCancel ? '' : action.error.value"
     @cancel="dialog = ''"
@@ -1071,11 +1089,20 @@ onMounted(refresh)
           <div class="cost-section__head">
             <h3>{{ t('taskInventory') }}</h3>
             <NButton
+              v-if="canAdminAssets && !applications.length"
+              size="small" type="primary" secondary
+              data-testid="task-quick-inventory-btn"
+              :disabled="inventoryAction.busy.value || action.busy.value"
+              @click="quickInventory = {}"
+            >
+              + {{ t('taskQuickInventory') }}
+            </NButton>
+            <NButton
               size="small"
               data-testid="task-add-inventory-btn"
               :loading="inventoryAction.busy.value"
               :disabled="!inventoryOptions.length || !!inventoryAction.error.value"
-              @click="addApplication"
+              @click="addApplication()"
             >
               + {{ t('taskAddInventory') }}
             </NButton>
@@ -1093,11 +1120,22 @@ onMounted(refresh)
           >
             <div class="m-form-grid">
               <NFormItem :label="t('invNameLabel')" class="span-all" required>
-                <Choice
-                  v-model="item.inventory_id"
-                  :items="inventoryOptions"
-                  :data-testid="'task-inventory-select-' + index"
-                />
+                <div class="inventory-picker">
+                  <Choice
+                    v-model="item.inventory_id"
+                    :items="inventoryOptions"
+                    :data-testid="'task-inventory-select-' + index"
+                  />
+                  <NButton
+                    v-if="canAdminAssets"
+                    secondary type="primary" size="small"
+                    :data-testid="'task-quick-inventory-btn-' + index"
+                    :disabled="inventoryAction.busy.value || action.busy.value"
+                    @click="quickInventory = { row: item }"
+                  >
+                    + {{ t('taskQuickInventory') }}
+                  </NButton>
+                </div>
               </NFormItem>
               <NFormItem :label="t('invQuantityUsed')" required>
                 <NInputNumber
@@ -1272,6 +1310,12 @@ onMounted(refresh)
       </div>
     </template>
   </MFormDrawer>
+
+  <TaskInventoryDrawer
+    v-if="quickInventory && canAdminAssets"
+    @cancel="quickInventory = undefined"
+    @created="onInventoryCreated"
+  />
 
   <MConfirmModal
     v-model:show="showCancel"
@@ -1579,6 +1623,23 @@ onMounted(refresh)
 
 .task-inventory {
   margin: 20px 0;
+}
+.task-inventory .cost-section__head {
+  flex-wrap: wrap;
+}
+.task-inventory .cost-section__head h3 {
+  margin-right: auto;
+}
+.inventory-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+}
+.inventory-picker .n-select {
+  flex: 1 1 200px;
+  min-width: 0;
 }
 .cost-section {
   display: grid;

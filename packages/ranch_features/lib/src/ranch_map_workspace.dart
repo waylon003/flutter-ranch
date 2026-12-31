@@ -830,12 +830,16 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
 
   Future<void> _createTask(LocalZone zone) async {
     final scope = widget.scope;
-    final saved = await showMoxtonSheet<bool>(
+    final created = await showFarmTaskFormSheet(
       context,
-      (_) => _ZoneTaskForm(scope: scope, zone: zone),
-      title: RanchStrings.of(context).text('taskCreate'),
+      scope: scope,
+      initialTargetType: 'ZONE',
+      initialTargetId: zone.zoneId,
+      initialTargetLabel: zone.name,
+      titleFieldKey: const ValueKey('map-zone-task-title'),
+      submitButtonKey: const ValueKey('map-zone-task-submit'),
     );
-    if (saved == true && mounted && widget.scope == scope) {
+    if (created != null && mounted && widget.scope == scope) {
       identityMessage(context, RanchStrings.of(context).text('taskCreated'));
     }
   }
@@ -1332,7 +1336,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                                 overflow: TextOverflow.ellipsis,
                                               ),
                                             ),
-                                            if (_canCreateTask(member))
+                                            if (canCreateFarmTask(member))
                                               IconButton(
                                                 key: const ValueKey(
                                                   'map-zone-create-task',
@@ -2146,131 +2150,4 @@ final _mapTaskRefresh = FutureProvider.autoDispose.family<void, RanchScope>((
     if (taskOverdueDays(task, today) > 0) overdue++;
   }
   return (open: open, overdue: overdue);
-}
-
-bool _canCreateTask(RanchMembership? member) =>
-    switch (member?.effectivePerms['task']) {
-      {'level': 'admin'} => true,
-      _ => false,
-    };
-
-class _ZoneTaskForm extends ConsumerStatefulWidget {
-  const _ZoneTaskForm({required this.scope, required this.zone});
-  final RanchScope scope;
-  final LocalZone zone;
-
-  @override
-  ConsumerState<_ZoneTaskForm> createState() => _ZoneTaskFormState();
-}
-
-class _ZoneTaskFormState extends ConsumerState<_ZoneTaskForm> {
-  final _title = TextEditingController();
-  final _uuid = newFieldUuid();
-  bool _saving = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    _title.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final scope = widget.scope;
-    final member = ref.read(activeRanchMembershipProvider);
-    if (_saving ||
-        ref.read(activeRanchScopeProvider) != scope ||
-        !_canCreateTask(member)) {
-      return;
-    }
-    final title = _title.text.trim();
-    if (title.isEmpty) {
-      setState(() => _error = 'taskTitleRequired');
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final response = await ref
-          .read(cloudHttpClientProvider)
-          .request(
-            'POST',
-            '/ranches/${Uri.encodeComponent(scope.ranchId)}/tasks',
-            scope: scope,
-            body: {
-              'title': title,
-              'client_uuid': _uuid,
-              'target_type': 'ZONE',
-              'target_id': widget.zone.zoneId,
-              if (member!.effectivePerms['task']['scope'] == 'assigned_only')
-                'assignee_user_id': scope.userId,
-            },
-          );
-      if (!mounted || ref.read(activeRanchScopeProvider) != scope) return;
-      // 创建已成功。缓存写入失败只刷新清单，不让用户重复提交。
-      try {
-        final task =
-            jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
-        if (ref.read(activeRanchMembershipProvider)?.canSeeTask(scope, task) ==
-            true) {
-          final db = ref.read(ranchDatabaseProvider);
-          await db.transaction(() async {
-            final tasks = await db.cachedTasks(scope);
-            await db.saveTasks(scope, [
-              task,
-              ...tasks.where((t) => t['id'] != task['id']),
-            ]);
-          });
-        }
-      } on Object {
-        if (mounted) ref.invalidate(_mapTaskRefresh(scope));
-      }
-      if (mounted) Navigator.of(context).pop(true);
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _error = switch (error) {
-            RanchFailure(kind: FailureKind.forbidden) => 'permissionDenied',
-            RanchFailure(kind: FailureKind.network) => 'onlineRequired',
-            _ => 'failureGeneric',
-          };
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tr = RanchStrings.of(context).text;
-    if (ref.watch(activeRanchScopeProvider) != widget.scope ||
-        !_canCreateTask(ref.watch(activeRanchMembershipProvider))) {
-      return Text(tr('permissionDenied'));
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        MoxtonZoneBadge(label: widget.zone.name),
-        const SizedBox(height: MoxtonSpacing.iconGap),
-        TextFormField(
-          key: const ValueKey('map-zone-task-title'),
-          controller: _title,
-          maxLength: 120,
-          enabled: !_saving,
-          decoration: InputDecoration(labelText: tr('taskTitle')),
-          onFieldSubmitted: (_) => _save(),
-        ),
-        if (_error != null)
-          Text(tr(_error!), style: const TextStyle(color: MoxtonColors.error)),
-        const SizedBox(height: MoxtonSpacing.tight),
-        FilledButton(
-          key: const ValueKey('map-zone-task-submit'),
-          onPressed: _saving ? null : _save,
-          child: Text(tr('save')),
-        ),
-      ],
-    );
-  }
 }

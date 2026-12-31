@@ -3,6 +3,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+const setBreed = async (page, value) => {
+  await page.getByTestId('flock-breed-select').click()
+  await page.getByTestId('flock-breed-input').fill(value)
+  await page.getByTestId('flock-breed-input').press('Enter')
+}
 const origin = 'http://localhost:5173'
 const gridOnly = process.env.MOXTON_E2E_GRID === '1'
 // 地图容器先于 Google 地图和点击监听器挂载。默认验收必须看到卫星图加载完成。
@@ -23,7 +28,7 @@ const submit = async (el, name = '保存') => {
   await dialog(el).waitFor({state:'hidden'})
 }
 const nav = async (el, path) => {
-  await el.locator('nav a[href="/ranch/'+path+'"]').click()
+  await el.getByTestId('nav-' + path).click()
   await el.waitForURL('**/ranch/'+path)
 }
 const api = (p, method, suffix) => p.waitForResponse(res => {
@@ -125,12 +130,17 @@ async function checkSocialLogin(browser,output){
 export async function checkWorkspace({browser, output, dir, waitForFile}) {
   await checkSocialLogin(browser,output)
   const errors = []
+  const statuses = []
   let last
   const shot = (el,name) => capture(el,join(output,'prod-'+name+'.png'))
   const login = async (account,resetOwner=true,inviteCode='') => {
     const signup=account==='onboarding'||account==='invited'
     const p = await browser.newPage({viewport:{width:1440,height:1000},locale:'zh-CN',acceptDownloads:true})
     last = p
+    p.on('response', res => {
+      const path = new URL(res.url()).pathname
+      if (path.startsWith('/api/')) statuses.push([res.request().method(), path, res.status()])
+    })
     p.setDefaultTimeout(10000)
     // 仅记录错误码和主机名，地图脚本 URL 含有浏览器密钥。
     p.on('requestfailed', req => {
@@ -207,11 +217,11 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
         await click(p.locator('#page-actions'),'新建羊群')
         await form.getByLabel('编号').fill(qty?'C-01':'B-01')
         await form.getByLabel('羊群名称').fill(name)
-        await form.getByLabel('品种').fill('Merino')
+        await setBreed(p, 'Merino')
         await form.getByLabel('人工登记存栏').fill(qty)
         await submit(p)
         await moreAction(p,row(p,name),'编辑')
-        await form.getByLabel('品种').fill('Fine Merino')
+        await setBreed(p, 'Fine Merino')
         await submit(p)
         await p.reload()
         await visible(row(p,name),qty||'未登记')
@@ -248,13 +258,13 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       await p.screenshot({path:join(output,'prod-a24-report.png')})
       await nav(p,'livestock')
       await p.setViewportSize({width:390,height:844})
-      await click(p,'English')
+      await p.getByTestId('locale-toggle-btn').click()
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       await shot(p,'a24-mobile-en')
       await p.setViewportSize({width:820,height:1180})
       await shot(p,'a24-tablet-en')
       await p.setViewportSize({width:390,height:844})
-      await click(p,'中文')
+      await p.getByTestId('locale-toggle-btn').click()
       await group.waitFor()
       await shot(p,'a24-mobile')
       await p.setViewportSize({width:1440,height:1000})
@@ -319,7 +329,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await nav(p,'overview')
     await p.locator('.workspace-chart svg').waitFor()
     await p.locator('.n-message').first().waitFor({state:'hidden'});await shot(p,'overview')
-    await click(p,'English')
+    await p.getByTestId('locale-toggle-btn').click()
     await visible(p.locator('nav'),'Overview')
     await shot(p,'overview-en')
     await p.setViewportSize({width:390,height:844})
@@ -332,7 +342,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await p.locator('.mobile-nav').waitFor({state:'hidden'})
     assert(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
     await p.setViewportSize({width:1440,height:1000})
-    await click(p,'中文')
+    await p.getByTestId('locale-toggle-btn').click()
     await pickRanch(p,'Riverbend')
     await visible(p,'近 30 天暂无检测记录')
     await p.reload()
@@ -343,17 +353,18 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     console.log('通过 登录、工作台、双语、牧场切换与刷新')
     await nav(p,'zones')
     await waitForMap(p)
-    await click(p,'全屏查看')
+    await p.getByTestId('map-fullscreen-btn').click()
     await p.locator('.geo-view.fullscreen').waitFor()
     assert.equal((await p.locator('.map-view').boundingBox()).width,1440)
-    await click(p,'退出全屏')
-    await click(p,'新增分区')
-    await click(p,'图层')
-    await button(p,'坐标网格').waitFor()
-    if(gridOnly)await click(p,'坐标网格')
+    await p.getByTestId('map-fullscreen-btn').click()
+    await p.getByTestId('map-edit-mode-btn').click()
+    await p.getByTestId('zone-add-btn').click()
+    await p.getByTestId('map-basemap-btn').click()
+    await p.getByTestId('map-basemap-gridMap').waitFor()
+    if(gridOnly)await p.getByTestId('map-basemap-gridMap').click()
     else await p.keyboard.press('Escape')
-    await p.getByLabel('分区名称').fill('South')
-    const map = p.locator('.map-view')
+    await p.getByTestId('zone-name-input').fill('South')
+    const map = p.getByTestId('map-surface')
     const vertices = p.locator('circle.vertex')
     const draw = async coords => {
       const {width,height} = await map.boundingBox()
@@ -365,11 +376,11 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     }
     await draw([[.25,.28],[.68,.75],[.7,.27],[.33,.67]])
     await p.getByRole('alert').filter({hasText:'自交'}).waitFor()
-    assert(await button(p,'保存').isDisabled())
-    await p.locator('nav a[href="/ranch/devices"]').click()
-    await click(p.locator('.n-dialog'),'取消')
+    assert(await p.getByTestId('zone-save-btn').isDisabled())
+    await p.getByTestId('nav-devices').click()
+    await p.getByTestId('dirty-guard-cancel-btn').click()
     assert.equal(await vertices.count(),4)
-    await click(p,'清除边界')
+    await p.getByTestId('zone-edit-clearBoundary-btn').click()
     await draw([[.24,.35],[.63,.24],[.72,.68],[.42,.77]])
     const point = await vertices.first().boundingBox()
     const area = p.locator('.area-pill b')
@@ -379,16 +390,15 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await p.mouse.move(point.x+30,point.y-12,{steps:6})
     await p.mouse.up()
     assert.notEqual(await area.innerText(),before)
-    await click(p,'撤销')
+    await p.getByTestId('zone-edit-undo-btn').click()
     assert.equal(await area.innerText(),before)
-    await p.locator('circle.insert[r="20"]').first().click()
+    await p.getByTestId('map-edge-midpoint-0').click()
     assert.equal(await vertices.count(),5)
-    await p.locator('circle.handle[r="20"]').nth(1).click()
-    await click(p,'删除此顶点')
+    await p.getByTestId('map-vertex-1').click({ button: 'right' })
     assert.equal(await vertices.count(),4)
     assert.match(await p.locator('.area-pill').innerText(),/ha[\s\S]*亩[\s\S]*m²/)
     await shot(p,'zones')
-    await click(p,'English')
+    await p.getByTestId('locale-toggle-btn').click()
     const englishArea = await p.locator('.area-pill').innerText()
     assert.match(englishArea,/ha[\s\S]*\bac\b[\s\S]*m²/)
     assert.deepEqual(englishArea.match(/\b(?:ac|acres?)\b/g),['ac'])
@@ -403,7 +413,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     })
     await shot(p,'zones-mobile')
     assert.match(await p.locator('.area-pill').innerText(),/ha.*\bac\b/)
-    await click(p,'中文')
+    await p.getByTestId('locale-toggle-btn').click()
     assert.match(await p.locator('.area-pill').innerText(),/ha.*亩/)
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
     await p.setViewportSize({width:1440,height:1000})
@@ -490,7 +500,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     await click(p.locator('#page-actions'),'新建羊群')
     await form.getByLabel('编号').fill('F-01')
     await form.getByLabel('羊群名称').fill('Merinos')
-    await form.getByLabel('品种').fill('Merino')
+    await setBreed(p, 'Merino')
     await form.getByLabel('人工登记存栏').fill('46')
     await select(p,form,'分区','South Creek')
     await submit(p)
@@ -713,7 +723,7 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       await click(p.locator('#page-actions'),'新建羊群')
       await form.getByLabel('编号').fill('M1-WEB-01')
       await form.getByLabel('羊群名称').fill('M1 Web Flock')
-      await form.getByLabel('品种').fill('Merino')
+      await setBreed(p, 'Merino')
       await form.getByLabel('人工登记存栏').fill('200')
       await submit(p)
     }
@@ -869,11 +879,11 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
       await click(member.locator('.tabs'),'耳标羊只')
       await member.locator('tbody tr').first().waitFor()
       assert.equal(await member.locator('tbody input,tbody button').count(),0)
-      await click(member,'English')
+      await member.getByTestId('locale-toggle-btn').click()
       await member.setViewportSize({width:account==='viewer'?820:1180,height:account==='viewer'?1180:820})
       await shot(member,'a24-'+account)
       await member.setViewportSize({width:1440,height:1000})
-      await click(member,'中文')
+      await member.getByTestId('locale-toggle-btn').click()
       await nav(member,'settings')
       await visible(member,'仅牧场主可修改牧场资料')
       assert.equal(await button(member,'删除空牧场').count(),0)
@@ -971,7 +981,10 @@ export async function checkWorkspace({browser, output, dir, waitForFile}) {
     console.log('通过 5 档真实浏览器视口地图、牧场管理和 7 个业务页截图矩阵')
     assert.deepEqual(errors,[])
   } catch (error) {
-    if (last && !last.isClosed()) await shot(last,'failure').catch(() => {})
+    if (last && !last.isClosed()) {
+      console.error('接口状态', statuses.slice(-15), '页面提示', await last.locator('[role="alert"]:visible, .n-message:visible').allTextContents())
+      await shot(last,'failure').catch(() => {})
+    }
     throw error
   }
 }

@@ -22,6 +22,7 @@ import 'ranch_database_provider.dart';
 import 'ranch_pages.dart';
 import 'ranch_day.dart';
 import 'task_targets.dart';
+import 'task_templates.dart';
 import 'zone_geometry.dart';
 import 'zone_repository.dart';
 import 'map_interaction.dart';

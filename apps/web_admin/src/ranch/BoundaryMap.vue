@@ -909,6 +909,7 @@ onUnmounted(() => {
     <div
       ref="view"
       class="map-view"
+      data-testid="map-surface"
       :inert="!!$slots.sandbox"
       :style="{ visibility: $slots.sandbox ? 'hidden' : undefined }"
       :class="{
