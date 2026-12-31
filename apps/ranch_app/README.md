@@ -2,10 +2,22 @@
 
 ## 地图与牧场协作
 
-- 首页与地图在身份恢复后按账号和牧场合并刷新。离线仍显示本机分区、汇总和待同步转场。重连、回到前台或手动重试均可更新。登录失效时点击提示重新登录。排查可在设备日志中筛选 `map_refresh`，按 `stage`、`code` 判断接口、解析或本机缓存错误。
+- 首页与地图在身份恢复后按账号和牧场合并刷新。云端返回 401 时，点击「去登录」即可用当前账号重新登录。已缓存的邮箱可编辑，密码框自动获得焦点。断网、请求超时和登录失效时保留本机数据与待同步记录。重连、回到前台或手动重试均可更新。排查可在设备日志中筛选 `map_refresh`，按 `stage`、`code` 判断接口、解析或本机缓存错误。
 - 任务中心按 `task:read` 缓存本牧场模板。`task:admin` 可在线保存、编辑、删除模板。新建任务和分区派单可离线套用缓存模板，任务提交仍需联网。模板只保留名称、标题、分类、作业代码、默认目标类型、数量单位、天气敏感和备注。套用时保留地图所选分区，普通任务切换类型会清空原目标。
 - 牧场成员页按 `effective_perms` 展示授权。牧场主可管理管理员、操作员和只读成员，管理员仅可管理操作员与只读成员。修改时仅提交与角色预设不同的 `module_perms`，恢复预设提交 `null`。邀请、权限调整、撤销和移除均需联网。过期重邀须重新输入完整邮箱，先撤销旧邀请再发新邀请。
 - Release 构建需显式传入 `--dart-define=CLOUD_API_ORIGIN=https://ranchadmin.moxton.ai`，按部署环境替换 HTTPS 域名。未配置时默认地址不可用。
+
+## 现场标点与转场完工
+
+对应后端 `249646a` 和迁移 `000023`。本机 Drift 数据库升级到第 7 版，保留原有现场队列，新增 `map_pin` 类型。
+
+- 地图按账号和牧场缓存 `GET /ranches/{ranchId}/zones/map-summary`，键为 `zone-map-summary:{ranchId}`。快照保留 `pins`、`pending_transfer_tasks` 及分区的 `target_dse_per_ha`、`last_grazed_at`、`zone_withholding_until`。
+- 卫星图和离线轮廓默认显示危险隐患和禁区。在图层中可同时开关牧门与饮水点。从转场任务点「查看地图点位」时临时显示全部四类，返回后保留之前的图层选择。
+- 具备 `asset:operate` 的成员拖动地图对准准星，点「标点」，选择类型和名称，按需填写备注。坐标取地图中心。创建请求向 `/ranches/{ranchId}/map-pins` 提交 `pin_type`、`name`、`notes`、`lat`、`lng`。对 `ACTIVE` 的 `HAZARD` 或 `EXCLUSION` 点「标记已解除」，向同一路径下的 `/{pinId}` 发送 `PATCH {"status":"RESOLVED"}`。两种操作均先更新本机快照并入队。离线创建后立即解除时，先取得服务器点位 ID，再发送解除请求。
+- 首页及分区畜群卡片显示待转场目的地。任务目标为 `FLOCK` 且有 `to_zone_id` 时，开始任务后点按或滑动完工。默认按账面头数确认，也可输入实测头数或选择本牧场有效 AI 计数仪的近期会话。会话列表按开始时间排序，最多缓存 20 条，不把无计数的采集会话当作零头。差异必须注明原因。缺少账面头数时先联网核实。
+- 计数仪绑定不限制手动填报。已在其他端关联计数会话的任务，后端以会话头数为准，需确认该头数或另选会话。选择新会话后，队列先向 `/ranches/{ranchId}/tasks/{taskId}/apply-camera-count` 提交设备 ID 和会话 ID（`source_ref_id`、`source_ref_key`），收到回执后再向 `/complete` 提交 `actual_qty` 和 `notes`。手动完工直接提交后一步。后端原子写入转场、存栏与任务结果，App 收到回执后刷新地图和畜群，不额外创建异动。
+
+在 `apps/ranch_app/` 下运行 `flutter test integration_test/field_transfer_test.dart -d <模拟器ID>` 可使用本机内存数据库与模拟接口验证中英文 1.3 倍字号。已配置地图密钥时，追加 `--dart-define=RANCH_NATIVE_MAP=true` 核对原生地图标记。
 
 ## 本地验收启动
 

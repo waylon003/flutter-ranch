@@ -15,7 +15,10 @@ import 'ranch_database_provider.dart';
 import 'ranch_day.dart';
 import 'ranch_maps.dart';
 import 'task_targets.dart';
+import 'zone_repository.dart';
 import 'task_templates.dart';
+
+part 'transfer_completion.dart';
 
 final _changesProvider = StreamProvider.autoDispose
     .family<List<OfflineFieldQueueData>, RanchScope>(
@@ -181,10 +184,15 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
         ref.read(activeRanchScopeProvider) != scope) {
       return;
     }
+    final transfer = _isTransfer(task);
     final saved = await showMoxtonSheet<bool>(
       context,
-      (_) => _TaskCompletion(scope: scope, task: task),
-      title: RanchStrings.of(context).text('taskFinish'),
+      (_) => transfer
+          ? _TransferCompletion(scope: scope, task: task)
+          : _TaskCompletion(scope: scope, task: task),
+      title: RanchStrings.of(
+        context,
+      ).text(transfer ? 'transferFinish' : 'taskFinish'),
     );
     if (saved != true) return;
     if (mounted) {
@@ -485,9 +493,12 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
           ),
           const SizedBox(height: MoxtonSpacing.iconGap),
           status,
-          if (location.target case final name?) Text(name),
-          if (location.zone case final zone?)
-            _zoneBadge(task, zone, detail: true),
+          if (_isTransfer(task))
+            _TransferRoute(scope: scope, task: task)
+          else if (location.target case final name?)
+            Text(name),
+          if (!_isTransfer(task) && location.zone != null)
+            _zoneBadge(task, location.zone!, detail: true),
           if (plan.isNotEmpty) Text(plan),
           if (task['weather_sensitive'] == true)
             Text(tr('taskWeatherSensitive')),
@@ -656,7 +667,9 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
               ),
               status: statusWidget,
             ),
-            if (location.zone != null ||
+            if (_isTransfer(task))
+              _TransferRoute(scope: scope, task: task)
+            else if (location.zone != null ||
                 target != null ||
                 task['weather_sensitive'] == true) ...[
               const SizedBox(height: MoxtonSpacing.iconGap),

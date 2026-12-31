@@ -221,17 +221,15 @@ void main() {
     status = 401;
     await c.read(ranchZoneListRefreshProvider(scope))();
     await t.pumpAndSettle();
-    expect(
-      find.text('Your cloud session expired. Please sign in again'),
-      findsNWidgets(2),
-    );
+    expect(find.text('Session expired'), findsNWidgets(2));
+    expect(key('map-login'), findsNWidgets(2));
+    expect((await db.pendingFieldMutations(scope)).single.mutationId, 'm');
+    expect((await db.select(db.localZones).get()).single.name, 'North');
     status = 200;
     await c.read(ranchZoneListRefreshProvider(scope))();
     await t.pumpAndSettle();
-    expect(
-      find.text('Your cloud session expired. Please sign in again'),
-      findsNothing,
-    );
+    expect(find.text('Session expired'), findsNothing);
+    expect(key('map-login'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
   test('并发只请求一次，解析、存储与 HTTP 失败分别报告', () async {

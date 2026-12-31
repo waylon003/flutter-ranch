@@ -753,6 +753,7 @@ class _RanchSyncQueueBodyState extends ConsumerState<_RanchSyncQueueBody> {
         'finance_transaction' => strings.text('syncQueueKindFinance'),
         'fixed_asset_issue' => strings.text('syncQueueKindAsset'),
         'farm_note' => strings.text('syncQueueKindNote'),
+        'map_pin' => strings.text('mapPins'),
         _ => strings.text('syncQueueKindLivestock'),
       };
 
@@ -775,6 +776,9 @@ class _RanchSyncQueueBodyState extends ConsumerState<_RanchSyncQueueBody> {
       if (row.kind == 'fixed_asset_issue') {
         final notes = (payload['notes'] as String? ?? '').trim();
         return notes.isNotEmpty ? notes : _shortRecordRef(row.targetId);
+      }
+      if (row.kind == 'map_pin') {
+        return payload['name'] as String? ?? strings.text('pinResolve');
       }
       if (row.kind == 'farm_note') {
         final title = (payload['title'] as String? ?? '').trim();

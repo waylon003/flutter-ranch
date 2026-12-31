@@ -265,12 +265,22 @@ class _RanchSignInPageState extends ConsumerState<RanchSignInPage> {
   @override
   void initState() {
     super.initState();
-    if (kDebugMode && const bool.fromEnvironment('ALLOW_DEV_SIGN_IN_PREFILL')) {
+    if (!widget.reauthentication &&
+        kDebugMode &&
+        const bool.fromEnvironment('ALLOW_DEV_SIGN_IN_PREFILL')) {
       _identifier.text = const String.fromEnvironment('DEV_SIGN_IN_IDENTIFIER');
       _secret.text = const String.fromEnvironment('DEV_SIGN_IN_PASSWORD');
     }
     if (widget.reauthentication) {
       _expectedUserId = ref.read(ranchAuthSessionProvider)?.userId;
+      final user = ref.read(ranchUserProvider);
+      if (_expectedUserId != null && user?['id'] == _expectedUserId) {
+        final email = (user?['email'] as String?)?.trim() ?? '';
+        if (email.isNotEmpty) {
+          _identifier.text = email;
+          _secretFocus.requestFocus();
+        }
+      }
     } else {
       controller.socialProviders().then((providers) {
         if (mounted && providers.isNotEmpty) {

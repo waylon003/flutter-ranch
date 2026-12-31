@@ -60,6 +60,208 @@ void main() {
     return RanchFieldMutationSync(db, client, media);
   }
 
+  test('本机队列从 v6 升级后保留旧操作并接受地图点位', () async {
+    final file = File('${dir.path}/v6.db');
+    final old = RanchDatabase.open(file);
+    await old.queueFieldMutation(
+      scope,
+      mutationId: 'before',
+      kind: 'farm_note',
+      targetId: 'note',
+      clientUuid: 'note',
+      payload: {'content': 'inspect'},
+    );
+    await old.customStatement('PRAGMA user_version = 6');
+    await old.close();
+    final migrated = RanchDatabase.open(file);
+    try {
+      await migrated.queueFieldMutation(
+        scope,
+        mutationId: 'after',
+        kind: 'map_pin',
+        targetId: 'pin',
+        clientUuid: 'pin',
+        payload: {'status': 'RESOLVED'},
+      );
+      expect(
+        (await migrated.pendingFieldMutations(scope)).map((r) => r.mutationId),
+        ['before', 'after'],
+      );
+    } finally {
+      await migrated.close();
+    }
+  });
+
+  final transfer = {
+    ...task('move'),
+    'target_type': 'FLOCK',
+    'target_id': 'mob',
+    'to_zone_id': 'south',
+  };
+  for (final camera in [true, false]) {
+    test('转场确认：AI=$camera，401 后从完工重试，刷新地图与畜群且不重复关联', () async {
+      await db.saveTasks(scope, [
+        {...transfer, 'status': 'TODO'},
+      ]);
+      await db.queueTaskChange(
+        scope,
+        taskId: 'move',
+        clientUuid: 'start',
+        status: 'IN_PROGRESS',
+      );
+      await db.queueTaskChange(
+        scope,
+        taskId: 'move',
+        clientUuid: 'done',
+        status: 'DONE',
+        actualQty: 492,
+        notes: 'Recount',
+        sourceRefId: camera ? 'camera' : null,
+        sourceRefKey: camera ? 'session' : null,
+      );
+      final ack = {
+        ...transfer,
+        'actual_qty': 492,
+        'version': 3,
+        if (camera) ...{
+          'camera_source_ref_id': 'camera',
+          'camera_source_ref_key': 'session',
+        },
+      };
+      final calls = <String>[];
+      final bodies = <dynamic>[];
+      var expired = true;
+      final sync = setupSync((req) async {
+        final path = req.url.pathSegments.last;
+        calls.add(path);
+        if (req.method == 'POST') bodies.add(jsonDecode(req.body));
+        return switch (path) {
+          'sync-batch' => response({
+            'results': [
+              {
+                'index': 0,
+                'id': 'move',
+                'task': {...transfer, 'version': 2},
+              },
+            ],
+          }),
+          'apply-camera-count' => response(ack),
+          'complete' =>
+            expired
+                ? response({}, 401)
+                : response({...ack, 'status': 'DONE', 'version': 4}),
+          'map-summary' => response({
+            'zones': [],
+            'pins': [],
+            'pending_transfer_tasks': [],
+            'devices': [],
+            'recent_transfers': [],
+          }),
+          'flocks' => response([
+            {
+              'id': 'mob',
+              'ranch_id': 'r',
+              'quantity': 492,
+              'zone_id': 'south',
+              'version': 2,
+            },
+          ]),
+          _ => response({}, 404),
+        };
+      });
+      await sync.syncTasks(scope, worker);
+      expect(calls, [
+        'sync-batch',
+        if (camera) 'apply-camera-count',
+        'complete',
+      ]);
+      if (camera) {
+        expect(bodies[1], {
+          'source_ref_id': 'camera',
+          'source_ref_key': 'session',
+        });
+      }
+      expect(bodies.last, {'actual_qty': 492, 'notes': 'Recount'});
+      expect((await db.pendingFieldMutations(scope)).single.clientUuid, 'done');
+      expired = false;
+      await sync.syncTasks(scope, worker);
+      expect(calls, [
+        'sync-batch',
+        if (camera) 'apply-camera-count',
+        'complete',
+        'complete',
+        'map-summary',
+        'flocks',
+      ]);
+      expect(await db.pendingFieldMutations(scope), isEmpty);
+      expect((await db.cachedTasks(scope)).single['status'], 'DONE');
+      expect(
+        (await db.readCloudCache(scope, 'cloud:flocks') as List)
+            .single['quantity'],
+        492,
+      );
+      expect(await db.readCloudCache(scope, 'zone-map-summary:r'), isNotNull);
+    });
+  }
+
+  test('插钉、401、刷新、离线解除：回执替换本机 ID，刷新不复活已解除点位', () async {
+    final payload = {
+      'pin_type': 'HAZARD',
+      'name': 'Fence',
+      'notes': '',
+      'lat': -30.1,
+      'lng': 150.2,
+    };
+    final pin = {
+      ...payload,
+      'id': 'remote',
+      'ranch_id': 'r',
+      'status': 'ACTIVE',
+    };
+    var expired = true, created = false, resolved = false;
+    final writes = <String>[];
+    final sync = setupSync((req) async {
+      if (req.url.path.endsWith('/map-summary')) {
+        return response({
+          'zones': [],
+          'devices': [],
+          'recent_transfers': [],
+          'pending_transfer_tasks': [],
+          'pins': [if (created && !resolved) pin],
+        });
+      }
+      if (req.method == 'GET') return response([]);
+      if (expired) return response({}, 401);
+      writes.add('${req.method} ${req.url.path} ${req.body}');
+      if (req.method == 'POST') {
+        created = true;
+        return response(pin, 201);
+      }
+      resolved = true;
+      return response({...pin, 'status': 'RESOLVED'});
+    });
+    await sync.queuePin(scope, payload: payload);
+    await sync.sync(scope);
+    final local = (await sync.zones.refreshMapSummary(scope)).pins.single;
+    expect(local.name, 'Fence');
+    expect((await db.pendingFieldMutations(scope)).single.attempts, 1);
+    await sync.queuePin(
+      scope,
+      resolveId: local.id,
+      payload: {'status': 'RESOLVED'},
+    );
+    expect((await sync.zones.readCachedMapSummary(scope))!.pins, isEmpty);
+    expect((await db.pendingFieldMutations(scope)).length, 2);
+    expired = false;
+    await sync.sync(scope);
+    expect(writes, [
+      'POST /api/v1/ranches/r/map-pins ${jsonEncode(payload)}',
+      'PATCH /api/v1/ranches/r/map-pins/remote {"status":"RESOLVED"}',
+    ]);
+    expect((await sync.zones.readCachedMapSummary(scope))!.pins, isEmpty);
+    expect(await db.pendingFieldMutations(scope), isEmpty);
+  });
+
   test('后台打卡在途时新增完工，等待第二批回执且只发送一次', () async {
     await db.saveTasks(scope, [
       {...task('a'), 'status': 'TODO'},

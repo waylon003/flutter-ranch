@@ -190,6 +190,79 @@ void main() {
     await checkView(tester, 'list');
   });
 
+  testWidgets('转场任务手动预填，实测差异须填写原因，切换空 AI 列表仍能手动离线完工', (tester) async {
+    await mount(
+      tester,
+      offline: true,
+      tasks: [
+        {
+          ...mine,
+          'status': 'IN_PROGRESS',
+          'target_type': 'FLOCK',
+          'target_id': 'mob',
+          'to_zone_id': 'south',
+        },
+      ],
+      seed: (db) => db.putCloudCache(scope, 'zone-map-summary:r', {
+        'zones': [
+          for (final id in ['north', 'south'])
+            {
+              'id': id,
+              'name': id,
+              'total_head': 500,
+              'total_dse': 0,
+              'flocks': [
+                if (id == 'north')
+                  {
+                    'id': 'mob',
+                    'name': 'Merino',
+                    'quantity': 500,
+                    'in_withholding': false,
+                  },
+              ],
+            },
+        ],
+        'pins': [],
+        'pending_transfer_tasks': [],
+        'devices': [],
+        'recent_transfers': [],
+      }),
+    );
+    expect(find.text('north → south'), findsOneWidget);
+    await tester.ensureVisible(find.text('Complete task'));
+    await tester.tap(find.text('Complete task'));
+    await tester.pumpAndSettle();
+    Finder key(String id) => find.byKey(ValueKey(id));
+    bool enabled() =>
+        tester.widget<FilledButton>(key('transfer-submit')).onPressed != null;
+    expect(find.text('500'), findsOneWidget);
+    expect(enabled(), isTrue);
+    await tester.tap(key('count-ai'));
+    await tester.pumpAndSettle();
+    expect(enabled(), isFalse);
+    await tester.tap(key('count-manual'));
+    await tester.pumpAndSettle();
+    await tester.enterText(key('transfer-qty'), '492');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('-8 head'), findsOneWidget);
+    expect(enabled(), isFalse);
+    await tester.enterText(key('transfer-reason'), '  ');
+    await tester.pump();
+    expect(enabled(), isFalse);
+    await tester.enterText(key('transfer-reason'), ' Recount ');
+    await tester.pumpAndSettle();
+    expect(enabled(), isTrue);
+    await tester.ensureVisible(key('transfer-submit'));
+    await tester.tap(key('transfer-submit'));
+    await tester.pumpAndSettle();
+    final payload =
+        jsonDecode((await db.pendingFieldMutations(scope)).single.payloadJson)
+            as Map;
+    expect(payload['actual_qty'], 492);
+    expect(payload['notes'], 'Recount');
+    expect(payload.containsKey('source_ref_id'), isFalse);
+  });
+
   testWidgets('空清单', (tester) async {
     await mount(tester, empty: true);
     expect(find.text('No open tasks'), findsOneWidget);

@@ -12,6 +12,7 @@ class RanchMapView {
   MapType type = MapType.satellite;
   RanchMapLayerMode layerMode = RanchMapLayerMode.zone;
   bool showTransfers = false;
+  bool showFacilities = false;
   bool fittedZones = false;
   bool loadedNativeOnce = false;
 }

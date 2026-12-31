@@ -65,6 +65,7 @@ Future<void> _showMapLayers(
   BuildContext context,
   RanchMapView view, {
   required bool native,
+  bool route = false,
   required int count,
   required StateSetter updateMap,
 }) {
@@ -122,6 +123,15 @@ Future<void> _showMapLayers(
             ),
             const SizedBox(height: MoxtonSpacing.iconGap),
             const Divider(),
+            SwitchListTile.adaptive(
+              key: const ValueKey('map-facilities-toggle'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('pinFacilities')),
+              value: route || view.showFacilities,
+              onChanged: route
+                  ? null
+                  : (enabled) => change(() => view.showFacilities = enabled),
+            ),
             SwitchListTile.adaptive(
               key: const ValueKey('map-transfers-toggle'),
               contentPadding: EdgeInsets.zero,
@@ -273,10 +283,12 @@ class RanchMapWorkspacePage extends ConsumerStatefulWidget {
   const RanchMapWorkspacePage({
     required this.scope,
     this.selectedZoneId,
+    this.transferRoute,
     super.key,
   });
   final RanchScope scope;
   final String? selectedZoneId;
+  final String? transferRoute;
   @override
   ConsumerState<RanchMapWorkspacePage> createState() => _MapWorkspaceState();
 }
@@ -321,6 +333,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
   }
 
   GoogleMapController? _map;
+  LatLng? _outlineCenter;
   String? _selected;
   String? _highlightedFlockId;
   String? _highlightedDeviceKey;
@@ -858,6 +871,16 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
     final manager = _manager(ref, scope);
     final canOperate = _canOperateAssets(ref, scope);
     final view = ref.read(ranchMapViewProvider(scope));
+    final route = widget.transferRoute != null;
+    final pins =
+        mapSummary?.pins
+            .where(
+              (p) => p.visible(facilities: view.showFacilities, route: route),
+            )
+            .toList() ??
+        <ZoneMapPin>[];
+    void openPin(ZoneMapPin pin) =>
+        _openPin(context, ref, scope, pin, canOperate);
     final showLegend = view.layerMode == RanchMapLayerMode.landUse;
     final boundaries = _boundaries(zones);
     final zoneSummaries = {
@@ -907,6 +930,17 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                   inWithholding: false,
                 ),
           ];
+    final destinations = <String, String>{
+      for (final task
+          in mapSummary?.pendingTransferTasks ?? const <PendingTransferTask>[])
+        task.flockId:
+            zoneSummaries[task.toZoneId]?.name ??
+            zones.where((z) => z.zoneId == task.toZoneId).firstOrNull?.name ??
+            strings.text('unassigned'),
+    };
+    final availableFlocks = selectedFlocks
+        .where((f) => !destinations.containsKey(f.id))
+        .toList();
     final selectedDevices = selected == null
         ? const <_ZoneDeviceItem>[]
         : resolvedDevices
@@ -942,6 +976,14 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                 MoxtonSpacing.iconGap -
                 16.0)
             .clamp(56.0, 360.0);
+    final cameraPadding = MoxtonMapCameraMath.unoccludedMapPadding(
+      topChrome: safePadding.top + 72 + (showLegend ? 84 : 0),
+      bottomPanelHeight: selected == null
+          ? 124
+          : (_sheetHeight > 0 ? _sheetHeight + 28 : 256),
+      horizontal: 16,
+      extraBottom: 24,
+    );
     return PopScope<String>(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
@@ -975,14 +1017,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                   zoomControlsEnabled: false,
                   compassEnabled: false,
                   onTap: (_) => _handleMapTap(),
-                  padding: MoxtonMapCameraMath.unoccludedMapPadding(
-                    topChrome: safePadding.top + 72 + (showLegend ? 84 : 0),
-                    bottomPanelHeight: selected == null
-                        ? 124
-                        : (_sheetHeight > 0 ? _sheetHeight + 28 : 256),
-                    horizontal: 16,
-                    extraBottom: 24,
-                  ),
+                  padding: cameraPadding,
                   onMapCreated: (controller) {
                     _map = controller;
                     final targets = selectedPoints.isNotEmpty
@@ -1012,7 +1047,21 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                     },
                   ),
                   polylines: transferPolylines,
-                  markers: _deviceMarkers,
+                  markers: {
+                    ..._deviceMarkers,
+                    ..._pinMarkers(context, ref, pins, openPin),
+                  },
+                ),
+              ),
+            if (showNative && canOperate)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Padding(
+                    padding: cameraPadding,
+                    child: const Center(
+                      child: Icon(Icons.add, color: MoxtonColors.textPrimary),
+                    ),
+                  ),
                 ),
               ),
             SafeArea(
@@ -1073,7 +1122,12 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                             Expanded(
                                               child: Text(
                                                 strings.text(
-                                                  zones.isNotEmpty
+                                                  MediaQuery.textScalerOf(
+                                                            context,
+                                                          ).scale(16) >
+                                                          18
+                                                      ? 'mapSearch'
+                                                      : zones.isNotEmpty
                                                       ? 'mapSearchRanchHint'
                                                       : 'mapSearchHint',
                                                 ),
@@ -1175,18 +1229,28 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                 key: const ValueKey('map-layers-btn'),
                                 active:
                                     view.layerMode != RanchMapLayerMode.zone ||
-                                    view.showTransfers,
+                                    view.showTransfers ||
+                                    view.showFacilities ||
+                                    route,
                                 icon: Icons.layers_outlined,
                                 label: strings.text('mapLayers'),
                                 onPressed: () => _showMapLayers(
                                   context,
                                   view,
                                   native: showNative,
+                                  route: route,
                                   count: transfers.length,
                                   updateMap: setState,
                                 ),
                               ),
                             ],
+                          ),
+                        if (widget.transferRoute case final label?)
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              top: MoxtonSpacing.iconGap,
+                            ),
+                            child: MoxtonMapTitle(label),
                           ),
                         if (!(online && configured))
                           Padding(
@@ -1229,6 +1293,12 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                       behavior: HitTestBehavior.translucent,
                                       onTap: _handleMapTap,
                                       child: RanchOfflineOutline(
+                                        pins: pins,
+                                        onPin: openPin,
+                                        onCenter: canOperate
+                                            ? (center) =>
+                                                  _outlineCenter = center
+                                            : null,
                                         boundaries: boundaries,
                                         selectedZoneId: _selected,
                                         zoneColors: colors,
@@ -1242,6 +1312,38 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                           for (final z in zones)
                                             z.zoneId: z.name,
                                         },
+                                      ),
+                                    ),
+                                  ),
+                                if (canOperate &&
+                                    mapConstraints.maxHeight >=
+                                        kMinInteractiveDimension)
+                                  Positioned(
+                                    left: 0,
+                                    bottom: MoxtonSpacing.tight,
+                                    child: MoxtonMapControl(
+                                      child: TextButton.icon(
+                                        key: const ValueKey('map-add-pin'),
+                                        icon: const Icon(
+                                          Icons.add_location_alt_outlined,
+                                        ),
+                                        label: Text(strings.text('pinAdd')),
+                                        onPressed: () => _addPin(
+                                          context,
+                                          ref,
+                                          scope,
+                                          (!showNative
+                                                  ? _outlineCenter
+                                                  : null) ??
+                                              _ranchCamera(
+                                                ref,
+                                                scope,
+                                                boundaries.values.expand(
+                                                  (p) => p,
+                                                ),
+                                              ).target,
+                                          setState,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -1509,6 +1611,25 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                                                       ),
                                                                     ],
                                                                   ),
+                                                                  if (destinations[flock
+                                                                          .id]
+                                                                      case final destination?)
+                                                                    Text(
+                                                                      strings.text(
+                                                                        'transferPending',
+                                                                        {
+                                                                          'zone':
+                                                                              destination,
+                                                                        },
+                                                                      ),
+                                                                      style: Theme.of(context)
+                                                                          .textTheme
+                                                                          .labelMedium
+                                                                          ?.copyWith(
+                                                                            color:
+                                                                                MoxtonColors.warning,
+                                                                          ),
+                                                                    ),
                                                                   if (flock
                                                                       .inWithholding) ...[
                                                                     const SizedBox(
@@ -1708,12 +1829,12 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                                       'map-action-transfer-btn',
                                                     ),
                                                     onPressed:
-                                                        selectedFlocks.isEmpty
+                                                        availableFlocks.isEmpty
                                                         ? null
                                                         : () =>
                                                               _openTransferSheet(
                                                                 selected,
-                                                                selectedFlocks,
+                                                                availableFlocks,
                                                                 zones,
                                                                 zoneSummaries,
                                                               ),
@@ -1844,13 +1965,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                         if (issue != null)
                           const SizedBox(height: MoxtonSpacing.iconGap),
                         if (issue == ZoneRefreshIssue.unauthorized)
-                          MoxtonMapControl(
-                            child: TextButton.icon(
-                              onPressed: () => identityReauthenticate(context),
-                              icon: const Icon(Icons.login),
-                              label: Text(strings.text('failureAuth')),
-                            ),
-                          )
+                          const _LoginBanner()
                         else
                           MoxtonInlineAlert(
                             message: issue == null

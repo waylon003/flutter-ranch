@@ -30,6 +30,7 @@ import 'zone_map_bitmaps.dart';
 
 part 'ranch_map_workspace.dart';
 part 'ranch_map_search.dart';
+part 'map_pins.dart';
 part 'zone_editor.dart';
 
 // 只投影本账号、本牧场待同步的整群转场。缓存已反映该移动时不重复扣减。
@@ -91,6 +92,9 @@ ZoneMapSummary? _withPendingMoves(
         id: zone.id,
         name: zone.name,
         areaHa: zone.areaHa,
+        targetDsePerHa: zone.targetDsePerHa,
+        lastGrazedAt: zone.lastGrazedAt,
+        zoneWithholdingUntil: zone.zoneWithholdingUntil,
         flocks: flocks,
         totalHead: flocks.fold<int>(0, (sum, f) => sum + (f.quantity ?? 0)),
         totalDse: dse,
@@ -101,6 +105,8 @@ ZoneMapSummary? _withPendingMoves(
   return ZoneMapSummary(
     zones: zones.values.toList(),
     devices: summary.devices,
+    pins: summary.pins,
+    pendingTransferTasks: summary.pendingTransferTasks,
     recentTransfers: summary.recentTransfers,
   );
 }
@@ -131,10 +137,7 @@ bool _canOperateAssets(WidgetRef ref, RanchScope scope) {
   if (membership == null) return false;
   final assetLevel =
       (membership.effectivePerms['asset'] as Map?)?['level'] as String?;
-  if (assetLevel != null) {
-    return const {'operate', 'admin'}.contains(assetLevel);
-  }
-  return membership.role != RanchRole.viewer;
+  return const {'operate', 'admin'}.contains(assetLevel);
 }
 
 /// 按 V2.1 图层模式计算分区着色（与 Web coloring.ts 保持同口径同色带）。
@@ -513,6 +516,7 @@ class RanchMapCard extends ConsumerStatefulWidget {
 
 class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   GoogleMapController? _map;
+  LatLng? _outlineCenter;
   bool _restoringCamera = false;
   bool _manualRefreshing = false;
   final _bitmaps = ZoneMapBitmaps();
@@ -828,6 +832,13 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
     final view = ref.read(ranchMapViewProvider(scope));
     if (online && configured) view.loadedNativeOnce = true;
     final showNative = configured && (online || view.loadedNativeOnce);
+    final canPin = _canOperateAssets(ref, scope);
+    final pins =
+        mapSummary?.pins
+            .where((p) => p.visible(facilities: view.showFacilities))
+            .toList() ??
+        <ZoneMapPin>[];
+    void openPin(ZoneMapPin pin) => _openPin(context, ref, scope, pin, canPin);
     final compact = widget.height < 216;
     final showLegend = view.layerMode == RanchMapLayerMode.landUse;
     final offlineNotice = online && configured
@@ -933,7 +944,10 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                         onSelected: widget.onSelected,
                       ),
                       polylines: transferPolylines,
-                      markers: _deviceMarkers,
+                      markers: {
+                        ..._deviceMarkers,
+                        ..._pinMarkers(context, ref, pins, openPin),
+                      },
                     )
                   : ColoredBox(
                       color: MoxtonColors.surface,
@@ -949,7 +963,13 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                             ),
                             child: Align(
                               alignment: Alignment.centerLeft,
-                              child: header,
+                              child:
+                                  issue == ZoneRefreshIssue.unauthorized &&
+                                      online
+                                  ? const SizedBox(
+                                      height: kMinInteractiveDimension,
+                                    )
+                                  : header,
                             ),
                           ),
                           Expanded(
@@ -967,6 +987,11 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                                         : MoxtonSpacing.mapActionOffset,
                                   ),
                               child: RanchOfflineOutline(
+                                pins: pins,
+                                onPin: openPin,
+                                onCenter: canPin
+                                    ? (center) => _outlineCenter = center
+                                    : null,
                                 boundaries: boundaries,
                                 selectedZoneId: selectedIds.length == 1
                                     ? selectedIds.single
@@ -992,7 +1017,9 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                       ),
                     ),
             ),
-            if (showNative && header != null)
+            if (showNative &&
+                header != null &&
+                issue != ZoneRefreshIssue.unauthorized)
               Positioned(
                 top: MoxtonSpacing.tight,
                 left: MoxtonSpacing.tight,
@@ -1029,24 +1056,25 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                 key: const ValueKey('home-map-right-actions'),
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (showNative) ...[
-                    _MapAction(
-                      key: const ValueKey('home-map-layers-btn'),
-                      icon: Icons.layers_outlined,
-                      label: strings.text('mapLayers'),
-                      size: secondarySize,
-                      active:
-                          view.layerMode != RanchMapLayerMode.zone ||
-                          view.showTransfers,
-                      onPressed: () => _showMapLayers(
-                        context,
-                        view,
-                        native: true,
-                        count: mapSummary?.recentTransfers.length ?? 0,
-                        updateMap: setState,
-                      ),
+                  _MapAction(
+                    key: const ValueKey('home-map-layers-btn'),
+                    icon: Icons.layers_outlined,
+                    label: strings.text('mapLayers'),
+                    size: secondarySize,
+                    active:
+                        view.layerMode != RanchMapLayerMode.zone ||
+                        view.showTransfers ||
+                        view.showFacilities,
+                    onPressed: () => _showMapLayers(
+                      context,
+                      view,
+                      native: showNative,
+                      count: mapSummary?.recentTransfers.length ?? 0,
+                      updateMap: setState,
                     ),
-                    SizedBox(height: gap),
+                  ),
+                  SizedBox(height: gap),
+                  if (showNative) ...[
                     _MapAction(
                       key: const ValueKey('home-map-fit-all-btn'),
                       icon: Icons.center_focus_strong,
@@ -1081,37 +1109,62 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                 ),
               );
             }(),
-            if (!(online && configured) && !internet.isLoading)
-              Positioned(
-                bottom: MoxtonSpacing.tight,
-                left: MoxtonSpacing.tight,
-                right: compact ? null : MoxtonSpacing.mapActionOffset,
-                child: compact
-                    ? _MapAction(
-                        icon: Icons.refresh,
-                        label: strings.text(
-                          configured ? 'mapRetry' : 'mapMissingKey',
-                        ),
-                        onPressed: () => ref.invalidate(ranchInternetProvider),
-                      )
-                    : MoxtonMapControl(
-                        child: TextButton.icon(
-                          onPressed: () =>
-                              ref.invalidate(ranchInternetProvider),
-                          icon: const Icon(Icons.refresh),
-                          label: Text(
-                            strings.text(
-                              configured ? 'mapRetry' : 'mapMissingKey',
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+            if (showNative && canPin)
+              const Center(
+                child: IgnorePointer(
+                  child: Icon(Icons.add, color: MoxtonColors.textPrimary),
+                ),
+              ),
+            Positioned(
+              left: MoxtonSpacing.tight,
+              bottom: MoxtonSpacing.tight,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (online && !configured && !compact)
+                    Text(
+                      strings.text('mapMissingKey'),
+                      style: Theme.of(context).textTheme.labelSmall,
+                    )
+                  else if (!(online && configured) &&
+                      !internet.isLoading &&
+                      (!canPin || !compact))
+                    _MapAction(
+                      icon: Icons.refresh,
+                      label: strings.text(
+                        configured ? 'mapRetry' : 'mapMissingKey',
+                      ),
+                      onPressed: () => ref.invalidate(ranchInternetProvider),
+                    ),
+                  if (canPin)
+                    MoxtonMapControl(
+                      child: TextButton.icon(
+                        key: const ValueKey('home-add-pin'),
+                        icon: const Icon(Icons.add_location_alt_outlined),
+                        label: Text(strings.text('pinAdd')),
+                        onPressed: () => _addPin(
+                          context,
+                          ref,
+                          scope,
+                          (!showNative ? _outlineCenter : null) ??
+                              _ranchCamera(
+                                ref,
+                                scope,
+                                boundaries.values.expand((p) => p),
+                              ).target,
+                          setState,
                         ),
                       ),
+                    ),
+                ],
               ),
+            ),
             if (widget.statusToast != null && widget.statusToast!.isNotEmpty)
               Positioned(
-                bottom: MoxtonSpacing.tight,
+                bottom: canPin
+                    ? MoxtonSpacing.mapActionOffset
+                    : MoxtonSpacing.tight,
                 left: MoxtonSpacing.tight,
                 right: MoxtonSpacing.mapActionOffset,
                 child: Align(
@@ -1125,19 +1178,19 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
               ),
             if (issue != null && online)
               Positioned(
-                top: showLegend
+                top: showLegend && issue != ZoneRefreshIssue.unauthorized
                     ? MoxtonSpacing.mapActionOffset
                     : MoxtonSpacing.tight,
                 left: MoxtonSpacing.tight,
                 right: MoxtonSpacing.mapActionOffset,
-                child: MoxtonMapControl(
-                  child: TextButton(
-                    onPressed: issue == ZoneRefreshIssue.unauthorized
-                        ? () => identityReauthenticate(context)
-                        : _refreshSummary,
-                    child: Text(strings.text(issue.messageKey)),
-                  ),
-                ),
+                child: issue == ZoneRefreshIssue.unauthorized
+                    ? const _LoginBanner()
+                    : MoxtonMapControl(
+                        child: TextButton(
+                          onPressed: _refreshSummary,
+                          child: Text(strings.text(issue.messageKey)),
+                        ),
+                      ),
               ),
           ],
         ),
@@ -1152,6 +1205,9 @@ class RanchOfflineOutline extends StatefulWidget {
     this.selectedZoneId,
     this.selectedZoneIds = const {},
     this.panelExpansion = 0.5,
+    this.pins = const [],
+    this.onPin,
+    this.onCenter,
     this.bottomOcclusion = 0.0,
     this.compactLabels = false,
     this.zoneColors = const {},
@@ -1168,6 +1224,9 @@ class RanchOfflineOutline extends StatefulWidget {
   final String? selectedZoneId;
   final Set<String> selectedZoneIds;
   final double panelExpansion;
+  final List<ZoneMapPin> pins;
+  final ValueChanged<ZoneMapPin>? onPin;
+  final ValueChanged<LatLng?>? onCenter;
   final double bottomOcclusion;
   final bool compactLabels;
   final Map<String, Color> zoneColors;
@@ -1184,6 +1243,21 @@ class RanchOfflineOutline extends StatefulWidget {
 }
 
 class _RanchOfflineOutlineState extends State<RanchOfflineOutline> {
+  Offset _pan = Offset.zero;
+  @override
+  void didUpdateWidget(RanchOfflineOutline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedZoneId != widget.selectedZoneId ||
+        !setEquals(oldWidget.selectedZoneIds, widget.selectedZoneIds) ||
+        !setEquals(
+          oldWidget.boundaries.keys.toSet(),
+          widget.boundaries.keys.toSet(),
+        )) {
+      _pan = Offset.zero;
+      widget.onCenter?.call(null);
+    }
+  }
+
   Set<String> get _selectedIds => {
     if (widget.selectedZoneId != null && widget.selectedZoneId!.isNotEmpty)
       widget.selectedZoneId!,
@@ -1208,7 +1282,7 @@ class _RanchOfflineOutlineState extends State<RanchOfflineOutline> {
         for (final id in widget.boundaries.keys)
           if (widget.zoneNames[id] != null) widget.zoneNames[id]!,
       ].join(', '),
-      child: widget.boundaries.isEmpty
+      child: widget.boundaries.isEmpty && widget.pins.isEmpty
           ? Center(
               child: Padding(
                 padding: MoxtonSpacing.cardPadding,
@@ -1230,25 +1304,79 @@ class _RanchOfflineOutlineState extends State<RanchOfflineOutline> {
                   tween: Tween<double>(end: widget.bottomOcclusion),
                   duration: duration,
                   curve: Curves.easeOutCubic,
-                  builder: (context, occlusionT, _) => CustomPaint(
-                    painter: _BoundaryPainter(
-                      widget.boundaries,
-                      selectedIds,
-                      widget.zoneColors,
-                      widget.deviceCounts,
-                      widget.zoneNames,
-                      MediaQuery.textScalerOf(context),
-                      zoneSummaries: widget.zoneSummaries,
-                      transfers: widget.transfers,
-                      rolls: widget.rolls,
-                      showTransfers: widget.showTransfers,
-                      headUnit: widget.headUnit,
-                      focusBlend: focusT,
-                      zoomFactor: zoomT,
-                      bottomOcclusion: occlusionT,
-                      compactLabels: widget.compactLabels,
-                    ),
-                    size: Size.infinite,
+                  builder: (context, occlusionT, _) => LayoutBuilder(
+                    builder: (context, box) {
+                      final painter = _BoundaryPainter(
+                        widget.boundaries,
+                        selectedIds,
+                        widget.zoneColors,
+                        widget.deviceCounts,
+                        widget.zoneNames,
+                        MediaQuery.textScalerOf(context),
+                        zoneSummaries: widget.zoneSummaries,
+                        transfers: widget.transfers,
+                        rolls: widget.rolls,
+                        showTransfers: widget.showTransfers,
+                        headUnit: widget.headUnit,
+                        focusBlend: focusT,
+                        zoomFactor: zoomT,
+                        pan: _pan,
+                        crosshair: widget.onCenter != null,
+                        pins: widget.pins,
+                        bottomOcclusion: occlusionT,
+                        compactLabels: widget.compactLabels,
+                      );
+                      final size = box.biggest;
+                      final projection = painter.projection(size);
+                      widget.onCenter?.call(projection.center);
+                      return ClipRect(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onPanUpdate: widget.onCenter == null
+                              ? null
+                              : (drag) => setState(() => _pan += drag.delta),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              CustomPaint(painter: painter),
+                              if (widget.onCenter != null)
+                                const Center(
+                                  child: IgnorePointer(
+                                    child: Icon(
+                                      Icons.add,
+                                      color: MoxtonColors.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              for (final pin in widget.pins)
+                                Positioned.fromRect(
+                                  rect: Rect.fromCenter(
+                                    center: projection.project(
+                                      pin.lng,
+                                      pin.lat,
+                                    ),
+                                    width: kMinInteractiveDimension,
+                                    height: kMinInteractiveDimension,
+                                  ),
+                                  child: IconButton(
+                                    key: ValueKey('map-pin-${pin.id}'),
+                                    tooltip: pin.name,
+                                    icon: CircleAvatar(
+                                      radius: MoxtonSpacing.regular,
+                                      backgroundColor: MoxtonColors.overlay,
+                                      child: Icon(
+                                        pin.type.icon,
+                                        color: pin.type.color,
+                                      ),
+                                    ),
+                                    onPressed: () => widget.onPin?.call(pin),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -1270,6 +1398,9 @@ class _BoundaryPainter extends CustomPainter {
     this.rolls = const {},
     this.showTransfers = false,
     this.headUnit = 'hd',
+    required this.pan,
+    required this.crosshair,
+    required this.pins,
     this.focusBlend = 0.0,
     this.zoomFactor = 1.0,
     this.bottomOcclusion = 0.0,
@@ -1290,10 +1421,25 @@ class _BoundaryPainter extends CustomPainter {
   final double zoomFactor;
   final double bottomOcclusion;
   final bool compactLabels;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final all = boundaries.values.expand((p) => p).toList();
-    if (all.isEmpty) return;
+  final Offset pan;
+  final bool crosshair;
+  final List<ZoneMapPin> pins;
+  ({
+    double usableHeight,
+    Offset Function(double, double) project,
+    LatLng center,
+  })
+  projection(Size size) {
+    final all = [
+      ...boundaries.values.expand((p) => p),
+      for (final p in pins) ZoneVertex(p.lng, p.lat),
+    ];
+    if (all.length == 1) {
+      all.addAll([
+        ZoneVertex(all.first.longitude - .002, all.first.latitude - .002),
+        ZoneVertex(all.first.longitude + .002, all.first.latitude + .002),
+      ]);
+    }
     final usableHeight = math.max(
       40.0,
       size.height - bottomOcclusion.clamp(0.0, size.height * 0.65),
@@ -1326,15 +1472,30 @@ class _BoundaryPainter extends CustomPainter {
       (size.width - 24) / width,
       (usableHeight - 24) / height,
     );
-    final scale = baseScale * zoomFactor.clamp(0.92, 1.26);
-    final origin = Offset(
-      (size.width - width * scale) / 2,
-      (usableHeight - height * scale) / 2,
-    );
+    final scale = math.max(1.0, baseScale * zoomFactor.clamp(0.92, 1.26));
+    final origin =
+        pan +
+        Offset(
+          (size.width - width * scale) / 2,
+          (usableHeight - height * scale) / 2,
+        );
     Offset project(double lng, double lat) => Offset(
       origin.dx + (lng - minX) * longitudeScale * scale,
       origin.dy + (maxY - lat) * scale,
     );
+    return (
+      usableHeight: usableHeight,
+      project: project,
+      center: LatLng(
+        maxY - (usableHeight / 2 - origin.dy) / scale,
+        minX + (size.width / 2 - origin.dx) / (longitudeScale * scale),
+      ),
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final (:usableHeight, :project, center: _) = projection(size);
     final extents = <String, Rect>{};
     for (final entry in boundaries.entries) {
       final path = Path();
@@ -1397,7 +1558,20 @@ class _BoundaryPainter extends CustomPainter {
       }
     }
 
-    final placed = <Rect>[];
+    final placed = <Rect>[
+      if (crosshair)
+        Rect.fromCenter(
+          center: size.center(Offset.zero),
+          width: MoxtonIconSize.prominent,
+          height: MoxtonIconSize.prominent,
+        ),
+      for (final p in pins)
+        Rect.fromCenter(
+          center: project(p.lng, p.lat),
+          width: MoxtonSpacing.regular * 2,
+          height: MoxtonSpacing.regular * 2,
+        ),
+    ];
     final deltas = <(ZoneHeadRoll, Rect)>[];
     final hideUnselected = compactLabels && boundaries.length > 1;
     final onlySelectedId = hideUnselected && selectedZoneIds.length == 1
@@ -1479,6 +1653,7 @@ class _BoundaryPainter extends CustomPainter {
           (alignLeft ? center.dx : size.width - center.dx) >=
               width + MoxtonSpacing.inline;
       final x = side ? outside : center.dx - width / 2;
+      if (!(Offset.zero & size).overlaps(bounds)) continue;
       Rect position(double offset) => Rect.fromLTWH(
         x.clamp(0.0, size.width - width),
         (center.dy - height / 2 + offset).clamp(0.0, usableHeight - height),
@@ -1588,6 +1763,9 @@ class _BoundaryPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _BoundaryPainter oldDelegate) =>
+      oldDelegate.crosshair != crosshair ||
+      oldDelegate.pan != pan ||
+      oldDelegate.pins != pins ||
       oldDelegate.boundaries != boundaries ||
       !setEquals(oldDelegate.selectedZoneIds, selectedZoneIds) ||
       oldDelegate.zoneColors != zoneColors ||

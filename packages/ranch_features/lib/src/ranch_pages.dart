@@ -280,7 +280,9 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context);
     ref.watch(ranchHomeZoneRefreshProvider(scope));
-    ref.watch(ranchZoneMapSummaryProvider(scope));
+    final mapSummary = ref
+        .watch(ranchZoneMapSummaryProvider(scope))
+        .valueOrNull;
     final cachedZones = ref.watch(ranchCachedZonesProvider(scope));
     final rawZones = cachedZones.valueOrNull ?? <LocalZone>[];
     final zones = orderLocalZones(
@@ -315,6 +317,23 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
         if (activeZoneIds.contains(z.zoneId)) z,
     ];
     final selected = selectedZones.length == 1 ? selectedZones.single : null;
+    final pendingLabels = <String>[];
+    if (mapSummary != null && mapSummary.pendingTransferTasks.isNotEmpty) {
+      final mobs = {
+        for (final zone in mapSummary.zones)
+          if (activeZoneIds.isEmpty || activeZoneIds.contains(zone.id))
+            for (final flock in zone.flocks) flock.id: flock.name,
+      };
+      final names = {for (final zone in mapSummary.zones) zone.id: zone.name};
+      for (final task in mapSummary.pendingTransferTasks) {
+        final mob = mobs[task.flockId], dest = names[task.toZoneId];
+        if (mob != null && dest != null) {
+          pendingLabels.add(
+            '$mob · ${strings.text('transferPending', {'zone': dest})}',
+          );
+        }
+      }
+    }
     final zoneIds = zones.map((z) => z.zoneId).toList(growable: false);
     final zoneColors = {
       for (final z in zones)
@@ -834,6 +853,34 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                                     _panelExpansion = settled;
                                   });
                                 },
+                              ),
+                            ),
+                          if (pendingLabels.isNotEmpty)
+                            Padding(
+                              padding: MoxtonSpacing.pageSides,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxHeight: kMinInteractiveDimension * 2,
+                                ),
+                                child: SingleChildScrollView(
+                                  primary: false,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      for (final label in pendingLabels)
+                                        Text(
+                                          label,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelMedium
+                                              ?.copyWith(
+                                                color: MoxtonColors.warning,
+                                              ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
                           if (membership?.role == RanchRole.owner &&

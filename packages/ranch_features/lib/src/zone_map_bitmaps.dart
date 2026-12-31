@@ -113,6 +113,35 @@ void paintLivestockBadgeIcon(
 class ZoneMapBitmaps {
   final Map<String, Future<BitmapDescriptor>> _cache = {};
 
+  Future<BitmapDescriptor> pin(IconData icon, Color color, double ratio) =>
+      _cached('pin-${icon.codePoint}-$ratio', () async {
+        const size = Size.square(kMinInteractiveDimension);
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder)..scale(ratio);
+        canvas.drawCircle(
+          size.center(Offset.zero),
+          MoxtonSpacing.regular,
+          Paint()..color = MoxtonColors.overlay,
+        );
+        final glyph = TextPainter(
+          text: TextSpan(
+            text: String.fromCharCode(icon.codePoint),
+            style: TextStyle(
+              fontFamily: icon.fontFamily,
+              fontSize: MoxtonIconSize.prominent,
+              color: color,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        glyph.paint(
+          canvas,
+          size.center(Offset.zero) - glyph.size.center(Offset.zero),
+        );
+        glyph.dispose();
+        return _bitmap(recorder, size, ratio);
+      });
+
   Future<BitmapDescriptor> point({
     required bool start,
     required double ratio,

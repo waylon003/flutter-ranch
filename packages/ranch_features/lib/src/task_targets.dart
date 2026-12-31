@@ -56,6 +56,7 @@ final _targetCache = StreamProvider.autoDispose
                   name: item['name'] as String?,
                   zoneId: zoneId ?? item['zone_id'] as String?,
                   serial: item['device_sn'] as String?,
+                  quantity: (item['quantity'] as num?)?.toInt(),
                 );
               }
             }
@@ -85,8 +86,13 @@ final _targetCache = StreamProvider.autoDispose
           });
     });
 
-typedef _CachedTarget = ({String? name, String? zoneId, String? serial});
-typedef TaskTarget = ({String? name, String? zoneId});
+typedef _CachedTarget = ({
+  String? name,
+  String? zoneId,
+  String? serial,
+  int? quantity,
+});
+typedef TaskTarget = ({String? name, String? zoneId, int? quantity});
 
 /// 地图和任务清单共用当前账号、牧场的目标关系，不用名称猜测分区。
 final taskTargetsProvider = Provider.autoDispose
@@ -122,18 +128,22 @@ final taskTargetsProvider = Provider.autoDispose
         final flock = flocks?[id];
         final device = devices[cached?.serial ?? id];
         final TaskTarget? target = switch (type) {
-          'ZONE' => (name: null, zoneId: id),
+          'ZONE' => (name: null, zoneId: id, quantity: null),
           'FLOCK' when flock != null => (
-            name: flock.name,
-            zoneId: flock.zoneId,
+            name: cached?.name ?? flock.name,
+            zoneId: cached?.zoneId ?? flock.zoneId,
+            quantity: cached?.quantity ?? flock.quantity,
           ),
           'DEVICE' when device != null => (
             name: device.name,
             zoneId: device.zoneId,
+            quantity: null,
           ),
-          'FLOCK' ||
-          'DEVICE' ||
-          'FIXED_ASSET' => (name: cached?.name, zoneId: cached?.zoneId),
+          'FLOCK' || 'DEVICE' || 'FIXED_ASSET' => (
+            name: cached?.name,
+            zoneId: cached?.zoneId,
+            quantity: cached?.quantity,
+          ),
           _ => null,
         };
         if (target != null) targets[task['id'] as String] = target;

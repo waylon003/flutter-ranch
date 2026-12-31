@@ -274,6 +274,9 @@ void main() {
           'total_head': 10,
           'total_dse': 80,
           'dse_per_ha': 6.67,
+          'target_dse_per_ha': 8.25,
+          'last_grazed_at': '2026-09-01',
+          'zone_withholding_until': '2027-01-15',
           'flocks': [
             {
               'id': 'flock-a',
@@ -297,6 +300,27 @@ void main() {
         },
       ],
       'recent_transfers': [],
+      'pending_transfer_tasks': [
+        {
+          'id': 'task',
+          'flock_id': 'flock-a',
+          'to_zone_id': 'south',
+          'planned_date': '2027-01-01',
+        },
+      ],
+      'pins': [
+        for (final t in ['HAZARD', 'EXCLUSION', 'WATER', 'GATE'])
+          {
+            'id': t,
+            'pin_type': t,
+            'ranch_id': 'ranch-a',
+            'name': 'Point',
+            'notes': '',
+            'lat': -30,
+            'lng': 150,
+            'status': 'ACTIVE',
+          },
+      ],
     };
     final online = repository((request) async {
       expect(request.url.path, '/api/v1/ranches/ranch-a/zones/map-summary');
@@ -308,7 +332,26 @@ void main() {
     final offline = repository(
       (_) async => throw http.ClientException('offline'),
     );
-    expect((await offline.loadMapSummary(scope)).zones.single.name, 'North');
+    final cached = await offline.loadMapSummary(scope);
+    expect(cached.zones.single.name, 'North');
+    expect(cached.zones.single.targetDsePerHa, 8.25);
+    expect(cached.zones.single.lastGrazedAt, DateTime(2026, 9));
+    expect(cached.zones.single.zoneWithholdingUntil, DateTime(2027, 1, 15));
+    expect(cached.pendingTransferTasks.single.toZoneId, 'south');
+    expect(
+      cached.toJson()['pending_transfer_tasks'],
+      summaryJson['pending_transfer_tasks'],
+    );
+    expect(cached.toJson()['pins'], summaryJson['pins']);
+    expect(
+      cached.pins.where((p) => p.visible(facilities: false)).map((p) => p.id),
+      ['HAZARD', 'EXCLUSION'],
+    );
+    expect(cached.pins.where((p) => p.visible(facilities: true)), hasLength(4));
+    expect(
+      cached.pins.where((p) => p.visible(facilities: false, route: true)),
+      hasLength(4),
+    );
   });
 
   test('草稿按账号、牧场、分区隔离，删除草稿不会影响其他范围', () async {

@@ -60,6 +60,9 @@ extension RanchTaskStore on RanchDatabase {
     required String clientUuid,
     required String status,
     num? actualQty,
+    String? notes,
+    String? sourceRefId,
+    String? sourceRefKey,
     List<Map<String, dynamic>>? costItems,
     List<String> photoPaths = const [],
   }) => transaction(() async {
@@ -69,6 +72,9 @@ extension RanchTaskStore on RanchDatabase {
       'client_uuid': clientUuid,
       'status': status,
       'actual_qty': ?actualQty,
+      'notes': ?notes,
+      'source_ref_id': ?sourceRefId,
+      'source_ref_key': ?sourceRefKey,
       'cost_items': ?costItems,
     };
     final changes =
@@ -83,7 +89,10 @@ extension RanchTaskStore on RanchDatabase {
     for (final row in changes) {
       if (row.clientUuid == clientUuid) {
         final original = jsonDecode(row.payloadJson) as Map
-          ..remove('uploaded_keys');
+          ..remove('uploaded_keys')
+          ..remove('camera_applied')
+          ..remove('to_zone_id')
+          ..remove('target_id');
         if (jsonEncode(original) == jsonEncode(body) &&
             row.photoPathsJson == jsonEncode(photoPaths)) {
           return;
@@ -97,6 +106,33 @@ extension RanchTaskStore on RanchDatabase {
     final task = (await cachedTasks(
       scope,
     )).where((t) => t['id'] == taskId).firstOrNull;
+    final transfer =
+        task?['target_type'] == 'FLOCK' &&
+        task?['to_zone_id'] != null &&
+        status == 'DONE';
+    if (transfer) {
+      if (actualQty is! int ||
+          actualQty < 0 ||
+          actualQty > 2147483647 ||
+          (sourceRefId == null) != (sourceRefKey == null)) {
+        throw const RanchFailure(FailureKind.validation);
+      }
+      if (sourceRefId == null && task!['camera_source_ref_id'] != null) {
+        if (task['actual_qty'] != actualQty) {
+          throw const RanchFailure(
+            FailureKind.conflict,
+            code: 'TASK_STATE_CONFLICT',
+          );
+        }
+        body['source_ref_id'] = task['camera_source_ref_id'];
+        body['source_ref_key'] = task['camera_source_ref_key'];
+        body['camera_applied'] = true;
+      }
+      body['to_zone_id'] = task!['to_zone_id'];
+      body['target_id'] = task['target_id'];
+    } else if (notes != null || sourceRefId != null || sourceRefKey != null) {
+      throw const RanchFailure(FailureKind.validation);
+    }
     final outstanding = changes.where((row) => row.status != 'synced');
     final started =
         task?['status'] == 'IN_PROGRESS' ||

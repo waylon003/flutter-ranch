@@ -202,6 +202,39 @@ void main() {
     return container;
   }
 
+  testWidgets('401 横幅可点击，重登只预填当前账号邮箱并聚焦密码', (tester) async {
+    final container = await mount(
+      tester,
+      Scaffold(
+        body: RanchMapCard(scope: scope, zones: [cachedZone()], height: 176),
+      ),
+      online: true,
+      scale: 1.3,
+      transport: MockClient((_) async => http.Response('{}', 401)),
+    );
+    container.read(ranchUserProvider.notifier).state = {
+      'id': scope.userId,
+      'email': 'field@example.org',
+    };
+    final login = find.byKey(const ValueKey('map-login'));
+    expect(tester.getSize(login).height, greaterThanOrEqualTo(48));
+    await tester.tap(login);
+    await tester.pumpAndSettle();
+    expect(find.text('field@example.org'), findsOneWidget);
+    expect(
+      tester
+          .widgetList<EditableText>(find.byType(EditableText))
+          .any((e) => e.obscureText && e.focusNode.hasFocus),
+      isTrue,
+    );
+    await tester.enterText(
+      find.byType(EditableText).first,
+      'other@example.org',
+    );
+    expect(find.text('other@example.org'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 9));
+  });
+
   test('地图按纬度、经度解析并拒绝越界坐标', () {
     expect(
       parseRanchCoordinates('-34.512, 148.921'),

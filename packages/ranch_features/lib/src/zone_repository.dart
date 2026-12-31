@@ -155,10 +155,14 @@ class ZoneMapZoneSummary {
     required this.totalHead,
     required this.totalDse,
     this.dsePerHa,
+    this.targetDsePerHa,
+    this.lastGrazedAt,
+    this.zoneWithholdingUntil,
     required this.flocks,
   });
   final String id, name;
-  final double? areaHa, dsePerHa;
+  final double? areaHa, dsePerHa, targetDsePerHa;
+  final DateTime? lastGrazedAt, zoneWithholdingUntil;
   final int totalHead;
   final double totalDse;
   final List<ZoneMapFlockSummary> flocks;
@@ -170,6 +174,13 @@ class ZoneMapZoneSummary {
         totalHead: (json['total_head'] as num).toInt(),
         totalDse: (json['total_dse'] as num).toDouble(),
         dsePerHa: (json['dse_per_ha'] as num?)?.toDouble(),
+        targetDsePerHa: (json['target_dse_per_ha'] as num?)?.toDouble(),
+        lastGrazedAt: json['last_grazed_at'] == null
+            ? null
+            : DateTime.parse(json['last_grazed_at'] as String),
+        zoneWithholdingUntil: json['zone_withholding_until'] == null
+            ? null
+            : DateTime.parse(json['zone_withholding_until'] as String),
         flocks: (json['flocks'] as List)
             .map(
               (v) => ZoneMapFlockSummary.fromJson(
@@ -237,16 +248,69 @@ class ZoneMapTransferSummary {
       );
 }
 
+enum MapPinType {
+  hazard('HAZARD'),
+  exclusion('EXCLUSION'),
+  gate('GATE'),
+  water('WATER');
+
+  const MapPinType(this.code);
+  final String code;
+  bool get safety => this == hazard || this == exclusion;
+}
+
+class ZoneMapPin {
+  ZoneMapPin.fromJson(Map<String, dynamic> json)
+    : id = json['id'] as String,
+      type = MapPinType.values.singleWhere((t) => t.code == json['pin_type']),
+      name = json['name'] as String,
+      notes = json['notes'] as String,
+      status = json['status'] as String,
+      lat = (json['lat'] as num).toDouble(),
+      lng = (json['lng'] as num).toDouble(),
+      _fields = Map.unmodifiable(json);
+  final String id, name, notes, status;
+  final MapPinType type;
+  final double lat, lng;
+  final Map<String, dynamic> _fields;
+  Map<String, dynamic> toJson() => _fields;
+  bool visible({required bool facilities, bool route = false}) =>
+      status == 'ACTIVE' && (type.safety || facilities || route);
+}
+
+class PendingTransferTask {
+  PendingTransferTask.fromJson(Map<String, dynamic> json)
+    : id = json['id'] as String,
+      flockId = json['flock_id'] as String,
+      toZoneId = json['to_zone_id'] as String,
+      _fields = Map.unmodifiable(json);
+  final String id, flockId, toZoneId;
+  final Map<String, dynamic> _fields;
+  Map<String, dynamic> toJson() => _fields;
+}
+
 class ZoneMapSummary {
   const ZoneMapSummary({
     required this.zones,
     required this.devices,
     required this.recentTransfers,
+    this.pins = const [],
+    this.pendingTransferTasks = const [],
   });
   final List<ZoneMapZoneSummary> zones;
   final List<ZoneMapDeviceSummary> devices;
   final List<ZoneMapTransferSummary> recentTransfers;
+  final List<ZoneMapPin> pins;
+  final List<PendingTransferTask> pendingTransferTasks;
   factory ZoneMapSummary.fromJson(Map<String, dynamic> json) => ZoneMapSummary(
+    pins: (json['pins'] as List? ?? const [])
+        .cast<Map<String, dynamic>>()
+        .map(ZoneMapPin.fromJson)
+        .toList(),
+    pendingTransferTasks: (json['pending_transfer_tasks'] as List? ?? const [])
+        .cast<Map<String, dynamic>>()
+        .map(PendingTransferTask.fromJson)
+        .toList(),
     zones: (json['zones'] as List)
         .map(
           (v) =>
@@ -268,6 +332,10 @@ class ZoneMapSummary {
         .toList(growable: false),
   );
   Map<String, Object?> toJson() => {
+    'pins': pins.map((p) => p.toJson()).toList(),
+    'pending_transfer_tasks': pendingTransferTasks
+        .map((t) => t.toJson())
+        .toList(),
     'zones': zones
         .map(
           (z) => {
@@ -277,6 +345,14 @@ class ZoneMapSummary {
             'total_head': z.totalHead,
             'total_dse': z.totalDse,
             'dse_per_ha': z.dsePerHa,
+            'target_dse_per_ha': z.targetDsePerHa,
+            'last_grazed_at': z.lastGrazedAt?.toIso8601String().substring(
+              0,
+              10,
+            ),
+            'zone_withholding_until': z.zoneWithholdingUntil
+                ?.toIso8601String()
+                .substring(0, 10),
             'flocks': z.flocks
                 .map(
                   (f) => {
@@ -362,13 +438,27 @@ final ranchZoneMapContextProvider = FutureProvider.autoDispose
           : repo.readCachedMapContext(scope);
     });
 
+// 订阅同一份快照，离线写入和后台同步回执均可立即反映在首页、全屏地图。
+final _mapCacheChanges = StreamProvider.autoDispose.family<String?, RanchScope>(
+  (ref, scope) {
+    final db = ref.watch(ranchZoneRepositoryProvider).database;
+    return (db.select(db.contractCache)..where(
+          (r) =>
+              r.accountId.equals(scope.userId) &
+              r.ranchId.equals(scope.ranchId) &
+              r.cacheKey.equals(RanchZoneRepository._mapSummaryKey(scope)),
+        ))
+        .watchSingleOrNull()
+        .map((row) => row?.json)
+        .distinct();
+  },
+);
+
 final ranchZoneMapSummaryProvider = FutureProvider.autoDispose
     .family<ZoneMapSummary?, RanchScope>((ref, scope) async {
-      final refresh = ref.watch(ranchHomeZoneRefreshProvider(scope));
-      return refresh.valueOrNull ??
-          await ref
-              .watch(ranchZoneRepositoryProvider)
-              .readCachedMapSummary(scope);
+      ref.watch(ranchHomeZoneRefreshProvider(scope));
+      ref.watch(_mapCacheChanges(scope));
+      return ref.watch(ranchZoneRepositoryProvider).readCachedMapSummary(scope);
     });
 
 // 定时器只发布刷新信号，不独立取数或吞掉异常。
@@ -755,7 +845,58 @@ class RanchZoneRepository {
     }
   }
 
+  // 读写快照与待提交点位共用事务，杜绝刷新覆盖仍在队列中的现场操作。
+  Future<void> mergeQueuedPins(
+    RanchScope scope, {
+    Map<String, dynamic>? snapshot,
+    String? replaceId,
+    Map<String, dynamic>? confirmed,
+  }) async {
+    final data =
+        snapshot ??
+        (await database.readCloudCache(scope, _mapSummaryKey(scope)))
+            as Map<String, dynamic>? ??
+        <String, dynamic>{
+          'zones': [],
+          'devices': [],
+          'recent_transfers': [],
+          'pending_transfer_tasks': [],
+        };
+    final pins = <String, Map<String, dynamic>>{
+      for (final pin
+          in (data['pins'] as List? ?? const []).cast<Map<String, dynamic>>())
+        if (pin['id'] != replaceId) pin['id'] as String: pin,
+      if (confirmed != null && confirmed['status'] == 'ACTIVE')
+        confirmed['id'] as String: confirmed,
+    };
+    final resolved = <String>{};
+    for (final row in await database.pendingFieldMutations(scope)) {
+      if (row.kind != 'map_pin') continue;
+      final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+      if (payload['status'] == 'RESOLVED') {
+        resolved.add(row.targetId);
+      } else {
+        pins[row.targetId] = {
+          ...payload,
+          'id': row.targetId,
+          'ranch_id': scope.ranchId,
+          'status': 'ACTIVE',
+        };
+      }
+    }
+    pins.removeWhere((id, _) => resolved.contains(id));
+    data['pins'] = pins.values.toList();
+    await database.putCloudCache(scope, _mapSummaryKey(scope), data);
+  }
+
+  final _summaryRequests = <RanchScope, int>{};
+
   Future<ZoneMapSummary> refreshMapSummary(RanchScope scope) async {
+    final sequence = _summaryRequests.update(
+      scope,
+      (n) => n + 1,
+      ifAbsent: () => 1,
+    );
     final response = await client
         .request(
           'GET',
@@ -766,15 +907,18 @@ class RanchZoneRepository {
     final json =
         jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
     final summary = ZoneMapSummary.fromJson(json);
-    await _zoneStorage(
+    if (summary.pins.any((p) => p.toJson()['ranch_id'] != scope.ranchId)) {
+      throw const FormatException('Unexpected pin scope');
+    }
+    return _zoneStorage(
       'map-summary.write',
-      () => database.putCloudCache(
-        scope,
-        _mapSummaryKey(scope),
-        summary.toJson(),
-      ),
+      () => database.transaction(() async {
+        if (sequence == _summaryRequests[scope]) {
+          await mergeQueuedPins(scope, snapshot: json);
+        }
+        return await readCachedMapSummary(scope) ?? summary;
+      }),
     );
-    return summary;
   }
 
   LocalZonesCompanion _zoneRow(RanchScope scope, Map<String, dynamic> zone) {

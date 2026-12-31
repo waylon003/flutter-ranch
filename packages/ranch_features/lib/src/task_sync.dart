@@ -58,7 +58,25 @@ extension RanchTaskSync on RanchFieldMutationSync {
         blocked.add(row.targetId);
         continue;
       }
-      if (const {'DONE', 'CANCELLED'}.contains(task['status'])) {
+      final Map<String, dynamic> body;
+      try {
+        body = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+      } on Object catch (e) {
+        await _taskFailure(scope, row, e);
+        return false;
+      }
+      if (body['to_zone_id'] != null &&
+          task['status'] == 'DONE' &&
+          _transferMatches(task, body)) {
+        await database.confirmTaskChange(scope, row, task);
+        await _refreshTransfer(scope);
+        continue;
+      }
+      if (const {'DONE', 'CANCELLED'}.contains(task['status']) ||
+          (body['status'] == 'DONE' &&
+              (body['to_zone_id'] != task['to_zone_id'] ||
+                  (body['to_zone_id'] != null &&
+                      body['target_id'] != task['target_id'])))) {
         await database.blockTaskChanges(
           scope,
           row.targetId,
@@ -68,7 +86,6 @@ extension RanchTaskSync on RanchFieldMutationSync {
         continue;
       }
       try {
-        final body = jsonDecode(row.payloadJson) as Map<String, dynamic>;
         final paths = (jsonDecode(row.photoPathsJson) as List).cast<String>();
         final keys = List<String>.from(
           body.remove('uploaded_keys') as List? ?? const [],
@@ -106,7 +123,9 @@ extension RanchTaskSync on RanchFieldMutationSync {
       final writes = prepared
           .where(
             (w) =>
-                w.body['status'] == status && !blocked.contains(w.row.targetId),
+                w.body['status'] == status &&
+                w.body['to_zone_id'] == null &&
+                !blocked.contains(w.row.targetId),
           )
           .toList();
       for (var i = 0; i < writes.length; i += 100) {
@@ -114,7 +133,125 @@ extension RanchTaskSync on RanchFieldMutationSync {
         if (!await _sendTaskBatch(scope, batch, blocked)) canRerun = false;
       }
     }
+    for (final write in prepared.where((w) => w.body['to_zone_id'] != null)) {
+      final row = write.row;
+      if (blocked.contains(row.targetId)) continue;
+      try {
+        await _completeTransfer(scope, write);
+      } on Object catch (e) {
+        if (!await _taskFailure(scope, row, e)) return false;
+      }
+    }
     return canRerun;
+  }
+
+  bool _transferMatches(Map task, Map body) =>
+      task['target_type'] == 'FLOCK' &&
+      task['target_id'] == body['target_id'] &&
+      task['to_zone_id'] == body['to_zone_id'] &&
+      task['actual_qty'] == body['actual_qty'] &&
+      task['camera_source_ref_id'] == body['source_ref_id'] &&
+      (body['source_ref_id'] == null ||
+          task['camera_source_ref_key'] == body['source_ref_key']);
+
+  Future<void> _completeTransfer(RanchScope scope, _TaskWrite write) async {
+    final row = write.row, body = write.body;
+    final path = '${_tasksPath(scope)}/${Uri.encodeComponent(row.targetId)}';
+    Future<Map<String, dynamic>> post(
+      String action,
+      Map<String, dynamic> payload,
+    ) async {
+      final response = await client.request(
+        'POST',
+        '$path/$action',
+        scope: scope,
+        body: payload,
+      );
+      final task =
+          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      if (task['id'] != row.targetId ||
+          task['ranch_id'] != scope.ranchId ||
+          task['version'] is! int) {
+        throw const FormatException();
+      }
+      if (!_transferMatches(task, body)) {
+        throw const RanchFailure(
+          FailureKind.conflict,
+          code: 'TASK_STATE_CONFLICT',
+        );
+      }
+      return task;
+    }
+
+    if (body['source_ref_id'] != null && body['camera_applied'] != true) {
+      await post('apply-camera-count', {
+        'source_ref_id': body['source_ref_id'],
+        'source_ref_key': body['source_ref_key'],
+      });
+      await database.updateFieldPayload(
+        scope,
+        row.mutationId,
+        payload: {...body, 'camera_applied': true},
+        photoPaths: write.paths,
+      );
+    }
+    final done = await post('complete', {
+      'actual_qty': body['actual_qty'],
+      'notes': body['notes'] ?? '',
+    });
+    if (done['status'] != 'DONE') throw const FormatException();
+    await database.confirmTaskChange(scope, row, done);
+    await _refreshTransfer(scope);
+  }
+
+  Future<void> _refreshTransfer(RanchScope scope) async {
+    await Future.wait([_refreshMap(scope), _refreshFlocks(scope)]);
+  }
+
+  Future<void> _refreshFlocks(RanchScope scope) async {
+    try {
+      final response = await client.request(
+        'GET',
+        '/ranches/${Uri.encodeComponent(scope.ranchId)}/flocks',
+        scope: scope,
+      );
+      final rows = (jsonDecode(utf8.decode(response.bodyBytes)) as List)
+          .cast<Map<String, dynamic>>();
+      if (rows.any((r) => r['ranch_id'] != scope.ranchId)) return;
+      await database.transaction(() async {
+        database.checkAccountWrite(scope.userId);
+        await database.putCloudCache(scope, 'cloud:flocks', rows);
+        final assets = await database.readAssets(scope);
+        if (assets != null) {
+          await database.saveAssets(
+            scope,
+            AssetSnapshot(
+              assets.assets,
+              rows,
+              assets.zones,
+              assets.enterprises,
+            ),
+          );
+        }
+        for (final f in rows) {
+          await (database.update(database.localFlocks)..where(
+                (r) =>
+                    r.accountId.equals(scope.userId) &
+                    r.ranchId.equals(scope.ranchId) &
+                    r.flockId.equals(f['id'] as String),
+              ))
+              .write(
+                LocalFlocksCompanion(
+                  zoneId: Value(f['zone_id'] as String?),
+                  quantity: Value(f['quantity'] as int?),
+                  version: Value(f['version'] as int),
+                ),
+              );
+        }
+      });
+    } on Object {
+      // 完工已有回执，保留原快照供下次联网刷新。
+    }
   }
 
   Future<bool> _taskFailure(

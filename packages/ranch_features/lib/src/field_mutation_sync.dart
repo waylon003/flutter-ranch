@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:drift/drift.dart' show Value, BooleanExpressionOperators;
+import 'zone_repository.dart';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -48,7 +50,19 @@ class _ScopedSync {
 
 /// 按创建时的账号和牧场范围幂等重放现场操作。
 class RanchFieldMutationSync {
-  RanchFieldMutationSync(this.database, this.client, this.media);
+  RanchFieldMutationSync(
+    this.database,
+    this.client,
+    this.media, {
+    RanchZoneRepository? zones,
+  }) : zones =
+           zones ??
+           RanchZoneRepository(
+             database: database,
+             client: client,
+             canManage: (_) => false,
+           );
+  final RanchZoneRepository zones;
   final RanchDatabase database;
   final CloudHttpClient client;
   final SignedMediaTransport media;
@@ -92,6 +106,10 @@ class RanchFieldMutationSync {
       try {
         final payload = (jsonDecode(item.payloadJson) as Map)
             .cast<String, dynamic>();
+        if (item.kind == 'map_pin') {
+          await _sendPin(scope, item, payload);
+          continue;
+        }
         if (item.kind == 'finance_transaction') {
           await _sendFinanceTransaction(scope, item, payload);
         } else if (item.kind == 'farm_note') {
@@ -193,7 +211,9 @@ class RanchFieldMutationSync {
           }
         }
       } on RanchFailure catch (failure) {
-        if (failure.kind == FailureKind.network ||
+        if (failure.kind == FailureKind.unauthorized ||
+            failure.code == 'ACCOUNT_SCOPE_MISMATCH' ||
+            failure.kind == FailureKind.network ||
             failure.kind == FailureKind.server ||
             failure.kind == FailureKind.rateLimited) {
           await database.recordFieldRetry(
@@ -215,6 +235,115 @@ class RanchFieldMutationSync {
       }
     }
     return true;
+  }
+
+  Future<void> queuePin(
+    RanchScope scope, {
+    required Map<String, dynamic> payload,
+    String? resolveId,
+  }) => database.transaction(() async {
+    final uuid = newFieldUuid();
+    var target = resolveId ?? 'local:$uuid';
+    if (resolveId != null && resolveId.startsWith('local:')) {
+      final create = await database.fieldMutation(
+        scope,
+        resolveId.substring(6),
+      );
+      if (create == null || create.kind != 'map_pin') {
+        throw const FormatException();
+      }
+      target = create.targetId;
+    }
+    await database.queueFieldMutation(
+      scope,
+      mutationId: uuid,
+      kind: 'map_pin',
+      targetId: target,
+      clientUuid: uuid,
+      payload: payload,
+    );
+    await zones.mergeQueuedPins(scope);
+  });
+
+  Future<void> _sendPin(
+    RanchScope scope,
+    OfflineFieldQueueData item,
+    Map<String, dynamic> payload,
+  ) async {
+    final base = '/ranches/${Uri.encodeComponent(scope.ranchId)}/map-pins';
+    final resolve = payload['status'] == 'RESOLVED';
+    final id = resolve
+        ? (await database.fieldMutation(scope, item.mutationId))!.targetId
+        : item.targetId;
+    if (resolve && id.startsWith('local:')) return;
+    Map<String, dynamic>? pin;
+    // POST 不接收 client_uuid。回执丢失时先按创建人、精确坐标与内容核对。
+    if (!resolve && item.attempts > 0) {
+      final response = await client.request('GET', base, scope: scope);
+      final list = (jsonDecode(utf8.decode(response.bodyBytes)) as List)
+          .cast<Map<String, dynamic>>();
+      pin = list
+          .where(
+            (p) =>
+                p['created_by'] == scope.userId &&
+                p['ranch_id'] == scope.ranchId &&
+                payload.entries.every((e) => p[e.key] == e.value) &&
+                (DateTime.tryParse(
+                      p['created_at'] as String? ?? '',
+                    )?.isBefore(item.createdAt) ==
+                    false),
+          )
+          .firstOrNull;
+    }
+    pin ??=
+        jsonDecode(
+              utf8.decode(
+                (await client.request(
+                  resolve ? 'PATCH' : 'POST',
+                  resolve ? '$base/${Uri.encodeComponent(id)}' : base,
+                  scope: scope,
+                  body: payload,
+                )).bodyBytes,
+              ),
+            )
+            as Map<String, dynamic>;
+    final ack = ZoneMapPin.fromJson(pin);
+    if (pin['ranch_id'] != scope.ranchId ||
+        (resolve && (ack.id != id || ack.status != 'RESOLVED'))) {
+      throw const FormatException();
+    }
+    await database.transaction(() async {
+      if (!resolve) {
+        // 同时改写离线创建后、云端回执前排入的解除操作。
+        await (database.update(database.offlineFieldQueue)..where(
+              (r) =>
+                  r.accountId.equals(scope.userId) &
+                  r.ranchId.equals(scope.ranchId) &
+                  r.kind.equals('map_pin') &
+                  r.targetId.equals(id),
+            ))
+            .write(OfflineFieldQueueCompanion(targetId: Value(ack.id)));
+      }
+      await database.finishFieldMutation(
+        scope,
+        item.mutationId,
+        status: 'synced',
+      );
+      await zones.mergeQueuedPins(
+        scope,
+        replaceId: id,
+        confirmed: ack.toJson(),
+      );
+    });
+    await _refreshMap(scope);
+  }
+
+  Future<void> _refreshMap(RanchScope scope) async {
+    try {
+      await zones.refreshMapSummary(scope);
+    } on Object {
+      // 变更已确认。刷新失败交给下一轮地图刷新，不能重放已落账的写入。
+    }
   }
 
   Future<void> _sendFinanceTransaction(
@@ -345,5 +474,6 @@ final ranchFieldMutationSyncProvider = Provider<RanchFieldMutationSync>((ref) {
     ref.watch(ranchDatabaseProvider),
     ref.watch(cloudHttpClientProvider),
     media,
+    zones: ref.watch(ranchZoneRepositoryProvider),
   );
 });
