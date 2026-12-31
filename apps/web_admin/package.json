@@ -6,6 +6,7 @@
   "packageManager": "pnpm@10.28.2",
   "scripts": {
     "dev": "vite",
+    "test": "node --test src/ranch/__tests__/*.test.mjs",
     "build": "vite build",
     "typecheck": "vue-tsc --noEmit",
     "lint": "eslint src e2e vite.config.ts --max-warnings=0",

@@ -779,7 +779,7 @@ button:hover {
 .tools [aria-pressed='true'],
 .unavailable button {
   background: var(--action-primary);
-  color: #FFFFFF;
+  color: var(--action-text);
 }
 .tag {
   position: absolute;

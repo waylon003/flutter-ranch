@@ -1597,7 +1597,7 @@ onUnmounted(() => {
   z-index: 3;
   outline: 2px solid #fff;
   outline-offset: 2px;
-  border-radius: 14px;
+  border-radius: calc(var(--radius-card) + 2px);
 }
 .transfer-flow-hit {
   pointer-events: stroke;
@@ -2095,7 +2095,7 @@ g:has(> .insert:hover) > .midpoint-handle {
   align-items: center;
   gap: 2px;
   padding: 7px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-popover);
   background: rgba(20, 20, 22, 0.94);
   border: 1.5px solid #94a3b8;
   color: #ffffff;
@@ -2268,7 +2268,7 @@ g:has(> .insert:hover) > .midpoint-handle {
   background: var(--float-bg);
   backdrop-filter: blur(16px);
   border: 1px solid var(--float-border);
-  border-radius: 14px;
+  border-radius: calc(var(--radius-card) + 2px);
   box-shadow: var(--shadow-float);
   color: var(--ink);
 }

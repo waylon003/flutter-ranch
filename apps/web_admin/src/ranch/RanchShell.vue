@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { NButton, NForm, NFormItem, NInput, NPopover, NSkeleton } from 'naive-ui'
+import { NButton, NColorPicker, NForm, NFormItem, NInput, NPopover, NSkeleton } from 'naive-ui'
 import { allowExit } from '../guard'
 import { inputTestAttrs } from '../components/ui'
 import WorkspaceNav from '../WorkspaceNav.vue'
 import AccountMenu,{type Profile} from './AccountMenu.vue'
-import { watchEffect,computed, onMounted, provide, ref } from 'vue'
+import { nextTick, watchEffect,computed, onMounted, provide, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useSession } from '../session'
@@ -12,12 +12,28 @@ import { membershipKey, useAction, type Membership, type Invitation } from './wo
 import IconGlyph from './IconGlyph.vue'
 import PanelDialog from './PanelDialog.vue'
 import RanchEditor from './RanchEditor.vue'
-import { ACCENT_LIST, useThemeMode, type ThemeMode } from '../styles/themeMode'
+import { ACCENT_LIST, NEUTRALS, RADII, useThemeMode, type ThemeMode } from '../styles/themeMode'
 
 const emit=defineEmits<{ logout: [] }>()
 const session = useSession()
 const { t, locale } = useI18n()
-const { themeMode, accentPreset, isDefaultTheme, setThemeMode, setAccentPreset, resetTheme } = useThemeMode()
+const {
+  themeMode, theme, accentPreset, customColor, neutral, radius, isDefaultTheme,
+  setThemeMode, setAccentPreset, setCustomColor, resetTheme,
+} = useThemeMode()
+const colorPicker = ref<HTMLElement>()
+const colorOpen = ref(false)
+async function showColorPicker(show: boolean) {
+  colorOpen.value = show
+  if (!show) return
+  // 原生取色器没有 input-props，面板挂载后为唯一的 HEX 输入框补上标识。
+  await nextTick()
+  const input = colorPicker.value?.querySelector('input')
+  if (input) {
+    input.dataset.testid = 'theme-custom-color-input'
+    input.setAttribute('aria-label', t('themeCustomColor') + ' (Hex)')
+  }
+}
 const themeOpen = ref(false)
 const themeModes: { id: ThemeMode; icon: string; labelKey: string }[] = [
   { id: 'dark', icon: 'moon', labelKey: 'themeDark' },
@@ -155,7 +171,7 @@ onMounted(() => refresh())
         <button class="icon-btn inbox" :aria-label="t('inbox')" :title="t('inbox')" :disabled="busy" @click="inbox">
           <IconGlyph name="mail" :size="18" /><b v-if="invitations.length">{{ invitations.length }}</b>
         </button>
-        <NPopover v-model:show="themeOpen" trigger="click" placement="bottom-end" :show-arrow="false">
+        <NPopover v-model:show="themeOpen" @update:show="colorOpen = false" trigger="click" placement="bottom-end" :show-arrow="false">
           <template #trigger>
             <button
               type="button"
@@ -196,17 +212,79 @@ onMounted(() => refresh())
                   :key="item.id"
                   type="button"
                   class="theme-swatch"
-                  :class="{ 'is-active': accentPreset === item.id }"
+                  :class="{ 'is-active': !customColor && accentPreset === item.id }"
                   :style="{ '--swatch': item.swatch }"
                   :aria-label="t('themeAccent_' + item.id)"
-                  :aria-pressed="accentPreset === item.id"
+                  :aria-pressed="!customColor && accentPreset === item.id"
                   :title="t('themeAccent_' + item.id)"
                   :data-testid="'theme-accent-' + item.id"
                   @click="setAccentPreset(item.id)"
                 >
                   <span class="theme-swatch__dot">
-                    <IconGlyph v-if="accentPreset === item.id" name="check" :size="12" :stroke-width="2.5" />
+                    <IconGlyph v-if="!customColor && accentPreset === item.id" name="check" :size="12" :stroke-width="2.5" />
                   </span>
+                </button>
+                <div ref="colorPicker" class="theme-custom" :class="{ 'is-active': customColor }">
+                  <NColorPicker
+                    data-testid="theme-custom-color"
+                    :value="customColor ?? theme.swatch"
+                    :modes="['hex']"
+                    :show-alpha="false"
+                    :to="false"
+                    :show="colorOpen"
+                    placement="bottom-end"
+                    size="small"
+                    :title="t('themeCustomColor')"
+                    @update:show="showColorPicker"
+                    @update:value="setCustomColor"
+                    @keydown.esc.stop="showColorPicker(false)"
+                  >
+                    <template #label>
+                      <button
+                        type="button"
+                        class="theme-custom__label"
+                        data-testid="theme-custom-color-btn"
+                        :aria-label="t('themeCustomColor')"
+                        :aria-expanded="colorOpen"
+                      >{{ customColor ?? t('themeCustomColor') }}</button>
+                    </template>
+                  </NColorPicker>
+                </div>
+              </div>
+            </div>
+            <div class="theme-popover__group">
+              <span class="theme-popover__label">{{ t('themeNeutral') }}</span>
+              <div class="theme-mode-segment" role="group" :aria-label="t('themeNeutral')">
+                <button
+                  v-for="id in NEUTRALS"
+                  :key="id"
+                  type="button"
+                  class="theme-mode-btn"
+                  :class="{ 'is-active': neutral === id }"
+                  :aria-pressed="neutral === id"
+                  :data-testid="'theme-neutral-' + id"
+                  @click="neutral = id"
+                >
+                  <span class="theme-neutral-dot" :class="id" aria-hidden="true" />
+                  {{ t('themeNeutral_' + id) }}
+                </button>
+              </div>
+            </div>
+            <div class="theme-popover__group">
+              <span class="theme-popover__label">{{ t('themeRadius') }}</span>
+              <div class="theme-mode-segment" role="group" :aria-label="t('themeRadius')">
+                <button
+                  v-for="(px, id) in RADII"
+                  :key="id"
+                  type="button"
+                  class="theme-mode-btn"
+                  :class="{ 'is-active': radius === id }"
+                  :aria-pressed="radius === id"
+                  :data-testid="'theme-radius-' + id"
+                  @click="radius = id"
+                >
+                  <span class="theme-corner" :style="{ borderTopLeftRadius: px + 'px' }" aria-hidden="true" />
+                  {{ px }}px
                 </button>
               </div>
             </div>
@@ -343,7 +421,7 @@ onMounted(() => refresh())
   box-shadow: 0 0 0 1.5px var(--bg-surface);
 }
 .theme-popover {
-  width: 244px;
+  width: min(284px, calc(100vw - 42px));
   display: grid;
   gap: 14px;
   padding: 4px 2px;
@@ -356,14 +434,14 @@ onMounted(() => refresh())
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.03em;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .theme-mode-segment {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--nav);
   border: 1px solid var(--border-hairline);
 }
@@ -375,7 +453,7 @@ onMounted(() => refresh())
   min-height: 30px;
   padding: 4px 6px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-small);
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
@@ -396,13 +474,46 @@ onMounted(() => refresh())
 .theme-accent-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+.theme-custom {
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--radius-control);
+}
+.theme-custom :deep(.n-color-picker-trigger__fill) {
+  overflow: hidden;
+  border-radius: var(--radius-small);
+}
+.theme-custom.is-active {
+  box-shadow: var(--focus);
+}
+.theme-custom__label {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+}
+.theme-neutral-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #71717A;
+}
+.theme-neutral-dot.slate { background: #647D9C; }
+.theme-neutral-dot.stone { background: #917C70; }
+.theme-corner {
+  width: 13px;
+  height: 13px;
+  border: solid currentColor;
+  border-width: 2px 0 0 2px;
 }
 .theme-swatch {
   display: inline-grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border-radius: 999px;
   border: 1.5px solid var(--border-hairline);
@@ -438,7 +549,7 @@ onMounted(() => refresh())
   gap: 6px;
   padding: 5px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-small);
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;

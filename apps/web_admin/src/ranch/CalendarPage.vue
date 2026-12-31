@@ -1389,7 +1389,7 @@ onMounted(() => {
 }
 .cal-day-num.is-today {
   background: var(--action-primary);
-  color: #FFFFFF;
+  color: var(--action-text);
 }
 .cal-rain-badge {
   font-size: 11px;

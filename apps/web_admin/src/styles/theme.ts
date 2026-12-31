@@ -1,5 +1,5 @@
 import type { GlobalThemeOverrides } from 'naive-ui'
-import { ACCENT_SPECS, type AccentPreset } from './themeMode'
+import type { ThemeSettings } from './themeMode'
 
 export const token = (name: string, fallback = '') => {
   if (typeof document === 'undefined') return fallback
@@ -7,30 +7,20 @@ export const token = (name: string, fallback = '') => {
   return value || fallback
 }
 
-export function createThemeOverrides(isDark: boolean, accent: AccentPreset): GlobalThemeOverrides {
-  const palette = ACCENT_SPECS[accent]
-  const primary = palette.button
-  const primaryHover = isDark ? palette.darkHover : palette.lightHover
-  const primaryPressed = isDark ? palette.darkPressed : palette.lightPressed
-  const primarySuppl = palette.swatch
-
-  const borderHairline = isDark ? 'rgba(255, 255, 255, 0.08)' : '#E4E4E7'
-  const borderDefault = isDark ? 'rgba(255, 255, 255, 0.12)' : '#E4E4E7'
-  const borderHover = isDark ? 'rgba(255, 255, 255, 0.22)' : '#D4D4D8'
-  const textPrimary = isDark ? '#FAFAFA' : '#09090B'
-  const textSecondary = isDark ? '#A1A1AA' : '#52525B'
-  const textMuted = '#71717A'
-
-  const surface = isDark ? '#111114' : '#FFFFFF'
-  const elevated = isDark ? '#18181B' : '#FFFFFF'
-  const inputBg = isDark ? '#0C0C0F' : '#FFFFFF'
+export function createThemeOverrides(theme: ThemeSettings): GlobalThemeOverrides {
+  const { dark: isDark, primary, hover: primaryHover, pressed: primaryPressed, swatch: primarySuppl, focus: focusRing } = theme
+  const {
+    canvas, surface, elevated, subtle, sidebar,
+    hairline: borderHairline, border: borderDefault, strong: borderHover,
+    text: textPrimary, secondary: textSecondary, muted: textMuted,
+  } = theme.tones
+  const inputBg = isDark ? sidebar : surface
   const hoverBg = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(24, 24, 27, 0.05)'
   const pressedBg = isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(24, 24, 27, 0.08)'
-  const focusRing = isDark ? palette.focusDark : palette.focusLight
   const inputControl = {
     color: inputBg,
     colorFocus: inputBg,
-    colorDisabled: isDark ? '#18181B' : '#F4F4F5',
+    colorDisabled: subtle,
     border: `1px solid ${borderDefault}`,
     borderHover: `1px solid ${borderHover}`,
     borderFocus: `1px solid ${primarySuppl}`,
@@ -60,16 +50,16 @@ export function createThemeOverrides(isDark: boolean, accent: AccentPreset): Glo
       errorColorHover: isDark ? '#FCA5A5' : '#B91C1C',
       errorColorPressed: isDark ? '#EF4444' : '#991B1B',
       errorColorSuppl: isDark ? '#F87171' : '#DC2626',
-      bodyColor: isDark ? '#09090B' : '#FAFAFA',
+      bodyColor: canvas,
       cardColor: surface,
       modalColor: elevated,
       popoverColor: elevated,
       tableColor: surface,
-      tableColorHover: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FAFAFA',
-      tableColorStriped: isDark ? 'rgba(255, 255, 255, 0.02)' : '#FAFAFA',
-      tableHeaderColor: isDark ? '#0C0C0F' : '#F4F4F5',
+      tableColorHover: isDark ? 'rgba(255, 255, 255, 0.04)' : canvas,
+      tableColorStriped: isDark ? 'rgba(255, 255, 255, 0.02)' : canvas,
+      tableHeaderColor: isDark ? sidebar : subtle,
       inputColor: inputBg,
-      inputColorDisabled: isDark ? '#18181B' : '#F4F4F5',
+      inputColorDisabled: subtle,
       hoverColor: hoverBg,
       pressedColor: pressedBg,
       dividerColor: borderHairline,
@@ -79,8 +69,8 @@ export function createThemeOverrides(isDark: boolean, accent: AccentPreset): Glo
       textColor2: textSecondary,
       textColor3: textMuted,
       placeholderColor: textMuted,
-      borderRadius: '8px',
-      borderRadiusSmall: '6px',
+      borderRadius: theme.radius,
+      borderRadiusSmall: theme.small,
       fontFamily: 'inherit',
       fontSize: '14px',
       fontSizeMedium: '14px',
@@ -97,7 +87,7 @@ export function createThemeOverrides(isDark: boolean, accent: AccentPreset): Glo
     Button: {
       fontWeight: '550',
       fontWeightStrong: '600',
-      color: isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF',
+      color: isDark ? 'rgba(255, 255, 255, 0.03)' : surface,
       colorHover: hoverBg,
       colorPressed: pressedBg,
       colorFocus: hoverBg,
@@ -109,11 +99,11 @@ export function createThemeOverrides(isDark: boolean, accent: AccentPreset): Glo
       borderHover: `1px solid ${borderHover}`,
       borderPressed: `1px solid ${borderHover}`,
       borderFocus: `1px solid ${primarySuppl}`,
-      textColorPrimary: '#FFFFFF',
-      textColorHoverPrimary: '#FFFFFF',
-      textColorPressedPrimary: '#FFFFFF',
-      textColorFocusPrimary: '#FFFFFF',
-      textColorDisabledPrimary: '#FFFFFF',
+      textColorPrimary: theme.onPrimary,
+      textColorHoverPrimary: theme.onHover,
+      textColorPressedPrimary: theme.onPressed,
+      textColorFocusPrimary: theme.onHover,
+      textColorDisabledPrimary: theme.onPrimary,
       textColorError: '#FFFFFF',
       textColorHoverError: '#FFFFFF',
       textColorPressedError: '#FFFFFF',
@@ -121,8 +111,8 @@ export function createThemeOverrides(isDark: boolean, accent: AccentPreset): Glo
       textColorDisabledError: '#FFFFFF',
     },
     Checkbox: {
-      checkMarkColor: '#FFFFFF',
-      borderRadius: '4px',
+      checkMarkColor: theme.onPrimary,
+      borderRadius: theme.small,
     },
     Input: inputControl,
     InputNumber: {
@@ -138,22 +128,22 @@ export function createThemeOverrides(isDark: boolean, accent: AccentPreset): Glo
       },
     },
     DatePicker: {
-      itemTextColorActive: '#FFFFFF',
+      itemTextColorActive: theme.onPrimary,
       peers: { Input: inputControl },
     },
     Drawer: {
       color: surface,
     },
     Popover: {
-      borderRadius: '10px',
+      borderRadius: theme.popover,
     },
     Dropdown: {
-      borderRadius: '10px',
+      borderRadius: theme.popover,
     },
     Tooltip: {
       color: isDark ? '#27272A' : '#18181B',
       textColor: '#FAFAFA',
-      borderRadius: '7px',
+      borderRadius: theme.small,
     },
   }
 }

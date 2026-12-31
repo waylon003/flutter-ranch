@@ -400,7 +400,7 @@ const transferEdges = computed<MapTransferEdge[]>(() => {
     const key = [tr.from_zone_id, tr.to_zone_id].sort().join('|')
     const group = pairGroups.get(key) ?? [tr]
     const curveIndex = group.indexOf(tr)
-    // headcount_delta 是羊群自身的数量修正，不能作为实际转移量。
+    // headcount_delta 是畜群自身的数量修正，不能作为实际转移量。
     const flockQty = summaryFlockById.value[tr.flock_id]?.quantity ?? flockById.value[tr.flock_id]?.quantity ?? null
     out.push({
       id: tr.id,
@@ -1822,20 +1822,20 @@ onUnmounted(() => {
 .view-mode {
   display: flex;
   background: var(--bg-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-popover);
   box-shadow: inset 0 0 0 1px var(--border-default);
 }
 .view-mode button {
   min-width: 42px;
   min-height: 40px;
-  border-radius: 9px;
+  border-radius: calc(var(--radius-control) + 1px);
   background: transparent;
   border: 0;
   color: var(--ink);
   font-weight: 650;
   cursor: pointer;
 }
-.view-mode button[aria-pressed=true] { background: var(--action-primary); color: #FFFFFF; }
+.view-mode button[aria-pressed=true] { background: var(--action-primary); color: var(--action-text); }
 .topbar-search :deep(.n-input) { --n-height: 40px !important; }
 .filter-popover :deep(.n-button), .filter-popover :deep(.n-base-selection-label),
 .tactical-topbar :deep(.n-button), .tactical-topbar :deep(.n-base-selection-label),
@@ -1877,7 +1877,7 @@ onUnmounted(() => {
   font-size: 11px;
   font-weight: 700;
   background: var(--action-primary);
-  color: #FFFFFF;
+  color: var(--action-text);
 }
 .filter-popover {
   width: 276px;
@@ -1928,7 +1928,7 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
   border: 1px solid transparent;
   background: transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding: 8px 10px;
   text-align: left;
   cursor: pointer;

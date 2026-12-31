@@ -125,6 +125,6 @@ export async function checkM1Assets({ browser, output }) {
   assert.equal(duplicate.status(), 409)
   await countDialog.getByRole('alert').waitFor()
   await capture(owner, join(output, 'm1-camera-duplicate.png'))
-  console.log('通过 M1 畜群异动、数羊仪确认和重复确认冲突提示')
+  console.log('通过 M1 畜群异动、AI 计数仪确认和重复确认冲突提示')
   await owner.close()
 }

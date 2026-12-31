@@ -591,7 +591,7 @@ onMounted(refresh)
 }
 :deep(.member-avatar.is-owner) {
   background: var(--action-primary);
-  color: var(--nav);
+  color: var(--action-text);
 }
 :deep(.member-avatar.is-admin) {
   background: var(--brand-accent-soft);

@@ -698,7 +698,7 @@ async function runGallery() {
       title: '地图指挥台：载畜率图层、72h 转场流向与红标 W 气泡',
       locale: 'zh-CN',
       route: '/ranch/zones',
-      description: '牧场主查看 4 图层切换（载畜率热力）、72 小时羊群转场箭线、草场停药期红标 W 气泡与顶栏紧凑天气胶囊。',
+      description: '牧场主查看 4 图层切换（载畜率热力）、72 小时畜群转场箭线、草场停药期红标 W 气泡与顶栏紧凑天气胶囊。',
       assertions: [
         '4 图层切换器成功切换至载畜率（DSE/ha）并渲染底部图例',
         'North Creek Paddock 显示停药期红标 W 气泡及 72h 转场流向箭线',
@@ -763,7 +763,7 @@ async function runGallery() {
       description: '按历史日期回溯当日存栏（as_of），顶部呈现只读横幅并自动锁定新建与修改入口。',
       assertions: [
         `as_of=${d2} 返回当日准确存栏数（520 头）并展示历史快照只读横幅`,
-        '新增羊群按钮在历史快照模式下处于禁用态，防误写',
+        '新增畜群按钮在历史快照模式下处于禁用态，防误写',
       ],
     })
     const backRes = responseFor(owner, 'GET', '/flocks')
@@ -787,7 +787,7 @@ async function runGallery() {
       title: '停药期卖羊合规拦截弹窗（红标 W 二次确认）',
       locale: 'zh-CN',
       route: '/ranch/livestock',
-      description: '对处于停药期（ESI 14 天）的羊群登记出售（SALE）时，提交前强制弹出红标 W 合规二次确认拦截框。',
+      description: '对处于停药期（ESI 14 天）的畜群登记出售（SALE）时，提交前强制弹出红标 W 合规二次确认拦截框。',
       assertions: [
         `合规拦截弹窗明确提示停药期截止日 ${expectedEsi}，未确认前绝不发送 POST 请求`,
       ],
@@ -856,7 +856,7 @@ async function runGallery() {
       title: '牧场任务看板（全量任务与新建派单）',
       locale: 'zh-CN',
       route: '/ranch/tasks',
-      description: '牧场主查看全牧场所有待办/进行中任务，支持按草场/羊群/负责人派单与复核耗材费用。',
+      description: '牧场主查看全牧场所有待办/进行中任务，支持按草场/畜群/负责人派单与复核耗材费用。',
       assertions: [
         '同时展示派给现场员工的巡查任务与牧场主内部审批任务',
         '新建任务主按钮可见可操作',
@@ -878,7 +878,7 @@ async function runGallery() {
       route: '/ranch/calendar',
       description: '月视图顶部紧凑天气条呈现当前 22°C、未来温区与琥珀色降雨预警徽标，点击展开 7 日逐日预报明细。',
       assertions: [
-        '日历聚合展示任务、羊群异动、降雨量（14.5 mm）、备忘与休假 5 类日程',
+        '日历聚合展示任务、畜群异动、降雨量（14.5 mm）、备忘与休假 5 类日程',
         '天气条无报错、无眩晕色块，点击展开 7 日明细含降雨预警横幅',
       ],
     })
@@ -960,7 +960,7 @@ async function runGallery() {
       title: '管理员地图指挥台（可编辑边界与天气胶囊）',
       locale: 'zh-CN',
       route: '/ranch/zones',
-      description: '管理员具备草场边界编辑与羊群快捷转场权限，顶栏同步呈现天气与降雨预警胶囊。',
+      description: '管理员具备草场边界编辑与畜群快捷转场权限，顶栏同步呈现天气与降雨预警胶囊。',
       assertions: [
         '「编辑地图」与总览抽屉按钮均可见可用',
         '顶栏天气胶囊与 72h 流向箭线正常呈现',
@@ -1116,7 +1116,7 @@ async function runGallery() {
       title: '现场员工地图指挥台（只读边界 + 72h 流向与天气）',
       locale: 'zh-CN',
       route: '/ranch/zones',
-      description: '现场员工在地图页不显示「编辑地图」按钮，可查看草场羊群气泡、红标 W 警告、72h 转场箭头及天气预警。',
+      description: '现场员工在地图页不显示「编辑地图」按钮，可查看草场畜群气泡、红标 W 警告、72h 转场箭头及天气预警。',
       assertions: [
         '「编辑地图」按钮隐藏（count=0）',
         '草场红标 W 气泡与顶栏天气胶囊均清晰可读',
@@ -1209,9 +1209,9 @@ async function runGallery() {
       title: '专职财务存栏对账报表与 MLA 行情条（只读核数）',
       locale: 'zh-CN',
       route: '/ranch/livestock?tab=reconciliation',
-      description: '专职财务具备 asset:read 权限，可在不改动现场羊群的前提下核对期初/期末存栏并导出对账 CSV，配合 MLA 指标估算存栏市值。',
+      description: '专职财务具备 asset:read 权限，可在不改动现场畜群的前提下核对期初/期末存栏并导出对账 CSV，配合 MLA 指标估算存栏市值。',
       assertions: [
-        '畜群页无新建羊群按钮（count=0），可正常打开存栏对账表并导出 CSV',
+        '畜群页无新建畜群按钮（count=0），可正常打开存栏对账表并导出 CSV',
         'MLA 澳洲行情条同步可见，辅助财务估值对账',
       ],
     })

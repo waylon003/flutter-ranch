@@ -9,12 +9,19 @@
     (() => {
       const m = localStorage.getItem('moxton.theme.mode') || 'dark'
       const a = localStorage.getItem('moxton.theme.accent') || 'orange'
+      const n = localStorage.getItem('moxton.theme.neutral')
+      const neutral = n === 'slate' || n === 'stone' ? n : 'zinc'
       const t = m === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : (m === 'light' ? 'light' : 'dark')
       const r = document.documentElement
-      r.dataset.theme = t; r.dataset.accent = /^(orange|emerald|blue|amber)$/.test(a) ? a : 'orange'; r.style.colorScheme = t
+      r.dataset.theme = t
+      r.dataset.neutral = neutral
+      r.dataset.accent = /^(orange|emerald|blue|amber)$/.test(a) ? a : 'orange'
+      r.style.colorScheme = t
+      const canvas = { zinc: ['#09090B', '#FAFAFA'], slate: ['#020617', '#F1F5F9'], stone: ['#0C0A09', '#F5F5F4'] }
+      r.style.setProperty('--bg-canvas', canvas[neutral][t === 'dark' ? 0 : 1])
     })()
   </script>
-  <style>html[data-theme="dark"]{background:#09090B;color:#FAFAFA}html[data-theme="light"]{background:#FAFAFA;color:#09090B}</style>
+  <style>html[data-theme="dark"]{background:var(--bg-canvas,#09090B);color:#FAFAFA}html[data-theme="light"]{background:var(--bg-canvas,#FAFAFA);color:#09090B}</style>
 </head>
 <body>
   <div id="app"></div>

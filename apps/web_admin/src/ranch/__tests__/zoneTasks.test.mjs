@@ -39,7 +39,7 @@ test('仅统计未完成工单，计划日早于牧场今天才逾期，保留�
   assert.equal(summarizeZoneTasks([], targets, '2026-12-30').size, 0)
 })
 
-test('有任务筛选与土地、业务、设备、羊群条件取交集', () => {
+test('有任务筛选与土地、业务、设备、畜群条件取交集', () => {
   const zone = { id: 'north', enterprise_id: 'sheep' }
   const filters = { hasTasksOnly: true, hasFlocksOnly: true, hasDevicesOnly: true, enterpriseId: 'sheep', landUse: 'PASTURE' }
   assert.equal(matchesZoneFilters(zone, filters, 1, 1, 1), true)

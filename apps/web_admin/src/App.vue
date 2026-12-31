@@ -24,9 +24,9 @@ import { loginPath, useSession } from './session'
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
-const { isDark, accentPreset, toggleLightDark } = useThemeMode()
+const { isDark, theme, toggleLightDark } = useThemeMode()
 const naiveTheme = computed(() => (isDark.value ? darkTheme : null))
-const themeOverrides = computed(() => createThemeOverrides(isDark.value, accentPreset.value))
+const themeOverrides = computed(() => createThemeOverrides(theme.value))
 
 const controls = computed(() => {
   const base = locale.value === 'zh-CN' ? zhCN : enUS

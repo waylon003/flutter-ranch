@@ -67,4 +67,4 @@ function submit(){
  </template></NForm>
  </PanelDialog>
 </template>
-<style scoped>.account b{display:grid;place-items:center;border-radius:50%;width:34px;height:34px;background:var(--action-primary);color:white}.account span{text-align:left;max-width:170px;text-overflow:ellipsis;overflow:hidden}.account small{display:block;font-weight:400}.account-chevron{color:var(--text-secondary)}@media(max-width:760px){.account span{display:none}}</style>
+<style scoped>.account b{display:grid;place-items:center;border-radius:50%;width:34px;height:34px;background:var(--action-primary);color:var(--action-text)}.account span{text-align:left;max-width:170px;text-overflow:ellipsis;overflow:hidden}.account small{display:block;font-weight:400}.account-chevron{color:var(--text-secondary)}@media(max-width:760px){.account span{display:none}}</style>

@@ -56,7 +56,7 @@ test('新建时同类目标可复用，跨类型切换清空旧 ID，切回不�
   assert.equal(form.target_id, null)
 })
 
-test('分区快捷派单反复套用任意模板均保留当前分区或手选羊群', () => {
+test('分区快捷派单反复套用任意模板均保留当前分区或手选畜群', () => {
   for (const [type, id] of [['ZONE', 'north'], ['FLOCK', 'ewes']]) {
     const form = { target_type: type, target_id: id }
     for (const template of taskTemplates) {

@@ -16,7 +16,7 @@ header.floating { z-index: 2; position: absolute; width: 100%; padding: 32px 4vw
   gap: 6px;
   min-height: 32px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border-hairline);
   background: transparent;
   color: var(--text-secondary);
@@ -66,12 +66,12 @@ h2 { font-size: 18px; margin: 0; font-weight: 600 }
 .agreement label { margin-inline-end: .3em }
 .agreement input { width: 16px; height: 16px; margin: 2px 0; accent-color: var(--brand-accent); flex: none }
 .agreement .link { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px }
-.agreement .link:hover { color: var(--brand-accent); text-decoration: underline }
-.login-form > .n-button { margin-top: 26px; height: 46px; font-weight: 600; background: var(--login-action); color: #FFFFFF }
-.login-form > .n-button:is(:hover, :focus-visible):enabled { background: var(--login-action-hover); color: #FFFFFF }
+.agreement .link:hover { color: var(--accent-text); text-decoration: none }
+.login-form > .n-button { margin-top: 26px; height: 46px; font-weight: 600; background: var(--login-action); color: var(--action-text) }
+.login-form > .n-button:is(:hover, :focus-visible):enabled { background: var(--login-action-hover); color: var(--action-hover-text) }
 .login-form > .n-button:disabled { background: var(--login-disabled); color: var(--login-disabled-text); opacity: 1 }
 .login-form > .n-button :is(.n-button__border, .n-button__state-border) { border-color: transparent }
-.notice { position: fixed; top: 80px; right: 5%; background: var(--bg-elevated); border: 1px solid var(--danger-border); border-radius: 8px; padding: 14px 16px; color: var(--danger); box-shadow: var(--shadow-float) }
+.notice { position: fixed; top: 80px; right: 5%; background: var(--bg-elevated); border: 1px solid var(--danger-border); border-radius: var(--radius-control); padding: 14px 16px; color: var(--danger); box-shadow: var(--shadow-float) }
 .error { color: var(--danger) }
 .muted, .empty { color: var(--text-secondary); font-size: 14px }
 .empty { padding: 48px 12px; text-align: center }
