@@ -49,6 +49,7 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
 
   Future<void> _tick({bool refreshPermissions = false}) async {
     if (!mounted || _running || !ref.read(ranchCloudAuthorizedProvider)) return;
+    if (!ref.read(ranchIdentityStartupProvider).hasValue) return;
     _running = true;
     try {
       final user = ref.read(ranchAuthSessionProvider)?.userId;
@@ -151,6 +152,9 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
   @override
   Widget build(BuildContext context) {
     ref.watch(privatePhotoLifecycleProvider);
+    ref.listen(ranchIdentityStartupProvider, (_, next) {
+      if (next.hasValue) Future.microtask(_tick);
+    });
     ref.listen(ranchCloudAuthorizedProvider, (_, next) {
       if (next) Future.microtask(_tick);
     });
@@ -169,6 +173,11 @@ class _CloudRuntimeState extends ConsumerState<RanchCloudRuntime>
     });
     final scope = ref.watch(activeRanchScopeProvider);
     if (scope != null) {
+      ref.listen(ranchInternetProvider, (previous, next) {
+        if (previous?.valueOrNull == false && next.asData?.value == true) {
+          Future.microtask(() => _tick(refreshPermissions: true));
+        }
+      });
       ref.listen(_cloudWorkProvider(scope), (previous, next) {
         if (next.valueOrNull?.pendingCloudCount !=
             previous?.valueOrNull?.pendingCloudCount) {

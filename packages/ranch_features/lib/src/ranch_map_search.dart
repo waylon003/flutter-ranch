@@ -639,7 +639,7 @@ class _MapSearchButton extends StatelessWidget {
       if (context.mounted) {
         showMoxtonToast(
           context,
-          strings.text('mapRefreshFailed'),
+          strings.text('mapSearchUnavailable'),
           type: MoxtonToastType.error,
         );
       }

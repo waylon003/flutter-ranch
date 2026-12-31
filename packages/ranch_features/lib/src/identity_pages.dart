@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+import 'member_permissions.dart';
+import 'zone_repository.dart';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -2865,12 +2868,43 @@ class RanchMembersPage extends ConsumerStatefulWidget {
   ConsumerState<RanchMembersPage> createState() => _RanchMembersPageState();
 }
 
+typedef _Member = Map<String, dynamic>;
+
+final _membersOnline = Provider.autoDispose.family<bool, RanchScope>(
+  (ref, scope) =>
+      ref.watch(activeRanchScopeProvider) == scope &&
+      ref.watch(activeRanchRoleProvider)?.canManageMembers == true &&
+      ref.watch(ranchCloudAuthorizedProvider) &&
+      ref.watch(ranchInternetProvider).asData?.value == true,
+);
+
+String _memberName(_Member member) {
+  final name = (member['display_name'] as String).trim();
+  return name.isNotEmpty ? name : member['identifier_hint'] as String? ?? '—';
+}
+
+String _permissionSummary(RanchStrings strings, ModulePermissions perms) {
+  final tr = strings.text;
+  return [
+    for (final key in memberModules)
+      '${tr('memberModule_$key')} ${tr('memberLevel_${perms[key]['level']}')}${switch (key) {
+        'task' => ' (${tr('memberScope_${perms[key]['scope']}')})',
+        'finance' when perms[key]['sensitive'] == true => ' (${tr('memberSensitive')})',
+        _ => '',
+      }}',
+  ].join(' · ');
+}
+
 class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
-  final _identifier = TextEditingController();
-  List<Map<String, dynamic>> _members = [];
-  RanchRole _role = RanchRole.operator;
+  List<_Member> _members = [];
   bool _busy = false;
   MoxtonFailureNotice? _error;
+  Timer? _expiry;
+  String _query = '';
+  RanchRole? _role;
+  MemberStatus? _status;
+  bool _finance = false;
+
   @override
   void initState() {
     super.initState();
@@ -2879,323 +2913,585 @@ class _RanchMembersPageState extends ConsumerState<RanchMembersPage> {
 
   @override
   void dispose() {
-    _identifier.dispose();
+    _expiry?.cancel();
     super.dispose();
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  @override
+  void didUpdateWidget(RanchMembersPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.scope != oldWidget.scope) {
+      _replace([]);
+      _error = null;
+      _busy = false;
+      Future.microtask(_refresh);
+    }
+  }
+
+  void _replace(List<_Member> members) {
+    _expiry?.cancel();
+    _members = members;
+    final now = DateTime.now();
+    final dates = [
+      for (final m in members)
+        if (memberStatus(m, now) == MemberStatus.pending)
+          DateTime.parse(m['invitation_expires_at'] as String),
+    ]..sort();
+    if (dates.isNotEmpty) {
+      _expiry = Timer(
+        dates.first.difference(now) + const Duration(milliseconds: 1),
+        () {
+          if (mounted) setState(() => _replace(_members));
+        },
+      );
+    }
+  }
+
+  Future<void> _run(Future<void> Function(RanchScope) action) async {
+    final scope = widget.scope;
+    if (!mounted || _busy || !ref.read(_membersOnline(scope))) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await action();
+      await action(scope);
     } catch (error) {
-      if (mounted) setState(() => _error = identityFailure(context, error));
+      if (mounted && widget.scope == scope) {
+        setState(() => _error = identityFailure(context, error));
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && widget.scope == scope) setState(() => _busy = false);
     }
   }
 
-  Future<void> _refresh() => _run(() async {
-    final rows = await ref
-        .read(ranchIdentityControllerProvider)
-        .members(widget.scope);
-    if (mounted) setState(() => _members = rows);
+  Future<void> _refresh() => _run((scope) async {
+    final rows = await ref.read(ranchIdentityControllerProvider).members(scope);
+    if (mounted && widget.scope == scope) setState(() => _replace(rows));
   });
-  String _memberDisplayName(
-    BuildContext context,
-    Map<String, dynamic> member,
-    Map<String, dynamic>? profile,
-  ) {
-    for (final key in const [
-      'display_name',
-      'email',
-      'phone_e164',
-      'phone',
-      'identifier',
-      'identifier_hint',
-    ]) {
-      final value = (member[key] as String?)?.trim();
-      if (value != null && value.isNotEmpty) return value;
+
+  Future<void> _remove(_Member member) async {
+    final scope = widget.scope;
+    final tr = RanchStrings.of(context).text;
+    final active = member['status'] == 'active';
+    final title = tr(active ? 'removeMember' : 'memberRevoke');
+    final ok = await showMoxtonConfirmDialog(
+      context,
+      title: title,
+      message: tr(active ? 'removeMemberConfirm' : 'memberRevokeConfirm', {
+        'name': _memberName(member),
+      }),
+      confirmLabel: title,
+      destructive: true,
+    );
+    if (ok != true || !mounted || scope != widget.scope) return;
+    await _run((scope) async {
+      await ref
+          .read(ranchIdentityControllerProvider)
+          .changeMember(scope, member);
+      if (mounted && widget.scope == scope) _forget(member);
+    });
+  }
+
+  void _forget(_Member old) => setState(
+    () => _replace(_members.where((row) => row['id'] != old['id']).toList()),
+  );
+
+  Future<void> _edit(_Member actor, [_Member? target]) async {
+    final scope = widget.scope;
+    final again =
+        target != null &&
+        memberStatus(target, DateTime.now()) == MemberStatus.expired;
+    final invite = target == null || again;
+    final tr = RanchStrings.of(context).text;
+    final saved = await showMoxtonSheet<_Member>(
+      context,
+      (_) => _MemberEditor(
+        scope: scope,
+        actor: actor,
+        target: target,
+        again: again,
+        onDeleted: () {
+          if (mounted && scope == widget.scope) _forget(target!);
+        },
+      ),
+      title: tr(
+        again
+            ? 'memberAgain'
+            : invite
+            ? 'inviteMember'
+            : 'memberEdit',
+      ),
+      subtitle: target == null ? null : _memberName(target),
+    );
+    if (saved == null || !mounted || widget.scope != scope) return;
+    setState(() {
+      _error = null;
+      _role = null;
+      _status = null;
+      _finance = false;
+      _query = '';
+      _replace([saved, ..._members.where((row) => row['id'] != saved['id'])]);
+    });
+    if (invite && saved['invitation_code'] != null) {
+      await showMoxtonSheet<void>(
+        context,
+        (_) => _InvitationCode(saved),
+        title: tr('memberSent'),
+      );
     }
-    if (profile != null && member['user_id'] == profile['id']) {
-      for (final key in const ['display_name', 'email', 'phone_e164']) {
-        final value = (profile[key] as String?)?.trim();
-        if (value != null && value.isNotEmpty) return value;
-      }
-    }
-    return identityText(context, 'currentAccount');
   }
 
   @override
   Widget build(BuildContext context) {
-    final profile = ref.watch(ranchUserProvider);
-    final ownRole = ref.watch(activeRanchRoleProvider);
-    if (!(ownRole?.canManageMembers ?? false)) {
+    final strings = RanchStrings.of(context), scope = widget.scope;
+    final tr = strings.text;
+    final role = ref.watch(activeRanchRoleProvider);
+    if (role == null ||
+        !role.canManageMembers ||
+        ref.watch(activeRanchScopeProvider) != scope) {
       return IdentityScaffold(
-        title: identityText(context, 'members'),
-        children: [Text(identityText(context, 'permissionDenied'))],
+        title: tr('members'),
+        children: [Text(tr('permissionDenied'))],
       );
     }
-    final allowed = RanchRole.values.where(ownRole!.canManageRole).toList();
+    final online = ref.watch(_membersOnline(scope));
+    ref.listen(_membersOnline(scope), (old, next) {
+      if (next && old != true) Future.microtask(_refresh);
+    });
+    final actor = _members
+        .where(
+          (m) =>
+              m['user_id'] == scope.userId &&
+              m['status'] == 'active' &&
+              m['role'] == role.name,
+        )
+        .firstOrNull;
+    final writable = online && !_busy && actor != null;
+    final now = DateTime.now();
+    final rows =
+        _members
+            .where(
+              (row) =>
+                  (_role == null || row['role'] == _role!.name) &&
+                  (_status == null || memberStatus(row, now) == _status) &&
+                  (!_finance ||
+                      row['effective_perms']['finance']['level'] != 'none') &&
+                  '${row['display_name']} ${row['identifier_hint'] ?? ''}'
+                      .toLowerCase()
+                      .contains(_query.trim().toLowerCase()),
+            )
+            .toList()
+          ..sort(
+            (a, b) => RanchRole.parse(
+              a['role'],
+            ).index.compareTo(RanchRole.parse(b['role']).index),
+          );
+    Widget row(_Member member, MemberStatus status) {
+      final pending = status == MemberStatus.pending;
+      final expired = status == MemberStatus.expired;
+      final name = _memberName(member);
+      final date = pending
+          ? DateTime.parse(member['invitation_expires_at'] as String).toLocal()
+          : null;
+      final format = MaterialLocalizations.of(context);
+      return Padding(
+        padding: MoxtonSpacing.cardPadding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(name, style: Theme.of(context).textTheme.titleMedium),
+            if (member['identifier_hint'] != null &&
+                member['identifier_hint'] != name)
+              Text(member['identifier_hint']),
+            const SizedBox(height: MoxtonSpacing.inline),
+            Text(
+              tr(member['role']),
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            Text(
+              _permissionSummary(strings, member['effective_perms']),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (date != null) ...[
+              const SizedBox(height: MoxtonSpacing.iconGap),
+              Text(
+                tr('memberExpires', {
+                  'time':
+                      '${format.formatMediumDate(date)} ${format.formatTimeOfDay(TimeOfDay.fromDateTime(date))}',
+                }),
+              ),
+              if (member['invitation_code'] != null) _InvitationCode(member),
+            ],
+            if (role.canManageRole(RanchRole.parse(member['role'])))
+              Wrap(
+                spacing: MoxtonSpacing.iconGap,
+                children: [
+                  TextButton(
+                    key: ValueKey('member-edit-${member['id']}'),
+                    onPressed: writable ? () => _edit(actor, member) : null,
+                    child: Text(tr(expired ? 'memberAgain' : 'memberEdit')),
+                  ),
+                  TextButton(
+                    key: ValueKey('member-remove-${member['id']}'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: MoxtonColors.error,
+                    ),
+                    onPressed: writable ? () => _remove(member) : null,
+                    child: Text(
+                      tr(
+                        status == MemberStatus.joined
+                            ? 'removeMember'
+                            : 'memberRevoke',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      );
+    }
+
     return IdentityScaffold(
-      title: identityText(context, 'members'),
+      title: tr('members'),
       busy: _busy,
       error: _error,
       onDismiss: () => setState(() => _error = null),
-      onRefresh: _refresh,
+      onRefresh: online ? _refresh : null,
       children: [
-        if (_members.isEmpty && _busy) const MoxtonSkeletonList(count: 2),
-        if (_members.isEmpty && !_busy)
-          MoxtonCard(
-            child: RanchEmptyState(
-              title: identityText(context, 'noMembers'),
-              icon: Icons.group_outlined,
-            ),
-          ),
-        for (final (index, member) in _members.indexed) ...[
-          if (index > 0) const SizedBox(height: MoxtonSpacing.tight),
-          MoxtonCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _memberDisplayName(context, member, profile),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ),
-                    const SizedBox(width: MoxtonSpacing.tight),
-                    MoxtonStatusBadge(
-                      label: identityText(context, member['role'] as String),
-                      color: MoxtonColors.accentBright,
-                    ),
-                  ],
-                ),
-                if ((member['email'] as String?)?.trim().isNotEmpty == true &&
-                    _memberDisplayName(context, member, profile) !=
-                        (member['email'] as String).trim()) ...[
-                  const SizedBox(height: MoxtonSpacing.inline),
-                  Text(
-                    (member['email'] as String).trim(),
-                    style: Theme.of(context).textTheme.bodySmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-                const SizedBox(height: MoxtonSpacing.inline),
-                Text(
-                  identityText(context, member['status'] as String),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                if (member['status'] == 'invited' &&
-                    member['invitation_code'] is String) ...[
-                  const SizedBox(height: MoxtonSpacing.inline),
-                  SelectableText(
-                    '${identityText(context, 'inviteCode')}: ${member['invitation_code']}',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: MoxtonColors.accentBright,
-                      fontFeatures: MoxtonType.figures,
-                    ),
-                  ),
-                ],
-                if (ownRole.canManageRole(
-                  RanchRole.parse(member['role'] as String),
-                )) ...[
-                  const SizedBox(height: MoxtonSpacing.tight),
-                  Wrap(
-                    spacing: MoxtonSpacing.tight,
-                    runSpacing: MoxtonSpacing.iconGap,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      PopupMenuButton<RanchRole>(
-                        enabled: !_busy,
-                        tooltip: identityText(context, 'role'),
-                        position: PopupMenuPosition.under,
-                        onSelected: (role) => _run(() async {
-                          await ref
-                              .read(ranchIdentityControllerProvider)
-                              .changeMember(widget.scope, member, role: role);
-                          await _refresh();
-                        }),
-                        itemBuilder: (_) => [
-                          for (final role in allowed)
-                            PopupMenuItem(
-                              value: role,
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  minWidth: 240,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    MoxtonMenuItem(
-                                      Icons.manage_accounts_outlined,
-                                      identityText(context, role.name),
-                                      selected: member['role'] == role.name,
-                                    ),
-                                    const SizedBox(
-                                      height: MoxtonSpacing.inline,
-                                    ),
-                                    Text(
-                                      identityText(
-                                        context,
-                                        'rolePermission${role.name[0].toUpperCase()}${role.name.substring(1)}',
-                                      ),
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.bodySmall,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                        ],
-                        child: Container(
-                          constraints: const BoxConstraints(
-                            minHeight: kMinInteractiveDimension,
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: MoxtonSpacing.tight,
-                          ),
-                          decoration: BoxDecoration(
-                            color: MoxtonColors.surfaceRaised,
-                            borderRadius: BorderRadius.circular(
-                              MoxtonRadius.control,
-                            ),
-                            border: Border.all(color: MoxtonColors.border),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.manage_accounts_outlined,
-                                size: MoxtonIconSize.small,
-                              ),
-                              const SizedBox(width: MoxtonSpacing.iconGap),
-                              Text(
-                                identityText(context, 'role'),
-                                style: Theme.of(context).textTheme.labelLarge,
-                              ),
-                              const SizedBox(width: MoxtonSpacing.inline),
-                              const Icon(
-                                Icons.expand_more,
-                                size: MoxtonIconSize.small,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: _busy
-                            ? null
-                            : () async {
-                                final name = _memberDisplayName(
-                                  context,
-                                  member,
-                                  profile,
-                                );
-                                final confirmed = await showMoxtonConfirmDialog(
-                                  context,
-                                  title: identityText(context, 'removeMember'),
-                                  message: identityText(
-                                    context,
-                                    'removeMemberConfirm',
-                                    {'name': name},
-                                  ),
-                                  confirmLabel: identityText(
-                                    context,
-                                    'removeAccess',
-                                  ),
-                                  destructive: true,
-                                );
-                                if (confirmed != true || !mounted) return;
-                                await _run(() async {
-                                  await ref
-                                      .read(ranchIdentityControllerProvider)
-                                      .changeMember(widget.scope, member);
-                                  await _refresh();
-                                });
-                              },
-                        style: TextButton.styleFrom(
-                          foregroundColor: MoxtonColors.error,
-                        ),
-                        child: Text(identityText(context, 'removeMember')),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: MoxtonSpacing.section),
-        MoxtonCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        FilledButton.icon(
+          key: const ValueKey('member-invite'),
+          icon: const Icon(Icons.add),
+          onPressed: writable ? () => _edit(actor) : null,
+          label: Text(tr('inviteMember')),
+        ),
+        if (!online) Text(tr('onlineRequired')),
+        if (_members.isNotEmpty)
+          ExpansionTile(
+            title: Text(tr('memberFilter')),
             children: [
-              Text(
-                identityText(context, 'inviteMember'),
-                style: Theme.of(context).textTheme.titleMedium,
+              TextFormField(
+                key: ValueKey(_members),
+                initialValue: _query,
+                onChanged: (v) => setState(() => _query = v),
+                decoration: InputDecoration(labelText: tr('memberSearch')),
               ),
-              const SizedBox(height: MoxtonSpacing.tight),
-              TextField(
-                controller: _identifier,
-                keyboardType: TextInputType.emailAddress,
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
-                enabled: !_busy,
-                decoration: InputDecoration(
-                  labelText: identityText(context, 'memberEmail'),
-                  hintText: identityText(context, 'memberEmailHint'),
-                  prefixIcon: const Icon(Icons.person_add_alt_outlined),
-                ),
-              ),
-              const SizedBox(height: MoxtonSpacing.tight),
+              const SizedBox(height: MoxtonSpacing.iconGap),
               MoxtonSelectField<RanchRole>(
-                label: identityText(context, 'role'),
                 value: _role,
-                items: allowed,
-                itemLabel: (role) => identityText(context, role.name),
-                itemDetail: (role) => identityText(
-                  context,
-                  'rolePermission${role.name[0].toUpperCase()}${role.name.substring(1)}',
-                ),
-                sheetSubtitle: identityText(context, 'rolePermissionsWeb'),
-                enabled: !_busy,
-                onChanged: _busy
-                    ? null
-                    : (value) => setState(() {
-                        if (value == null) return;
-                        _error = null;
-                        _role = value;
-                      }),
+                items: RanchRole.values,
+                label: tr('role'),
+                itemLabel: (v) => tr(v.name),
+                allowClear: true,
+                onChanged: (v) => setState(() => _role = v),
               ),
-              const SizedBox(height: MoxtonSpacing.regular),
-              MoxtonButton(
-                loading: _busy,
-                onPressed: _busy
-                    ? null
-                    : () => _run(() async {
-                        await ref
-                            .read(ranchIdentityControllerProvider)
-                            .inviteMember(
-                              widget.scope,
-                              _identifier.text,
-                              _role,
-                            );
-                        _identifier.clear();
-                        await _refresh();
-                      }),
-                label: identityText(context, 'inviteMember'),
+              const SizedBox(height: MoxtonSpacing.iconGap),
+              MoxtonSelectField<MemberStatus>(
+                value: _status,
+                items: MemberStatus.values,
+                label: tr('memberState'),
+                itemLabel: (v) => tr('memberStatus_${v.name}'),
+                allowClear: true,
+                onChanged: (v) => setState(() => _status = v),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: Text(tr('memberFinanceOnly')),
+                value: _finance,
+                onChanged: (v) => setState(() => _finance = v),
               ),
             ],
           ),
+        if (_busy && _members.isEmpty) const MoxtonSkeletonList(count: 2),
+        if (!_busy && rows.isEmpty && online && _error == null)
+          RanchEmptyState(icon: Icons.group_outlined, title: tr('noMembers')),
+        for (final status in MemberStatus.values)
+          if (rows.any((m) => memberStatus(m, now) == status)) ...[
+            const SizedBox(height: MoxtonSpacing.tight),
+            MoxtonFlatSection(
+              title: tr('memberStatus_${status.name}'),
+              children: [
+                for (final m in rows)
+                  if (memberStatus(m, now) == status) row(m, status),
+              ],
+            ),
+          ],
+      ],
+    );
+  }
+}
+
+class _InvitationCode extends StatelessWidget {
+  const _InvitationCode(this.member);
+  final _Member member;
+  @override
+  Widget build(BuildContext context) {
+    final code = (member['invitation_code'] as String).toUpperCase();
+    final tr = RanchStrings.of(context).text;
+    return Wrap(
+      spacing: MoxtonSpacing.iconGap,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(tr('inviteCode')),
+        Text(code, style: MoxtonType.count),
+        IconButton(
+          tooltip: tr('memberCopy'),
+          icon: const Icon(Icons.copy_outlined),
+          onPressed: () async {
+            if (memberStatus(member, DateTime.now()) != MemberStatus.pending) {
+              identityMessage(context, tr('inviteExpired'));
+              return;
+            }
+            try {
+              await Clipboard.setData(ClipboardData(text: code));
+              if (context.mounted) {
+                identityMessage(
+                  context,
+                  tr('memberCopied'),
+                  type: MoxtonToastType.success,
+                );
+              }
+            } on PlatformException {
+              if (context.mounted) {
+                identityMessage(
+                  context,
+                  tr('failureGeneric'),
+                  type: MoxtonToastType.error,
+                );
+              }
+            }
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _MemberEditor extends ConsumerStatefulWidget {
+  const _MemberEditor({
+    required this.scope,
+    required this.actor,
+    required this.target,
+    required this.again,
+    required this.onDeleted,
+  });
+  final RanchScope scope;
+  final _Member actor;
+  final _Member? target;
+  final bool again;
+  final VoidCallback onDeleted;
+  @override
+  ConsumerState<_MemberEditor> createState() => _MemberEditorState();
+}
+
+class _MemberEditorState extends ConsumerState<_MemberEditor> {
+  late final actorRole = RanchRole.parse(widget.actor['role']);
+  late final limit = widget.actor['effective_perms'] as ModulePermissions;
+  late RanchRole role = widget.target == null
+      ? RanchRole.viewer
+      : RanchRole.parse(widget.target!['role']);
+  late final initial = boundedPermissions(
+    widget.target?['effective_perms'] ?? defaultRanchPermissions(role),
+    limit,
+  );
+  late ModulePermissions perms = boundedPermissions(initial, limit);
+  bool busy = false, deleted = false;
+  late bool expanded =
+      widget.target != null || permissionOverrides(role, perms) != null;
+  String email = '';
+  String? error;
+  bool get invite => widget.target == null || widget.again;
+  bool get unchanged =>
+      !invite &&
+      role.name == widget.target!['role'] &&
+      memberModules.every((k) => mapEquals(perms[k] as Map, initial[k] as Map));
+
+  Future<void> _save() async {
+    final scope = widget.scope;
+    if (busy || unchanged || !ref.read(_membersOnline(scope))) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final identifier = invite ? LoginIdentifier.parse(email) : null;
+      if (identifier != null && identifier.kind != 'email') {
+        throw const RanchFailure(FailureKind.validation);
+      }
+      final controller = ref.read(ranchIdentityControllerProvider);
+      final own = ref.read(activeRanchMembershipProvider)!;
+      if (own.role != actorRole ||
+          !own.role.canManageRole(role) ||
+          widget.target != null &&
+              !own.role.canManageRole(
+                RanchRole.parse(widget.target!['role']),
+              )) {
+        throw const RanchFailure(FailureKind.forbidden);
+      }
+      final grant = boundedPermissions(perms, limit);
+      // 弹窗打开期间也可能被降权。变更超出最新权限时要求重新核对，不能静默放宽。
+      if (own.effectivePerms.isNotEmpty) {
+        final current = boundedPermissions(grant, own.effectivePerms);
+        if (memberModules.any(
+          (key) => !mapEquals(current[key] as Map, grant[key] as Map),
+        )) {
+          throw const RanchFailure(FailureKind.forbidden);
+        }
+      }
+      if (widget.again && !deleted) {
+        await controller.changeMember(scope, widget.target!);
+        deleted = true;
+        widget.onDeleted();
+        if (!mounted ||
+            !ref.read(_membersOnline(scope)) ||
+            ref.read(activeRanchRoleProvider) != actorRole) {
+          return;
+        }
+      }
+      final path = '/ranches/${Uri.encodeComponent(scope.ranchId)}/members';
+      final response = await controller.client.request(
+        invite ? 'POST' : 'PATCH',
+        invite ? path : '$path/${Uri.encodeComponent(widget.target!['id'])}',
+        scope: scope,
+        body: {
+          if (identifier != null) 'identifier': identifier.toJson(),
+          'role': role.name,
+          'module_perms': permissionOverrides(role, grant),
+        },
+      );
+      final saved = jsonDecode(utf8.decode(response.bodyBytes)) as _Member;
+      if (mounted) Navigator.pop(context, saved);
+    } catch (e) {
+      if (mounted) setState(() => error = identityFailureText(context, e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tr = RanchStrings.of(context).text;
+    final online = ref.watch(_membersOnline(widget.scope));
+    final enabled =
+        online && !busy && ref.watch(activeRanchRoleProvider) == actorRole;
+    final scopes = [
+      if (limit['task']['scope'] == 'all') 'all',
+      'assigned_only',
+    ];
+    const gap = SizedBox(height: MoxtonSpacing.tight);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (invite) ...[
+          TextField(
+            key: const ValueKey('member-email'),
+            enabled: enabled,
+            keyboardType: TextInputType.emailAddress,
+            onChanged: (v) => email = v,
+            decoration: InputDecoration(
+              labelText: tr('memberEmail'),
+              hintText: tr('memberEmailHint'),
+            ),
+          ),
+          gap,
+        ],
+        MoxtonSelectField<RanchRole>(
+          key: const ValueKey('member-role'),
+          label: tr('role'),
+          value: role,
+          enabled: enabled,
+          items: RanchRole.values.where(actorRole.canManageRole).toList(),
+          itemLabel: (v) => tr(v.name),
+          onChanged: (v) {
+            if (v != null) {
+              setState(() {
+                role = v;
+                perms = boundedPermissions(
+                  defaultRanchPermissions(role),
+                  limit,
+                );
+                if (permissionOverrides(role, perms) != null) expanded = true;
+              });
+            }
+          },
+        ),
+        if (!expanded) ...[
+          gap,
+          Text(
+            _permissionSummary(RanchStrings.of(context), perms),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+        ExpansionTile(
+          key: ValueKey(role),
+          initiallyExpanded: expanded,
+          onExpansionChanged: (value) => setState(() => expanded = value),
+          title: Text(tr('memberAdvanced')),
+          children: [
+            if (widget.target != null &&
+                memberModules.any(
+                  (k) => !mapEquals(
+                    widget.target!['effective_perms'][k] as Map,
+                    initial[k] as Map,
+                  ),
+                ))
+              Text(tr('memberBounded')),
+            for (final module in memberModules) ...[
+              gap,
+              MoxtonSelectField<String>(
+                key: ValueKey('member-$module'),
+                label: tr('memberModule_$module'),
+                value: perms[module]['level'],
+                items: availableMemberLevels(limit, module),
+                itemLabel: (v) => tr('memberLevel_$v'),
+                enabled: enabled,
+                onChanged: (v) {
+                  if (v != null) {
+                    setState(() {
+                      perms[module]['level'] = v;
+                      if (module == 'finance' && v == 'none') {
+                        perms[module]['sensitive'] = false;
+                      }
+                    });
+                  }
+                },
+              ),
+              if (module == 'task') ...[
+                gap,
+                MoxtonSelectField<String>(
+                  label: tr('memberTaskScope'),
+                  value: perms['task']['scope'],
+                  items: scopes,
+                  itemLabel: (v) => tr('memberScope_$v'),
+                  enabled: enabled,
+                  onChanged: (v) {
+                    if (v != null) setState(() => perms['task']['scope'] = v);
+                  },
+                ),
+              ],
+            ],
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('memberSensitive')),
+              value: perms['finance']['sensitive'],
+              onChanged:
+                  enabled &&
+                      limit['finance']['sensitive'] == true &&
+                      perms['finance']['level'] != 'none'
+                  ? (v) => setState(() => perms['finance']['sensitive'] = v)
+                  : null,
+            ),
+          ],
+        ),
+        if (!online) Text(tr('onlineRequired')),
+        if (deleted && error != null) Text(tr('memberOldDeleted')),
+        if (error != null) MoxtonInlineAlert(message: error),
+        gap,
+        FilledButton(
+          key: const ValueKey('member-submit'),
+          onPressed: enabled && !unchanged ? _save : null,
+          child: Text(tr(invite ? 'inviteMember' : 'save')),
         ),
       ],
     );

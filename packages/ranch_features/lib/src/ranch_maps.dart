@@ -526,11 +526,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
       _manualRefreshing = true;
     });
     try {
-      ref.invalidate(ranchHomeZoneRefreshProvider(widget.scope));
-      await ref.read(ranchHomeZoneRefreshProvider(widget.scope).future);
-      if (mounted) ref.invalidate(ranchZoneMapSummaryProvider(widget.scope));
-    } catch (_) {
-      // The watched provider supplies the retry action.
+      await ref.read(ranchZoneListRefreshProvider(widget.scope))();
     } finally {
       if (mounted) {
         setState(() {
@@ -818,7 +814,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context), scope = widget.scope;
     final refresh = ref.watch(ranchHomeZoneRefreshProvider(scope));
-    ref.watch(ranchZoneMapRefreshProvider(scope));
+    final issue = refresh.error as ZoneRefreshIssue?;
     final mapSummary = _withPendingMoves(
       ref.watch(ranchZoneMapSummaryProvider(scope)).valueOrNull,
       ref.watch(_pendingMoves(scope)).valueOrNull ?? const [],
@@ -1127,7 +1123,7 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                   ),
                 ),
               ),
-            if (refresh.hasError && online && configured)
+            if (issue != null && online)
               Positioned(
                 top: showLegend
                     ? MoxtonSpacing.mapActionOffset
@@ -1136,8 +1132,10 @@ class _RanchMapCardState extends ConsumerState<RanchMapCard> {
                 right: MoxtonSpacing.mapActionOffset,
                 child: MoxtonMapControl(
                   child: TextButton(
-                    onPressed: _refreshSummary,
-                    child: Text(strings.text('mapRefreshFailed')),
+                    onPressed: issue == ZoneRefreshIssue.unauthorized
+                        ? () => identityReauthenticate(context)
+                        : _refreshSummary,
+                    child: Text(strings.text(issue.messageKey)),
                   ),
                 ),
               ),
@@ -1695,7 +1693,7 @@ class _ZoneManagementState extends ConsumerState<RanchZoneManagementPage> {
     );
     if (!mounted) return;
     try {
-      await ref.read(ranchZoneRepositoryProvider).refresh(widget.scope);
+      await ref.read(ranchZoneListRefreshProvider(widget.scope))();
     } on Object {
       /* 保留本机缓存 */
     }

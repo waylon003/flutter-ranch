@@ -1043,9 +1043,6 @@ class _RanchHomePageState extends ConsumerState<RanchHomePage>
                                 )();
                                 ref.invalidate(ranchWeatherProvider(scope));
                                 ref.invalidate(ranchCachedZonesProvider(scope));
-                                ref.invalidate(
-                                  ranchZoneMapSummaryProvider(scope),
-                                );
                               },
                               child: HomeDeviceCards(
                                 key: _cardsKey,

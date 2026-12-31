@@ -325,9 +325,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
   String? _highlightedFlockId;
   String? _highlightedDeviceKey;
   bool _searchExpanded = false;
-  bool _refreshing = false;
   bool _manualRefreshing = false;
-  String? _error;
   double _sheetHeight = 0.0;
   final _highlightedItemKey = GlobalKey();
   final _bitmaps = ZoneMapBitmaps();
@@ -343,7 +341,6 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
       duration: const Duration(milliseconds: 1200),
     );
     _selected = widget.selectedZoneId;
-    Future.microtask(_refresh);
   }
 
   @override
@@ -492,30 +489,15 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
   }
 
   Future<void> _refresh({bool showSpinner = false}) async {
-    if (!mounted || _refreshing) return;
-    setState(() {
-      _refreshing = true;
-      _manualRefreshing = showSpinner;
-    });
+    if (!mounted) return;
+    if (showSpinner) {
+      setState(() => _manualRefreshing = true);
+      ref.invalidate(_mapTaskRefresh(widget.scope));
+    }
     try {
-      final repository = ref.read(ranchZoneRepositoryProvider);
-      await repository.refresh(widget.scope);
-      if (!mounted) return;
-      ref.invalidate(ranchZoneMapContextProvider(widget.scope));
-      if (showSpinner) ref.invalidate(_mapTaskRefresh(widget.scope));
-      await repository.refreshMapSummary(widget.scope);
-      if (!mounted) return;
-      ref.invalidate(ranchZoneMapSummaryProvider(widget.scope));
-      setState(() => _error = null);
-    } catch (_) {
-      if (mounted) setState(() => _error = 'mapRefreshFailed');
+      await ref.read(ranchZoneListRefreshProvider(widget.scope))();
     } finally {
-      if (mounted) {
-        setState(() {
-          _refreshing = false;
-          _manualRefreshing = false;
-        });
-      }
+      if (mounted && showSpinner) setState(() => _manualRefreshing = false);
     }
   }
 
@@ -727,7 +709,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
       if (mounted) {
         showMoxtonToast(
           context,
-          strings.text('mapRefreshFailed'),
+          strings.text('mapSearchUnavailable'),
           type: MoxtonToastType.error,
         );
       }
@@ -847,7 +829,9 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
   @override
   Widget build(BuildContext context) {
     final strings = RanchStrings.of(context), scope = widget.scope;
-    ref.watch(ranchZoneMapRefreshProvider(scope));
+    final issue =
+        ref.watch(ranchHomeZoneRefreshProvider(scope)).error
+            as ZoneRefreshIssue?;
     final pending = ref.watch(_pendingMoves(scope)).valueOrNull ?? const [];
     final mapSummary = _withPendingMoves(
       ref.watch(ranchZoneMapSummaryProvider(scope)).valueOrNull,
@@ -1040,7 +1024,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                         72.0 +
                         (showLegend ? 84.0 : 0.0) +
                         (!(online && configured) ? 84.0 : 0.0) +
-                        (_error != null ? 140.0 : 0.0) +
+                        (issue != null ? 140.0 : 0.0) +
                         128.0;
                     final drawerContentMaxHeight = math.max(
                       // 分区标题、摘要和待办按钮在小屏离线提示上方仍能完整显示。
@@ -1419,7 +1403,7 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                                         else
                                           ConstrainedBox(
                                             constraints: BoxConstraints(
-                                              maxHeight: _error != null
+                                              maxHeight: issue != null
                                                   ? 84.0
                                                   : 124.0,
                                             ),
@@ -1857,14 +1841,24 @@ class _MapWorkspaceState extends ConsumerState<RanchMapWorkspacePage>
                               ),
                             ],
                           ),
-                        if (_error != null)
+                        if (issue != null)
                           const SizedBox(height: MoxtonSpacing.iconGap),
-                        MoxtonInlineAlert(
-                          message: _error == null
-                              ? null
-                              : strings.text(_error!),
-                          onRetry: () => unawaited(_refresh(showSpinner: true)),
-                        ),
+                        if (issue == ZoneRefreshIssue.unauthorized)
+                          MoxtonMapControl(
+                            child: TextButton.icon(
+                              onPressed: () => identityReauthenticate(context),
+                              icon: const Icon(Icons.login),
+                              label: Text(strings.text('failureAuth')),
+                            ),
+                          )
+                        else
+                          MoxtonInlineAlert(
+                            message: issue == null
+                                ? null
+                                : strings.text(issue.messageKey),
+                            onRetry: () =>
+                                unawaited(_refresh(showSpinner: true)),
+                          ),
                       ],
                     );
                   },
@@ -2104,6 +2098,11 @@ final _mapTaskRefresh = FutureProvider.autoDispose.family<void, RanchScope>((
   ref,
   scope,
 ) async {
+  if (!ref.watch(ranchIdentityStartupProvider).hasValue ||
+      !ref.watch(ranchCloudAuthorizedProvider) ||
+      ref.watch(ranchInternetProvider).valueOrNull != true) {
+    return;
+  }
   ref.watch(ranchZoneMapRefreshProvider(scope));
   final member = ref.watch(activeRanchMembershipProvider);
   if (member == null ||

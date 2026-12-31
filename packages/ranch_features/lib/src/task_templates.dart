@@ -10,6 +10,9 @@ import 'package:ranch_ui/ranch_ui.dart';
 
 import 'field_photo.dart';
 import 'ranch_database_provider.dart';
+import 'zone_repository.dart';
+
+part 'ranch_task_templates.dart';
 
 /// 牧场任务内置高频模板定义（固定 9 项，与牧场业务标准字段严格一致）。
 class FarmTaskTemplate {
@@ -152,6 +155,7 @@ class FarmTaskDraft {
     required this.targetId,
     required this.weatherSensitive,
     required this.notes,
+    this.qtyUnit = '',
   });
 
   final String title;
@@ -160,7 +164,7 @@ class FarmTaskDraft {
   final String targetType;
   final String? targetId;
   final bool weatherSensitive;
-  final String notes;
+  final String notes, qtyUnit;
 }
 
 /// 套用内置任务模板并执行关键目标防呆：
@@ -170,6 +174,28 @@ FarmTaskDraft applyFarmTaskTemplate({
   required FarmTaskDraft current,
   required FarmTaskTemplate template,
   required RanchStrings strings,
+  String? initialTargetType,
+  String? initialTargetId,
+}) {
+  return applyTaskDraft(
+    current: current,
+    template: FarmTaskDraft(
+      title: strings.text(template.titleKey),
+      taskCategory: template.taskCategory,
+      activityCode: template.activityCode,
+      targetType: template.defaultTargetType,
+      targetId: null,
+      weatherSensitive: template.weatherSensitive,
+      notes: strings.text(template.notesKey),
+    ),
+    initialTargetType: initialTargetType,
+    initialTargetId: initialTargetId,
+  );
+}
+
+FarmTaskDraft applyTaskDraft({
+  required FarmTaskDraft current,
+  required FarmTaskDraft template,
   String? initialTargetType,
   String? initialTargetId,
 }) {
@@ -184,19 +210,20 @@ FarmTaskDraft applyFarmTaskTemplate({
     nextTargetType = initialTargetType;
     nextTargetId = initialTargetId;
   } else {
-    nextTargetType = template.defaultTargetType;
+    nextTargetType = template.targetType;
     nextTargetId = current.targetType == nextTargetType
         ? current.targetId
         : null;
   }
   return FarmTaskDraft(
-    title: strings.text(template.titleKey),
+    title: template.title,
+    qtyUnit: template.qtyUnit.isEmpty ? current.qtyUnit : template.qtyUnit,
     taskCategory: template.taskCategory,
     activityCode: template.activityCode,
     targetType: nextTargetType,
     targetId: nextTargetId,
     weatherSensitive: template.weatherSensitive,
-    notes: strings.text(template.notesKey),
+    notes: template.notes,
   );
 }
 
@@ -314,7 +341,7 @@ class FarmTaskFormSheet extends ConsumerStatefulWidget {
 class FarmTaskFormSheetState extends ConsumerState<FarmTaskFormSheet> {
   final _uuid = newFieldUuid();
   late final TextEditingController _title;
-  late final TextEditingController _notes;
+  late final TextEditingController _notes, _unit;
   late String _taskCategory;
   late String _activityCode;
   late String _targetType;
@@ -345,6 +372,7 @@ class FarmTaskFormSheetState extends ConsumerState<FarmTaskFormSheet> {
     super.initState();
     final existing = widget.existingTask;
     _title = TextEditingController(text: existing?['title'] as String? ?? '');
+    _unit = TextEditingController(text: existing?['qty_unit'] as String? ?? '');
     _notes = TextEditingController(text: existing?['notes'] as String? ?? '');
     final rawCategory = existing?['task_category'] as String?;
     _taskCategory =
@@ -378,6 +406,7 @@ class FarmTaskFormSheetState extends ConsumerState<FarmTaskFormSheet> {
   void dispose() {
     _title.dispose();
     _notes.dispose();
+    _unit.dispose();
     super.dispose();
   }
 
@@ -525,27 +554,54 @@ class FarmTaskFormSheetState extends ConsumerState<FarmTaskFormSheet> {
     publish();
   }
 
+  FarmTaskDraft get _draft => FarmTaskDraft(
+    title: _title.text,
+    taskCategory: _taskCategory,
+    activityCode: _activityCode,
+    targetType: _targetType,
+    targetId: _targetId,
+    weatherSensitive: _weatherSensitive,
+    notes: _notes.text,
+    qtyUnit: _unit.text,
+  );
+
   void _applyTemplate(FarmTaskTemplate template) {
-    final strings = RanchStrings.of(context);
-    final next = applyFarmTaskTemplate(
-      current: FarmTaskDraft(
-        title: _title.text,
-        taskCategory: _taskCategory,
-        activityCode: _activityCode,
-        targetType: _targetType,
-        targetId: _targetId,
-        weatherSensitive: _weatherSensitive,
-        notes: _notes.text,
+    _fill(
+      template.id,
+      applyFarmTaskTemplate(
+        current: _draft,
+        template: template,
+        strings: RanchStrings.of(context),
+        initialTargetType: _hasLockedInitialTarget
+            ? widget.initialTargetType
+            : null,
+        initialTargetId: _hasLockedInitialTarget
+            ? widget.initialTargetId
+            : null,
       ),
-      template: template,
-      strings: strings,
-      initialTargetType: _hasLockedInitialTarget
-          ? widget.initialTargetType
-          : null,
-      initialTargetId: _hasLockedInitialTarget ? widget.initialTargetId : null,
     );
+  }
+
+  void _applyCustom(RanchTaskTemplate item) {
+    _fill(
+      item.id,
+      applyTaskDraft(
+        current: _draft,
+        template: item.draft,
+        initialTargetType: _hasLockedInitialTarget
+            ? widget.initialTargetType
+            : null,
+        initialTargetId: _hasLockedInitialTarget
+            ? widget.initialTargetId
+            : null,
+      ),
+    );
+  }
+
+  void _fill(String id, FarmTaskDraft next) {
     setState(() {
-      _selectedTemplateId = template.id;
+      _selectedTemplateId = id;
+      _unit.text = next.qtyUnit;
       _title.text = next.title;
       _taskCategory = next.taskCategory;
       _activityCode = next.activityCode;
@@ -581,6 +637,10 @@ class FarmTaskFormSheetState extends ConsumerState<FarmTaskFormSheet> {
       _setError('taskTitleRequired');
       return;
     }
+    if (title.runes.length > 120) {
+      _setError('taskTitleLimit');
+      return;
+    }
     if (_targetType != 'NONE' && (_targetId == null || _targetId!.isEmpty)) {
       _setError('taskTargetRequired');
       return;
@@ -599,6 +659,8 @@ class FarmTaskFormSheetState extends ConsumerState<FarmTaskFormSheet> {
         if (!isEditing) 'client_uuid': _uuid,
         if (isEditing) 'version': widget.existingTask!['version'],
         'task_category': _taskCategory,
+        if (isEditing || _unit.text.trim().isNotEmpty)
+          'qty_unit': _unit.text.trim(),
         if (isEditing || _activityCode.isNotEmpty)
           'activity_code': _activityCode,
         'target_type': _targetType,
@@ -671,6 +733,8 @@ class FarmTaskFormSheetState extends ConsumerState<FarmTaskFormSheet> {
         !canCreateFarmTask(ref.watch(activeRanchMembershipProvider))) {
       return Text(tr('permissionDenied'));
     }
+    final templates = ref.watch(_templates(widget.scope));
+    final writable = ref.watch(_templateWrite(widget.scope));
     final locale = Localizations.localeOf(context);
     String formatDate(DateTime date) => locale.languageCode == 'zh'
         ? _isoDate(date)
@@ -689,13 +753,79 @@ class FarmTaskFormSheetState extends ConsumerState<FarmTaskFormSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            TextButton.icon(
+              key: const ValueKey('task-template-save'),
+              icon: const Icon(Icons.bookmark_add_outlined),
+              onPressed: !writable || _saving
+                  ? null
+                  : () {
+                      if (_title.text.trim().isEmpty) {
+                        _setError('taskTitleRequired');
+                        return;
+                      }
+                      _editTemplate(
+                        context,
+                        widget.scope,
+                        RanchTaskTemplate('', '', _draft),
+                      );
+                    },
+              label: Text(tr('templateSave')),
+            ),
+            TextButton(
+              key: const ValueKey('task-template-manage'),
+              onPressed: !writable || _saving
+                  ? null
+                  : () => showMoxtonSheet<void>(
+                      context,
+                      (_) =>
+                          RanchTemplateList(scope: widget.scope, manage: true),
+                      title: tr('templateCustom'),
+                    ),
+              child: Text(tr('templateManage')),
+            ),
+          ],
+        ),
+        if (!writable || templates.error != null)
+          Text(
+            tr(!writable ? 'templateOnline' : templates.error!),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         if (!_isEditing) ...[
+          if (templates.rows.isNotEmpty) ...[
+            Text(
+              tr('templateCustom'),
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            MoxtonEdgeFadeScroll(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final item in templates.rows)
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          end: MoxtonSpacing.iconGap,
+                        ),
+                        child: MoxtonZoneTab(
+                          key: ValueKey('task-template-custom-${item.id}'),
+                          icon: Icons.bookmark_outline,
+                          label: item.name,
+                          selected: _selectedTemplateId == item.id,
+                          onTap: () => _applyCustom(item),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           Text(
             tr('taskTemplatesLabel'),
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: MoxtonColors.textMuted,
-              fontWeight: FontWeight.w600,
-            ),
+            style: Theme.of(context).textTheme.labelMedium,
           ),
           const SizedBox(height: MoxtonSpacing.inline),
           MoxtonEdgeFadeScroll(
@@ -794,6 +924,17 @@ class FarmTaskFormSheetState extends ConsumerState<FarmTaskFormSheet> {
             ),
           ],
         ],
+        gap,
+        TextFormField(
+          key: const ValueKey('farm-task-unit'),
+          controller: _unit,
+          enabled: !_saving,
+          maxLength: 16,
+          decoration: InputDecoration(
+            labelText: tr('taskUnit'),
+            counterText: '',
+          ),
+        ),
         gap,
         Row(
           children: [

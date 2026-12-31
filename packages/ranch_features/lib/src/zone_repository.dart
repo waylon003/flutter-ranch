@@ -54,21 +54,70 @@ final ranchInternetProvider = StreamProvider.autoDispose<bool>((ref) {
   return controller.stream;
 });
 
-/// 分区栏和地图共用一次刷新。收起地图后，首页仍能在恢复联网时更新分区。
+enum ZoneRefreshIssue {
+  network('mapNetworkError'),
+  unauthorized('failureAuth'),
+  forbidden('mapForbidden'),
+  server('mapServerError'),
+  parse('mapInvalidData'),
+  storage('mapStorageError'),
+  unknown('failureGeneric');
+
+  const ZoneRefreshIssue(this.messageKey);
+  final String messageKey;
+  static ZoneRefreshIssue classify(Object error) => switch (error) {
+    RanchFailure(kind: FailureKind.network) || TimeoutException() => network,
+    RanchFailure(kind: FailureKind.unauthorized) => unauthorized,
+    RanchFailure(kind: FailureKind.forbidden) => forbidden,
+    RanchFailure(kind: FailureKind.server) => server,
+    FormatException() || TypeError() => parse,
+    _ => unknown,
+  };
+}
+
+ZoneRefreshIssue _reportZoneFailure(
+  String stage,
+  Object error, {
+  bool local = false,
+}) {
+  final issue = local
+      ? ZoneRefreshIssue.storage
+      : ZoneRefreshIssue.classify(error);
+  // Release 也记录阶段与固定错误码，不输出响应体、ID、令牌或原始异常。
+  debugPrint(
+    jsonEncode({'event': 'map_refresh', 'stage': stage, 'code': issue.name}),
+  );
+  return issue;
+}
+
+Future<T> _zoneStorage<T>(String stage, Future<T> Function() action) async {
+  try {
+    return await action();
+  } catch (error) {
+    if (error is RanchFailure) rethrow;
+    throw _reportZoneFailure(stage, error, local: true);
+  }
+}
+
+/// 首刷、重连、定时和手动刷新共享结果。依赖布尔授权状态，正常令牌轮换不重启请求。
 final ranchHomeZoneRefreshProvider = FutureProvider.autoDispose
-    .family<void, RanchScope>((ref, scope) async {
-      final online = ref.watch(
-        ranchInternetProvider.select((state) => state.asData?.value == true),
-      );
-      if (online) {
-        final repository = ref.watch(ranchZoneRepositoryProvider);
-        var active = true;
-        ref.onDispose(() => active = false);
-        await repository.refresh(scope);
-        if (!active) return;
-        ref.invalidate(ranchZoneMapContextProvider(scope));
-        await repository.refreshMapSummary(scope);
+    .family<ZoneMapSummary?, RanchScope>((ref, scope) async {
+      final startup = ref.watch(ranchIdentityStartupProvider);
+      if (!startup.hasValue || ref.watch(activeRanchScopeProvider) != scope) {
+        return null;
       }
+      if (!ref.watch(ranchCloudAuthorizedProvider)) {
+        throw _reportZoneFailure(
+          'identity',
+          const RanchFailure(FailureKind.unauthorized),
+        );
+      }
+      final online = ref.watch(
+        ranchInternetProvider.select((s) => s.valueOrNull),
+      );
+      if (online != true) return null;
+      ref.watch(ranchZoneMapRefreshProvider(scope));
+      return ref.watch(ranchZoneRepositoryProvider).refreshAll(scope);
     });
 
 class ZoneMapFlockSummary {
@@ -279,10 +328,16 @@ class ZoneMapSummary {
 
 final ranchZoneListRefreshProvider = Provider.autoDispose
     .family<Future<void> Function(), RanchScope>((ref, scope) {
-      final repository = ref.watch(ranchZoneRepositoryProvider);
       return () async {
-        await repository.refresh(scope);
-        await repository.refreshMapSummary(scope);
+        if (ref.read(ranchInternetProvider).valueOrNull != true) {
+          ref.invalidate(ranchInternetProvider);
+        }
+        try {
+          ref.invalidate(ranchHomeZoneRefreshProvider(scope));
+          await ref.read(ranchHomeZoneRefreshProvider(scope).future);
+        } on ZoneRefreshIssue {
+          // 错误由首页与地图共同监听，后续任一轮成功都会清除。
+        }
       };
     });
 
@@ -299,58 +354,33 @@ class ZoneMapContext {
 }
 
 final ranchZoneMapContextProvider = FutureProvider.autoDispose
-    .family<ZoneMapContext, RanchScope>(
-      (ref, scope) => ref
-          .watch(ranchZoneMapRefreshProvider(scope))
-          .when(
-            data: (_) =>
-                ref.watch(ranchZoneRepositoryProvider).loadMapContext(scope),
-            loading: () =>
-                ref.watch(ranchZoneRepositoryProvider).loadMapContext(scope),
-            error: (_, _) =>
-                ref.watch(ranchZoneRepositoryProvider).loadMapContext(scope),
-          ),
-    );
+    .family<ZoneMapContext, RanchScope>((ref, scope) {
+      final refresh = ref.watch(ranchHomeZoneRefreshProvider(scope));
+      final repo = ref.watch(ranchZoneRepositoryProvider);
+      return refresh.asData?.value != null
+          ? repo.loadMapContext(scope)
+          : repo.readCachedMapContext(scope);
+    });
 
 final ranchZoneMapSummaryProvider = FutureProvider.autoDispose
-    .family<ZoneMapSummary, RanchScope>(
-      (ref, scope) => ref
-          .watch(ranchZoneMapRefreshProvider(scope))
-          .when(
-            data: (_) =>
-                ref.watch(ranchZoneRepositoryProvider).loadMapSummary(scope),
-            loading: () =>
-                ref.watch(ranchZoneRepositoryProvider).loadMapSummary(scope),
-            error: (_, _) =>
-                ref.watch(ranchZoneRepositoryProvider).loadMapSummary(scope),
-          ),
-    );
+    .family<ZoneMapSummary?, RanchScope>((ref, scope) async {
+      final refresh = ref.watch(ranchHomeZoneRefreshProvider(scope));
+      return refresh.valueOrNull ??
+          await ref
+              .watch(ranchZoneRepositoryProvider)
+              .readCachedMapSummary(scope);
+    });
 
+// 定时器只发布刷新信号，不独立取数或吞掉异常。
 final ranchZoneMapRefreshProvider = StreamProvider.autoDispose
     .family<int, RanchScope>((ref, scope) {
       final controller = StreamController<int>();
-      var active = true, tick = 0, running = false;
+      var tick = 0;
       Future<void> refresh() async {
-        if (!active ||
-            running ||
-            WidgetsBinding.instance.lifecycleState !=
+        if (!controller.isClosed &&
+            WidgetsBinding.instance.lifecycleState ==
                 AppLifecycleState.resumed) {
-          return;
-        }
-        running = true;
-        try {
-          final repository = ref.read(ranchZoneRepositoryProvider);
-          await repository.refresh(scope);
-          try {
-            await repository.refreshMapSummary(scope);
-          } finally {
-            // 即使汇总接口失败，也要让地图读到已保存的分区用途。
-            if (active) controller.add(++tick);
-          }
-        } on Object {
-          // loadMapSummary returns the most recently cached response when offline.
-        } finally {
-          running = false;
+          controller.add(++tick);
         }
       }
 
@@ -361,7 +391,6 @@ final ranchZoneMapRefreshProvider = StreamProvider.autoDispose
         (_) => refresh(),
       );
       ref.onDispose(() {
-        active = false;
         timer.cancel();
         WidgetsBinding.instance.removeObserver(observer);
         unawaited(controller.close());
@@ -476,89 +505,126 @@ class RanchZoneRepository {
     };
   }
 
+  final _inFlight = <RanchScope, Future<ZoneMapSummary>>{};
+
+  Future<ZoneMapSummary> refreshAll(RanchScope scope) => _inFlight.putIfAbsent(
+    scope,
+    () => _refreshAll(scope).whenComplete(() {
+      _inFlight.remove(scope);
+    }),
+  );
+
+  Future<ZoneMapSummary> _refreshAll(RanchScope scope) async {
+    var stage = 'zones';
+    try {
+      await refresh(scope);
+      stage = 'map-summary';
+      return await refreshMapSummary(scope);
+    } on ZoneRefreshIssue {
+      rethrow;
+    } catch (error) {
+      throw _reportZoneFailure(stage, error);
+    }
+  }
+
   Future<void> refresh(RanchScope scope) async {
     // 只对发出请求时就存在、且等待期间未变化的分区执行缺项删除。
-    final before = await _versions(scope);
-    final response = await client.request(
-      'GET',
-      '/ranches/${scope.ranchId}/zones',
-      scope: scope,
-    );
-    final zones = (jsonDecode(response.body) as List)
+    final before = await _zoneStorage('zones.read', () => _versions(scope));
+    final response = await client
+        .request('GET', '/ranches/${scope.ranchId}/zones', scope: scope)
+        .timeout(const Duration(seconds: 45));
+    final zones = (jsonDecode(utf8.decode(response.bodyBytes)) as List)
         .cast<Map<String, dynamic>>();
+    // 在写事务外完整校验，防止将缺字段、错误类型或时间格式归为存储故障。
+    final rows = <String, LocalZonesCompanion>{};
     final zoneMeta = <String, String>{};
     for (final zone in zones) {
-      final id = zone['id'] as String?;
+      final row = _zoneRow(scope, zone);
+      final id = row.zoneId.value;
+      rows[id] = row;
+      if (zone['land_use'] != null && zone['land_use'] is! String) {
+        throw const FormatException();
+      }
       final enterpriseId = zone['enterprise_id'] as String?;
-      if (id != null && enterpriseId != null && enterpriseId.isNotEmpty) {
+      if (enterpriseId != null && enterpriseId.isNotEmpty) {
         zoneMeta[id] = enterpriseId;
       }
     }
     // 网络或解析错误不会清掉之前已保存的数据。
-    await database.transaction(() async {
-      final current = await _versions(scope);
-      final landUses = await _readLandUses(scope);
-      final batches =
-          await (database.select(database.localBatches)..where(
-                (r) =>
-                    r.accountId.equals(scope.userId) &
-                    r.ranchId.equals(scope.ranchId),
-              ))
-              .get();
-      final devices =
-          await (database.select(database.localDevices)..where(
-                (r) =>
-                    r.accountId.equals(scope.userId) &
-                    r.ranchId.equals(scope.ranchId),
-              ))
-              .get();
-      final flocks =
-          await (database.select(database.localFlocks)..where(
-                (r) =>
-                    r.accountId.equals(scope.userId) &
-                    r.ranchId.equals(scope.ranchId),
-              ))
-              .get();
-      final referenced = {
-        ...batches.map((b) => b.zoneId),
-        ...devices.map((d) => d.zoneId),
-        ...flocks.map((f) => f.zoneId),
-      };
-      final incoming = zones.map((z) => z['id']).toSet();
-      for (final zone in zones) {
-        final id = zone['id'] as String;
-        // 先前的列表不能恢复已由其他操作删除的分区。
-        if (before.containsKey(id) && !current.containsKey(id)) continue;
-        if ((current[id] ?? -1) > (zone['version'] as int)) continue;
-        await _cache(scope, zone);
-        _setLandUse(landUses, zone);
-      }
-      for (final id in before.keys) {
-        if (before[id] != current[id] ||
-            incoming.contains(id) ||
-            referenced.contains(id)) {
-          continue;
+    await _zoneStorage(
+      'zones.write',
+      () => database.transaction(() async {
+        final current = await _versions(scope);
+        final landUses = await _readLandUses(scope);
+        final batches =
+            await (database.select(database.localBatches)..where(
+                  (r) =>
+                      r.accountId.equals(scope.userId) &
+                      r.ranchId.equals(scope.ranchId),
+                ))
+                .get();
+        final devices =
+            await (database.select(database.localDevices)..where(
+                  (r) =>
+                      r.accountId.equals(scope.userId) &
+                      r.ranchId.equals(scope.ranchId),
+                ))
+                .get();
+        final flocks =
+            await (database.select(database.localFlocks)..where(
+                  (r) =>
+                      r.accountId.equals(scope.userId) &
+                      r.ranchId.equals(scope.ranchId),
+                ))
+                .get();
+        final referenced = {
+          ...batches.map((b) => b.zoneId),
+          ...devices.map((d) => d.zoneId),
+          ...flocks.map((f) => f.zoneId),
+        };
+
+        for (final zone in zones) {
+          final id = zone['id'] as String;
+          // 先前的列表不能恢复已由其他操作删除的分区。
+          if (before.containsKey(id) && !current.containsKey(id)) continue;
+          if ((current[id] ?? -1) > (zone['version'] as int)) continue;
+          await _cache(rows[id]!);
+          _setLandUse(landUses, zone);
         }
-        landUses.remove(id);
-        await (database.delete(database.localZones)..where(
-              (r) =>
-                  r.accountId.equals(scope.userId) &
-                  r.ranchId.equals(scope.ranchId) &
-                  r.zoneId.equals(id),
-            ))
-            .go();
-      }
-      await database.putCloudCache(scope, _zoneMetaKey(scope), zoneMeta);
-      await database.putCloudCache(scope, _landUseKey, landUses);
-    });
+        for (final id in before.keys) {
+          if (before[id] != current[id] ||
+              rows.containsKey(id) ||
+              referenced.contains(id)) {
+            continue;
+          }
+          landUses.remove(id);
+          await (database.delete(database.localZones)..where(
+                (r) =>
+                    r.accountId.equals(scope.userId) &
+                    r.ranchId.equals(scope.ranchId) &
+                    r.zoneId.equals(id),
+              ))
+              .go();
+        }
+        await database.putCloudCache(scope, _zoneMetaKey(scope), zoneMeta);
+        await database.putCloudCache(scope, _landUseKey, landUses);
+      }),
+    );
   }
 
   // LocalZone 没有用途列，按账号和牧场将用途与分区轮廓在同一事务内保存。
   static const _landUseKey = 'zone-land-use';
 
   Future<Map<String, String>> _readLandUses(RanchScope scope) async {
-    final raw = await database.readCloudCache(scope, _landUseKey);
-    return raw is Map ? Map<String, String>.from(raw) : {};
+    try {
+      final raw = await database.readCloudCache(scope, _landUseKey);
+      return raw is Map ? Map<String, String>.from(raw) : {};
+    } catch (error) {
+      if (error is! FormatException && error is! TypeError) rethrow;
+      // 可重建的用途缓存不应永久阻断整批分区更新。待同步记录和草稿独立保存。
+      _reportZoneFailure('land-use.cache', error, local: true);
+      return {};
+    }
   }
 
   void _setLandUse(Map<String, String> landUses, Map<String, dynamic> zone) {
@@ -577,7 +643,7 @@ class RanchZoneRepository {
     ZoneDraft? savedDraft,
     String? draftZoneId,
   }) => database.transaction(() async {
-    await _cache(scope, zone);
+    await _cache(_zoneRow(scope, zone));
     if (savedDraft != null) {
       await clearDraft(scope, draftZoneId, ifUnchanged: savedDraft);
     }
@@ -595,7 +661,14 @@ class RanchZoneRepository {
       'zone-enterprise-meta:${scope.ranchId}';
   static String _mapEnterprisesKey(RanchScope scope) =>
       'zone-map-enterprises:${scope.ranchId}';
-  Future<ZoneMapContext> loadMapContext(RanchScope scope) async {
+  Future<ZoneMapContext> readCachedMapContext(RanchScope scope) =>
+      _mapContext(scope, online: false);
+  Future<ZoneMapContext> loadMapContext(RanchScope scope) =>
+      _mapContext(scope, online: true);
+  Future<ZoneMapContext> _mapContext(
+    RanchScope scope, {
+    required bool online,
+  }) async {
     final zoneMetaRaw = await database.readCloudCache(
       scope,
       _zoneMetaKey(scope),
@@ -611,20 +684,25 @@ class RanchZoneRepository {
       }
     }
 
-    List<Map<String, dynamic>> enterprises = const [];
-    try {
-      final res = await client.request(
-        'GET',
-        '/ranches/${scope.ranchId}/enterprises',
-        scope: scope,
-      );
-      final parsed = (jsonDecode(res.body) as List)
-          .whereType<Map>()
-          .map((e) => e.cast<String, dynamic>())
-          .toList(growable: false);
-      enterprises = parsed;
-      await database.putCloudCache(scope, _mapEnterprisesKey(scope), parsed);
-    } on Object {
+    List<Map<String, dynamic>>? enterprises;
+    if (online) {
+      try {
+        final res = await client.request(
+          'GET',
+          '/ranches/${scope.ranchId}/enterprises',
+          scope: scope,
+        );
+        final parsed = (jsonDecode(res.body) as List)
+            .whereType<Map>()
+            .map((e) => e.cast<String, dynamic>())
+            .toList(growable: false);
+        enterprises = parsed;
+        await database.putCloudCache(scope, _mapEnterprisesKey(scope), parsed);
+      } on Object catch (error) {
+        _reportZoneFailure('enterprises', error);
+      }
+    }
+    if (enterprises == null) {
       final cached = await database.readCloudCache(
         scope,
         _mapEnterprisesKey(scope),
@@ -638,7 +716,7 @@ class RanchZoneRepository {
     }
 
     final enterpriseCategories = <String, String>{};
-    for (final enterprise in enterprises) {
+    for (final enterprise in enterprises ?? const <Map<String, dynamic>>[]) {
       final id = enterprise['id'] as String?;
       final category = enterprise['category'] as String?;
       if (id != null && category != null && category.isNotEmpty) {
@@ -654,11 +732,15 @@ class RanchZoneRepository {
   }
 
   Future<ZoneMapSummary?> readCachedMapSummary(RanchScope scope) async {
-    final cached = await database.readCloudCache(scope, _mapSummaryKey(scope));
-    if (cached is! Map) return null;
     try {
-      return ZoneMapSummary.fromJson(cached.cast<String, dynamic>());
-    } on Object {
+      final cached = await database.readCloudCache(
+        scope,
+        _mapSummaryKey(scope),
+      );
+      if (cached == null) return null;
+      return ZoneMapSummary.fromJson(cached as Map<String, dynamic>);
+    } catch (error) {
+      _reportZoneFailure('map-summary.cache', error, local: true);
       return null;
     }
   }
@@ -674,22 +756,28 @@ class RanchZoneRepository {
   }
 
   Future<ZoneMapSummary> refreshMapSummary(RanchScope scope) async {
-    final response = await client.request(
-      'GET',
-      '/ranches/${scope.ranchId}/zones/map-summary',
-      scope: scope,
-    );
-    final json = (jsonDecode(response.body) as Map).cast<String, dynamic>();
+    final response = await client
+        .request(
+          'GET',
+          '/ranches/${scope.ranchId}/zones/map-summary',
+          scope: scope,
+        )
+        .timeout(const Duration(seconds: 45));
+    final json =
+        jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
     final summary = ZoneMapSummary.fromJson(json);
-    await database.putCloudCache(
-      scope,
-      _mapSummaryKey(scope),
-      summary.toJson(),
+    await _zoneStorage(
+      'map-summary.write',
+      () => database.putCloudCache(
+        scope,
+        _mapSummaryKey(scope),
+        summary.toJson(),
+      ),
     );
     return summary;
   }
 
-  Future<void> _cache(RanchScope scope, Map<String, dynamic> zone) async {
+  LocalZonesCompanion _zoneRow(RanchScope scope, Map<String, dynamic> zone) {
     if (zone['ranch_id'] != scope.ranchId) {
       throw const RanchFailure(
         FailureKind.forbidden,
@@ -697,7 +785,7 @@ class RanchZoneRepository {
       );
     }
     final version = zone['version'] as int;
-    final row = LocalZonesCompanion.insert(
+    return LocalZonesCompanion.insert(
       accountId: scope.userId,
       ranchId: scope.ranchId,
       zoneId: zone['id'] as String,
@@ -710,6 +798,10 @@ class RanchZoneRepository {
       version: version,
       updatedAt: DateTime.parse(zone['updated_at'] as String),
     );
+  }
+
+  Future<void> _cache(LocalZonesCompanion row) async {
+    final version = row.version.value;
     // 列表、改名和边界保存可能乱序返回，写入时原子比较服务端版本。
     await database
         .into(database.localZones)

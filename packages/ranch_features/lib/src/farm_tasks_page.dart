@@ -206,6 +206,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
       final denied = Center(child: Text(tr('permissionDenied')));
       return widget.embedded ? denied : Scaffold(body: denied);
     }
+    ref.watch(ranchTemplateCacheProvider(scope));
     final tasks = ref.watch(farmTasksProvider(scope));
     final mutations = ref.watch(_changesProvider(scope));
     final changes = <String, OfflineFieldQueueData>{};
@@ -304,6 +305,7 @@ class _FarmTasksPageState extends ConsumerState<FarmTasksPage> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: listPadding,
               children: [
+                if (!canCreateFarmTask(member)) RanchTemplateList(scope: scope),
                 if (_notice != null && visible.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: MoxtonSpacing.tight),
