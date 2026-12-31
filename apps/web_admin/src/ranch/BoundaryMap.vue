@@ -2265,11 +2265,11 @@ g:has(> .insert:hover) > .midpoint-handle {
 </style>
 <style>
 .float-panel {
-  background: rgba(255, 254, 251, 0.96);
+  background: var(--float-bg);
   backdrop-filter: blur(16px);
-  border: 1px solid #fff9;
+  border: 1px solid var(--float-border);
   border-radius: 14px;
-  box-shadow: 0 3px 18px #15120f2b;
+  box-shadow: var(--shadow-float);
   color: var(--ink);
 }
 body:has(.geo-view.fullscreen) {

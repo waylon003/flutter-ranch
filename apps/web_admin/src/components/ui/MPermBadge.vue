@@ -33,12 +33,12 @@ const props = withDefaults(defineProps<{
 
 const { t } = useI18n()
 
-const TONE_MAP: Record<PermBadgeTone, { color: string; textColor: string; borderColor: string }> = {
-  accent: { color: '#FFF3E8', textColor: '#A7450C', borderColor: '#F6D3B3' },
-  info: { color: '#EBF4FA', textColor: '#1D5F8A', borderColor: '#CBE0EE' },
-  warning: { color: '#FEF3C7', textColor: '#B45309', borderColor: '#F5D98A' },
-  success: { color: '#EAF7F0', textColor: '#1E7A50', borderColor: '#C5E6D4' },
-  neutral: { color: '#F0EFEA', textColor: '#57534E', borderColor: '#E3E1DC' },
+const TYPE_MAP: Record<PermBadgeTone, 'primary' | 'info' | 'warning' | 'success' | 'default'> = {
+  accent: 'primary',
+  info: 'info',
+  warning: 'warning',
+  success: 'success',
+  neutral: 'default',
 }
 
 const summaryLines = computed(() => {
@@ -104,8 +104,8 @@ const chips = computed<BadgeChip[]>(() => {
         <NTag
           class="m-perm-badge"
           :size="size"
+          :type="TYPE_MAP[chip.tone]"
           round
-          :color="TONE_MAP[chip.tone]"
         >
           {{ chip.label }}
         </NTag>
@@ -143,10 +143,11 @@ const chips = computed<BadgeChip[]>(() => {
 }
 .m-perm-tooltip__title {
   font-weight: 600;
-  color: #FFFFFF;
+  color: inherit;
   margin-bottom: 2px;
 }
 .m-perm-tooltip__line {
-  color: #E7E5E4;
+  color: inherit;
+  opacity: 0.86;
 }
 </style>

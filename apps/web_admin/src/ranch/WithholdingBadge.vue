@@ -42,7 +42,7 @@ const labelText = computed(() =>
   border-radius: 999px;
   background: var(--danger-bg);
   color: var(--danger);
-  border: 1px solid rgba(194, 53, 43, 0.28);
+  border: 1px solid var(--danger-border);
   font-size: 11.5px;
   font-weight: 650;
   line-height: 1.25;
@@ -51,7 +51,7 @@ const labelText = computed(() =>
 }
 .whp-badge.is-compact {
   padding: 1px;
-  border-color: rgba(194, 53, 43, 0.35);
+  border-color: var(--danger-border);
 }
 .whp-badge__mark {
   display: inline-grid;

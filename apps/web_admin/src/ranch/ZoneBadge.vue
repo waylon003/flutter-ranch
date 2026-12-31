@@ -37,19 +37,23 @@ defineProps<{
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
+  min-height: 32px;
   max-width: 100%;
-  padding: 0 7px;
+  padding: 3px 10px 3px 8px;
   border-radius: 999px;
   background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
   color: var(--ink);
+  font-size: 13px;
   text-decoration: none;
   vertical-align: middle;
+  transition: background-color 150ms var(--ease-ui), border-color 150ms var(--ease-ui), color 150ms var(--ease-ui);
 }
 .zone-badge[href]:hover {
   background: var(--brand-accent-soft);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  border-color: var(--brand-accent-border);
+  color: var(--accent-text);
+  text-decoration: none;
 }
 .zone-badge > span {
   min-width: 0;

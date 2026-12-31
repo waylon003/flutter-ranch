@@ -278,8 +278,9 @@ defineExpose({ upload })
   right: 7px;
   padding: 2px 7px;
   border-radius: 6px;
-  background: rgba(255, 253, 249, .94);
-  color: var(--action-primary);
+  background: var(--float-bg);
+  border: 1px solid var(--float-border);
+  color: var(--ink);
   font-size: 11px;
   font-weight: 500;
   pointer-events: none;

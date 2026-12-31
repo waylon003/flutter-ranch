@@ -1194,7 +1194,7 @@ onMounted(() => {
 .view-toggle__btn.is-active {
   background: var(--bg-surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+  box-shadow: var(--shadow-control);
 }
 .cal-pager {
   display: inline-flex;
@@ -1262,54 +1262,54 @@ onMounted(() => {
 /* Color tokens for the 4 calendar event categories */
 .is-movement .cal-type-pill__dot,
 .cal-event-chip.is-movement .cal-event-chip__dot {
-  background: #7C3AED;
+  background: var(--cal-move-dot);
 }
 .cal-type-pill.is-movement.is-active,
 .cal-event-chip.is-movement,
 .cal-week-card.is-movement,
 .cal-detail-badge.is-movement {
-  background: #F3EEFF;
-  border-color: #DDD6FE;
-  color: #5B21B6;
+  background: var(--cal-move-bg);
+  border-color: var(--cal-move-border);
+  color: var(--cal-move-text);
 }
 
 .is-task .cal-type-pill__dot,
 .cal-event-chip.is-task .cal-event-chip__dot {
-  background: #D96B1B;
+  background: var(--cal-task-dot);
 }
 .cal-type-pill.is-task.is-active,
 .cal-event-chip.is-task,
 .cal-week-card.is-task,
 .cal-detail-badge.is-task {
-  background: #FFF3E8;
-  border-color: #FAD7B8;
-  color: #A7450C;
+  background: var(--cal-task-bg);
+  border-color: var(--cal-task-border);
+  color: var(--cal-task-text);
 }
 
 .is-rainfall .cal-type-pill__dot,
 .cal-event-chip.is-rainfall .cal-event-chip__dot {
-  background: #1D5F8A;
+  background: var(--cal-rain-dot);
 }
 .cal-type-pill.is-rainfall.is-active,
 .cal-event-chip.is-rainfall,
 .cal-week-card.is-rainfall,
 .cal-detail-badge.is-rainfall {
-  background: #EBF4FA;
-  border-color: #BBDDF2;
-  color: #154B6E;
+  background: var(--cal-rain-bg);
+  border-color: var(--cal-rain-border);
+  color: var(--cal-rain-text);
 }
 
 .is-note .cal-type-pill__dot,
 .cal-event-chip.is-note .cal-event-chip__dot {
-  background: #57534E;
+  background: var(--cal-note-dot);
 }
 .cal-type-pill.is-note.is-active,
 .cal-event-chip.is-note,
 .cal-week-card.is-note,
 .cal-detail-badge.is-note {
-  background: #F0EFEA;
-  border-color: #D6D3CD;
-  color: #44403C;
+  background: var(--cal-note-bg);
+  border-color: var(--cal-note-border);
+  color: var(--cal-note-text);
 }
 
 .cal-skeleton {
@@ -1355,14 +1355,14 @@ onMounted(() => {
   min-width: 0;
 }
 .cal-day-cell.is-outside {
-  background: #FAF9F7;
+  background: var(--nav);
 }
 .cal-day-cell.is-outside .cal-day-num {
   color: var(--text-muted);
   opacity: 0.65;
 }
 .cal-day-cell.is-today {
-  background: #FFFCF8;
+  background: var(--brand-accent-soft);
 }
 .cal-day-head {
   display: flex;
@@ -1389,15 +1389,15 @@ onMounted(() => {
 }
 .cal-day-num.is-today {
   background: var(--action-primary);
-  color: var(--bg-surface);
+  color: #FFFFFF;
 }
 .cal-rain-badge {
   font-size: 11px;
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 999px;
-  background: #EBF4FA;
-  color: #154B6E;
+  background: var(--cal-rain-bg);
+  color: var(--cal-rain-text);
   font-variant-numeric: tabular-nums;
 }
 .cal-day-add-btn {
@@ -1505,7 +1505,7 @@ onMounted(() => {
 }
 .cal-week-col.is-today {
   border-color: var(--brand-accent);
-  box-shadow: 0 0 0 1px rgba(217, 107, 27, 0.14);
+  box-shadow: 0 0 0 1px var(--brand-accent-border);
 }
 .cal-week-head {
   display: flex;
@@ -1663,7 +1663,7 @@ onMounted(() => {
   background: var(--bg-surface);
   color: var(--ink);
   font-weight: 650;
-  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+  box-shadow: var(--shadow-control);
 }
 .field-error {
   margin: 6px 0 0;

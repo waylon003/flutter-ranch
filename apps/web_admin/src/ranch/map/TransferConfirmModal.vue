@@ -237,9 +237,9 @@ onUnmounted(() => {
   width: min(480px, 92vw);
   max-width: 92vw;
   border-radius: var(--radius-card);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-modal);
   overflow: hidden;
 }
 .tcm__head {
@@ -332,7 +332,7 @@ onUnmounted(() => {
   padding: 10px 12px;
   border-radius: 9px;
   background: var(--danger-bg);
-  border: 1px solid rgba(194, 53, 43, 0.34);
+  border: 1px solid var(--danger-border);
   color: var(--danger);
   font-size: 12.5px;
   line-height: 1.5;

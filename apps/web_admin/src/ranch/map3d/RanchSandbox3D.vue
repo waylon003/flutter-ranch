@@ -716,7 +716,7 @@ onUnmounted(dispose)
   position: absolute;
   inset: 0 var(--right-inset, 0px) 0 0;
   overflow: hidden;
-  background: #c4dfea;
+  background: var(--bg-canvas);
   z-index: 1;
 }
 canvas {
@@ -778,8 +778,8 @@ button:hover {
 }
 .tools [aria-pressed='true'],
 .unavailable button {
-  background: #135d50;
-  color: white;
+  background: var(--action-primary);
+  color: #FFFFFF;
 }
 .tag {
   position: absolute;

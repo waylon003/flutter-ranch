@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, h, ref, watch } from 'vue'
-import { NButton, NSkeleton, NSwitch, NTag, type DataTableColumns, type DataTableCreateSummary } from 'naive-ui'
+import { NButton, NSkeleton, NSwitch, NTag, useThemeVars, type DataTableColumns, type DataTableCreateSummary } from 'naive-ui'
 import type { EChartsCoreOption } from 'echarts/core'
 import { useI18n } from 'vue-i18n'
+import { useThemeMode } from '../../styles/themeMode'
+import { token } from '../../styles/theme'
 import Choice from '../../Choice.vue'
 import { MDataTable, renderNumCell } from '../../components/ui'
 import IconGlyph from '../IconGlyph.vue'
@@ -47,6 +49,8 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const themeVars = useThemeVars()
+const { isDark, accentPreset } = useThemeMode()
 const { api, download } = useRanch()
 const exportAction = useAction()
 const { busy, error, run } = useAction()
@@ -130,6 +134,9 @@ const budgetNet = computed(() =>
 )
 
 const chartOption = computed<EChartsCoreOption>(() => {
+  void isDark.value
+  void accentPreset.value
+  const tv = themeVars.value
   const months = report.value?.months ?? []
   const labels = months.map(m => formatMonthLabel(m.month_date))
   const costSections = visibleSections.value.filter(s => s !== 'INCOME')
@@ -149,14 +156,14 @@ const chartOption = computed<EChartsCoreOption>(() => {
       name: t('financeChartBudgetOut'),
       type: 'bar',
       barMaxWidth: 18,
-      itemStyle: { color: '#D6D3CD', borderRadius: [4, 4, 0, 0] },
+      itemStyle: { color: isDark.value ? '#3F3F46' : '#D4D4D8', borderRadius: [4, 4, 0, 0] },
       data: budgetOut,
     },
     {
       name: t('financeChartActualOut'),
       type: 'bar',
       barMaxWidth: 18,
-      itemStyle: { color: '#D96B1B', borderRadius: [4, 4, 0, 0] },
+      itemStyle: { color: tv.primaryColorSuppl, borderRadius: [4, 4, 0, 0] },
       data: actualOut,
     },
     {
@@ -165,8 +172,8 @@ const chartOption = computed<EChartsCoreOption>(() => {
       smooth: 0.2,
       symbol: 'circle',
       symbolSize: 6,
-      lineStyle: { color: '#1E7A50', width: 2 },
-      itemStyle: { color: '#1E7A50' },
+      lineStyle: { color: tv.successColor, width: 2 },
+      itemStyle: { color: tv.successColor },
       data: actualIn,
     },
   ]
@@ -178,8 +185,8 @@ const chartOption = computed<EChartsCoreOption>(() => {
       smooth: 0.2,
       symbol: 'circle',
       symbolSize: 5,
-      lineStyle: { color: '#1C1917', width: 2, type: 'dashed' },
-      itemStyle: { color: '#1C1917' },
+      lineStyle: { color: tv.textColor1, width: 2, type: 'dashed' },
+      itemStyle: { color: tv.textColor1 },
       data: netSeries,
     })
   }
@@ -188,9 +195,10 @@ const chartOption = computed<EChartsCoreOption>(() => {
     backgroundColor: 'transparent',
     tooltip: {
       trigger: 'axis',
-      backgroundColor: '#1C1917',
-      borderWidth: 0,
-      textStyle: { color: '#FAF9F7', fontSize: 12 },
+      backgroundColor: tv.popoverColor,
+      borderColor: tv.borderColor,
+      borderWidth: 1,
+      textStyle: { color: tv.textColor1, fontSize: 12 },
       valueFormatter: (value: unknown) => formatMoney(Number(value ?? 0), currency.value, locale.value),
     },
     legend: {
@@ -198,21 +206,21 @@ const chartOption = computed<EChartsCoreOption>(() => {
       left: 0,
       itemWidth: 12,
       itemHeight: 8,
-      textStyle: { color: '#57534E', fontSize: 12 },
+      textStyle: { color: tv.textColor2, fontSize: 12 },
     },
     grid: { left: 12, right: 16, top: 40, bottom: 10, containLabel: true },
     xAxis: {
       type: 'category',
       data: labels,
-      axisLine: { lineStyle: { color: '#ECEAE4' } },
+      axisLine: { lineStyle: { color: tv.dividerColor } },
       axisTick: { show: false },
-      axisLabel: { color: '#78716C', fontSize: 12 },
+      axisLabel: { color: tv.textColor3, fontSize: 12 },
     },
     yAxis: {
       type: 'value',
-      splitLine: { lineStyle: { color: 'rgba(23, 23, 23, 0.06)' } },
+      splitLine: { lineStyle: { color: token('chart-grid', tv.dividerColor) } },
       axisLabel: {
-        color: '#78716C',
+        color: tv.textColor3,
         fontSize: 11.5,
         formatter: (val: number) =>
           Math.abs(val) >= 1000 ? `${(val / 1000).toFixed(0)}k` : String(val),
@@ -223,10 +231,10 @@ const chartOption = computed<EChartsCoreOption>(() => {
 })
 
 const SECTION_DOT: Record<FinanceSection, string> = {
-  INCOME: '#1E7A50',
-  DIRECT_COST: '#D96B1B',
-  LABOUR: '#B45309',
-  OVERHEAD: '#57534E',
+  INCOME: 'var(--success)',
+  DIRECT_COST: 'var(--brand-accent)',
+  LABOUR: 'var(--warning)',
+  OVERHEAD: 'var(--text-secondary)',
 }
 
 const columns = computed<DataTableColumns<BvaRow>>(() => [
@@ -593,8 +601,8 @@ defineExpose({ reload: loadReport })
   border-radius: var(--radius-card);
 }
 .bva-kpi--highlight {
-  background: linear-gradient(180deg, #FFFFFF 0%, #FAF9F7 100%);
-  border-color: var(--border-default);
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
 }
 .bva-kpi__label {
   display: inline-flex;

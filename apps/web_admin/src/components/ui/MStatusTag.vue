@@ -62,12 +62,12 @@ const SEMANTIC_MAP: Record<string, StatusSemantic> = {
   neutral: 'neutral',
 }
 
-const PALETTE: Record<StatusSemantic, { color: string; textColor: string; dotColor: string }> = {
-  success: { color: '#EAF7F0', textColor: '#1E7A50', dotColor: '#1E7A50' },
-  warning: { color: '#FEF3C7', textColor: '#B45309', dotColor: '#D97706' },
-  danger: { color: '#FDECEC', textColor: '#C2352B', dotColor: '#C2352B' },
-  info: { color: '#EBF4FA', textColor: '#1D5F8A', dotColor: '#1D5F8A' },
-  neutral: { color: '#F0EFEA', textColor: '#57534E', dotColor: '#78716C' },
+const TYPE_MAP: Record<StatusSemantic, 'success' | 'warning' | 'error' | 'info' | 'default'> = {
+  success: 'success',
+  warning: 'warning',
+  danger: 'error',
+  info: 'info',
+  neutral: 'default',
 }
 
 const semantic = computed<StatusSemantic>(() => {
@@ -75,16 +75,7 @@ const semantic = computed<StatusSemantic>(() => {
   return SEMANTIC_MAP[key] ?? SEMANTIC_MAP[key.toUpperCase()] ?? 'neutral'
 })
 
-const tagColor = computed(() => {
-  const tone = PALETTE[semantic.value]
-  return {
-    color: tone.color,
-    textColor: tone.textColor,
-    borderColor: 'transparent',
-  }
-})
-
-const dotColor = computed(() => PALETTE[semantic.value].dotColor)
+const tagType = computed(() => TYPE_MAP[semantic.value])
 const isOffline = computed(() => props.status.toUpperCase() === 'OFFLINE_QUEUED')
 
 const displayLabel = computed(() => {
@@ -113,9 +104,9 @@ const displayLabel = computed(() => {
   <NTag
     class="m-status-tag"
     :size="size"
+    :type="tagType"
     :bordered="false"
     round
-    :color="tagColor"
   >
     <span class="m-status-tag__inner">
       <svg
@@ -134,7 +125,7 @@ const displayLabel = computed(() => {
         <path d="M4.5 11.5h7a2.5 2.5 0 0 0 .4-4.96A3.8 3.8 0 0 0 4.6 5.4a2.7 2.7 0 0 0-.1 6.1Z" />
         <path d="M2 2l12 12" />
       </svg>
-      <span v-else-if="dot" class="m-status-tag__dot" :style="{ backgroundColor: dotColor }" />
+      <span v-else-if="dot" class="m-status-tag__dot" />
       <span>{{ displayLabel }}</span>
     </span>
   </NTag>
@@ -155,6 +146,7 @@ const displayLabel = computed(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  background-color: currentColor;
   flex: none;
 }
 .m-status-tag__icon {

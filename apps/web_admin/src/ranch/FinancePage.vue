@@ -381,15 +381,15 @@ onMounted(refresh)
   border-radius: 10px;
   border: 1px solid var(--border-hairline);
   background: var(--nav);
-  transition: border-color 0.16s ease, background-color 0.16s ease;
+  transition: border-color 150ms var(--ease-ui), background-color 150ms var(--ease-ui);
 }
 .finance-step.is-active {
-  background: linear-gradient(180deg, #FFFBF6 0%, #FFFFFF 100%);
-  border-color: #EAB686;
+  background: var(--brand-accent-soft);
+  border-color: var(--brand-accent-border);
 }
 .finance-step.is-done {
-  background: #F6FBF8;
-  border-color: #CBE7D8;
+  background: var(--success-bg);
+  border-color: var(--success-border);
 }
 .finance-step.is-locked {
   opacity: 0.72;

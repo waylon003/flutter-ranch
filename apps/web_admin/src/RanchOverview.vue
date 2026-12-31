@@ -3,7 +3,8 @@ import PageActions from './PageActions.vue'
 import {area} from './ranch/geometry'
 import type {Zone} from './ranch/workspace'
 import {token} from './styles/theme'
-import {NSkeleton} from 'naive-ui'
+import {NSkeleton, useThemeVars} from 'naive-ui'
+import {useThemeMode} from './styles/themeMode'
 import {useRouter} from 'vue-router'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -26,6 +27,8 @@ interface Dashboard {
   recent_camera_sessions: { device_id:string; id: string; device_name: string; started_at_ms: number; total: number | null }[]
 }
 const { t, locale } = useI18n()
+const themeVars = useThemeVars()
+const { isDark, accentPreset } = useThemeMode()
 const { api, ranch, role, date } = useRanch()
 const updatedAt=defineModel<number>()
 const { busy, error, run } = useAction()
@@ -56,21 +59,45 @@ const alerts = computed(() => {
   ].filter(item => item.count != null)
 })
 const option = computed(() => {
+  void isDark.value
+  void accentPreset.value
+  const tv = themeVars.value
   const today = new Date()
   const dates = Array.from({length: 30}, (_,i) => new Date(today.valueOf() - (29-i)*86400000).toISOString().slice(0,10))
   const counts = new Map(dash.value?.wool_trend.map(day => [day.date, day]))
   for (const date of counts.keys()) if (!dates.includes(date)) dates.push(date)
   dates.sort()
   return {
-    animation: false, tooltip: {trigger: 'axis', renderMode: 'richText',axisPointer:{label:{formatter:({value}:{value:string})=>value+' UTC'}}},
-    legend: { bottom: 0, itemWidth: 14, itemHeight: 9 },
+    backgroundColor: 'transparent',
+    animation: false,
+    tooltip: {
+      trigger: 'axis',
+      renderMode: 'richText',
+      backgroundColor: tv.popoverColor,
+      borderColor: tv.borderColor,
+      borderWidth: 1,
+      textStyle: { color: tv.textColor1, fontSize: 12 },
+      axisPointer: { label: { formatter: ({value}:{value:string}) => value + ' UTC' } },
+    },
+    legend: { bottom: 0, itemWidth: 14, itemHeight: 9, textStyle: { color: tv.textColor2 } },
     grid: { left: 38, right: 46, top: 40, bottom: 60 },
-    xAxis: {type:'category', data: dates.map(day => day.slice(5)), axisLabel: {hideOverlap:true,showMaxLabel:true,interval:(i:number)=>counts.has(dates[i])||i%7===0}, axisTick: {show:false}},
-    yAxis: [{ type:'value', name:t('records'),minInterval:1,splitLine:{lineStyle:{type:'dashed',color:token('chart-grid')}} }, {type:'value', name:'μm',scale:true, splitLine:{show:false}}],
+    xAxis: {
+      type: 'category',
+      data: dates.map(day => day.slice(5)),
+      axisLine: { lineStyle: { color: tv.dividerColor } },
+      axisLabel: { color: tv.textColor3, hideOverlap: true, showMaxLabel: true, interval: (i:number) => counts.has(dates[i]) || i % 7 === 0 },
+      axisTick: { show: false },
+    },
+    yAxis: [
+      { type: 'value', name: t('records'), nameTextStyle: { color: tv.textColor3 }, minInterval: 1, axisLabel: { color: tv.textColor3 }, splitLine: { lineStyle: { type: 'dashed', color: token('chart-grid', tv.dividerColor) } } },
+      { type: 'value', name: 'μm', nameTextStyle: { color: tv.textColor3 }, scale: true, axisLabel: { color: tv.textColor3 }, splitLine: { show: false } },
+    ],
     series: [
-      { name:t('todayCount'), type:'bar', data:dates.map(d => counts.get(d)?.record_count ?? 0),
-        itemStyle:{color:token('chart-slate'),borderRadius:[3,3,0,0]}, barMaxWidth:20 },
-      { name:t('meanLabel'), type:'line', yAxisIndex:1, connectNulls:false,showAllSymbol:true,symbol:'circle',symbolSize:10, itemStyle:{color:token('brand-accent'),borderWidth:2,borderColor:token('bg-surface')},
+      { name: t('todayCount'), type: 'bar', data: dates.map(d => counts.get(d)?.record_count ?? 0),
+        itemStyle: { color: token('chart-slate', tv.textColor3), borderRadius: [3, 3, 0, 0] }, barMaxWidth: 20 },
+      { name: t('meanLabel'), type: 'line', yAxisIndex: 1, connectNulls: false, showAllSymbol: true, symbol: 'circle', symbolSize: 9,
+        itemStyle: { color: tv.primaryColorSuppl, borderWidth: 2, borderColor: tv.cardColor },
+        lineStyle: { color: tv.primaryColorSuppl, width: 2 },
         data: dates.map(d => counts.get(d)?.mean_um == null ? null : Number(counts.get(d)!.mean_um!.toFixed(2))) },
     ],
   }
@@ -114,16 +141,20 @@ onUnmounted(() => {
     </div>
     <section v-if="alerts.length" class="card overview-alerts" data-testid="dashboard-alerts">
       <h2>{{ t('overviewAlerts') }}</h2>
-      <div class="cluster alert-links">
+      <div class="alert-links">
         <router-link
           v-for="item in alerts"
           :key="item.id"
           :to="item.to"
+          class="alert-chip"
+          :class="{ 'has-count': Number(item.count) > 0 }"
           :data-testid="'dashboard-' + item.id + '-link'"
         >
-          <span>{{ t(item.label) }}</span>
-          <b v-if="item.count" class="badge attention">{{ item.count.toLocaleString(locale) }}</b>
-          <span v-else>0</span>
+          <span class="alert-chip__label">{{ t(item.label) }}</span>
+          <span
+            class="alert-chip__count"
+            :class="{ 'is-active': Number(item.count) > 0 }"
+          >{{ (item.count ?? 0).toLocaleString(locale) }}</span>
         </router-link>
       </div>
     </section>
@@ -163,11 +194,69 @@ onUnmounted(() => {
 
 <style scoped>
 .overview-alerts { margin-bottom: 18px }
-.alert-links { gap: 4px 20px; margin-top: 10px }
-.alert-links a { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; color: var(--text-secondary); font-size: 14px }
-.alert-links a:hover { color: var(--accent-text) }
+.alert-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.alert-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 5px 8px 5px 12px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color 150ms var(--ease-ui), border-color 150ms var(--ease-ui), color 150ms var(--ease-ui);
+}
+.alert-chip:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--ink);
+  text-decoration: none;
+}
+.alert-chip.has-count {
+  border-color: var(--warning-border);
+  color: var(--ink);
+}
+.alert-chip.has-count:hover {
+  background: var(--warning-bg);
+  border-color: var(--warning);
+  color: var(--ink);
+}
+.alert-chip__label {
+  line-height: 1.25;
+}
+.alert-chip__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--neutral-bg);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.alert-chip__count.is-active {
+  background: var(--warning-bg);
+  color: var(--warning);
+  border: 1px solid var(--warning-border);
+}
 @media (max-width: 767px) {
-  .alert-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); row-gap: 8px }
-  .alert-links a { justify-content: space-between; min-height: 44px }
+  .alert-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px }
+  .alert-chip { justify-content: space-between; min-height: 42px }
 }
 </style>

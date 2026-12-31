@@ -120,9 +120,9 @@ function handleConfirm() {
 .m-confirm-modal {
   width: min(448px, 94vw);
   border-radius: var(--radius-card);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  box-shadow: 0 20px 56px rgba(28, 25, 23, 0.14);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-modal);
   overflow: hidden;
 }
 .m-confirm-modal__head {

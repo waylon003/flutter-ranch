@@ -1835,7 +1835,7 @@ onUnmounted(() => {
   font-weight: 650;
   cursor: pointer;
 }
-.view-mode button[aria-pressed=true] { background: #135d50; color: white; }
+.view-mode button[aria-pressed=true] { background: var(--action-primary); color: #FFFFFF; }
 .topbar-search :deep(.n-input) { --n-height: 40px !important; }
 .filter-popover :deep(.n-button), .filter-popover :deep(.n-base-selection-label),
 .tactical-topbar :deep(.n-button), .tactical-topbar :deep(.n-base-selection-label),
@@ -1876,8 +1876,8 @@ onUnmounted(() => {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
-  background: var(--brand-accent);
-  color: #ffffff;
+  background: var(--action-primary);
+  color: #FFFFFF;
 }
 .filter-popover {
   width: 276px;
@@ -1999,7 +1999,7 @@ onUnmounted(() => {
   flex: none;
 }
 .legend-swatch.is-dashed {
-  border: 1.5px dashed rgba(20, 20, 22, 0.7);
+  border: 1.5px dashed var(--text-secondary);
 }
 .map-alert {
   margin: 0;

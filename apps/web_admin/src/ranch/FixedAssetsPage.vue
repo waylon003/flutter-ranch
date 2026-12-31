@@ -869,7 +869,7 @@ onMounted(refresh)
 .view-toggle__btn.is-active {
   background: var(--bg-surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+  box-shadow: var(--shadow-control);
 }
 
 .asset-grid {
@@ -884,11 +884,11 @@ onMounted(refresh)
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   overflow: hidden;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+  transition: border-color 150ms var(--ease-ui), box-shadow 150ms var(--ease-ui), transform 150ms var(--ease-ui);
 }
 .asset-card:hover {
   border-color: var(--border-strong);
-  box-shadow: 0 6px 18px rgba(28, 25, 23, 0.06);
+  box-shadow: var(--shadow-card);
   transform: translateY(-1px);
 }
 .asset-card__media {
@@ -914,7 +914,7 @@ onMounted(refresh)
   gap: 8px;
   color: var(--text-muted);
   background:
-    radial-gradient(circle at 1px 1px, rgba(28, 25, 23, 0.06) 1px, transparent 0) 0 0 / 18px 18px,
+    radial-gradient(circle at 1px 1px, var(--dot-grid) 1px, transparent 0) 0 0 / 18px 18px,
     var(--nav);
 }
 .asset-placeholder span {
@@ -949,11 +949,11 @@ onMounted(refresh)
   border: 0;
   background: transparent;
   cursor: pointer;
+  transition: color 150ms var(--ease-ui);
 }
 .asset-card__title:hover {
   color: var(--accent-text);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration: none;
 }
 .asset-card__sub {
   display: flex;

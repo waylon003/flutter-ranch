@@ -724,7 +724,7 @@ const columns = computed<DataTableColumns<FarmInventory>>(() => {
         key: 'cost_per_unit',
         title: t('invCostPerUnit'),
         align: 'right',
-        width: 108,
+        width: 96,
         render: item =>
           h(
             'span',
@@ -739,7 +739,7 @@ const columns = computed<DataTableColumns<FarmInventory>>(() => {
         key: 'total_value',
         title: t('invTotalValue'),
         align: 'right',
-        width: 108,
+        width: 94,
         render: item =>
           h(
             'span',
@@ -757,7 +757,7 @@ const columns = computed<DataTableColumns<FarmInventory>>(() => {
     key: 'actions',
     title: t('actions'),
     align: 'right',
-    width: canAdminAssets ? 318 : 212,
+    width: canAdminAssets ? 286 : 190,
     render: item =>
       h('div', { class: 'inv-actions-cell' }, [
         canAdminAssets
@@ -1466,7 +1466,13 @@ onMounted(refresh)
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 4px;
+}
+.inv-actions-cell :deep(.row-more) {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin-left: 0;
 }
 :deep(.inv-expiry-cell) {
   align-items: flex-start;
@@ -1486,7 +1492,7 @@ onMounted(refresh)
   gap: 12px;
 }
 .apply-preview-card.is-danger {
-  border-color: rgba(194, 53, 43, 0.35);
+  border-color: var(--danger-border);
   background: var(--danger-bg);
 }
 .apply-preview-card h3 {
@@ -1510,7 +1516,7 @@ onMounted(refresh)
   gap: 3px;
 }
 .apply-preview-item.is-whp-highlight {
-  border-color: rgba(194, 53, 43, 0.32);
+  border-color: var(--danger-border);
   background: var(--danger-bg);
 }
 .apply-preview-item span {

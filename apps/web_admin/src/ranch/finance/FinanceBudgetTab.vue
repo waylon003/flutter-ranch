@@ -762,8 +762,8 @@ defineExpose({ openCreatePlan, reload: loadLines })
 .template-banner {
   padding: 22px 24px;
   border-radius: var(--radius-card);
-  background: linear-gradient(180deg, #FFFBF6 0%, #FFFFFF 100%);
-  border: 1px solid #F3D9BF;
+  background: var(--brand-accent-soft);
+  border: 1px solid var(--brand-accent-border);
   display: grid;
   gap: 16px;
 }
@@ -886,7 +886,7 @@ defineExpose({ openCreatePlan, reload: loadLines })
 .mode-toggle__btn.is-active {
   background: var(--bg-surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+  box-shadow: var(--shadow-control);
 }
 
 .driver-box {

@@ -32,7 +32,7 @@ export default defineConfig({
           if (id.includes('/node_modules/three-tile/') || id.includes('/node_modules/lerc/')) return 'three-tile'
           if (id.includes('/node_modules/three/')) return 'three'
           if (id.includes('/node_modules/naive-ui/es/')) {
-            if (/\/(date-picker|time-picker|calendar)\//.test(id)) return 'calendar'
+            if (/\/(date-picker|time-picker|calendar)\/(?!styles\/)/.test(id)) return 'calendar'
             return 'naive-ui'
           }
           if (id.includes('/node_modules/zrender/')) return 'zrender'

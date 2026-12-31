@@ -624,9 +624,9 @@ function gotoInventoryTreatments() {
   max-width: 95vw;
   max-height: min(86dvh, 760px);
   border-radius: var(--radius-card);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-modal);
   display: flex;
   flex-direction: column;
   overflow: hidden;

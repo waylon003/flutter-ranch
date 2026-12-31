@@ -167,19 +167,20 @@ const { t } = useI18n()
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
-  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+  transition: border-color 150ms var(--ease-ui), background-color 150ms var(--ease-ui), transform 150ms var(--ease-ui);
 }
 .m-kpi-card.is-clickable {
   cursor: pointer;
 }
 .m-kpi-card.is-clickable:hover {
   border-color: var(--border-strong);
+  background: var(--bg-elevated);
   transform: translateY(-1px);
 }
 .m-kpi-card.is-active {
   border-color: var(--brand-accent);
   background: var(--brand-accent-soft);
-  box-shadow: 0 0 0 1px rgba(217, 107, 27, 0.16);
+  box-shadow: 0 0 0 1px var(--brand-accent-border);
 }
 .m-kpi-card__top {
   display: inline-flex;
@@ -230,7 +231,7 @@ const { t } = useI18n()
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   padding: 20px 22px;
-  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04);
+  box-shadow: var(--shadow-card);
   min-width: 0;
 }
 .m-surface-card > .m-page-shell__tabs,

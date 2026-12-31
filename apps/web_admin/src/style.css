@@ -1,46 +1,81 @@
 * { box-sizing: border-box }
-body { margin: 0; background: var(--bg-canvas); color: var(--ink); font: 15px/1.55 Inter, "Segoe UI", "Microsoft YaHei", sans-serif; font-variant-numeric: tabular-nums }
+body { margin: 0; background: var(--bg-canvas); color: var(--ink); font: 15px/1.55 Inter, "Segoe UI", "Microsoft YaHei", sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased }
 button, input { font: inherit; color: inherit }
 button { cursor: pointer }
 button:disabled { cursor: default }
 button:focus-visible, a:focus-visible { outline: 1px solid var(--brand-accent); box-shadow: var(--focus) }
-a, .link { padding: 0; border: none; color: var(--ink); background: transparent; text-decoration: none; font-weight: 600 }
-.link:hover, a:hover { text-decoration: underline }
-.floating, .worktop { display: flex; justify-content: space-between; align-items: center; padding: 20px 5vw; background: var(--bg-surface); border-bottom: 1px solid var(--border-default) }
-header.floating { z-index:2;position: absolute; width: 100%; padding: 36px 4vw; background: transparent; border: 0 }
+a, .link { padding: 0; border: none; color: var(--ink); background: transparent; text-decoration: none; font-weight: 600; transition: color 150ms var(--ease-ui), background-color 150ms var(--ease-ui) }
+.link:hover:not(:disabled), a:hover { color: var(--accent-text); text-decoration: none }
+.floating, .worktop { display: flex; justify-content: space-between; align-items: center; padding: 20px 5vw; background: var(--bg-surface); border-bottom: 1px solid var(--border-hairline) }
+header.floating { z-index: 2; position: absolute; width: 100%; padding: 32px 4vw; background: transparent; border: 0 }
+.floating-actions { display: inline-flex; align-items: center; gap: 8px }
+.top-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1;
+  transition: background-color 150ms var(--ease-ui), border-color 150ms var(--ease-ui), color 150ms var(--ease-ui);
+}
+.top-pill-btn--icon { width: 32px; padding: 0 }
+.top-pill-btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-strong); color: var(--ink) }
+.floating .top-pill-btn {
+  background: var(--float-bg);
+  border-color: var(--float-border);
+  color: var(--ink);
+  backdrop-filter: blur(12px);
+}
+.floating .top-pill-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
 .brand-logo { display: block; width: 100%; height: auto }
 .floating .brand-logo { width: clamp(138px, 14vw, 188px) }
 .login { display: grid; grid-template-columns: 52% 48%; min-height: 100dvh; color: var(--login-ink); background: var(--login-paper) }
 /* 晨雾中的羊群，analogicus，CC0。https://commons.wikimedia.org/wiki/File:Sheep_in_morning_mist.jpg */
 .landscape {
   background:
-    linear-gradient(180deg, rgba(255,249,231,.72), transparent 25%, transparent 80%, rgba(52,31,16,.56)),
+    var(--login-scrim),
     var(--login-sky) url(/pasture.webp) 62% 70% / cover no-repeat;
   display: flex; align-items: flex-end; padding: 4vw;
-  color: var(--login-paper); font-size: 12px; letter-spacing: .26em; font-weight: 600;
+  color: #FAFAFA; font-size: 12px; letter-spacing: .26em; font-weight: 600;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
 }
-.form-pane { display: grid; place-items: center; padding: 110px 36px 64px }
-.login-form { width: min(376px,100%) }
+.form-pane { display: grid; place-items: center; padding: 110px 36px 64px; background: var(--login-paper) }
+.login-form { width: min(376px, 100%) }
 h1 { font-size: 30px; font-weight: 650; letter-spacing: -.025em; line-height: 1.4 }
 h2 { font-size: 18px; margin: 0; font-weight: 600 }
-.login-form h1 { margin: 0 0 20px }
-.login-form .tabs button[aria-pressed=true], .login-form .text-btn { color: var(--accent-text) }
-.tabs { display: flex; gap: 28px; margin-bottom: 28px; border-bottom: 1px solid var(--border-default) }
-.tabs button { padding: 10px 0; background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--text-secondary) }
+.login-form h1 { margin: 0 0 20px; color: var(--ink) }
+.login-form .tabs button[aria-pressed=true] { color: var(--ink) }
+.login-form .text-btn { color: var(--accent-text); margin-left: -10px }
+.login-form .text-btn:hover:not(:disabled) { background: var(--brand-accent-soft); color: var(--accent-text) }
+.tabs { display: flex; gap: 28px; margin-bottom: 28px; border-bottom: 1px solid var(--border-hairline) }
+.tabs button { padding: 10px 0; background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--text-secondary); transition: color 150ms var(--ease-ui), border-color 150ms var(--ease-ui) }
+.tabs button:hover { color: var(--ink) }
 .tabs button[aria-pressed=true] { border-color: var(--brand-accent); color: var(--ink); font-weight: 600 }
-.login-form > label { display: block; font-size: 14px; margin: 20px 0 7px; font-weight: 550 }
-.agreement { margin-top: 18px; font-size: 13px; display: flex; gap: 9px; align-items: flex-start }
+.login-form > label { display: block; font-size: 14px; margin: 20px 0 7px; font-weight: 550; color: var(--ink) }
+.agreement { margin-top: 18px; font-size: 13px; display: flex; gap: 9px; align-items: flex-start; color: var(--text-secondary) }
 .agreement label { margin-inline-end: .3em }
 .agreement input { width: 16px; height: 16px; margin: 2px 0; accent-color: var(--brand-accent); flex: none }
-.login-form > .n-button { margin-top: 26px; height: 46px; font-weight: 600; background: var(--login-action) }
-.login-form > .n-button:is(:hover,:focus-visible):enabled { background: var(--accent-text) }
+.agreement .link { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px }
+.agreement .link:hover { color: var(--brand-accent); text-decoration: underline }
+.login-form > .n-button { margin-top: 26px; height: 46px; font-weight: 600; background: var(--login-action); color: #FFFFFF }
+.login-form > .n-button:is(:hover, :focus-visible):enabled { background: var(--login-action-hover); color: #FFFFFF }
 .login-form > .n-button:disabled { background: var(--login-disabled); color: var(--login-disabled-text); opacity: 1 }
-.login-form > .n-button :is(.n-button__border,.n-button__state-border) { border-color: transparent }
-.notice { position: fixed; top: 80px; right: 5%; background: var(--bg-surface); padding: 15px; color: var(--danger) }
+.login-form > .n-button :is(.n-button__border, .n-button__state-border) { border-color: transparent }
+.notice { position: fixed; top: 80px; right: 5%; background: var(--bg-elevated); border: 1px solid var(--danger-border); border-radius: 8px; padding: 14px 16px; color: var(--danger); box-shadow: var(--shadow-float) }
 .error { color: var(--danger) }
 .muted, .empty { color: var(--text-secondary); font-size: 14px }
 .empty { padding: 48px 12px; text-align: center }
-.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; margin-bottom: 18px }
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px }
 .n-input-number { width: 100% }
 .n-input-number input { font-variant-numeric: tabular-nums; text-align: right }
 .n-date-picker { width: 100% }
@@ -51,8 +86,8 @@ h2 { font-size: 18px; margin: 0; font-weight: 600 }
   .login { display: block; min-height: 100dvh; padding-top: 66px }
   .landscape { height: clamp(174px, 50vw, 340px); background-position: center, 62% 78% }
   .landscape span, .area { display: none }
-  header.floating { height: 66px; background: var(--login-paper); padding: 0 6vw }
+  header.floating { height: 66px; background: var(--login-paper); border-bottom: 1px solid var(--border-hairline); padding: 0 6vw }
   .form-pane { padding: 26px 7vw }
-  .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
   h1 { font-size: 26px }
 }

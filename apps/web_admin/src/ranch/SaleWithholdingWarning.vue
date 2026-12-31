@@ -72,7 +72,7 @@ const { t, locale } = useI18n()
   padding: 10px 12px;
   border-radius: 9px;
   background: var(--danger-bg);
-  border: 1px solid rgba(194, 53, 43, 0.28);
+  border: 1px solid var(--danger-border);
   color: var(--danger);
   font-size: 12.5px;
   line-height: 1.45;

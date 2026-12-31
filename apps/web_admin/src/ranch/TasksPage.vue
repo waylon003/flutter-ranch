@@ -1346,7 +1346,7 @@ onMounted(refresh)
 .view-toggle__btn.is-active {
   background: var(--bg-surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+  box-shadow: var(--shadow-control);
 }
 
 .kanban-grid {
@@ -1414,11 +1414,11 @@ onMounted(refresh)
   border-radius: 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  transition: border-color 150ms var(--ease-ui), background-color 150ms var(--ease-ui), box-shadow 150ms var(--ease-ui);
 }
 .kanban-card:hover {
   border-color: var(--border-strong);
-  box-shadow: 0 4px 12px rgba(28, 25, 23, 0.05);
+  box-shadow: var(--shadow-card);
 }
 .kanban-card__line1 {
   display: flex;
@@ -1436,11 +1436,11 @@ onMounted(refresh)
   background: transparent;
   cursor: pointer;
   line-height: 1.4;
+  transition: color 150ms var(--ease-ui);
 }
 .kanban-card__title:hover {
   color: var(--accent-text);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration: none;
 }
 .kanban-card__badges {
   display: inline-flex;
@@ -1478,22 +1478,26 @@ onMounted(refresh)
   margin-left: 0;
   font-size: 12.5px;
 }
+.kanban-card__line3 > .text-btn:first-child {
+  margin-left: -10px;
+}
 .kanban-card__actions-right {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
 }
 .kanban-advance-btn {
   border: 1px solid var(--border-default);
-  background: var(--nav);
+  background: var(--bg-subtle);
   color: var(--ink);
   font-size: 12px;
   font-weight: 600;
-  padding: 3px 10px;
+  padding: 4px 10px;
   border-radius: 6px;
+  transition: background-color 150ms var(--ease-ui), border-color 150ms var(--ease-ui), color 150ms var(--ease-ui);
 }
 .kanban-advance-btn:hover:not(:disabled) {
-  border-color: var(--brand-accent);
+  border-color: var(--brand-accent-border);
   background: var(--brand-accent-soft);
   color: var(--accent-text);
 }

@@ -12,10 +12,18 @@ import { membershipKey, useAction, type Membership, type Invitation } from './wo
 import IconGlyph from './IconGlyph.vue'
 import PanelDialog from './PanelDialog.vue'
 import RanchEditor from './RanchEditor.vue'
+import { ACCENT_LIST, useThemeMode, type ThemeMode } from '../styles/themeMode'
 
 const emit=defineEmits<{ logout: [] }>()
 const session = useSession()
 const { t, locale } = useI18n()
+const { themeMode, accentPreset, isDefaultTheme, setThemeMode, setAccentPreset, resetTheme } = useThemeMode()
+const themeOpen = ref(false)
+const themeModes: { id: ThemeMode; icon: string; labelKey: string }[] = [
+  { id: 'dark', icon: 'moon', labelKey: 'themeDark' },
+  { id: 'light', icon: 'sun', labelKey: 'themeLight' },
+  { id: 'system', icon: 'monitor', labelKey: 'themeSystem' },
+]
 const route = useRoute()
 const router = useRouter()
 const { busy, error, run } = useAction()
@@ -145,9 +153,78 @@ onMounted(() => refresh())
       </NPopover>
       <div class="cluster top-actions">
         <button class="icon-btn inbox" :aria-label="t('inbox')" :title="t('inbox')" :disabled="busy" @click="inbox">
-          <IconGlyph name="mail" /><b v-if="invitations.length">{{ invitations.length }}</b>
+          <IconGlyph name="mail" :size="18" /><b v-if="invitations.length">{{ invitations.length }}</b>
         </button>
-        <button class="link" data-testid="locale-toggle-btn" @click="locale = locale === 'zh-CN' ? 'en-AU' : 'zh-CN'">{{ t('switchLanguage') }}</button>
+        <NPopover v-model:show="themeOpen" trigger="click" placement="bottom-end" :show-arrow="false">
+          <template #trigger>
+            <button
+              type="button"
+              class="icon-btn theme-trigger"
+              data-testid="theme-picker-btn"
+              :aria-label="t('themeSettings')"
+              :aria-expanded="themeOpen"
+              :title="t('themeSettings')"
+            >
+              <IconGlyph name="palette" :size="18" />
+              <span class="theme-trigger__dot" aria-hidden="true" />
+            </button>
+          </template>
+          <div class="theme-popover" data-testid="theme-picker-popover">
+            <div class="theme-popover__group">
+              <span class="theme-popover__label">{{ t('themeMode') }}</span>
+              <div class="theme-mode-segment" role="group" :aria-label="t('themeMode')">
+                <button
+                  v-for="modeItem in themeModes"
+                  :key="modeItem.id"
+                  type="button"
+                  class="theme-mode-btn"
+                  :class="{ 'is-active': themeMode === modeItem.id }"
+                  :aria-pressed="themeMode === modeItem.id"
+                  :data-testid="'theme-mode-' + modeItem.id"
+                  @click="setThemeMode(modeItem.id)"
+                >
+                  <IconGlyph :name="modeItem.icon" :size="14" />
+                  <span>{{ t(modeItem.labelKey) }}</span>
+                </button>
+              </div>
+            </div>
+            <div class="theme-popover__group">
+              <span class="theme-popover__label">{{ t('themeAccent') }}</span>
+              <div class="theme-accent-row" role="group" :aria-label="t('themeAccent')">
+                <button
+                  v-for="item in ACCENT_LIST"
+                  :key="item.id"
+                  type="button"
+                  class="theme-swatch"
+                  :class="{ 'is-active': accentPreset === item.id }"
+                  :style="{ '--swatch': item.swatch }"
+                  :aria-label="t('themeAccent_' + item.id)"
+                  :aria-pressed="accentPreset === item.id"
+                  :title="t('themeAccent_' + item.id)"
+                  :data-testid="'theme-accent-' + item.id"
+                  @click="setAccentPreset(item.id)"
+                >
+                  <span class="theme-swatch__dot">
+                    <IconGlyph v-if="accentPreset === item.id" name="check" :size="12" :stroke-width="2.5" />
+                  </span>
+                </button>
+              </div>
+            </div>
+            <div class="theme-popover__foot">
+              <button
+                type="button"
+                class="theme-reset-btn"
+                data-testid="theme-reset-btn"
+                :disabled="isDefaultTheme"
+                @click="resetTheme"
+              >
+                <IconGlyph name="rotateCcw" :size="13" />
+                <span>{{ t('themeReset') }}</span>
+              </button>
+            </div>
+          </div>
+        </NPopover>
+        <button type="button" class="top-pill-btn" data-testid="locale-toggle-btn" @click="locale = locale === 'zh-CN' ? 'en-AU' : 'zh-CN'">{{ t('switchLanguage') }}</button>
         <AccountMenu v-if="profile" :user="profile" @updated="profile=$event" @logout="emit('logout')"/>
       </div>
     </header>
@@ -247,5 +324,133 @@ onMounted(() => refresh())
 }
 .ranch-choice-action--lead {
   justify-content: flex-start;
+}
+.theme-trigger {
+  position: relative;
+  color: var(--text-secondary);
+}
+.theme-trigger:hover {
+  color: var(--ink);
+}
+.theme-trigger__dot {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand-accent);
+  box-shadow: 0 0 0 1.5px var(--bg-surface);
+}
+.theme-popover {
+  width: 244px;
+  display: grid;
+  gap: 14px;
+  padding: 4px 2px;
+}
+.theme-popover__group {
+  display: grid;
+  gap: 8px;
+}
+.theme-popover__label {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+.theme-mode-segment {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--nav);
+  border: 1px solid var(--border-hairline);
+}
+.theme-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition: background-color 150ms var(--ease-ui), color 150ms var(--ease-ui), border-color 150ms var(--ease-ui);
+}
+.theme-mode-btn:hover {
+  color: var(--ink);
+  background: var(--bg-hover);
+}
+.theme-mode-btn.is-active {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--ink);
+  box-shadow: var(--shadow-control);
+}
+.theme-accent-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.theme-swatch {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-hairline);
+  background: transparent;
+  transition: border-color 150ms var(--ease-ui), transform 150ms var(--ease-ui), box-shadow 150ms var(--ease-ui);
+}
+.theme-swatch:hover {
+  border-color: var(--swatch);
+  transform: scale(1.06);
+}
+.theme-swatch.is-active {
+  border-color: var(--swatch);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--swatch) 28%, transparent);
+}
+.theme-swatch__dot {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--swatch);
+  color: #FFFFFF;
+}
+.theme-popover__foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  justify-content: flex-end;
+}
+.theme-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 550;
+  transition: background-color 150ms var(--ease-ui), color 150ms var(--ease-ui);
+}
+.theme-reset-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+.theme-reset-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 </style>

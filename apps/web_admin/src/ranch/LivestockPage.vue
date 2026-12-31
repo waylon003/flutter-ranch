@@ -1689,8 +1689,8 @@ onMounted(refresh)
   padding: 12px 16px;
   border-radius: var(--radius-card);
   background: var(--warning-bg);
-  border: 1px solid #F3D19E;
-  color: #7C3A06;
+  border: 1px solid var(--warning-border);
+  color: var(--warning);
 }
 .m-surface-card > .snapshot-banner {
   margin-bottom: 14px;
@@ -1706,7 +1706,8 @@ onMounted(refresh)
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: rgba(180, 83, 9, 0.14);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
   color: var(--warning);
   display: grid;
   place-items: center;
@@ -1721,12 +1722,12 @@ onMounted(refresh)
 .snapshot-banner__text strong {
   font-size: 13.5px;
   font-weight: 650;
-  color: #7C3A06;
+  color: var(--warning);
   font-variant-numeric: tabular-nums;
 }
 .snapshot-banner__text span {
   font-size: 12.5px;
-  color: #92400E;
+  color: var(--text-secondary);
   line-height: 1.45;
 }
 .view-toggle {
@@ -1749,7 +1750,7 @@ onMounted(refresh)
 .view-toggle__btn.is-active {
   background: var(--bg-surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+  box-shadow: var(--shadow-control);
 }
 
 .paddock-grid {
@@ -1765,13 +1766,13 @@ onMounted(refresh)
   border-radius: var(--radius-card);
   overflow: hidden;
   cursor: pointer;
-  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+  transition: border-color 150ms var(--ease-ui), transform 150ms var(--ease-ui), box-shadow 150ms var(--ease-ui);
 }
 .paddock-card:hover,
 .paddock-card:focus-visible {
   border-color: var(--paddock-color, var(--brand-accent));
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(28, 25, 23, 0.06);
+  box-shadow: var(--shadow-card);
   outline: none;
 }
 .paddock-card--skeleton {

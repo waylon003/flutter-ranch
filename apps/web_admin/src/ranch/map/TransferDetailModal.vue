@@ -169,9 +169,9 @@ function openCameraSession() {
 .transfer-modal {
   width: min(500px, 94vw);
   border-radius: var(--radius-card);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  box-shadow: 0 20px 56px rgba(28, 25, 23, 0.16);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-modal);
   overflow: hidden;
 }
 .transfer-modal__head {

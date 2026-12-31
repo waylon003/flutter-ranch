@@ -163,10 +163,10 @@ function confirmDeactivate() {
 }
 
 const SECTION_DOT: Record<FinanceSection, string> = {
-  INCOME: '#1E7A50',
-  DIRECT_COST: '#D96B1B',
-  LABOUR: '#B45309',
-  OVERHEAD: '#57534E',
+  INCOME: 'var(--success)',
+  DIRECT_COST: 'var(--brand-accent)',
+  LABOUR: 'var(--warning)',
+  OVERHEAD: 'var(--text-secondary)',
 }
 
 const columns = computed<DataTableColumns<FinanceAccount>>(() => {
@@ -427,8 +427,8 @@ defineExpose({ openDrawer })
 .template-banner {
   padding: 22px 24px;
   border-radius: var(--radius-card);
-  background: linear-gradient(180deg, #FFFBF6 0%, #FFFFFF 100%);
-  border: 1px solid #F3D9BF;
+  background: var(--brand-accent-soft);
+  border: 1px solid var(--brand-accent-border);
   display: grid;
   gap: 16px;
 }

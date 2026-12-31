@@ -368,7 +368,7 @@ onUnmounted(() => {
 }
 .weather-bar-icon.is-rain {
   color: var(--warning);
-  border-color: rgba(180, 83, 9, 0.25);
+  border-color: var(--warning-border);
   background: var(--warning-bg);
 }
 .weather-temp {
@@ -402,7 +402,7 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 .weather-preview-chip.is-warning {
-  border-color: rgba(180, 83, 9, 0.3);
+  border-color: var(--warning-border);
   background: var(--warning-bg);
   color: var(--warning);
 }
@@ -481,7 +481,7 @@ onUnmounted(() => {
 }
 .weather-forecast-row.is-warning {
   background: var(--warning-bg);
-  box-shadow: inset 3px 0 #d97706;
+  box-shadow: inset 3px 0 var(--warning);
 }
 .weather-forecast-row__date {
   color: var(--ink);

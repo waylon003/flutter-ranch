@@ -212,8 +212,11 @@ const tableSummary = computed(() => props.summary as unknown as DataTableProps['
   white-space: normal;
   vertical-align: middle;
 }
+.m-data-table :deep(.n-data-table-tr .n-data-table-td) {
+  transition: background-color 150ms var(--ease-ui);
+}
 .m-data-table :deep(.n-data-table-tr:hover .n-data-table-td) {
-  background: var(--nav);
+  background: var(--bg-hover);
 }
 .m-data-table :deep(.n-data-table-tr:last-child .n-data-table-td) {
   border-bottom: none;
@@ -267,11 +270,11 @@ const tableSummary = computed(() => props.summary as unknown as DataTableProps['
   text-align: left;
   line-height: 1.4;
   cursor: pointer;
+  transition: color 150ms var(--ease-ui);
 }
 .m-data-table :deep(.m-cell-link:hover) {
   color: var(--accent-text);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration: none;
 }
 .m-data-table :deep(.m-cell-secondary) {
   font-size: 12.5px;

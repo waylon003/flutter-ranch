@@ -548,7 +548,7 @@ defineExpose({ reload })
 .preset-toggle__btn.is-active {
   background: var(--bg-surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+  box-shadow: var(--shadow-control);
 }
 .recon-dates {
   display: inline-flex;
