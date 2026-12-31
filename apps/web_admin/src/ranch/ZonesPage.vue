@@ -16,6 +16,8 @@ import { useRoute } from 'vue-router'
 import Choice from '../Choice.vue'
 import { MConfirmModal, inputTestAttrs } from '../components/ui'
 import { useDirty } from '../guard'
+import MapPinDialog from './map/MapPinDialog.vue'
+import type { MapPin } from './map/types'
 import BoundaryMap from './BoundaryMap.vue'
 import type { LightingSelection } from './map3d/lighting'
 import { area, boundaryIssue } from './geometry'
@@ -34,7 +36,8 @@ import {
   effectiveDsePerHa,
   effectiveZoneAreaHa,
   pressureColor,
-  restDaysByZone,
+  restDays,
+  stockingLimits,
 } from './map/coloring'
 import type {
   MapColorMode,
@@ -50,7 +53,7 @@ import type {
   ZoneMapSummary,
   ZoneOverlayData,
 } from './map/types'
-import { visualCenter } from './zoneColors'
+import { visualCenter, pointInPolygon } from './zoneColors'
 import {
   byId,
   useAction,
@@ -74,6 +77,7 @@ const {
   canReadAssets,
   canOperateAssets,
   canReadTasks,
+  canCreateTasks,
 } = useRanch()
 const { run, busy, error } = useAction()
 const toast = useMessage()
@@ -98,6 +102,14 @@ const highlightFlockId = ref<string | null>(null)
 const selectedZoneId = ref<string | null>(null)
 const colorMode = ref<MapColorMode>('zone')
 const filterOpen = ref(false)
+const marking = ref(false)
+const pinDraft = ref<MapPin>()
+function markPin(point: Point) {
+  const zone = zones.value.find(z => z.boundary_geojson && pointInPolygon(point, z.boundary_geojson.coordinates[0]))
+  pinDraft.value = { id: '', zone_id: zone?.id ?? null, pin_type: 'GATE', status: 'ACTIVE',
+    name: '', notes: '', lng: point[0], lat: point[1] }
+  marking.value = false
+}
 const showDevicesLayer = ref(false)
 const searchQuery = ref('')
 const searchFocused = ref(false)
@@ -123,6 +135,7 @@ watch(
 const editingZone = ref<Zone | undefined>(undefined)
 const removing = ref(false)
 const name = ref('')
+const targetDse = ref<number | null>(null)
 const areaHa = ref<number | null>(null)
 const areaManuallyEdited = ref(false)
 const landUse = ref('PASTURE')
@@ -153,6 +166,7 @@ function switchView(mode: '2d' | '3d') {
   if (viewMode.value === '3d' && mode === '2d' && detailOpen.value && selectedZone.value) {
     map.value?.fitZone(selectedZone.value)
   }
+  marking.value = false
   viewMode.value = mode
 }
 function fitZone(zone: Zone) {
@@ -180,6 +194,7 @@ const checkDirty = useDirty(
   () =>
     editMode.value &&
     (name.value !== (editingZone.value?.name ?? '') ||
+      targetDse.value !== (editingZone.value?.target_dse_per_ha ?? null) ||
       areaHa.value !== (editingZone.value?.area_ha ?? null) ||
       landUse.value !== (editingZone.value?.land_use ?? 'PASTURE') ||
       enterpriseId.value !== (editingZone.value?.enterprise_id ?? null) ||
@@ -197,6 +212,9 @@ const effectiveSummary = computed<ZoneMapSummary>(() => {
     return {
       id: z.id,
       name: z.name,
+      target_dse_per_ha: z.target_dse_per_ha ?? null,
+      last_grazed_at: null,
+      zone_withholding_until: null,
       area_ha: z.area_ha ?? null,
       total_head: totalHead,
       total_dse: totalDse,
@@ -221,7 +239,7 @@ const effectiveSummary = computed<ZoneMapSummary>(() => {
       zone_id: d.zone_id,
       online: true,
     }))
-  return { zones: zoneSummaries, devices: activeDevices, recent_transfers: [] }
+  return { zones: zoneSummaries, devices: activeDevices, recent_transfers: [], pins: [], pending_transfer_tasks: [] }
 })
 
 const summaryByZone = computed<Record<string, MapSummaryZone>>(() => {
@@ -254,7 +272,7 @@ const mapLoadedZoneCount = computed(() =>
 )
 
 const hasSecondaryAttrOverride = computed(
-  () => landUse.value !== 'PASTURE' || enterpriseId.value !== null,
+  () => targetDse.value !== null || landUse.value !== 'PASTURE' || enterpriseId.value !== null,
 )
 
 const taskTargets = computed(() => indexTaskTargets(flocks.value, fixedAssets.value, devices.value))
@@ -284,7 +302,7 @@ const filteredZoneIds = computed<Set<string>>(() => {
 })
 
 const zoneColors = computed(() =>
-  computeZoneColors(colorMode.value, zones.value, enterprises.value, summaryByZone.value),
+  computeZoneColors(colorMode.value, zones.value, enterprises.value, summaryByZone.value, ranch.state_code),
 )
 
 const colorLegend = computed(() =>
@@ -310,7 +328,6 @@ const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
     if (asset.zone_id) assetCounts.set(asset.zone_id, (assetCounts.get(asset.zone_id) ?? 0) + 1)
   }
   const rotation = colorMode.value === 'zone' || colorMode.value === 'stocking'
-  const resting = restDaysByZone(effectiveSummary.value.recent_transfers, localToday.value)
   for (const z of zones.value) {
     const summary = summaryByZone.value[z.id]
     const areaHaVal = effectiveZoneAreaHa(z, summary)
@@ -334,8 +351,10 @@ const zoneOverlays = computed<Record<string, ZoneOverlayData>>(() => {
       totalHead: Number(summary?.total_head ?? 0),
       totalDse: Number(summary?.total_dse ?? 0),
       dsePerHa: dseVal,
-      restDays: rotation && summary?.total_head === 0 && !summaryFlocks.length ? resting.get(z.id) ?? null : null,
-      pressureColor: rotation ? pressureColor(dseVal) : null,
+      pendingZones: effectiveSummary.value.pending_transfer_tasks
+        .filter(task => summaryFlocks.some(f => f.id === task.flock_id)).map(task => byId(zones.value, task.to_zone_id)),
+      restDays: summary?.total_head === 0 ? restDays(summary.last_grazed_at, localToday.value) : null,
+      pressureColor: rotation ? pressureColor(dseVal, stockingLimits(summary?.target_dse_per_ha, ranch.state_code)) : null,
       dseText: dseVal != null ? `${number(dseVal, 1)} DSE/ha` : '',
       flockCount: summaryFlocks.length,
       flocks: summaryFlocks.map(f => {
@@ -714,6 +733,7 @@ function hydrateEditor(zone?: Zone) {
   error.value = ''
   editingZone.value = zone
   name.value = zone?.name ?? ''
+  targetDse.value = zone?.target_dse_per_ha ?? null
   areaHa.value = zone?.area_ha ?? null
   areaManuallyEdited.value = false
   landUse.value = zone?.land_use ?? 'PASTURE'
@@ -735,6 +755,7 @@ function exitEditMode(focusZone?: Zone) {
   name.value = ''
   areaHa.value = null
   areaManuallyEdited.value = false
+  targetDse.value = null
   landUse.value = 'PASTURE'
   enterpriseId.value = null
   points.value = []
@@ -758,6 +779,7 @@ async function loadZoneIntoEditor(zone?: Zone) {
 }
 
 async function toggleEditMode(targetZone?: Zone) {
+  marking.value = false
   if (!maintain) return
   if (editMode.value) {
     if (!(await checkDirty())) return
@@ -807,7 +829,11 @@ function handleGlobalKeydown(e: KeyboardEvent) {
     return
   }
 
-  if (e.key !== 'Escape') return
+  if (e.key !== 'Escape' || pinDraft.value) return
+  if (marking.value) {
+    marking.value = false
+    return
+  }
   if (isEditable) return
   // Let nested confirm/sub-drawers handle their own Escape
   if (removing.value) return
@@ -954,6 +980,7 @@ function saveZone() {
     const body = {
       name: name.value.trim(),
       version: current?.version,
+      target_dse_per_ha: targetDse.value,
       area_ha: areaHa.value,
       land_use: landUse.value,
       enterprise_id: enterpriseId.value,
@@ -1018,10 +1045,24 @@ function handleQuickTransferFromDrawer(payload: { fromZoneId: string; flockId: s
   openTransferConfirm(payload.fromZoneId, null, payload.flockId)
 }
 
-function confirmPendingTransfer() {
+function confirmPendingTransfer(dispatch: { assignee_user_id: string; planned_date: string } | null) {
   const req = pendingTransfer.value
   if (!req || !req.flockId || !req.toZoneId) return
   void transferAction.run(async () => {
+    const flock = pendingSourceFlocks.value.find(f => f.id === req.flockId)
+    const zoneLabel = byId(zones.value, req.toZoneId)
+    if (dispatch) {
+      await api('/tasks', 'POST', {
+        ...dispatch, title: t('mapMoveTitle', { flock: flock?.name, zone: zoneLabel }).slice(0, 120),
+        activity_code: 'ROTATIONAL_MOVE', task_category: 'LIVESTOCK', target_type: 'FLOCK',
+        target_id: req.flockId, to_zone_id: req.toZoneId, planned_qty: flock?.quantity ?? undefined,
+        qty_unit: 'head', notes: req.notes.trim(), client_uuid: crypto.randomUUID(),
+      })
+      pendingTransfer.value = null
+      await Promise.all([refreshSummaryAndFlocks(), refreshTasks()])
+      toast.success(t('mapMoveSent'))
+      return
+    }
     await api(`/flocks/${req.flockId}/movements`, 'POST', {
       event_type: 'TRANSFER',
       event_date: localToday.value,
@@ -1031,8 +1072,7 @@ function confirmPendingTransfer() {
       client_uuid: crypto.randomUUID(),
       notes: req.notes.trim(),
     })
-    const flockLabel = pendingSourceFlocks.value.find(f => f.id === req.flockId)?.name ?? ''
-    const zoneLabel = byId(zones.value, req.toZoneId)
+    const flockLabel = flock?.name ?? ''
     pendingTransfer.value = null
     await refreshSummaryAndFlocks(true)
     toast.success(t('mapTransferSuccess', { flock: flockLabel, zone: zoneLabel }))
@@ -1260,6 +1300,11 @@ onUnmounted(() => {
 <template>
   <BoundaryMap
     ref="map"
+    v-model:marking="marking"
+    :pins="editMode ? [] : effectiveSummary.pins"
+    :can-mark="canOperateAssets && !editMode"
+    @mark-pin="markPin"
+    @open-pin="pinDraft = $event"
     canvas
     command-mode
     :all-zones="zones"
@@ -1299,6 +1344,9 @@ onUnmounted(() => {
     <template v-if="viewMode === '3d'" #sandbox="{ screenAction, toggleFullscreen }">
       <RanchSandbox3D
         ref="sandbox"
+        :pins="effectiveSummary.pins"
+        v-model:show-transfers="filters.showTransfers"
+        @switch-map="switchView('2d')"
         :screen-action="screenAction"
         @toggle-fullscreen="toggleFullscreen"
         v-model:lighting-mode="lightingMode"
@@ -1627,6 +1675,12 @@ onUnmounted(() => {
             </template>
             <div class="more-attrs-popover" data-testid="zone-more-attrs-popover">
               <div class="more-attrs-field">
+                <span>{{ t('mapLimitLabel') }}</span>
+                <NInputNumber v-model:value="targetDse" :min="0.01" :max="999999.99" :precision="2"
+                  clearable :show-button="false" :disabled="busy" :placeholder="t('mapLimitAuto')"
+                  :input-props="inputTestAttrs('zone-target-dse-input', { 'aria-label': t('mapLimitLabel') })" />
+              </div>
+              <div class="more-attrs-field">
                 <span>{{ t('landUse') }}</span>
                 <Choice
                   v-model="landUse"
@@ -1712,6 +1766,8 @@ onUnmounted(() => {
       </section>
     </template>
   </BoundaryMap>
+  <MapPinDialog v-if="pinDraft" :pin="pinDraft" @close="pinDraft = undefined"
+    @saved="pinDraft = undefined; refreshSummaryAndFlocks()" />
 
   <!-- Right Lightweight 4-Tab Zone Detail Drawer -->
   <ZoneDetailDrawer
@@ -1764,6 +1820,11 @@ onUnmounted(() => {
 
   <!-- Centered Paddock Transfer Confirmation Modal -->
   <TransferConfirmModal
+    :summary="effectiveSummary"
+    :members="members"
+    :today="localToday"
+    :state="ranch.state_code"
+    :can-dispatch="canCreateTasks"
     :show="!editMode && !!pendingTransfer"
     :from-zone="pendingFromZone"
     :to-zone-id="pendingTransfer?.toZoneId ?? null"

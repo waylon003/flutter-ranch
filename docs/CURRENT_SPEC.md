@@ -10,6 +10,31 @@
 - Web 在任务新建、编辑及分区派单抽屉中置顶本牧场模板。自定义内容原样保留，不保存具体目标、指派人或日期。普通任务切换目标类型会清空旧 ID，分区派单保留当前分区或手选畜群。有默认数量单位时带入。模板名称限 80 字符，模板标题限 160 字符，创建任务时标题须在 120 字符以内。
 - `/api/v1/ranches/{ranchId}/task-templates` 支持 GET 和 POST，单条路径追加 `/{templateId}` 后支持 PATCH 和 DELETE。列表仅含本牧场有效模板，按创建时间倒序。每牧场最多 30 个，超限返回 409 `TASK_TEMPLATE_LIMIT`。软删除释放名额且保留已派任务。
 
+## 地图点位和转场（000023）
+
+[迁移 000023](../backend/internal/database/migrations/000023_v2_5_map_pins_and_transfers.sql) 增加以下结构，接口路径均相对于 `/api/v1/ranches/{ranchId}`。
+
+- `zones.target_dse_per_ha numeric(8,2)` 可空，填写时必须为正数。`POST /zones`、`PATCH /zones/{zoneId}` 和分区列表使用同一字段，PATCH 传 `null` 恢复气候参考值。
+- `farm_tasks.to_zone_id uuid` 可空，引用 `zones(id)`。`POST /tasks` 和 `PATCH /tasks/{taskId}` 只对 `FLOCK` 目标接受非空目的地，校验同牧场、未删除。省略保留，传 `null` 清空。
+- `farm_map_pins` 使用 UUID 主键 `id`。牧场 `ranch_id` 删除时级联，分区 `zone_id` 可空且随分区删除置空。业务字段为 `pin_type`、非空白 `name`（最多 80 字符）、`notes`、`lat`（−90 至 90）、`lng`（−180 至 180）、`status`。记录 `created_by`、`resolved_by`、`resolved_at`、`created_at`、`updated_at` 和 `deleted_at`。`idx_farm_map_pins_active` 按牧场、状态和创建时间倒序索引未删除点位。
+
+| 请求 | 权限 | 行为 |
+| --- | --- | --- |
+| `GET /map-pins` | `asset:read` | 只返回本牧场未删除点位。按 `status=ACTIVE`、`RESOLVED` 或 `ALL` 筛选，默认 `ALL` |
+| `POST /map-pins` | `asset:operate` | 默认 `ACTIVE`，可关联本牧场有效分区。牧门、饮水点、危险隐患、禁区对应 `GATE`、`WATER`、`HAZARD`、`EXCLUSION` |
+| `PATCH /map-pins/{pinId}` | `asset:operate` | 编辑类型、名称、备注或坐标。解除时记录操作人和时间，恢复时清空两项 |
+| `DELETE /map-pins/{pinId}` | `asset:admin` | 写入 `deleted_at`，返回 204 |
+
+`GET /zones/map-summary` 要求 `asset:read`。`pins` 包含当前有效点位。`pending_transfer_tasks` 汇总本牧场未删除、状态为 `TODO` 或 `IN_PROGRESS` 且指定目标草场的畜群任务，返回 `id`、`title`、`flock_id`、`to_zone_id`、`assignee_user_id`、`planned_date`、`status`。各分区返回 `target_dse_per_ha`、`last_grazed_at` 和 `zone_withholding_until`。存栏为零时取从该区转出的最近异动业务日，未转出或仍有存栏时为 null。休牧天数按牧场日期计算，独立于 72 小时流向。草场和畜群分别取尚未到期的最晚 WHP/ESI 截止日，含当日。
+
+Web 以自定义上限为先。未填时 WA、SA、NT 取 8，NSW、QLD 取 14，VIC、TAS、NZ 取 22 DSE/ha。超过上限的 80% 标黄，超过上限标红。无上述基准时采用 15 和 22 两条参考线。预计载畜率为（当前总 DSE + 移入头数 × 每头 DSE）除以草场公顷数。密度、休药期、混牧和重复派单提示均不阻断操作。
+
+1. 立即转场通过 `POST /flocks/{flockId}/movements` 写入手工 `TRANSFER`，存栏不变。派发由任务管理员创建 `ROTATIONAL_MOVE`，选择执行人和计划日期，地图显示待转场，完工前畜群留在原区。
+2. Web 完工预填账面头数，差异须填写说明 `notes`。可先通过 `POST /tasks/{taskId}/apply-camera-count` 关联有效计数仪和场次，使用场次总数，已完工转场禁止再回填。
+3. `POST /tasks/{taskId}/complete` 与 `POST /tasks/sync-batch` 的 DONE 共用落账逻辑。锁定任务后，按牧场、`target_task_id`、`TRANSFER` 查重，再锁定启用且已建账的畜群。来源为 `FARM_TASK` 和任务 ID，已关联计数时改为 `CAMERA_SESSION` 和设备 ID、场次键。按牧场当地完工日期登记异动，差额为实测四舍五入减锁定时存栏，未提供实测则为零。任务、异动、迁区、存栏及关联领用和记账同事务生效，任一步失败回滚，批量同步按条目回滚。
+
+Web 2D 工具栏可落钉，隐患和禁区可解除。3D 点位按地形高度定位。全屏保留视图、图层、复位、光照、环绕和退出控件，支持打开分区详情和转场。拖动、滚轮和退出全屏会停止环绕。
+
 ## 表单与金额
 
 - 作业代码、畜种品种、畜群类别、资产子类和单位只翻译预设标签，提交标准英文或代码。自定义值不翻译。单位符号 `mL`、`L`、`g`、`kg`、`t`、`ha`、`m` 保持原样。中文单位标签为 dose（剂）、bale（捆）、bag（袋）、block（舔砖）、head（头）、hr（小时）。

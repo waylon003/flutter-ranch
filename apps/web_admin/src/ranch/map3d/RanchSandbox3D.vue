@@ -13,6 +13,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import IconGlyph from '../IconGlyph.vue'
 import type { Point, Zone } from '../workspace'
+import { pinStyles, type MapPin } from '../map/types'
 import type { MapTransferEdge, ZoneOverlayData } from '../map/types'
 import ZoneTaskBadge from '../map/ZoneTaskBadge.vue'
 import { cameraDistance, createProjection, fieldOfView } from './projection'
@@ -28,6 +29,8 @@ const props = defineProps<{
   canReadTasks: boolean
   selectedZoneId: string | null
   showDevices: boolean
+  pins: MapPin[]
+  showTransfers: boolean
   home: Point
   filteredZoneIds: Set<string>
   lightingMode: LightingSelection
@@ -44,6 +47,8 @@ const emit = defineEmits<{
   'update:lightingMode': [mode: LightingSelection]
   'update:showDevices': [show: boolean]
   'toggle-fullscreen': []
+  'switch-map': []
+  'update:showTransfers': [show: boolean]
   fallback: []
 }>()
 const { t } = useI18n()
@@ -92,6 +97,22 @@ const visibleTransfers = computed(() =>
       props.filteredZoneIds.has(edge.toZoneId),
   ),
 )
+const immersive = computed(() => props.screenAction === 'exitFullscreen')
+const showLabels = ref(true)
+const showPins = ref(true)
+const orbit = ref(false)
+let lastFrame = 0
+watch(immersive, () => { orbit.value = false })
+function toggleOrbit() {
+  orbit.value = !orbit.value
+  if (orbit.value) fitAll()
+}
+const pinLabels = new Map<string, HTMLElement>()
+function bindPin(id: string, el: unknown) {
+  labelsDirty = true
+  if (el instanceof HTMLElement) pinLabels.set(id, el)
+  else pinLabels.delete(id)
+}
 const labels = new Map<string, HTMLElement>()
 const transferLabels = new Map<string, HTMLElement>()
 let labelsDirty = true
@@ -317,6 +338,16 @@ const transferOffsets: ReadonlyArray<readonly [number, number]> = [
 function projectLabels() {
   if (!world) return
   const occupied: { x: number; y: number; w: number; h: number }[] = []
+  for (const pin of props.pins) {
+    const el = pinLabels.get(pin.id)
+    if (!el) continue
+    const [x, z] = projection.value.project([pin.lng, pin.lat])
+    projected.set(x, world.sampleTerrainHeight(x, z), z).project(camera)
+    const left = (projected.x + 1) * width / 2
+    const top = (1 - projected.y) * height / 2
+    el.style.visibility = Math.abs(projected.z) <= 1 ? 'visible' : 'hidden'
+    el.style.transform = `translate3d(${left - 14}px,${top - 34}px,0)`
+  }
   const ordered = world.plots
     .slice()
     .sort(
@@ -406,7 +437,9 @@ function draw(time: number) {
       flying.value = false
     }
   }
-  const moved = controls.update()
+  controls.autoRotate = orbit.value && !flight
+  const moved = controls.update(Math.min(0.1, (time - lastFrame) / 1000))
+  lastFrame = time
   const floor = world.sampleTerrainHeight(camera.position.x, camera.position.z) + projection.value.radius * 0.015
   if (camera.position.y < floor) {
     camera.position.y = floor
@@ -483,6 +516,7 @@ function end(e: PointerEvent) {
   else emit('choose-zone', target.zone)
 }
 function interrupt() {
+  orbit.value = false
   flight = undefined
   flying.value = false
   focusZone = undefined
@@ -520,6 +554,7 @@ onMounted(async () => {
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = PCFShadowMap
     controls = new OrbitControls(camera, el)
+    controls.autoRotateSpeed = 0.55
     controls.enableDamping = true
     controls.screenSpacePanning = false
     controls.maxPolarAngle = Math.PI * 0.445
@@ -539,7 +574,7 @@ onUnmounted(dispose)
 </script>
 
 <template>
-  <section class="sandbox" data-testid="map3d-view" :data-lighting="effectiveMode">
+  <section class="sandbox" :class="{ immersive }" data-testid="map3d-view" :data-lighting="effectiveMode">
     <div v-if="failed" class="unavailable float-panel" data-testid="map3d-unavailable" role="status">
       {{ t('map3dUnavailable') }}
       <button type="button" data-testid="map3d-fallback-btn" @click="emit('fallback')">
@@ -557,6 +592,7 @@ onUnmounted(dispose)
         :aria-label="t('map3dView')"
         :class="{ pickable: hover || hoveredRoute }"
         @pointerdown="begin"
+        @wheel="orbit = false"
         @pointermove="move"
         @pointerup="end"
         @pointercancel="down = undefined"
@@ -565,7 +601,7 @@ onUnmounted(dispose)
       />
       <template v-for="zone in zones" :key="zone.id">
         <div
-          v-if="projection.rings.has(zone.id) && (filteredZoneIds.has(zone.id) || zone.id === selectedZoneId)"
+          v-if="showLabels && projection.rings.has(zone.id) && (filteredZoneIds.has(zone.id) || zone.id === selectedZoneId)"
           :ref="(el) => bindLabel(zone.id, el)"
           class="tag"
           :class="{ chosen: zone.id === selectedZoneId }"
@@ -576,6 +612,9 @@ onUnmounted(dispose)
         >
           <button type="button" :data-testid="'map3d-zone-' + zone.id" @click="emit('choose-zone', zone)">
             <span>{{ zone.name }}</span>
+            <small v-if="zoneOverlays[zone.id].pendingZones.length">
+              {{ t('mapPending', { zone: zoneOverlays[zone.id].pendingZones.join('、') }) }}
+            </small>
             <b v-if="zoneOverlays[zone.id].hasWithholding" :title="t('whpMapTooltipTitle')">{{
               t('map3dWarning')
             }}</b>
@@ -637,7 +676,7 @@ onUnmounted(dispose)
         <span class="tip-meta">
           <template v-if="transferCard.displayHeadcount != null"
             >{{ t('mapTransferCount', { n: transferCard.displayHeadcount }) }} · </template
-          >{{ t(transferCard.isCamera ? 'mapCameraVerified' : 'mapManualTransfer') }}
+          >{{ t(transferCard.isCamera ? 'mapCameraVerified' : transferCard.transfer.source_ref_type === 'FARM_TASK' ? 'mapTaskMove' : 'mapManualTransfer') }}
         </span>
       </aside>
       <aside v-else-if="card" class="tip float-panel" :style="cardPosition" data-testid="map3d-hover">
@@ -655,7 +694,12 @@ onUnmounted(dispose)
           ><b>{{ t('map3dWarning') }}</b> {{ t('mapFlockColWhp') }}</span
         >
       </aside>
-      <small class="credits" data-testid="map3d-source">{{ t('map3dSource_' + terrainMode) }}</small>
+      <template v-if="showPins">
+        <span v-for="pin in pins" :key="pin.id" :ref="el => bindPin(pin.id, el)" class="pin3d"
+          :style="{ background: pinStyles[pin.pin_type].color }" :data-testid="'map3d-pin-' + pin.id"
+          :title="t('mapPin_' + pin.pin_type) + ' · ' + pin.name">{{ pinStyles[pin.pin_type].symbol }}</span>
+      </template>
+      <small v-if="!immersive" class="credits" data-testid="map3d-source">{{ t('map3dSource_' + terrainMode) }}</small>
       <div
         class="tools lighting float-panel"
         role="group"
@@ -664,6 +708,8 @@ onUnmounted(dispose)
         @mouseenter="refreshClock"
         @focusin="refreshClock"
       >
+        <button v-if="immersive" type="button" data-testid="map3d-reset-btn" :title="t('map3dReset')" :aria-label="t('map3dReset')"
+          @click="orbit = false; fitAll()"><IconGlyph name="home" :size="18" /></button>
         <button
           v-for="mode in modes"
           :key="mode"
@@ -675,8 +721,25 @@ onUnmounted(dispose)
         >
           {{ t('map3d_' + mode) }}
         </button>
+        <button v-if="immersive" type="button" data-testid="map3d-orbit" :aria-pressed="orbit" @click="toggleOrbit">
+          {{ t('mapOrbit') }}
+        </button>
       </div>
-      <div class="tools float-panel">
+      <button v-if="immersive" class="hud-exit float-panel" type="button" data-testid="map3d-fullscreen-btn"
+        aria-pressed="true" @click="emit('toggle-fullscreen')">{{ t('exitFullscreen') }} (Esc)</button>
+      <div class="tools layers float-panel">
+        <template v-if="immersive">
+          <button type="button" data-testid="hud-2d" @click="emit('switch-map')">2D</button>
+          <button type="button" data-testid="hud-3d" aria-pressed="true" disabled>3D</button>
+          <button type="button" data-testid="map3d-labels" :aria-pressed="showLabels" @click="showLabels = !showLabels">
+            {{ t('mapLabels') }}
+          </button>
+          <button type="button" data-testid="map3d-flows" :aria-pressed="showTransfers"
+            @click="emit('update:showTransfers', !showTransfers)">{{ t('mapFlows') }}</button>
+        </template>
+        <button type="button" data-testid="map3d-pins" :aria-pressed="showPins" @click="showPins = !showPins">
+          {{ t('mapPins') }}
+        </button>
         <button
           type="button"
           data-testid="map3d-devices-btn"
@@ -685,11 +748,12 @@ onUnmounted(dispose)
           :aria-pressed="showDevices"
           @click="emit('update:showDevices', !showDevices)"
         >
-          <IconGlyph name="devices" :size="18" />
+          <span v-if="immersive">{{ t('mapDeviceLayerOff') }}</span>
+          <IconGlyph v-else name="devices" :size="18" />
         </button>
         <button
           type="button"
-          data-testid="map3d-reset-btn"
+          v-if="!immersive" data-testid="map3d-reset-btn"
           :title="t('map3dReset')"
           :aria-label="t('map3dReset')"
           @click="fitAll"
@@ -698,7 +762,7 @@ onUnmounted(dispose)
         </button>
         <button
           type="button"
-          data-testid="map3d-fullscreen-btn"
+          v-if="!immersive" data-testid="map3d-fullscreen-btn"
           :title="t(screenAction)"
           :aria-label="t(screenAction)"
           :aria-pressed="screenAction === 'exitFullscreen'"
@@ -773,6 +837,23 @@ button {
   gap: 0;
   z-index: 3;
 }
+.pin3d {
+  position: absolute; top: 0; left: 0; visibility: hidden; width: 28px; height: 28px;
+  display: grid; place-items: center; border: 2px solid white; border-radius: 50%;
+  color: white; font: bold 19px/1 sans-serif; box-shadow: 0 2px 8px #0007; pointer-events: none;
+}
+.pin3d::after { content: ''; position: absolute; top: 100%; border: 6px solid transparent; border-top: 8px solid white; }
+.immersive .tools, .hud-exit {
+  background: color-mix(in srgb, var(--bg-elevated) 80%, transparent);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-card);
+  z-index: 4;
+}
+.hud-exit { position: absolute; right: 16px; top: 16px; padding: 4px 14px; color: var(--ink); font-size: 13px; min-height: 48px; }
+.immersive .layers [aria-pressed='true'] { background: var(--brand-accent-soft); color: var(--brand-accent); opacity: 1; }
+.immersive .layers { left: 16px; top: 16px; right: auto; bottom: auto; max-width: calc(100% - 190px); flex-wrap: wrap; }
+.immersive .lighting { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: 20px; white-space: nowrap; max-width: 96%; overflow: auto; }
 button:hover {
   background: var(--brand-accent-soft);
 }

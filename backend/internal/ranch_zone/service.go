@@ -32,6 +32,11 @@ func (s *Service) Register(g *gin.RouterGroup) {
 	g.POST("/ranches", a.Handle("createRanch", 201, nil, s.create))
 	assetRead := p.PermReq{Module: "asset", MinLevel: "read"}
 	assetOperate := p.PermReq{Module: "asset", MinLevel: "operate"}
+	pins := "/ranches/:ranchId/map-pins"
+	g.GET(pins, a.HandlePerm("", 200, assetRead, listPins))
+	g.POST(pins, a.HandlePerm("createMapPin", 201, assetOperate, createPin))
+	g.PATCH(pins+"/:pinId", a.HandlePerm("patchMapPin", 200, assetOperate, patchPin))
+	g.DELETE(pins+"/:pinId", a.HandlePerm("", 204, p.PermReq{Module: "asset", MinLevel: "admin"}, deletePin))
 	g.GET("/ranches/:ranchId", a.HandlePerm("", 200, assetRead, s.get))
 	g.PUT("/ranches/:ranchId", a.Handle("updateRanch", 200, p.Owner, s.update))
 	g.DELETE("/ranches/:ranchId", a.Handle("", 204, p.Owner, s.remove))
@@ -151,10 +156,10 @@ func (s *Service) createZone(r *p.Request) (any, error) {
 	if r.Body["boundary_geojson"] != nil {
 		boundary = p.JSON(r.Body["boundary_geojson"])
 	}
-	return p.One(r.Context(), r.DB, `INSERT INTO zones AS z(ranch_id,name,boundary_geojson,area_ha,land_use,enterprise_id,extra_json)
-		VALUES ($1,$2,$3::jsonb,$4,coalesce($5,'PASTURE'),$6,coalesce($7::jsonb,'{}'))
+	return p.One(r.Context(), r.DB, `INSERT INTO zones AS z(ranch_id,name,boundary_geojson,area_ha,land_use,enterprise_id,extra_json,target_dse_per_ha)
+		VALUES ($1,$2,$3::jsonb,$4,coalesce($5,'PASTURE'),$6,coalesce($7::jsonb,'{}'),$8)
 		RETURNING to_jsonb(z)-'created_at'-'deleted_at'`, r.RanchID, r.Body["name"], boundary,
-		r.Body["area_ha"], r.Body["land_use"], r.Body["enterprise_id"], r.Body["extra_json"])
+		r.Body["area_ha"], r.Body["land_use"], r.Body["enterprise_id"], r.Body["extra_json"], r.Body["target_dse_per_ha"])
 }
 func (s *Service) updateZone(r *p.Request) (any, error) {
 	if err := p.Ref(r, "enterprises", r.Body["enterprise_id"]); err != nil {
@@ -177,10 +182,10 @@ func (s *Service) updateZone(r *p.Request) (any, error) {
 		boundary = p.JSON(v["boundary_geojson"])
 	}
 	out, err := p.One(r.Context(), r.DB, `UPDATE zones AS z SET name=$3,boundary_geojson=$4::jsonb,
-		area_ha=$6,land_use=$7,enterprise_id=$8,extra_json=$9::jsonb,version=version+1,updated_at=clock_timestamp()
+		area_ha=$6,land_use=$7,enterprise_id=$8,extra_json=$9::jsonb,target_dse_per_ha=$10,version=version+1,updated_at=clock_timestamp()
 		WHERE ranch_id=$1 AND id=$2 AND version=$5 RETURNING to_jsonb(z)-'created_at'-'deleted_at'`,
 		r.RanchID, r.C.Param("zoneId"), v["name"], boundary, p.I(r.Body, "version"),
-		v["area_ha"], v["land_use"], v["enterprise_id"], v["extra_json"])
+		v["area_ha"], v["land_use"], v["enterprise_id"], v["extra_json"], v["target_dse_per_ha"])
 	if err == pgx.ErrNoRows {
 		return nil, p.Conflict("VERSION_CONFLICT")
 	}

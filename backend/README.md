@@ -84,6 +84,10 @@ Web 构建环境同时提供 `APPLE_TEAM_ID` 和 `ANDROID_CERT_SHA256`（正式�
 
 在 `backend/` 下运行 `go test -count=1 -v ./...` 和 `go vet ./...`。未配置 `TEST_DATABASE_URL` 时集成测试会跳过。测试使用各自的隔离 schema 和进程内 S3 兼容服务。
 
+## 地图与转场
+
+API 启动自动应用 `000023_v2_5_map_pins_and_transfers.sql`，新增点位表、草场载畜参考值和转场任务目的地。点位权限、地图摘要、完工幂等与计数校准见[现行规范](../docs/CURRENT_SPEC.md)。独立测试库配置后可运行 `go test -count=1 ./internal/server -run 'TestMapPinsLifecycle|TestTransferTaskPosting'`。
+
 ## 牧场任务模板与天气
 
 API 启动自动应用 `000022_v2_4_task_templates.sql`。牧场下的 `/task-templates` 支持按创建时间倒序查询、创建、局部更新和软删除。读取要求 `task:read`，写入要求 `task:admin`。事务内按牧场限制 30 个有效模板，超限返回 409 `TASK_TEMPLATE_LIMIT`。请求字段见 [OpenAPI](../docs/03-backend-openapi-and-sync.yaml)，改动后从仓库根目录运行 `python backend/internal/contract/generate.py`。

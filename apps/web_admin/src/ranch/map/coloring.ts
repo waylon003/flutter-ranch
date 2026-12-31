@@ -1,7 +1,7 @@
 import { area } from '../geometry'
 import { ZONE_PALETTE, zoneColorMap } from '../zoneColors'
 import type { Enterprise, Zone } from '../workspace'
-import type { MapColorMode, MapSummaryTransfer, MapSummaryZone } from './types'
+import type { MapColorMode, MapSummaryZone } from './types'
 
 export interface ColorLegendItem {
   key: string
@@ -29,13 +29,25 @@ const ENTERPRISE_CATEGORY_COLORS: Record<string, string> = {
 
 export const UNASSIGNED_COLOR = '#8C8984'
 
-export const STOCKING_TIERS = [
-  { key: 'empty', min: 0, max: 0, color: '#60A5FA', labelKey: 'mapHeatEmpty' },
-  { key: 'low', min: 0.0001, max: 8, color: '#4ADE80', labelKey: 'mapHeatLow' },
-  { key: 'moderate', min: 8, max: 15, color: '#FACC15', labelKey: 'mapHeatModerate' },
-  { key: 'high', min: 15, max: 22, color: '#FB923C', labelKey: 'mapHeatHigh' },
-  { key: 'heavy', min: 22, max: Number.POSITIVE_INFINITY, color: '#EF4444', labelKey: 'mapHeatHeavy' },
+const STOCKING_TIERS = [
+  { key: 'info', color: '#60A5FA', labelKey: 'mapHeatEmpty' },
+  { key: 'success', color: '#4ADE80', labelKey: 'mapHeatLow' },
+  { key: 'warning', color: '#FACC15', labelKey: 'mapHeatHigh' },
+  { key: 'danger', color: '#EF4444', labelKey: 'mapHeatHeavy' },
 ] as const
+
+const climateLimits: Record<string, number> = { WA: 8, SA: 8, NT: 8, NSW: 14, QLD: 14, VIC: 22, TAS: 22, NZ: 22 }
+
+export function stockingLimits(target?: number | null, state = '') {
+  const max = target ?? climateLimits[state]
+  return max ? { warning: max * 0.8, max } : { warning: 15, max: 22 }
+}
+
+export function restDays(last: string | null, today: string) {
+  if (!last) return null
+  const days = (Date.parse(today) - Date.parse(last)) / 86400000
+  return days >= 0 ? Math.floor(days) : null
+}
 
 export function effectiveZoneAreaHa(zone: Zone, summary?: MapSummaryZone): number | null {
   if (summary?.area_ha != null && summary.area_ha > 0) return Number(summary.area_ha)
@@ -58,41 +70,20 @@ export function effectiveDsePerHa(zone: Zone, summary?: MapSummaryZone): number 
   return totalDse / areaHa
 }
 
-export function stockingHeatColor(dsePerHa: number | null): string {
-  if (dsePerHa == null || !Number.isFinite(dsePerHa)) return UNASSIGNED_COLOR
-  if (dsePerHa <= 0) return STOCKING_TIERS[0].color
-  if (dsePerHa < 8) return STOCKING_TIERS[1].color
-  if (dsePerHa < 15) return STOCKING_TIERS[2].color
-  if (dsePerHa < 22) return STOCKING_TIERS[3].color
-  return STOCKING_TIERS[4].color
+export function stockingTierTone(dse: number | null, limits: ReturnType<typeof stockingLimits>) {
+  if (dse == null || !Number.isFinite(dse)) return 'neutral'
+  if (dse <= 0) return 'info'
+  if (dse > limits.max) return 'danger'
+  return dse > limits.warning ? 'warning' : 'success'
 }
 
-export function stockingTierTone(dsePerHa: number | null): 'neutral' | 'info' | 'success' | 'warning' | 'danger' {
-  if (dsePerHa == null || !Number.isFinite(dsePerHa)) return 'neutral'
-  if (dsePerHa <= 0) return 'info'
-  if (dsePerHa < 15) return 'success'
-  if (dsePerHa < 22) return 'warning'
-  return 'danger'
+function tierColor(tone: string) {
+  return STOCKING_TIERS.find(tier => tier.key === tone)?.color ?? UNASSIGNED_COLOR
 }
 
-// event_date 是牧场业务日期，离线补传时不能用上传时间计算休牧天数。
-export function restDaysByZone(transfers: MapSummaryTransfer[], today: string) {
-  const latest = new Map<string, number>()
-  const now = Date.parse(today)
-  for (const tr of transfers) {
-    if (!tr.from_zone_id || tr.from_zone_id === tr.to_zone_id) continue
-    const day = Date.parse(tr.event_date.slice(0, 10))
-    if (!Number.isFinite(day) || day > now) continue
-    latest.set(tr.from_zone_id, Math.max(day, latest.get(tr.from_zone_id) ?? day))
-  }
-  const days = new Map<string, number>()
-  for (const [id, day] of latest) days.set(id, Math.floor((now - day) / 86400000))
-  return days
-}
-
-export function pressureColor(dse: number | null): string | null {
-  const tone = stockingTierTone(dse)
-  return tone === 'warning' || tone === 'danger' ? stockingHeatColor(dse) : null
+export function pressureColor(dse: number | null, limits: ReturnType<typeof stockingLimits>) {
+  const tone = stockingTierTone(dse, limits)
+  return tone === 'warning' || tone === 'danger' ? tierColor(tone) : null
 }
 
 export function enterpriseColorMap(enterprises: Enterprise[]): Record<string, string> {
@@ -126,6 +117,7 @@ export function computeZoneColors(
   zones: Zone[],
   enterprises: Enterprise[],
   summaryByZone: Record<string, MapSummaryZone>,
+  state?: string,
 ): Record<string, string> {
   if (mode === 'zone') return zoneColorMap(zones)
   if (mode === 'enterprise') {
@@ -145,7 +137,8 @@ export function computeZoneColors(
   }
   const out: Record<string, string> = {}
   for (const z of zones) {
-    out[z.id] = stockingHeatColor(effectiveDsePerHa(z, summaryByZone[z.id]))
+    const summary = summaryByZone[z.id]
+    out[z.id] = tierColor(stockingTierTone(effectiveDsePerHa(z, summary), stockingLimits(summary?.target_dse_per_ha, state)))
   }
   return out
 }

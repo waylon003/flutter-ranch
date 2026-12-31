@@ -145,6 +145,24 @@ func TestWebWorkspace(t *testing.T) {
 		h.put(up, data)
 		h.call("POST", photos+"/"+p.S(up, "upload_id")+"/complete", owner.token, gin.H{"completion_token": up["completion_token"]}, 200)
 	}
+	if os.Getenv("MOXTON_E2E_MAP_TRANSFERS") == "1" {
+		for i, name := range []string{"North", "South"} {
+			x := 151.578 + 0.004*float64(i)
+			polygon := gin.H{"type": "Polygon", "coordinates": [][][]float64{{{x, -30.56}, {x + 0.0038, -30.56}, {x + 0.0038, -30.564}, {x, -30.564}, {x, -30.56}}}}
+			zone := h.call("POST", base+"/zones", owner.token, gin.H{"name": name, "area_ha": 2, "target_dse_per_ha": 8, "boundary_geojson": polygon}, 201)
+			body := flockInput(name, 20)
+			body["zone_id"] = zone["id"]
+			body["dse_per_head"] = 1
+			f := h.call("POST", base+"/flocks", owner.token, body, 201)
+			inv := assetRoot(ranch) + "/inventories"
+			product := h.call("POST", inv, owner.token, gin.H{"name": name, "category": "FEED", "unit": "kg", "remaining_qty": 10, "meat_whp_days": 7}, 201)
+			kind, target := "FLOCK", f["id"]
+			if i == 1 {
+				kind, target = "ZONE", zone["id"]
+			}
+			h.call("POST", inv+"/"+p.S(product, "id")+"/apply", owner.token, gin.H{"target_type": kind, "target_id": target, "applied_date": time.Now().UTC().Format(time.DateOnly), "quantity_used": 1}, 201)
+		}
+	}
 	camera := p.S(h.call("POST", base+"/devices", owner.token, gin.H{"name": "East Gate", "device_sn": "CAM-002", "product_type": "ai_camera"}, 201), "id")
 	sessions := base + "/devices/" + camera + "/camera-sessions"
 	start := time.Now().Add(-time.Hour).UnixMilli()

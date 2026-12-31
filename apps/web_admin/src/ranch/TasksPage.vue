@@ -44,6 +44,7 @@ import { indexTaskTargets, isTaskOverdue, resolveTaskZoneId } from './map/zoneTa
 import { zoneColorMap } from './zoneColors'
 import {
   byId,
+  pages,
   errorKey,
   useAction,
   useRanch,
@@ -90,6 +91,9 @@ interface FarmTask {
   completed_at?: string | null
   status: TaskStatus
   planned_qty: number | null
+  to_zone_id: string | null
+  camera_source_ref_id: string | null
+  camera_source_ref_key: string | null
   actual_qty: number | null
   qty_unit: string
   weather_sensitive: boolean
@@ -170,6 +174,7 @@ const blank = () => ({
   activity_code: '',
   target_type: 'NONE' as TargetType,
   target_id: null as string | null,
+  to_zone_id: null as string | null,
   assignee_user_id: null as string | null,
   planned_date: '',
   planned_qty: null as number | null,
@@ -267,6 +272,10 @@ const assigneeOptions = computed(() =>
   })),
 )
 const targetSelectOptions = computed(() => targetItems.value.map(item => ({ label: item.name, value: item.id })))
+function renderCountOption({ node, option }: { node: VNode; option: SelectOption }) {
+  return cloneVNode(node, { 'data-testid': 'task-count-option-' + String(option.value) })
+}
+
 function renderTargetOption({ node, option }: { node: VNode; option: SelectOption }) {
   return cloneVNode(node, { 'data-testid': 'task-target-option-' + String(option.value) })
 }
@@ -423,6 +432,7 @@ function openEdit(item?: FarmTask) {
           activity_code: item.activity_code,
           target_type: item.target_type,
           target_id: item.target_id,
+          to_zone_id: item.to_zone_id,
           assignee_user_id: item.assignee_user_id,
           planned_date: item.planned_date ?? '',
           planned_qty: item.planned_qty,
@@ -435,10 +445,75 @@ function openEdit(item?: FarmTask) {
   dialog.value = 'edit'
 }
 
+interface CountSession { id: string; session_id: number; total: number | null; started_at_ms: number }
+const countOptions = ref<{ label: string; value: string; total: number; device: string }[]>([])
+const countKey = ref<string | null>(null)
+const completionNotes = ref('')
+const book = computed(() => flocks.value.find(f => f.id === selected.value?.target_id)?.quantity)
+const differs = computed(() => !!selected.value?.to_zone_id && book.value != null &&
+  actualQty.value != null && actualQty.value !== book.value)
+const loadingCounts = ref(false)
+const loadingBook = ref(false)
+const transferInvalid = computed(() => selected.value?.to_zone_id != null &&
+  (loadingBook.value || actualQty.value == null || (differs.value && !completionNotes.value.trim())))
+async function refreshBook(task: FarmTask) {
+  loadingBook.value = true
+  try {
+    const current = await api<Flock>('/flocks/' + task.target_id)
+    if (selected.value !== task) return
+    const index = flocks.value.findIndex(f => f.id === current.id)
+    if (index < 0) flocks.value.push(current)
+    else flocks.value[index] = current
+    if (!countKey.value) actualQty.value = current.quantity
+  } catch (e) {
+    if (selected.value === task) {
+      if (!countKey.value) actualQty.value = null
+      action.error.value = errorKey(e)
+    }
+  } finally {
+    if (selected.value === task) loadingBook.value = false
+  }
+}
+async function loadCounts(task: FarmTask) {
+  loadingCounts.value = true
+  try {
+    for (const d of devices.value.filter(d => d.product_type === 'ai_camera' && d.status === 'active')) {
+      for await (const batch of pages<CountSession>(api, '/devices/' + d.id + '/camera-sessions')) {
+        if (selected.value !== task) return
+        for (const s of batch) {
+          if (s.total == null) continue
+          const time = new Date(s.started_at_ms).toLocaleString(locale.value, { timeZone: ranch.time_zone })
+          countOptions.value.push({ value: s.id, device: d.id, total: s.total,
+            label: `${d.name} · #${s.session_id} · ${time} · ${s.total} ${t('headUnit')}` })
+        }
+      }
+    }
+  } catch (e) {
+    if (selected.value === task) action.error.value = errorKey(e)
+  } finally {
+    if (selected.value === task) loadingCounts.value = false
+  }
+}
+
+function chooseCount(key: string | null) {
+  countKey.value = key
+  actualQty.value = countOptions.value.find(s => s.value === key)?.total ?? book.value ?? null
+}
+
 function openDetail(item: FarmTask) {
   action.error.value = ''
   selected.value = item
+  loadingBook.value = false
+  loadingCounts.value = false
+  countOptions.value = []
+  completionNotes.value = ''
+  countKey.value = item.camera_source_ref_key
   actualQty.value = item.actual_qty
+  if (item.to_zone_id && canAct(item) && ['TODO', 'IN_PROGRESS'].includes(item.status)) {
+    if (!item.camera_source_ref_id) actualQty.value = book.value ?? null
+    if (canReadAssets) void refreshBook(selected.value)
+    if (effectivePerms?.iot.level !== 'none') void loadCounts(selected.value)
+  }
   costs.value = item.cost_items.map(cost => ({ ...cost }))
   applications.value = []
   if (canOperateAssets && canAct(item) && ['TODO', 'IN_PROGRESS'].includes(item.status)) {
@@ -449,8 +524,11 @@ function openDetail(item: FarmTask) {
 
 function changeTargetType() {
   form.target_id = null
+  form.to_zone_id = null
 }
 
+const showDestination = computed(() => form.target_type === 'FLOCK' &&
+  (form.activity_code === 'ROTATIONAL_MOVE' || !!selected.value?.to_zone_id))
 const saveDisabled = computed(() => !form.title.trim() || form.title.length > 120 || form.qty_unit.length > 16 || (form.target_type !== 'NONE' && !form.target_id))
 
 function save() {
@@ -462,7 +540,8 @@ function save() {
       activity_code: form.activity_code.trim(),
       qty_unit: form.qty_unit.trim(),
     }
-    for (const key of ['enterprise_id', 'target_id', 'assignee_user_id', 'planned_date', 'planned_qty']) {
+    if (!showDestination.value) body.to_zone_id = null
+    for (const key of ['enterprise_id', 'target_id', 'to_zone_id', 'assignee_user_id', 'planned_date', 'planned_qty']) {
       if (body[key] !== null && body[key] !== '') continue
       if (selected.value) body[key] = null
       else delete body[key]
@@ -499,7 +578,7 @@ function updateCost(cost: CostItem, key: 'quantity' | 'unit_cost', value: number
 }
 
 function complete() {
-  if (!selected.value) return
+  if (!selected.value || transferInvalid.value) return
   void action.run(async () => {
     const cost_items = costs.value.map(({ item_name, quantity, unit, unit_cost, total_cost }) => ({
       item_name: item_name.trim(),
@@ -512,7 +591,14 @@ function complete() {
       const task = selected.value!
       if (!task.photos.includes(key)) task.photos.push(key)
     })
+    const count = countOptions.value.find(s => s.value === countKey.value)
+    if (selected.value!.to_zone_id && count && count.value !== selected.value!.camera_source_ref_key) {
+      selected.value = await api<FarmTask>('/tasks/' + selected.value!.id + '/apply-camera-count', 'POST', {
+        source_ref_id: count.device, source_ref_key: count.value,
+      })
+    }
     const completed = await api<FarmTask>('/tasks/' + selected.value!.id + '/complete', 'POST', {
+      notes: completionNotes.value.trim() || undefined,
       actual_qty: actualQty.value ?? undefined,
       cost_items,
       inventory_applications: applications.value.length ? applications.value : undefined,
@@ -948,6 +1034,10 @@ onMounted(refresh)
           data-testid="task-target-select"
         />
       </NFormItem>
+      <NFormItem v-if="showDestination"
+        :label="t('mapTransferTargetZone')">
+        <Choice v-model="form.to_zone_id" :items="zones" nullable empty="unassigned" data-testid="task-to-zone-select" />
+      </NFormItem>
       <NFormItem :label="t('taskAssignee')">
         <NSelect
           v-model:value="form.assignee_user_id"
@@ -1058,13 +1148,29 @@ onMounted(refresh)
       <p v-else-if="selected.status === 'CANCELLED'" class="alert">{{ t('taskCancelled') }}</p>
 
       <NForm v-if="selected.status !== 'CANCELLED'" label-placement="top" :show-feedback="false" class="task-detail-form">
+        <section v-if="selected.to_zone_id" class="span-all transfer-count" data-testid="task-transfer">
+          <strong>{{ t('mapTransferTargetZone') }} · {{ byId(zones, selected.to_zone_id) }}</strong>
+          <template v-if="selected.status !== 'DONE' && canAct(selected)">
+            <NSelect v-if="countOptions.length || loadingCounts || countKey" :value="countKey"
+              :clearable="!selected.camera_source_ref_key" :loading="loadingCounts" :options="countOptions" filterable
+              :render-option="renderCountOption"
+              :placeholder="t('mapCountSession')" data-testid="task-count-select" @update:value="chooseCount" />
+            <div v-if="differs" class="count-alert" data-testid="task-count-difference">
+              {{ t('mapCountDelta', { book, actual: actualQty, delta: actualQty! - book! }) }}
+            </div>
+            <label class="transfer-note">{{ t(differs ? 'mapCountReason' : 'notes') }}</label>
+            <NInput v-model:value="completionNotes" :placeholder="t(differs ? 'mapCountReason' : 'mapTransferNotesPlaceholder')"
+              :input-props="inputTestAttrs('task-transfer-notes', { 'aria-label': t('notes') })" />
+          </template>
+        </section>
         <NFormItem :label="`${t('actualQuantity')}${selected.qty_unit ? ` (${presetLabel(selected.qty_unit, locale, taskUnits)})` : ''}`">
           <NInputNumber
             v-model:value="actualQty"
             :show-button="false"
             :min="0"
-            :step="0.01"
-            :disabled="selected.status === 'DONE' || !canAct(selected)"
+            :step="selected.to_zone_id ? 1 : 0.01"
+            :precision="selected.to_zone_id ? 0 : undefined"
+            :disabled="loadingBook || !!(selected.to_zone_id && countKey) || selected.status === 'DONE' || !canAct(selected)"
             :input-props="inputTestAttrs('task-actual-qty-input', { 'aria-label': t('actualQuantity') })"
           />
         </NFormItem>
@@ -1290,7 +1396,7 @@ onMounted(refresh)
           type="primary"
           :loading="action.busy.value"
           data-testid="task-complete-btn"
-          :disabled="costsIncomplete || applicationsIncomplete"
+          :disabled="costsIncomplete || applicationsIncomplete || transferInvalid"
           @click="complete"
         >
           {{ t('taskComplete') }}
@@ -1321,6 +1427,9 @@ onMounted(refresh)
 </template>
 
 <style scoped>
+.transfer-count { display: grid; gap: 10px; min-width: 0; margin-bottom: 16px; }
+.transfer-note { font-size: 13px; color: var(--text-secondary); }
+.count-alert { background: var(--warning-bg); color: var(--warning); border-radius: 8px; padding: 8px 12px; }
 .task-search {
   width: min(250px, 100%);
 }

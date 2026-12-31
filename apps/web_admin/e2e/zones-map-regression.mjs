@@ -215,6 +215,9 @@ function makeFixture() {
           id: z.id,
           name: z.name,
           area_ha: z.area_ha,
+          target_dse_per_ha: null,
+          last_grazed_at: totalHead ? null : fiveDaysAgo,
+          zone_withholding_until: null,
           total_head: totalHead,
           total_dse: totalDse,
           dse_per_ha: z.area_ha ? totalDse / z.area_ha : null,
@@ -230,6 +233,7 @@ function makeFixture() {
       }),
       devices: devices.map(d => ({ ...d, online: true })),
       recent_transfers: recentTransfers,
+      pins: [], pending_transfer_tasks: [],
     }
   }
 
@@ -273,7 +277,7 @@ async function checkSandbox(page) {
   const close = async locator => {
     await page.keyboard.press('Escape')
     await locator.waitFor({ state: 'hidden' })
-    if (await canvas.isVisible()) assert.equal(await fullscreen.getAttribute('aria-pressed'), 'true')
+    if (await canvas.isVisible()) assert.equal(await id('map-topbar').isVisible(), (await fullscreen.getAttribute('aria-pressed')) === 'false')
   }
   const search = async (query, key) => {
     await id('map-paddock-search-input').click()
@@ -359,6 +363,9 @@ async function checkSandbox(page) {
   }
   await fullscreen.click()
   await fullscreenShot('desktop-day')
+  assert.equal(await id('map-topbar').isVisible(), false)
+  await fullscreen.click()
+  await checkFullscreen(false)
   const tone = () => id('map3d-label-zone-south').evaluate(el => el.style.getPropertyValue('--tone'))
   const original = await tone()
   for (const [mode, color] of [['enterprise', '#F39A50'], ['land_use', '#3FB97A'], ['stocking', '#60A5FA'], ['zone', original]]) {
@@ -371,6 +378,8 @@ async function checkSandbox(page) {
   await id('map3d-label-zone-south').waitFor({ state: 'detached' })
   await id('map-filter-clear-btn').click()
   await close(id('map-filter-popover'))
+  await fullscreen.click()
+  await checkFullscreen(true)
   const south = await id('map3d-zone-zone-south').boundingBox()
   const view = await canvas.boundingBox()
   const position = { x: south.x + south.width / 2 - view.x, y: south.y + south.height + 20 - view.y }
@@ -392,6 +401,8 @@ async function checkSandbox(page) {
   await id('zone-flocks-modal-open-drawer-btn').click()
   await drawer.waitFor()
   await close(drawer)
+  await fullscreen.click()
+  await checkFullscreen(false)
   await search('Breeding Ewes','flock-flock-ewes')
   await modal.waitFor()
   assert.equal(await id('zone-modal-flock-row-flock-ewes').getAttribute('data-highlighted'), 'true')
@@ -445,6 +456,7 @@ async function checkSandbox(page) {
   await checkFullscreen(false)
   await fullscreen.click()
   await checkFullscreen(true)
+  await id('hud-2d').click()
   await id('map-edit-mode-btn').click()
   await id('zone-edit-dock').waitFor()
   await canvas.waitFor({ state: 'detached' })

@@ -28,7 +28,7 @@ import SaleWithholdingWarning from '../SaleWithholdingWarning.vue'
 import { useMovementSubmission } from '../useMovementSubmission'
 import { datePickerFormat, formatDisplayDate } from '../date'
 import { byId, useAction, useRanch, type Device, type Enterprise, type Flock, type Zone } from '../workspace'
-import { effectiveDsePerHa, effectiveZoneAreaHa, stockingTierTone } from './coloring'
+import { effectiveDsePerHa, effectiveZoneAreaHa, stockingLimits, stockingTierTone } from './coloring'
 import type { MapFixedAsset, MapMemberItem, MapMovementItem, MapSummaryDevice, MapSummaryTransfer, MapSummaryZone, MapTaskItem, ZoneTaskCounts } from './types'
 
 export type ZoneDrawerTab = 'flocks' | 'devices' | 'assets' | 'activity'
@@ -126,7 +126,8 @@ const totalDse = computed(() => {
   return zoneFlocks.value.reduce((sum, f) => sum + (f.quantity ?? 0) * (f.dse_per_head ?? 0), 0)
 })
 const dsePerHa = computed(() => (props.zone ? effectiveDsePerHa(props.zone, props.summary ?? undefined) : null))
-const dseTone = computed(() => stockingTierTone(dsePerHa.value))
+const limits = computed(() => stockingLimits(props.summary?.target_dse_per_ha, ranch.state_code))
+const dseTone = computed(() => stockingTierTone(dsePerHa.value, limits.value))
 
 const enterpriseName = computed(() => {
   if (!props.zone?.enterprise_id) return ''
@@ -544,13 +545,14 @@ defineExpose({
 
         <span class="metric-sep" aria-hidden="true" />
 
-        <div class="metric-chip" data-testid="zone-detail-dse-per-ha">
+        <div class="metric-chip" data-testid="zone-detail-dse-per-ha" :title="summary?.target_dse_per_ha ? undefined : t('mapLimitHint')">
           <MStatusTag
             :status="dseTone"
             :label="dsePerHa != null ? t('stockingDsePerHa', { n: formatNum(dsePerHa, 1) }) : t('areaPending')"
             size="tiny"
             dot
           />
+          <small>{{ t('mapLimit', { n: limits.max }) }}</small>
         </div>
 
         <span v-if="totalDse > 0" class="metric-dse-sub" data-testid="zone-detail-total-dse">

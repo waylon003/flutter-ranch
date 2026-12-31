@@ -70,7 +70,7 @@ function openCameraSession() {
         <div class="transfer-modal__heading">
           <h2>{{ t('mapTransferDetailTitle') }}</h2>
           <NTag size="small" round :bordered="false" :type="isCamera ? 'info' : 'default'">
-            {{ isCamera ? t('mapCameraVerified') : t('mapManualTransfer') }}
+            {{ t(isCamera ? 'mapCameraVerified' : transfer.source_ref_type === 'FARM_TASK' ? 'mapTaskMove' : 'mapManualTransfer') }}
           </NTag>
         </div>
         <NButton

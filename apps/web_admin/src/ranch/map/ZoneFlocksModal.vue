@@ -20,7 +20,7 @@ import IconGlyph from '../IconGlyph.vue'
 import WithholdingBadge from '../WithholdingBadge.vue'
 import { addDaysIso, datePickerFormat, formatDisplayDate, normalizeIsoDate, todayIso } from '../date'
 import { byId, errorKey, useAction, useRanch, type Enterprise, type Flock, type Zone } from '../workspace'
-import { effectiveDsePerHa, effectiveZoneAreaHa, stockingTierTone } from './coloring'
+import { effectiveDsePerHa, effectiveZoneAreaHa, stockingLimits, stockingTierTone } from './coloring'
 import type { MapMovementItem, MapSummaryTransfer, MapSummaryZone } from './types'
 
 interface VetInventoryItem {
@@ -118,7 +118,8 @@ const totalDse = computed(() => {
   return zoneFlocks.value.reduce((sum, f) => sum + (f.quantity ?? 0) * (f.dse_per_head ?? 0), 0)
 })
 const dsePerHa = computed(() => (props.zone ? effectiveDsePerHa(props.zone, props.summary ?? undefined) : null))
-const dseTone = computed(() => stockingTierTone(dsePerHa.value))
+const limits = computed(() => stockingLimits(props.summary?.target_dse_per_ha, ranch.state_code))
+const dseTone = computed(() => stockingTierTone(dsePerHa.value, limits.value))
 
 function flockWithholding(flock: Flock): { inWithholding: boolean; until: string | null } {
   const fromSummary = props.summary?.flocks.find(f => f.id === flock.id)

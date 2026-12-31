@@ -26,7 +26,7 @@ export interface Device {
 export interface Zone {
   id: string; name: string; version: number
   boundary_geojson: { type: 'Polygon'; coordinates: [Point[]] } | null
-  area_ha?: number | null; land_use?: string; enterprise_id?: string | null
+  area_ha?: number | null; target_dse_per_ha?: number | null; land_use?: string; enterprise_id?: string | null
 }
 export interface Flock {
   id: string; name: string; number: string; breed: string; flock_type: string; zone_id: string | null

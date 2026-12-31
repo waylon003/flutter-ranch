@@ -6,6 +6,7 @@ import { formatDisplayDate } from './date'
 import IconGlyph from './IconGlyph.vue'
 import { area, boundaryIssue, distance, project, unproject } from './geometry'
 import { configured, geocode, loadMaps, observeFailure } from './maps'
+import { pinStyles, type MapPin } from './map/types'
 import type { MapSummaryTransfer, MapTransferEdge, ZoneOverlayData } from './map/types'
 import ZoneTaskBadge from './map/ZoneTaskBadge.vue'
 import { ZONE_PALETTE, hexAlpha, pointInPolygon, visualCenter, zoneColor } from './zoneColors'
@@ -36,9 +37,15 @@ const props = defineProps<{
   rightInset?: number
   showDseLabels?: boolean
   showDevices?: boolean
+  pins?: MapPin[]
+  marking?: boolean
+  canMark?: boolean
 }>()
 
 const emit = defineEmits<{
+  'update:marking': [on: boolean]
+  'mark-pin': [point: Point]
+  'open-pin': [pin: MapPin]
   pin: [point: Point]
   choose: [zone: Zone]
   'choose-device': [zone: Zone]
@@ -899,11 +906,11 @@ onUnmounted(() => {
       <span v-if="locationError" class="alert">{{ t('notFound') }}</span>
     </div>
 
-    <div v-if="commandMode && $slots.topbar" ref="topbar" class="map-topbar-wrap">
+    <div v-if="commandMode && $slots.topbar" v-show="!(fullscreen && $slots.sandbox)" ref="topbar" class="map-topbar-wrap">
       <slot name="topbar" />
     </div>
 
-    <slot name="drawer" />
+    <slot v-if="!(fullscreen && $slots.sandbox)" name="drawer" />
     <slot name="sandbox" :screen-action="screenAction" :toggle-fullscreen="toggleFullscreen" />
 
     <div
@@ -1300,6 +1307,9 @@ onUnmounted(() => {
               @click.stop="emit('choose', item.z)"
             >
               <span class="zone-ground-label__name">{{ item.z.name }}</span>
+              <span v-if="item.overlay?.pendingZones.length" class="zone-ground-label__rest" :data-testid="'map-pending-' + item.z.id">
+                {{ t('mapPending', { zone: item.overlay.pendingZones.join('、') }) }}
+              </span>
               <span
                 v-if="item.overlay?.restDays != null && !item.hasStock && !item.endpoint"
                 class="zone-ground-label__rest"
@@ -1429,8 +1439,22 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <button v-for="item in pins" :key="item.id" type="button" class="map-pin"
+        :style="{ left: screen([item.lng, item.lat])[0] + 'px', top: screen([item.lng, item.lat])[1] + 'px', background: pinStyles[item.pin_type].color }"
+        :title="t('mapPin_' + item.pin_type) + ' · ' + item.name" :data-testid="'map-pin-' + item.id"
+        @click.stop="emit('open-pin', item)">{{ pinStyles[item.pin_type].symbol }}</button>
+      <div v-if="marking" class="pin-capture" data-testid="map-pin-surface"
+        @click.stop="emit('mark-pin', geo($event))"><span>{{ t('mapPinPlace') }}</span></div>
+
       <!-- Map Controls -->
       <div class="map-controls">
+        <NButton v-if="canMark" quaternary size="small" class="map-ctrl-btn" data-testid="map-mark-btn"
+          :aria-label="t('mapMark')" :title="t('mapMark')" :aria-pressed="marking"
+          @click="emit('update:marking', !marking)">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22S4 14 4 9a8 8 0 1 1 16 0c0 5-8 13-8 13Z"/><circle cx="12" cy="9" r="3"/>
+          </svg>
+        </NButton>
         <NButton
           v-if="!locator"
           quaternary
@@ -1522,7 +1546,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="$slots.default" ref="dock" class="dock-stack">
+    <div v-if="$slots.default" v-show="!(fullscreen && $slots.sandbox)" ref="dock" class="dock-stack">
       <form v-if="editing && vertex !== -1" class="float-panel vertex-edit" @submit.prevent="adjust">
         <NInputNumber
           v-for="(key, i) in ['longitude', 'latitude']"
@@ -2123,6 +2147,12 @@ g:has(> .insert:hover) > .midpoint-handle {
   color: #86efac;
   font-weight: 600;
 }
+.pin-capture { position: absolute; inset: 0; cursor: crosshair; z-index: 3; }
+.pin-capture span { position: absolute; left: 50%; bottom: 48px; transform: translateX(-50%); color: var(--ink);
+  background: var(--bg-elevated); padding: 8px 14px; border-radius: var(--radius-card); pointer-events: none; }
+.map-pin { position: absolute; z-index: 3; transform: translate(-50%, -100%); width: 30px; height: 34px;
+  border: 2px solid white; border-radius: 50% 50% 50% 5px; color: white; font: bold 20px/1 sans-serif;
+  cursor: pointer; box-shadow: 0 2px 6px #0007; padding: 0; }
 .map-controls,
 .layer-panel {
   position: absolute;
@@ -2174,6 +2204,7 @@ g:has(> .insert:hover) > .midpoint-handle {
   border: none;
   background: transparent;
 }
+.map-controls :deep(.map-ctrl-btn[aria-pressed='true']),
 .map-controls :deep(.map-ctrl-btn:hover:not(:disabled)),
 .layer-panel :deep(.layer-choice-btn:hover:not(:disabled)),
 .layer-panel :deep(.layer-choice-btn[aria-pressed='true']) {

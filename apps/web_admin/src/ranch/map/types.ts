@@ -17,6 +17,9 @@ export interface MapSummaryZone {
   id: string
   name: string
   area_ha: number | null
+  target_dse_per_ha: number | null
+  last_grazed_at: string | null
+  zone_withholding_until: string | null
   total_head: number
   total_dse: number
   dse_per_ha: number | null
@@ -46,7 +49,37 @@ export interface MapSummaryTransfer {
   created_at: string
 }
 
+export const pinStyles = {
+  GATE: { color: '#b46a1a', symbol: '⊞' },
+  WATER: { color: '#087dc1', symbol: '≈' },
+  HAZARD: { color: '#c23829', symbol: '!' },
+  EXCLUSION: { color: '#7945b9', symbol: '⊘' },
+} as const
+
+export interface MapPin {
+  id: string
+  zone_id: string | null
+  name: string
+  pin_type: keyof typeof pinStyles
+  notes: string
+  lat: number
+  lng: number
+  status: 'ACTIVE' | 'RESOLVED'
+}
+
+export interface PendingMove {
+  id: string
+  title: string
+  flock_id: string
+  to_zone_id: string
+  assignee_user_id: string | null
+  planned_date: string | null
+  status: 'TODO' | 'IN_PROGRESS'
+}
+
 export interface ZoneMapSummary {
+  pins: MapPin[]
+  pending_transfer_tasks: PendingMove[]
   zones: MapSummaryZone[]
   devices: MapSummaryDevice[]
   recent_transfers: MapSummaryTransfer[]
@@ -85,6 +118,7 @@ export interface ZoneOverlayData extends ZoneTaskCounts {
   totalDse: number
   dsePerHa: number | null
   dseText: string
+  pendingZones: string[]
   restDays: number | null
   pressureColor: string | null
   flockCount: number

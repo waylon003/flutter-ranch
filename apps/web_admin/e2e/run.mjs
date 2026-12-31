@@ -12,8 +12,10 @@ import { checkM3Finance } from './m3-finance.mjs'
 import { checkM6CalendarReports } from './m6-calendar-reports.mjs'
 import { checkM7InventoryWhp } from './m7-inventory-whp.mjs'
 
+import { checkMapTransfers } from './map-transfers.mjs'
 import { checkPhotos } from './photos.mjs'
 
+const mapMoves = process.env.MOXTON_E2E_MAP_TRANSFERS === '1'
 const photos = process.argv.includes('--photos')
 const dist = photos && process.argv.includes('--dist')
 const m1Only = process.env.MOXTON_E2E_M1_ONLY === '1'
@@ -36,21 +38,21 @@ async function waitForFile(filename) {
 }
 try {
   if (!process.env.TEST_DATABASE_URL) throw new Error('请设置独立测试库 TEST_DATABASE_URL')
-  if (!photos && !m1Only && !m2Only && !m3Only && !m6Only && !m7Only) {
+  if (!mapMoves && !photos && !m1Only && !m2Only && !m3Only && !m6Only && !m7Only) {
     const encoders = execFileSync('ffmpeg', ['-hide_banner', '-encoders'], {encoding:'utf8',windowsHide:true})
     const encoder = encoders.includes('libx264 ') ? 'libx264' : 'h264_mf'
     execFileSync('ffmpeg', ['-loglevel','error','-f','lavfi','-i','testsrc2=size=480x270:rate=15',
       '-t','3','-an','-c:v',encoder,'-pix_fmt','yuv420p','-movflags','+faststart',join(dir,'fixture.mp4')], {windowsHide:true})
   }
   backend = spawn('go', ['test','-tags','web_e2e','-count=1','-timeout=45m','-v','-run','^TestWebWorkspace$','./internal/server'], {
-    cwd:resolve('../../backend'), stdio:'inherit',windowsHide:true,env:{...process.env,MOXTON_WEB_FIXTURE_DIR:dir,MOXTON_WEB_SUITE:(photos||m1Only||m2Only||m3Only||m6Only||m7Only)?'m1':'ranch'},
+    cwd:resolve('../../backend'), stdio:'inherit',windowsHide:true,env:{...process.env,MOXTON_WEB_FIXTURE_DIR:dir,MOXTON_WEB_SUITE:(mapMoves||photos||m1Only||m2Only||m3Only||m6Only||m7Only)?'m1':'ranch'},
   })
   finished = new Promise(resolve => {
     backend.once('error', () => resolve(1))
     backend.once('exit', code => resolve(code ?? 1))
   })
   process.env.MOXTON_API_ORIGIN = await waitForFile('server.url')
-  if (process.env.MOXTON_E2E_GRID === '1') process.env.VITE_GOOGLE_MAPS_API_KEY = ''
+  if (mapMoves || process.env.MOXTON_E2E_GRID === '1') process.env.VITE_GOOGLE_MAPS_API_KEY = ''
   const server = {host:'localhost',port:0,strictPort:false,proxy:{'/api':process.env.MOXTON_API_ORIGIN}}
   if (dist) vite = await preview({preview:server,logLevel:'error'})
   else {
@@ -59,7 +61,7 @@ try {
   }
   process.env.MOXTON_WEB_ORIGIN = `http://localhost:${vite.httpServer.address().port}`
   await writeFile(join(dir, 'web.origin'), process.env.MOXTON_WEB_ORIGIN)
-  browser = await chromium.launch({channel:'chrome'})
+  browser = await chromium.launch({channel:'chrome', args:mapMoves ? ['--enable-unsafe-swiftshader'] : []})
   const errors = []
   const statuses = []
   const expectedNetworkErrors = [
@@ -91,7 +93,7 @@ try {
       return page
     },
   }
-  const suite = photos ? checkPhotos : m2Only ? checkM2Tasks : m3Only ? checkM3Finance
+  const suite = mapMoves ? checkMapTransfers : photos ? checkPhotos : m2Only ? checkM2Tasks : m3Only ? checkM3Finance
     : m6Only ? checkM6CalendarReports : m7Only ? checkM7InventoryWhp : m1Only ? checkM1Assets : checkWorkspace
   try {
     await suite({ browser: monitored, output, dir, waitForFile })
