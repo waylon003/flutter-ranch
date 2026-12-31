@@ -49,7 +49,7 @@ function submit(){
  <b>{{ (user.display_name||hint).slice(0,1).toUpperCase() }}</b><span>{{user.display_name||hint}}<small v-if="user.display_name">{{hint}}</small></span><IconGlyph name="chevronDown" :size="15" class="account-chevron" /></button>
  </NDropdown>
  <LinkedAccounts v-if="mode==='socialSettings'&&user.email" :email="user.email" :providers="social" @close="mode=''"/>
- <PanelDialog v-else-if="mode" :title="t(mode)" action="save" :error="error" :busy="busy" :disabled="mode==='profile'?!name.trim()||name===user.display_name:!description.trim()||invalid"
+ <PanelDialog v-else-if="mode" submit-test-id="account-submit-btn" :title="t(mode)" action="save" :error="error" :busy="busy" :disabled="mode==='profile'?!name.trim()||name===user.display_name:!description.trim()||invalid"
  :dirty="mode==='profile'?name!==user.display_name:!!description||files.length>0||category!=='other'" @cancel="mode=''" @submit="submit">
  <NForm label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="submit">
  <template v-if="mode==='profile'">
@@ -59,7 +59,7 @@ function submit(){
  </NFormItem>
  </template>
  <template v-else>
- <NFormItem :label="t('category')" class="span-all"><Choice v-model="category" :items="['bug','hardware','feature','ux','other']"/></NFormItem>
+ <NFormItem :label="t('category')" class="span-all"><Choice data-testid="feedback-category-select" v-model="category" :items="['bug','hardware','feature','ux','other']"/></NFormItem>
  <NFormItem :label="t('feedbackText')" class="span-all" required>
    <NInput v-model:value="description" type="textarea" :rows="5" :maxlength="4000" :input-props="inputTestAttrs('feedback-text-input', { required: true, 'aria-label': t('feedbackText') })" />
  </NFormItem>

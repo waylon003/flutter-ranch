@@ -18,10 +18,11 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import PhotoField from './PhotoField.vue'
 import TaskInventoryDrawer, { type InventoryItem } from './TaskInventoryDrawer.vue'
+import TaskPresetSelect from './TaskPresetSelect.vue'
 import TaskTemplatePicker from './TaskTemplatePicker.vue'
-import { applyTaskTemplate, taskCategories, taskTemplates, type TaskTargetType as TargetType } from './taskTemplates'
+import { applyTaskTemplate, taskCategories, activityLabel, type TaskTargetType as TargetType } from './taskTemplates'
 import { createPhotoStore } from './ossPhoto'
-import { taskUnits, selectOptions } from './formPresets'
+import { taskUnits, presetLabel } from './formPresets'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import {
@@ -116,7 +117,7 @@ interface Asset {
 
 const { t, locale } = useI18n()
 const route = useRoute()
-const { api, effectivePerms, ranch, canOperateAssets, canAdminAssets } = useRanch()
+const { api, maintain, effectivePerms, ranch, canReadAssets, canOperateAssets, canAdminAssets } = useRanch()
 const localToday = useRanchToday(ranch.time_zone)
 const store = createPhotoStore(api, 'tasks', ranch.id)
 const editField = ref<InstanceType<typeof PhotoField>>()
@@ -246,7 +247,7 @@ const filtered = computed(() => {
     if (categoryFilter.value && item.task_category !== categoryFilter.value) return false
     if (dateFilter.value && item.planned_date !== dateFilter.value) return false
     if (!term) return true
-    return [item.title, item.activity_code, item.notes].some(v => (v ?? '').toLowerCase().includes(term))
+    return [item.title, item.activity_code, activityLabel(item.activity_code, t), item.notes].some(v => (v ?? '').toLowerCase().includes(term))
   })
 })
 
@@ -378,7 +379,7 @@ async function refresh() {
   try {
     const core = await Promise.allSettled([
       api<FarmTask[]>('/tasks'),
-      api<Member[]>('/members'),
+      maintain ? api<Member[]>('/members') : [],
       session.api<{ id: string }>('ranch', '/me'),
     ])
     if (core[1].status === 'fulfilled') members.value = core[1].value
@@ -389,7 +390,7 @@ async function refresh() {
     ;[zones.value, flocks.value, assets.value, devices.value, enterprises.value] = await Promise.all([
       api<Zone[]>('/zones').catch(() => []),
       api<Flock[]>('/flocks').catch(() => []),
-      api<Asset[]>('/fixed-assets').catch(() => []),
+      canReadAssets ? api<Asset[]>('/fixed-assets').catch(() => []) : [],
       api<Device[]>('/devices').catch(() => []),
       api<Enterprise[]>('/enterprises').catch(() => []),
     ])
@@ -450,8 +451,7 @@ function changeTargetType() {
   form.target_id = null
 }
 
-const activityCodes = taskTemplates.map(item => item.activity_code)
-const saveDisabled = computed(() => !form.title.trim() || form.qty_unit.length > 16 || (form.target_type !== 'NONE' && !form.target_id))
+const saveDisabled = computed(() => !form.title.trim() || form.title.length > 120 || form.qty_unit.length > 16 || (form.target_type !== 'NONE' && !form.target_id))
 
 function save() {
   if (saveDisabled.value) return
@@ -550,7 +550,7 @@ const tableColumns = computed<DataTableColumns<FarmTask>>(() => [
     render: item =>
       renderCellStack(
         item.title,
-        [t('taskCategory_' + item.task_category), item.activity_code].filter(Boolean).join(' · '),
+        [t('taskCategory_' + item.task_category), activityLabel(item.activity_code, t)].filter(Boolean).join(' · '),
         {
           onClick: () => openDetail(item),
           badge: item.weather_sensitive
@@ -898,7 +898,8 @@ onMounted(refresh)
     @submit="save"
   >
     <NForm label-placement="top" :show-feedback="false" class="m-form-grid" @submit.prevent="save">
-      <TaskTemplatePicker v-if="!selected" @apply="applyTaskTemplate(form, $event, t, 'tasks')" />
+      <TaskTemplatePicker v-if="canAdmin" :draft="form" @apply="applyTaskTemplate(form, $event, t, 'tasks')" />
+      <p v-if="form.title.length > 120" role="alert" class="alert span-all">{{ t('taskTemplateLongTitle') }}</p>
       <NFormItem :label="t('taskTitle')" class="span-all" required>
         <NInput
           v-model:value="form.title"
@@ -925,14 +926,7 @@ onMounted(refresh)
         />
       </NFormItem>
       <NFormItem :label="t('taskActivityCode')">
-        <NSelect
-          :value="form.activity_code || null"
-          filterable tag clearable
-          :options="selectOptions(activityCodes)"
-          data-testid="task-activity-code-select"
-          :input-props="inputTestAttrs('task-activity-code-input', { maxlength: 40, 'aria-label': t('taskActivityCode') })"
-          @update:value="value => { form.activity_code = value ?? '' }"
-        />
+        <TaskPresetSelect v-model="form.activity_code" field="activity" test-id="task-activity-code" />
       </NFormItem>
       <NFormItem :label="t('taskTargetType')">
         <Choice
@@ -986,14 +980,7 @@ onMounted(refresh)
         />
       </NFormItem>
       <NFormItem :label="t('quantityUnit')">
-        <NSelect
-          :value="form.qty_unit || null"
-          filterable tag clearable
-          :options="selectOptions(taskUnits)"
-          data-testid="task-qty-unit-select"
-          :input-props="inputTestAttrs('task-qty-unit-input', { maxlength: 16, 'aria-label': t('quantityUnit') })"
-          @update:value="value => { form.qty_unit = value ?? '' }"
-        />
+        <TaskPresetSelect v-model="form.qty_unit" field="unit" test-id="task-qty-unit" />
       </NFormItem>
       <NFormItem :label="t('notes')" class="span-all">
         <NInput
@@ -1034,6 +1021,7 @@ onMounted(refresh)
     <div v-if="selected" class="task-detail-body">
       <div class="detail-kv-grid">
         <div><span>{{ t('taskCategory') }}</span><b>{{ t('taskCategory_' + selected.task_category) }}</b></div>
+        <div v-if="selected.activity_code" data-testid="task-detail-activity"><span>{{ t('taskActivityCode') }}</span><b>{{ activityLabel(selected.activity_code, t) }}</b></div>
         <div><span>{{ t('plannedDate') }}</span><b class="m-cell-num">{{ formatDisplayDate(selected.planned_date, locale) }}</b></div>
         <div>
           <span>{{ t('taskTarget') }}</span>
@@ -1053,7 +1041,7 @@ onMounted(refresh)
         <div v-if="selected.enterprise_id"><span>{{ t('enterprise') }}</span><b>{{ byId(enterprises, selected.enterprise_id) }}</b></div>
         <div v-if="selected.planned_qty != null">
           <span>{{ t('plannedQuantity') }}</span>
-          <b class="m-cell-num">{{ selected.planned_qty }} {{ selected.qty_unit }}</b>
+          <b class="m-cell-num">{{ selected.planned_qty }} {{ presetLabel(selected.qty_unit, locale, taskUnits) }}</b>
         </div>
       </div>
 
@@ -1070,7 +1058,7 @@ onMounted(refresh)
       <p v-else-if="selected.status === 'CANCELLED'" class="alert">{{ t('taskCancelled') }}</p>
 
       <NForm v-if="selected.status !== 'CANCELLED'" label-placement="top" :show-feedback="false" class="task-detail-form">
-        <NFormItem :label="`${t('actualQuantity')}${selected.qty_unit ? ` (${selected.qty_unit})` : ''}`">
+        <NFormItem :label="`${t('actualQuantity')}${selected.qty_unit ? ` (${presetLabel(selected.qty_unit, locale, taskUnits)})` : ''}`">
           <NInputNumber
             v-model:value="actualQty"
             :show-button="false"

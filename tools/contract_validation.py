@@ -59,31 +59,29 @@ def validate_board_record(record, contract):
 
 
 def validate_project_alignment(contract):
-    product = (ROOT / "docs" / "01-v1-product-spec.md").read_text(encoding="utf-8")
-    architecture = (ROOT / "docs" / "02-flutter-monorepo-arch.md").read_text(encoding="utf-8")
+    document = (ROOT / "docs" / "CURRENT_SPEC.md").read_text(encoding="utf-8")
     openapi = SPEC_PATH.read_text(encoding="utf-8")
 
-    for document in (product, architecture):
-        for token in (
-            "`batch_id`",
-            "`batch_name`",
-            "`payload_sha256`",
-            "`retest_group`",
-            "`elapsed_seconds`",
-            "`2^k`",
-            "`stats.points`",
-            "0=standard",
-            "1=fast",
-            "2=detailed",
-            "0=barcode",
-            "1=manual",
-            "2=temporary",
-        ):
-            if token not in document:
-                raise ValueError(f"missing contract term {token} from a design document")
+    for token in (
+        "`batch_id`",
+        "`batch_name`",
+        "`payload_sha256`",
+        "`retest_group`",
+        "`elapsed_seconds`",
+        "`2^k`",
+        "`stats.points`",
+        "0=standard",
+        "1=fast",
+        "2=detailed",
+        "0=barcode",
+        "1=manual",
+        "2=temporary",
+    ):
+        if token not in document:
+            raise ValueError(f"missing contract term {token} from CURRENT_SPEC.md")
 
-    if "cui_batches.id" not in product or "cui_batches.id" not in architecture:
-        raise ValueError("batch_id must map to cui_batches.id in both design documents")
+    if "cui_batches.id" not in document:
+        raise ValueError("batch_id must map to cui_batches.id in CURRENT_SPEC.md")
     if contract["components"]["schemas"]["SourceBatchId"]["type"] != "integer":
         raise ValueError("OpenAPI SourceBatchId must remain integer")
     if "retest_group" not in openapi or "elapsed_seconds" not in openapi:
@@ -93,7 +91,7 @@ def validate_project_alignment(contract):
 def main():
     contract = load_contract()
     validate_project_alignment(contract)
-    print("OpenAPI 3.1.1 contract and three-document alignment: OK")
+    print("OpenAPI 3.1.1 与现行规范校验通过")
 
 
 if __name__ == "__main__":

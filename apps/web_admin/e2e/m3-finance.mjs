@@ -73,6 +73,19 @@ export async function checkM3Finance({ browser, output }) {
   }
 }
 
+async function checkToggles(page, testId, path) {
+  const toggle = page.getByTestId(testId)
+  for (const active of [false, true]) {
+    const response = responseFor(page, 'PATCH', path)
+    await toggle.click()
+    const result = await response
+    assert.equal(result.status(), 200)
+    assert.deepEqual(result.request().postDataJSON(), { is_active: active })
+    assert.equal((await result.json()).is_active, active)
+    assert.equal(await toggle.getAttribute('aria-checked'), String(active))
+  }
+}
+
 async function runFinance(browser, output, observe) {
   const owner = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN' })
   observe(owner)
@@ -83,7 +96,24 @@ async function runFinance(browser, output, observe) {
   await owner.getByTestId('enterprise-create-btn').click()
   const enterpriseDrawer = owner.locator('.panel-dialog:visible').last()
   await fillInputByTestId(enterpriseDrawer, 'enterprise-name-input', 'M3 Finance Enterprise')
+  const category = owner.getByTestId('enterprise-category-select')
+  const unit = owner.getByTestId('enterprise-unit-select')
+  for (const [code, expected] of [['CATTLE','头数'],['CROP','公顷'],['FODDER','公顷'],['PASTURE','公顷'],['OVERHEAD','不适用'],['SHEEP','头数']]) {
+    await category.click()
+    await owner.getByTestId('enterprise-category-select-option-' + code).click()
+    assert.equal((await unit.innerText()).trim(), expected)
+  }
+  await unit.click()
+  await owner.getByTestId('enterprise-unit-select-option-DSE').click()
+  const createEnterprise = responseFor(owner, 'POST', '/enterprises')
   await enterpriseDrawer.getByTestId('enterprise-drawer-submit-btn').click()
+  const enterprise = await (await createEnterprise).json()
+  assert.equal(enterprise.unit_basis, 'DSE')
+  await enterpriseDrawer.waitFor({ state: 'hidden' })
+  await checkToggles(owner, 'enterprise-active-' + enterprise.id, '/enterprises/' + enterprise.id)
+  await owner.getByTestId('enterprise-edit-' + enterprise.id).click()
+  assert.match(await unit.innerText(), /DSE（标准羊单位）/)
+  await owner.getByTestId('panel-dialog-cancel-btn').click()
   await enterpriseDrawer.waitFor({ state: 'hidden' })
   await nav(owner, 'finance')
   await owner.getByTestId('finance-tab-budget').click()
@@ -99,6 +129,8 @@ async function runFinance(browser, output, observe) {
   assert.equal(expense.default_tax_code, 'GST_10')
   assert.equal(wages.default_tax_code, 'BAS_EXCLUDED')
   await owner.getByTestId('finance-tab-accounts').click()
+  await owner.getByTestId('finance-account-show-inactive').click()
+  await checkToggles(owner, 'finance-account-active-' + expense.id, '/finance/accounts/' + expense.id)
   assert.match(await owner.getByTestId('finance-account-row-' + wages.id).innerText(), /BAS Excluded/)
   await owner.getByTestId('finance-tab-budget').click()
   await owner.getByTestId('finance-create-plan-btn').click()
@@ -142,6 +174,9 @@ async function runFinance(browser, output, observe) {
   const accountsResponse = responseFor(manager, 'GET', '/finance/accounts')
   await nav(manager, 'finance')
   const accounts = await (await accountsResponse).json()
+  await manager.getByTestId('finance-tab-accounts').click()
+  await manager.getByTestId('finance-account-row-' + expense.id).waitFor()
+  assert.equal(await manager.getByTestId('finance-account-active-' + expense.id).count(), 0)
   await manager.getByTestId('finance-tab-transactions').click()
   assert.equal(accounts.some(account => account.section === 'LABOUR'), false)
   const reviewResponse = responseFor(manager, 'POST', `/finance/transactions/${transactionId}/review`)

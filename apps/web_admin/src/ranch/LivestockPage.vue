@@ -16,7 +16,7 @@ import {
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { breeds, livestockClasses, selectOptions } from './formPresets'
+import { breeds, livestockClasses, presetLabel, filterPreset, selectOptions } from './formPresets'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import RowActions from '../RowActions.vue'
@@ -139,7 +139,7 @@ const filtered = computed(() =>
     if (attentionOnly.value && !['attention', 'quarantine'].includes(f.health_status)) return false
     const term = q.value.trim().toLowerCase()
     if (!term) return true
-    return [f.number, f.name, f.breed].some(v => v.toLowerCase().includes(term))
+    return [f.number, f.name, f.breed, presetLabel(f.breed, locale.value, breeds[f.species ?? ''])].some(v => v.toLowerCase().includes(term))
   }),
 )
 
@@ -616,7 +616,7 @@ const flockColumns = computed<DataTableColumns<Flock>>(() => [
     render: f =>
       renderCellStack(
         f.name,
-        [f.number, types.includes(f.flock_type) ? t(f.flock_type) : f.flock_type, f.breed].filter(Boolean).join(' · '),
+        [f.number, types.includes(f.flock_type) ? t(f.flock_type) : f.flock_type, presetLabel(f.breed, locale.value, breeds[f.species ?? ''])].filter(Boolean).join(' · '),
         {
           badge: h('span', { class: 'ledger-type-icons' }, [
             h(IconGlyph, { name: f.species || 'SHEEP', size: 16 }),
@@ -682,6 +682,7 @@ const flockColumns = computed<DataTableColumns<Flock>>(() => [
             type: 'button',
             class: 'text-btn',
             disabled: loading.value,
+            'data-testid': 'flock-sheep-' + f.id,
             onClick: () => showSheep(f.id),
           },
           t('taggedSheep'),
@@ -702,6 +703,7 @@ const flockColumns = computed<DataTableColumns<Flock>>(() => [
         maintain
           ? h(RowActions, {
               disabled: busy.value || isHistoricalSnapshot.value,
+              testId: 'flock-actions-' + f.id,
               items: ['edit', f.status === 'active' ? 'deactivateFlock' : 'restoreFlock'],
               danger: ['deactivateFlock'],
               onSelect: (key: string) => (key === 'edit' ? void open(f) : changeStatus(f)),
@@ -716,6 +718,7 @@ const sheepColumns = computed<DataTableColumns<Sheep>>(() => {
   if (maintain) {
     cols.push({
       type: 'selection',
+      cellProps: row => ({ 'data-testid': 'sheep-select-' + row.id, class: 'sheep-selection' }),
       disabled: () => loading.value || !!listError.value,
     })
   }
@@ -767,6 +770,7 @@ const sheepColumns = computed<DataTableColumns<Sheep>>(() => {
           ),
           maintain
             ? h(RowActions, {
+                testId: 'sheep-actions-' + s.id,
                 items: ['changeFlock'],
                 disabled: loading.value,
                 onSelect: () => move(s),
@@ -1150,13 +1154,13 @@ onMounted(refresh)
         <NCheckbox v-model:checked="unassigned" data-testid="sheep-unassigned-checkbox">
           {{ t('noFlock') }}
         </NCheckbox>
-        <NButton attr-type="submit" :disabled="loading">{{ t('search') }}</NButton>
-        <NButton type="default" quaternary :disabled="loading" @click="showSheep()">{{ t('reset') }}</NButton>
+        <NButton data-testid="sheep-search-btn" attr-type="submit" :disabled="loading">{{ t('search') }}</NButton>
+        <NButton type="default" quaternary :disabled="loading" data-testid="sheep-reset-btn" @click="showSheep()">{{ t('reset') }}</NButton>
       </form>
 
       <div v-if="maintain && selected.length && !loading && !listError" class="bulk-bar">
         <b>{{ t('pickSheep', { n: selected.length }) }}</b>
-        <NButton type="primary" size="small" :disabled="busy" @click="bulk">{{ t('bulkMove') }}</NButton>
+        <NButton type="primary" size="small" :disabled="busy" data-testid="sheep-bulk-btn" @click="bulk">{{ t('bulkMove') }}</NButton>
       </div>
 
       <p v-if="!listError" class="sheep-count muted">
@@ -1168,6 +1172,7 @@ onMounted(refresh)
         :columns="sheepColumns"
         :data="listError || loading ? [] : rows"
         :row-key="row => row.id"
+        :row-props="row => ({ 'data-testid': 'sheep-row-' + row.id })"
         :checked-row-keys="selected"
         :loading="initial || loading"
         empty-icon="sheep"
@@ -1249,7 +1254,7 @@ onMounted(refresh)
                   <IconGlyph :name="f.species || 'SHEEP'" :size="16" /> {{ f.name }}
                 </button>
                 <span class="m-cell-secondary">
-                  {{ [f.number, types.includes(f.flock_type) ? t(f.flock_type) : f.flock_type, f.breed].filter(Boolean).join(' · ') }}
+                  {{ [f.number, types.includes(f.flock_type) ? t(f.flock_type) : f.flock_type, presetLabel(f.breed, locale, breeds[f.species ?? ''])].filter(Boolean).join(' · ') }}
                 </span>
               </div>
               <div class="flock-status-stack">
@@ -1326,7 +1331,7 @@ onMounted(refresh)
 
     <template #footer>
       <RouterLink v-if="activePaddock?.zone" v-slot="{ navigate, href }" custom to="/ranch/zones">
-        <NButton tag="a" :href="href" @click="navigate">{{ t('openZoneMap') }}</NButton>
+        <NButton tag="a" :href="href" data-testid="flock-detail-records-btn" @click="navigate">{{ t('openZoneMap') }}</NButton>
       </RouterLink>
       <NButton @click="modal = ''">{{ t('close') }}</NButton>
     </template>
@@ -1352,7 +1357,7 @@ onMounted(refresh)
 
     <div class="detail-kv-grid">
       <div><span>{{ t('paddockLabel') }}</span><b><ZoneBadge :zone-id="form.zone_id" :label="byId(zones, form.zone_id)" :color="form.zone_id ? zoneColors[form.zone_id] : undefined" /></b></div>
-      <div><span>{{ t('breed') }}</span><b>{{ form.breed || '—' }}</b></div>
+      <div><span>{{ t('breed') }}</span><b>{{ presetLabel(form.breed, locale, breeds[form.species ?? '']) || '—' }}</b></div>
       <div><span>{{ t('quantity') }}</span><b class="m-cell-num">{{ form.quantity ?? t('undeclared') }}</b></div>
       <div><span>{{ t('currentTags') }}</span><b class="m-cell-num">{{ form.tag_count ?? 0 }}</b></div>
       <div><span>{{ t('testTimes') }}</span><b class="m-cell-num">{{ form.test_count ?? 0 }}</b></div>
@@ -1367,7 +1372,7 @@ onMounted(refresh)
         custom
         :to="{ path: '/ranch/wool', query: { tab: 'records', flock_id: form.id } }"
       >
-        <NButton type="primary" tag="a" :href="href" @click="navigate">
+        <NButton type="primary" tag="a" :href="href" data-testid="flock-detail-records-btn" @click="navigate">
           {{ t('viewTests') }}
         </NButton>
       </RouterLink>
@@ -1381,6 +1386,7 @@ onMounted(refresh)
     :subject="`${form.name} · ${form.number}`"
     :description="t(modal === 'deactivateFlock' ? 'deactivationHint' : 'restoreHint')"
     :action="modal || 'save'"
+    confirm-test-id="flock-status-confirm-btn"
     :danger="modal === 'deactivateFlock'"
     :busy="busy"
     :error="error"
@@ -1458,9 +1464,11 @@ onMounted(refresh)
         <NSelect
           :value="form.breed || null"
           filterable tag
-          :options="selectOptions(breeds[form.species ?? ''])"
+          :filter="filterPreset"
+          :options="selectOptions(breeds[form.species ?? ''], locale)"
           :placeholder="t('breedExample')"
           data-testid="flock-breed-select"
+          :node-props="option => ({ 'data-testid': 'flock-breed-option-' + option.value })"
           :input-props="inputTestAttrs('flock-breed-input', { maxlength: 80, 'aria-label': t('breed'), 'aria-required': true, required: !form.breed })"
           @update:value="value => { form.breed = value ?? '' }"
         />
@@ -1475,8 +1483,10 @@ onMounted(refresh)
         <NSelect
           :value="form.livestock_class || null"
           filterable tag clearable
-          :options="selectOptions(livestockClasses[form.species ?? ''])"
+          :filter="filterPreset"
+          :options="selectOptions(livestockClasses[form.species ?? ''], locale)"
           data-testid="flock-class-select"
+          :node-props="option => ({ 'data-testid': 'flock-class-option-' + option.value })"
           :input-props="inputTestAttrs('flock-class-input', { maxlength: 40, 'aria-label': t('livestockClass') })"
           @update:value="value => { form.livestock_class = value ?? '' }"
         />

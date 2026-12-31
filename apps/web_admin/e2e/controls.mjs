@@ -1,20 +1,3 @@
-export async function select(p, root, field, label) {
-  const direct = field ? root.locator('.n-select[aria-label="' + field + '"]:visible') : root.locator('.n-select:visible').first()
-  const formItem = field
-    ? root.locator('.n-form-item:visible').filter({ hasText: new RegExp('^' + field) }).locator('.n-select').first()
-    : root.locator('.n-select:visible').first()
-  const legacyLabel = field
-    ? root.locator('label:has(.n-select):visible').filter({ hasText: new RegExp('^' + field) }).last()
-    : root.locator('.n-select:visible').first()
-  let trigger = direct
-  if (field) {
-    if (await direct.count()) trigger = direct
-    else if (await formItem.count()) trigger = formItem
-    else trigger = legacyLabel
-  }
-  await pickFromSelect(p, trigger, label)
-}
-
 export async function selectOptionByTestId(p, root, testId, label) {
   const trigger = root.getByTestId(testId)
   await trigger.click()
@@ -26,20 +9,6 @@ export async function selectOptionByTestId(p, root, testId, label) {
   }
   await trigger.press('ArrowDown')
   await trigger.press('Enter')
-}
-
-async function pickFromSelect(p, trigger, label) {
-  if (!label) {
-    await trigger.hover()
-    await trigger.locator('.n-base-clear').click()
-    return
-  }
-  await trigger.locator('.n-base-selection').click()
-  const searchInput = trigger.locator('input')
-  if (await searchInput.count()) await searchInput.fill(label)
-  const menu = p.locator('.n-select-menu:visible:not([class*="leave-active"])')
-  await menu.getByText(label, { exact: true }).first().click()
-  await menu.waitFor({ state: 'hidden' })
 }
 
 export async function fillInputByTestId(root, testId, value) {
@@ -78,19 +47,4 @@ export async function capture(page, path) {
   }
   const overlay = await page.locator('.panel-dialog:visible, .mobile-nav:visible, .lightbox:visible').count()
   await page.screenshot({ path, fullPage: !overlay, animations: 'disabled' })
-}
-
-export async function pickRanch(p, name) {
-  await p.locator('.ranch-picker').click()
-  await p.locator('.choices button').filter({ hasText: name }).first().click()
-}
-
-export async function account(p, name) {
-  await p.locator('.account').click()
-  await p.locator('.n-dropdown-option').filter({ hasText: name }).click()
-}
-
-export async function moreAction(page, row, name) {
-  await row.getByRole('button', { name: '更多操作' }).click()
-  await page.locator('.n-dropdown-option:visible').getByText(name, { exact: true }).last().click()
 }

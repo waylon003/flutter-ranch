@@ -120,7 +120,7 @@ onMounted(async()=>{await refresh();if(maintain&&route.query.add)open('addDevice
           <td><span class="badge" :class="d.status">{{ t(d.status) }}</span></td>
           <td>
             <router-link v-if="d.product_type!=='rfid_printer'" class="text-btn" :to="{path:d.product_type==='ai_camera'?'/ranch/camera':'/ranch/wool',query:{device_id:d.id}}">{{t(d.product_type==='ai_camera'?'sessions':'records')}}</router-link>
-            <RowActions v-if="maintain" :disabled="busy" :items="['edit',d.status==='active'?'inactive':'active','remove']" :danger="['inactive','remove']"
+            <RowActions v-if="maintain" :test-id="'device-actions-' + d.id" :disabled="busy" :items="['edit',d.status==='active'?'inactive':'active','remove']" :danger="['inactive','remove']"
               @select="key=>key==='edit'||key==='remove'?open(key==='edit'?'editDevice':'deleteDevice',d):confirmation=d"/>
           </td>
         </tr></tbody>
@@ -134,7 +134,7 @@ onMounted(async()=>{await refresh();if(maintain&&route.query.add)open('addDevice
     :danger="confirmation.status==='active'" :action="confirmation.status==='active'?'inactive':'active'" @submit="toggle(confirmation)" @cancel="confirmation=undefined;error=''">
     {{t('confirmAction',{name:confirmation.name})}}
   </PanelDialog>
-  <PanelDialog v-if="modal" :title="t(modal)" :busy="busy" :error="error" :danger="modal === 'deleteDevice'"
+  <PanelDialog v-if="modal" submit-test-id="device-submit-btn" :title="t(modal)" :busy="busy" :error="error" :danger="modal === 'deleteDevice'"
     :action="modal === 'deleteDevice' ? 'remove' : 'save'" :disabled="!form.name.trim() || !form.device_sn || (!form.id && badSN)"
     @cancel="open('')" @submit="submit">
     <template v-if="modal === 'deleteDevice'">

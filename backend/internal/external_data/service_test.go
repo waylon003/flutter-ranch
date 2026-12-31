@@ -22,12 +22,39 @@ func TestWeatherParsingAndRainWarnings(t *testing.T) {
 	if *current.TemperatureC != 22.5 || current.ConditionCode != "RAINY" || current.Description != "Light rain" {
 		t.Fatalf("unexpected current weather: %#v", current)
 	}
-	days := parseForecast(map[string]any{"forecastDays": []any{
-		map[string]any{"interval": map[string]any{"startTime": "2026-01-01"}, "precipitation": map[string]any{"probability": map[string]any{"percent": 60.0}, "qpf": map[string]any{"quantity": 1.0}}},
-		map[string]any{"interval": map[string]any{"startTime": "2026-01-02"}, "precipitation": map[string]any{"probability": map[string]any{"percent": 20.0}, "qpf": map[string]any{"quantity": 5.0}}},
-	}})
-	if len(days) != 2 || !days[0].RainWarning || !days[1].RainWarning {
-		t.Fatalf("rain warning thresholds not applied: %#v", days)
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(`{"forecastDays":[
+		{"daytimeForecast":{"precipitation":{"probability":{"percent":30},"qpf":{"quantity":1}}},
+		 "nighttimeForecast":{"precipitation":{"probability":{"percent":60},"qpf":{"quantity":2}}}},
+		{"daytimeForecast":{"precipitation":{"probability":{"percent":20},"qpf":{"quantity":2.5}}},
+		 "nighttimeForecast":{"precipitation":{"probability":{"percent":10},"qpf":{"quantity":2.5}}}},
+		{"fullDayForecast":{"precipitation":{"probability":{"percent":55},"qpf":{"quantity":6}}}},
+		{"daytimeForecast":{"precipitation":{"probability":{"percent":0}}},
+		 "fullDayForecast":{"precipitation":{"probability":{"percent":90},"qpf":{"quantity":1}}}},
+		{"nighttimeForecast":{"precipitation":{"qpf":{"quantity":0}}},
+		 "fullDayForecast":{"precipitation":{"probability":{"percent":12},"qpf":{"quantity":8}}}},
+		{"precipitation":{"probability":{"percent":100},"qpf":{"quantity":99}}},{},{}
+	]}`), &payload); err != nil {
+		t.Fatal(err)
+	}
+	days := parseForecast(payload)
+	if len(days) != 7 {
+		t.Fatalf("got %d days", len(days))
+	}
+	for i, want := range []struct {
+		prob, mm float64
+		warning  bool
+	}{
+		{60, 3, true}, {20, 5, true}, {55, 6, true}, {0, 1, false}, {12, 0, false},
+	} {
+		got := days[i]
+		if got.PrecipitationProbability == nil || *got.PrecipitationProbability != want.prob ||
+			got.RainMM == nil || *got.RainMM != want.mm || got.RainWarning != want.warning {
+			t.Errorf("day %d: %+v, want %+v", i, got, want)
+		}
+	}
+	if d := days[5]; d.RainMM != nil || d.PrecipitationProbability != nil || d.RainWarning {
+		t.Fatal(d)
 	}
 }
 

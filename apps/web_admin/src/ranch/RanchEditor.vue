@@ -46,7 +46,7 @@ const dirty=computed(()=>snapshot()!==initial.value)
 if (ranch) useDirty(()=>dirty.value)
 watch(()=>props.zones,()=>map.value?.fit(),{flush:'post'})
 const suggest=ref(false)
-const localities=ref<{label:string;value:string}[]>([])
+const localities=ref<{label:string;value:string;postcode:string}[]>([])
 interface AddressSuggestion {
   place_id: string
   description: string
@@ -79,7 +79,7 @@ watch(()=>[form.state_code,form.locality],([state,q],_,cleanup)=>{
  const timer=setTimeout(async()=>{
   try{
    const rows=await session.api<{name:string;postcode:string}[]>('ranch','/system/au-localities?'+new URLSearchParams({state_code:state,q:q.slice(0,100)}),'GET',undefined,controller.signal)
-   localities.value=rows.map(x=>({label:x.name+' · '+x.postcode,value:x.name}))
+   localities.value=rows.map(x=>({label:x.name+' · '+x.postcode,value:x.name,postcode:x.postcode}))
   }catch{ /* 字典不可用时仍允许手填 */ }
  },220)
  cleanup(()=>{clearTimeout(timer);controller.abort()})
@@ -210,7 +210,7 @@ function save() {
       <NFormItem :label="t('locality')" required>
         <div class="locality">
           <NInput v-model:value="form.locality" clearable :input-props="inputTestAttrs('ranch-locality-input', { id: 'ranch-locality', autocomplete: 'off', 'aria-label': t('locality') })" :maxlength="120" :placeholder="t('locality')" @focus="suggest=true" @blur="suggest=false"/>
-          <div v-if="suggest&&localities.length" class="suggestions"><button v-for="item in localities" :key="item.label" type="button" class="zone-choice" @mousedown.prevent @click="form.locality=item.value;suggest=false">{{item.label}}</button></div>
+          <div v-if="suggest&&localities.length" class="suggestions"><button v-for="item in localities" :data-testid="'ranch-locality-option-' + item.value + '-' + item.postcode" :key="item.label" type="button" class="zone-choice" @mousedown.prevent @click="form.locality=item.value;suggest=false">{{item.label}}</button></div>
         </div>
       </NFormItem>
       <NFormItem :label="t('address')" class="span-all">

@@ -60,19 +60,59 @@ try {
   process.env.MOXTON_WEB_ORIGIN = `http://localhost:${vite.httpServer.address().port}`
   await writeFile(join(dir, 'web.origin'), process.env.MOXTON_WEB_ORIGIN)
   browser = await chromium.launch({channel:'chrome'})
-  if (photos) await checkPhotos({ browser, output })
-  else if (m2Only) await checkM2Tasks({browser,output})
-  else if (m3Only) await checkM3Finance({browser,output})
-  else if (m6Only) await checkM6CalendarReports({browser,output})
-  else if (m7Only) await checkM7InventoryWhp({browser,output})
-  else if(m1Only) await checkM1Assets({browser,output})
-  else await checkWorkspace({browser,output,dir,waitForFile})
+  const errors = []
+  const statuses = []
+  const expectedNetworkErrors = [
+    [/\/auth\/social\/sessions$/, /status of (400|409) /],
+    [/\/auth\/sessions$/, /status of 401 /],
+    [/\/(devices|zones)\/[0-9a-f-]+$/, /status of 409 /],
+    [/\/(movements|apply)$/, /status of 409 /],
+    [/\/sheep$/, /status of 409 |net::ERR_FAILED/],
+  ]
+  const monitored = {
+    contexts: () => browser.contexts(),
+    async newPage(options) {
+      const page = await browser.newPage(options)
+      page.on('pageerror', error => errors.push(error.stack ?? error.message))
+      page.on('console', event => {
+        if (event.type() !== 'error') return
+        const message = event.text()
+        // 冲突、权限与断网等用例会有 Chrome 网络诊断，单列并由各用例校验响应。
+        const path = new URL(event.location().url || page.url()).pathname
+        if (message.startsWith('Failed to load resource:') &&
+          expectedNetworkErrors.some(([endpoint, code]) => endpoint.test(path) && code.test(message))) {
+          console.log('预期异常用例的网络响应', path, message)
+        } else errors.push(path + ' ' + message)
+      })
+      page.on('response', res => {
+        const path = new URL(res.url()).pathname
+        if (path.startsWith('/api/')) statuses.push([res.request().method(), path, res.status()])
+      })
+      return page
+    },
+  }
+  const suite = photos ? checkPhotos : m2Only ? checkM2Tasks : m3Only ? checkM3Finance
+    : m6Only ? checkM6CalendarReports : m7Only ? checkM7InventoryWhp : m1Only ? checkM1Assets : checkWorkspace
+  try {
+    await suite({ browser: monitored, output, dir, waitForFile })
+    if (errors.length) throw new Error(errors.join('\n'))
+    console.log('应用控制台错误和未捕获异常 0')
+  } catch (error) {
+    console.error('接口状态', statuses.slice(-15))
+    for (const context of browser.contexts()) {
+      for (const page of context.pages()) {
+        console.error('页面提示', await page.locator('[role="alert"]:visible, .n-message:visible').allTextContents())
+      }
+    }
+    throw error
+  }
   await writeFile(join(dir, 'browser-passed'), '')
 } catch (error) {
   console.error(String(error.stack ?? error).replace(/https?:\/\/[^\s]+/g, '[URL]').slice(0,1200))
   process.exitCode = 1
 } finally {
-  await Promise.allSettled([browser?.close(), vite?.close()])
+  await browser?.close()
+  await vite?.close()
   await writeFile(join(dir, 'done'), '')
   if (await finished) process.exitCode = 1
   await rm(dir, { recursive:true, force:true })

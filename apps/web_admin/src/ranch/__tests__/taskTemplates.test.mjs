@@ -68,3 +68,15 @@ test('分区快捷派单反复套用任意模板均保留当前分区或手选�
     }
   }
 })
+
+test('牧场模板保留手工标题和备注，普通任务跨类型清空目标，分区派单保留目标', () => {
+  const template = { id: 't', title: 'Check', notes: 'North', task_category: 'GENERAL', activity_code: null,
+    default_target_type: 'DEVICE', default_qty_unit: 'hr', weather_sensitive: true }
+  for (const context of ['zone','tasks']) {
+    const draft = { target_type: 'ZONE', target_id: 'north', qty_unit: 'ha' }
+    applyTaskTemplate(draft, template, key => ranchZh[key], context)
+    assert.deepEqual(draft, { title: 'Check', notes: 'North', task_category: 'GENERAL', weather_sensitive: true,
+      activity_code: '', qty_unit: 'hr', target_type: context === 'tasks' ? 'DEVICE' : 'ZONE',
+      target_id: context === 'tasks' ? null : 'north' })
+  }
+})

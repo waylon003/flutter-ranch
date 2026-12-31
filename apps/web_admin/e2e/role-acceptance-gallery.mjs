@@ -191,6 +191,16 @@ async function runGallery() {
   }
 
   const shots = []
+  const statuses = []
+  const errors = []
+  function observe(page) {
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', event => { if (event.type() === 'error') errors.push(event.text()) })
+    page.on('response', res => {
+      const path = new URL(res.url()).pathname
+      if (path.startsWith('/api/')) statuses.push([res.request().method(), path, res.status()])
+    })
+  }
   const recordShot = async (page, { role, id, title, locale, route, description, assertions }) => {
     const filename = `${id}.png`
     await waitQuiet(page, 300)
@@ -245,6 +255,7 @@ async function runGallery() {
     // =========================================================================
     const ownerCtx = await browser.newContext({ viewport: { width: 1440, height: 960 }, locale: 'zh-CN' })
     const owner = await ownerCtx.newPage()
+    observe(owner)
     owner.setDefaultTimeout(15000)
 
     await login(owner, origin, 'owner')
@@ -308,6 +319,7 @@ async function runGallery() {
     // Accept invitation as guest@example.test
     const financeCtx = await browser.newContext({ viewport: { width: 1440, height: 960 }, locale: 'zh-CN' })
     const financePage = await financeCtx.newPage()
+    observe(financePage)
     financePage.setDefaultTimeout(15000)
     await login(financePage, origin, 'guest')
     const inbox = await apiJson(financePage, '/api/v1/me/ranch-invitations')
@@ -694,25 +706,25 @@ async function runGallery() {
       ],
     })
 
-    // Open weather popover + trigger quick transfer bar from ZoneDetailDrawer
+    await owner.getByTestId('weather-forecast-trigger').click()
+    await owner.getByTestId('weather-forecast-popover').waitFor()
+    await recordShot(owner, {
+      role: 'owner', id: 'owner-02-zones-weather', title: '地图七日天气预报',
+      locale: 'zh-CN', route: '/ranch/zones',
+      description: '点击天气胶囊查看逐日降雨预报。',
+      assertions: ['天气浮层展示气温、降雨概率、雨量与降雨预警'],
+    })
+    await owner.getByTestId('weather-forecast-trigger').click()
     await owner.getByTestId(`map-zone-label-${zoneNorth.id}`).click()
     await owner.getByTestId('zone-detail-drawer').waitFor()
     await owner.getByTestId(`zone-detail-flock-whp-${ewesFlock.id}`).waitFor()
     await owner.getByTestId(`zone-flock-transfer-btn-${ewesFlock.id}`).click()
-    await owner.getByTestId('map-transfer-confirm-bar').waitFor()
-    await owner.getByTestId('weather-forecast-trigger').click()
-    await owner.getByTestId('weather-forecast-popover').waitFor()
+    await owner.getByTestId('map-transfer-confirm-modal').waitFor()
     await recordShot(owner, {
-      role: 'owner',
-      id: 'owner-02-zones-weather-transfer',
-      title: '地图指挥台：7 日天气预报展开与快捷转场确认条',
-      locale: 'zh-CN',
-      route: '/ranch/zones',
-      description: '点击顶栏天气胶囊展开 7 日降雨预警预报，同时底部浮出羊群快捷转场确认条（支持拖拽/快捷转场闭环）。',
-      assertions: [
-        '天气浮层完整展示未来 7 天温区、降雨概率、降雨毫米数与降雨预警横幅',
-        '底部快捷转场确认条锁定来源草场、目标草场与备注输入框',
-      ],
+      role: 'owner', id: 'owner-02-zones-weather-transfer', title: '分区快捷转场确认',
+      locale: 'zh-CN', route: '/ranch/zones',
+      description: '从分区详情打开快捷转场确认弹窗。',
+      assertions: ['确认弹窗显示来源草场、目标草场和备注输入框'],
     })
     await owner.getByTestId('map-transfer-cancel-btn').click()
 
@@ -935,6 +947,7 @@ async function runGallery() {
     const adminCtx = await browser.newContext({ viewport: { width: 1440, height: 960 }, locale: 'zh-CN' })
     await installExternalMocks(adminCtx, today)
     const admin = await adminCtx.newPage()
+    observe(admin)
     admin.setDefaultTimeout(15000)
     await login(admin, origin, 'manager')
 
@@ -1028,6 +1041,7 @@ async function runGallery() {
     const opCtx = await browser.newContext({ viewport: { width: 1440, height: 960 }, locale: 'zh-CN' })
     await installExternalMocks(opCtx, today)
     const op = await opCtx.newPage()
+    observe(op)
     op.setDefaultTimeout(15000)
     await login(op, origin, 'operator')
 
@@ -1221,6 +1235,7 @@ async function runGallery() {
     })
     await financeCtx.close()
 
+    assert.deepEqual(errors, [])
     await writeFile(
       join(ARTIFACTS_DIR, 'web-manifest.json'),
       JSON.stringify({ generated_at: new Date().toISOString(), shots }, null, 2),
@@ -1228,6 +1243,14 @@ async function runGallery() {
     )
     await writeFile(join(dir, 'browser-passed'), '')
     console.log(`Web 4 角色全链路截图完成：共 ${shots.length} 张 -> ${WEB_SHOTS_DIR}`)
+  } catch (error) {
+    console.error('接口状态', statuses.slice(-15), '控制台', errors)
+    for (const context of browser?.contexts() ?? []) {
+      for (const page of context.pages()) {
+        console.error('页面提示', await page.locator('[role="alert"]:visible, .n-message:visible').allTextContents())
+      }
+    }
+    throw error
   } finally {
     await Promise.allSettled([browser?.close(), vite?.close()])
     await writeFile(join(dir, 'done'), '').catch(() => {})

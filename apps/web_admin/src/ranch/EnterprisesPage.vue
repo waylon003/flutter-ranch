@@ -2,6 +2,7 @@
 import { computed, h, onMounted, reactive, ref } from 'vue'
 import { NButton, NForm, NFormItem, NInput, NSwitch, type DataTableColumns } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import { useActiveSwitch } from './useActiveSwitch'
 import Choice from '../Choice.vue'
 import {
   MDataTable,
@@ -27,7 +28,13 @@ const dialog = ref(false)
 const target = ref<Enterprise>()
 const form = reactive({ name: '', category: 'SHEEP', unit_basis: 'HEAD', is_active: true })
 const categories = ['SHEEP', 'CATTLE', 'CROP', 'FODDER', 'PASTURE', 'OVERHEAD']
-const units = ['HEAD', 'DSE', 'HA', 'NONE']
+const units = computed(() => {
+  if (form.category === 'SHEEP' || form.category === 'CATTLE') return ['HEAD', 'DSE']
+  return form.category === 'OVERHEAD' ? ['NONE'] : ['HA']
+})
+const renderActive = useActiveSwitch<Enterprise>('/enterprises', 'enterprise', saved => {
+  rows.value = rows.value.map(row => row.id === saved.id ? saved : row)
+})
 const listAction = useAction()
 const saveAction = useAction()
 
@@ -167,7 +174,7 @@ const columns = computed<DataTableColumns<Enterprise>>(() => {
       key: 'status',
       title: t('status'),
       width: 120,
-      render: item => h(MStatusTag, { status: item.is_active ? 'active' : 'inactive', dot: true }),
+      render: item => canEdit.value ? renderActive(item) : h(MStatusTag, { status: item.is_active ? 'active' : 'inactive', dot: true }),
     },
   ]
 
@@ -262,7 +269,7 @@ onMounted(refresh)
       @clear="clearFilters"
     >
       <template #empty-action>
-        <NButton v-if="canEdit" size="small" type="primary" @click="open()">
+        <NButton v-if="canEdit" data-testid="enterprise-empty-create-btn" size="small" type="primary" @click="open()">
           {{ t('enterpriseCreate') }}
         </NButton>
       </template>
@@ -297,6 +304,7 @@ onMounted(refresh)
             :items="categories"
             prefix="enterprise_"
             data-testid="enterprise-category-select"
+            @change="form.unit_basis = units[0]!"
           />
         </NFormItem>
 
@@ -314,7 +322,7 @@ onMounted(refresh)
         <NSwitch v-model:value="form.is_active" data-testid="enterprise-active-checkbox" />
         <span class="active-toggle-card__text">
           <b>{{ t('active') }}</b>
-          <small>{{ t('enterpriseGuide') }}</small>
+          <small>{{ t('enterpriseActiveHint') }}</small>
         </span>
       </div>
     </NForm>

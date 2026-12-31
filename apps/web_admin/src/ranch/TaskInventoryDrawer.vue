@@ -2,7 +2,7 @@
 import { computed, reactive } from 'vue'
 import { NDatePicker, NForm, NFormItem, NInput, NInputNumber, NSelect } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import { changeInventoryCategory, inventoryCategories as categories, inventoryUnits, type InventoryCategory, selectOptions } from './formPresets'
+import { changeInventoryCategory, inventoryCategories as categories, inventoryUnits, type InventoryCategory, filterPreset, selectOptions } from './formPresets'
 import Choice from '../Choice.vue'
 import { MFormDrawer, inputTestAttrs } from '../components/ui'
 import { datePickerFormat } from './date'
@@ -106,9 +106,11 @@ function save() {
         <NSelect
           :value="form.unit || null"
           filterable tag
-          :options="selectOptions(inventoryUnits[form.category])"
+          :filter="filterPreset"
+          :options="selectOptions(inventoryUnits[form.category], locale)"
           :placeholder="t('invUnitPlaceholder')"
           data-testid="task-quick-inventory-unit-select"
+          :node-props="option => ({ 'data-testid': 'task-quick-inventory-unit-option-' + option.value })"
           :input-props="inputTestAttrs('task-quick-inventory-unit-input', { maxlength: 16, 'aria-label': t('invUnit'), 'aria-required': true, required: !form.unit })"
           @update:value="value => { form.unit = value ?? '' }"
         />

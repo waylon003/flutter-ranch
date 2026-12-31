@@ -293,7 +293,7 @@ onMounted(refresh)
       :plans="plans"
       :enterprises="enterprises"
       :can-operate="canOperateFinance"
-      :can-admin="canAdminFinance"
+      :can-admin="loaded && canAdminFinance"
       :can-see-sensitive="canSeeFinanceSensitive"
       @plan-created="handlePlanCreated"
       @template-applied="refresh"
@@ -315,9 +315,10 @@ onMounted(refresh)
     <FinanceAccountsTab
       v-else
       ref="accRef"
+      @updated="saved => accounts = accounts.map(row => row.id === saved.id ? saved : row)"
       :accounts="accounts"
       :loading="busy"
-      :can-admin="canAdminFinance"
+      :can-admin="loaded && canAdminFinance"
       :can-see-sensitive="canSeeFinanceSensitive"
       @changed="refresh"
     />

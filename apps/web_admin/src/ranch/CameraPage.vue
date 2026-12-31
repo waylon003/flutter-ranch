@@ -113,8 +113,6 @@ onMounted(refresh)
       <small class="push">{{ t('timeZone') }} · {{ ranch.time_zone }}</small>
     </div>
     <p v-if="(error || deviceError || pageError || mediaError) && !selected" role="alert" class="alert">{{ t(error || deviceError || pageError || 'mediaError') }}</p>
-    <p v-if="!canImport" class="hint">{{ t('mediaRestricted') }}</p>
-    <b v-if="rows.length" class="badge selected">{{t('summaryPage')}}</b>
     <div v-if="rows.length" class="cluster summary">
       <div>{{ t('cameraCount') }}<strong>{{ rows.length }}</strong></div>
       <div>{{ t('pageTotal') }}<strong>{{ counted.length ? total : '—' }}</strong></div>
@@ -123,7 +121,7 @@ onMounted(refresh)
     <div class="table-wrap" :aria-busy="loading">
       <table ref="table">
         <thead><tr><th :class="{num:['duration','total'].includes(k)}" v-for="k in ['session','start','end','duration','total','videos']" :key="k">{{ t(k) }}</th></tr></thead>
-        <tbody><tr v-for="s in rows" :class="{highlight:s.id===route.query.session_id}" :key="s.id">
+        <tbody><tr v-for="s in rows" :data-testid="'camera-row-' + s.session_id" :class="{highlight:s.id===route.query.session_id}" :key="s.id">
           <td class="mono">#{{ s.session_id }}</td><td>{{ date(s.started_at_ms) }}</td><td>{{ date(s.ended_at_ms) }}</td>
           <td class="num">{{ s.started_at_ms ? duration(s.ended_at_ms - s.started_at_ms) : '—' }}</td>
           <td class="num"><b>{{ s.total ?? t('unknown') }}</b></td>
@@ -133,7 +131,7 @@ onMounted(refresh)
             <div v-for="(v,i) in s.videos" :key="v.id" class="cluster">
               <small>{{ t('video',{n:i+1}) }} · {{ duration(v.duration_ms) }} · {{ (v.byte_size / 1048576).toFixed(2) }} MB</small>
               <template v-if="canImport">
-                <button class="text-btn" :disabled="busy || loading" @click="play(s,v)">{{ t('play') }}</button>
+                <button class="text-btn" :disabled="busy || loading" :data-testid="'camera-play-' + s.session_id + '-' + i" @click="play(s,v)">{{ t('play') }}</button>
                 <button class="text-btn" :disabled="busy || loading" @click="download(s,v)">{{ t('download') }}</button>
               </template>
             </div>
@@ -156,7 +154,7 @@ onMounted(refresh)
     <div class="split mt-4">
       <span>{{ date(selected.started_at_ms) }} · {{t('clipCount')}} {{current.count_total}} / {{t('sessionCount')}} {{selected.total??t('unknown')}}</span>
       <NButton v-if="mediaError || error" size="small" :disabled="busy" @click="play(selected,current)">{{ t('retry') }}</NButton>
-      <NButton size="small" :disabled="busy" @click="download(selected,current)">{{ t('download') }}</NButton>
+      <NButton size="small" :disabled="busy" data-testid="camera-download-btn" @click="download(selected,current)">{{ t('download') }}</NButton>
     </div>
   </PanelDialog>
   <PanelDialog v-else-if="countingSession" :title="t('confirmCount')" :busy="countingBusy" :error="countingError" action="confirmCount" submit-test-id="camera-confirm-count-submit-btn" :disabled="!countingFlock" @submit="confirmCount" @cancel="countingSession=undefined;countingError=''">

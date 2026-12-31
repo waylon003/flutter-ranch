@@ -36,6 +36,30 @@ export const assetSubTypes: Record<string, string[]> = {
   EQUIPMENT: ['Water pump', 'Generator', 'Shearing handpiece', 'Weigh scales', 'EID reader'],
 }
 
-export function selectOptions(values: readonly string[] = []) {
-  return values.map(value => ({ label: value, value }))
+const presetZh: Record<string, string> = {
+  Merino: '美利奴', 'Poll Dorset': '无角多赛特', Dorper: '杜泊', Suffolk: '萨福克',
+  'Border Leicester': '边区莱斯特', 'White Suffolk': '白萨福克', Crossbred: '杂交种',
+  Angus: '安格斯', Hereford: '海福特', Charolais: '夏洛莱', Wagyu: '和牛', Brahman: '婆罗门', Shorthorn: '短角牛',
+  Ewes: '母羊', Rams: '公羊', Wethers: '羯羊', Lambs: '羔羊', Hoggets: '育成羊', 'Maiden Ewes': '未产母羊',
+  Cows: '母牛', Bulls: '公牛', Steers: '阉牛', Heifers: '育成母牛', Calves: '犊牛', Weaners: '断奶犊牛',
+  Woolshed: '剪毛棚', 'Hay shed': '干草棚', 'Machinery shed': '农机棚', Homestead: '牧场住宅', Workshop: '维修车间',
+  Ute: '皮卡（Ute）', Truck: '卡车', ATV: '全地形车（ATV）', 'Side-by-side': '并排座全地形车', Trailer: '拖车',
+  Fence: '围栏', Gate: '牧场门', Stockyards: '分群栏', 'Water tank': '储水罐', Trough: '饮水槽',
+  Tractor: '拖拉机', Harvester: '收割机', Baler: '打捆机', Seeder: '播种机', Sprayer: '喷雾机',
+  'Water pump': '水泵', Generator: '发电机', 'Shearing handpiece': '剪毛机手柄', 'Weigh scales': '牲畜秤', 'EID reader': '电子耳标读卡器',
+  dose: 'dose（剂）', bale: 'bale（捆）', bag: 'bag（袋）', block: 'block（舔砖）', head: 'head（头）', hr: 'hr（小时）',
+}
+
+export function presetLabel(value: string, locale: string, values: readonly string[] = []) {
+  return locale.startsWith('zh') && values.includes(value) ? presetZh[value] ?? value : value
+}
+
+export function selectOptions(values: readonly string[] = [], locale: string) {
+  return values.map(value => ({ label: presetLabel(value, locale, values), value }))
+}
+
+// 中文标签仍允许按英文原值检索，避免 tag 模式把已有预设当作新标签。
+export function filterPreset(pattern: string, option: { label?: unknown; value?: unknown }) {
+  const term = pattern.toLowerCase()
+  return [option.label, option.value].some(text => typeof text === 'string' && text.toLowerCase().includes(term))
 }

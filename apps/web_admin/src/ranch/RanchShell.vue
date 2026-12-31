@@ -114,7 +114,7 @@ onMounted(() => refresh())
 <template>
   <div class="workbench">
     <header class="worktop">
-      <button v-if="current" class="icon-btn menu-toggle" :aria-label="t('navMenu')" @click="nav=true">
+      <button v-if="current" class="icon-btn menu-toggle" data-testid="mobile-nav-btn" :aria-label="t('navMenu')" @click="nav=true">
         <IconGlyph name="menu" :size="20" />
       </button>
       <router-link class="wordmark" to="/ranch/overview">
@@ -122,7 +122,7 @@ onMounted(() => refresh())
       </router-link>
       <NPopover v-if="current" v-model:show="picker" trigger="click" placement="bottom-start" :show-arrow="false">
        <template #trigger>
-        <button class="ranch-picker split" :aria-label="t('switchRanch')" :aria-expanded="picker" :disabled="busy">
+        <button class="ranch-picker split" data-testid="ranch-picker-btn" :aria-label="t('switchRanch')" :aria-expanded="picker" :disabled="busy">
           <span>{{ current.ranch.name }}</span>
           <IconGlyph name="chevronDown" :size="15" class="ranch-picker__chevron" :class="{ 'is-open': picker }" />
         </button>
@@ -136,7 +136,7 @@ onMounted(() => refresh())
           :placeholder="t('ranchName')"
           :input-props="inputTestAttrs('ranch-picker-search-input', { type: 'search', 'aria-label': t('ranchName') })"
         />
-        <div class="choice-list"><button v-for="m in matches" :key="m.ranch.id" class="zone-choice" :aria-pressed="activeId===m.ranch.id" @click="change(m.ranch.id)">
+        <div class="choice-list"><button v-for="m in matches" :data-testid="'ranch-option-' + m.ranch.id" :key="m.ranch.id" class="zone-choice" :aria-pressed="activeId===m.ranch.id" @click="change(m.ranch.id)">
         <b class="ranch-choice-title"><IconGlyph v-if="activeId===m.ranch.id" name="check" :size="14" class="ranch-choice-check" /><span>{{ m.ranch.name }}</span></b><small>{{m.ranch.state_code || t('locationPending')}} · {{t('role_'+m.role)}}</small></button></div>
         <button class="zone-choice ranch-choice-action" @click="manage"><span>{{ t('manageRanches') }}</span><IconGlyph name="arrowRight" :size="15" /></button>
         <button class="zone-choice ranch-choice-action" @click="openCodeClaim"><span>{{ t('joinByCode') }}</span><IconGlyph name="arrowRight" :size="15" /></button>
@@ -161,7 +161,7 @@ onMounted(() => refresh())
       <div class="role-summary">
         <b>{{ t('role_' + current.role) }}</b>
         <div v-if="current.ranch.locality">{{ current.ranch.locality }}, {{ current.ranch.state_code }}</div>
-        <router-link v-else-if="current.role==='owner'" to="/ranch/settings">{{t('setLocation')}}</router-link>
+        <router-link v-else-if="current.role==='owner'" data-testid="ranch-set-location-link" to="/ranch/settings">{{t('setLocation')}}</router-link>
         <div v-else>{{t('locationPending')}}</div>
         <div>{{ current.ranch.time_zone }}</div>
       </div>
@@ -194,7 +194,7 @@ onMounted(() => refresh())
         <div><b>{{ invite.ranch_name }}</b> · {{ t('role_' + invite.role) }}
           <div class="muted">{{ t('expires') }} {{ new Date(invite.expires_at).toLocaleString(locale) }}</div>
         </div>
-        <NButton type="primary" :disabled="busy" @click="accept(invite)">{{ t('acceptInvite') }}</NButton>
+        <NButton type="primary" :disabled="busy" :data-testid="'ranch-accept-' + invite.id" @click="accept(invite)">{{ t('acceptInvite') }}</NButton>
       </div>
     </PanelDialog>
     <PanelDialog v-else-if="modal === 'code'" :title="t('joinByCode')" action="joinByCode" :error="error"

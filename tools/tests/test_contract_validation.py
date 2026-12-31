@@ -57,7 +57,7 @@ class ContractValidationTests(unittest.TestCase):
         for value in (-1, 1.5, '0'):
             with self.assertRaises(ValidationError):
                 validate_instance(dict(flock, quantity=value), 'FlockInput', self.contract)
-        path = self.contract['paths']['/ranches/{ranchId}/sheep']
+        path = self.contract['paths']['/api/v1/ranches/{ranchId}/sheep']
         self.assertIn('unassigned', [p.get('name') for p in path['get']['parameters']])
         self.assertEqual(path['patch']['operationId'], 'moveSheep')
 
@@ -67,7 +67,7 @@ class ContractValidationTests(unittest.TestCase):
             validate_instance({"status": "degraded"}, "HealthResponse", self.contract)
 
     def test_app_version_fallback_is_public_and_has_verified_platform_links(self):
-        operation = self.contract["paths"]["/system/app-version"]["get"]
+        operation = self.contract["paths"]["/api/v1/system/app-version"]["get"]
         self.assertEqual(operation["security"], [])
         response = {
             "latest_version": "0.1.0+1",
@@ -115,7 +115,7 @@ class ContractValidationTests(unittest.TestCase):
         for key in ("zone_id", "flock_id"):
             self.assertNotIn(key, batch["required"])
             self.assertIn("null", batch["properties"][key]["type"])
-        path = self.contract["paths"]["/ranches/{ranchId}/wool-records"]
+        path = self.contract["paths"]["/api/v1/ranches/{ranchId}/wool-records"]
         params = {p.get("name") for p in path["get"]["parameters"]}
         self.assertTrue({"zone_id", "flock_id", "animal_id"} <= params)
         for key in ("batch_flock_id", "batch_zone_id", "current_flock_id"):
@@ -159,7 +159,7 @@ class ContractValidationTests(unittest.TestCase):
             self.contract,
         )
 
-    def test_all_three_specs_agree_on_batch_and_measurement_fields(self):
+    def test_current_spec_agrees_on_batch_and_measurement_fields(self):
         validate_project_alignment(self.contract)
 
 

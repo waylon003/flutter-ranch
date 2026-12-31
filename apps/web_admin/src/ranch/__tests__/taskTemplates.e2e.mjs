@@ -16,12 +16,13 @@ const perms = {
   task: { level: 'admin', scope: 'all' }, asset: { level: 'admin' },
   finance: { level: 'read', sensitive: true }, iot: { level: 'read' },
 }
+const templates = []
 const tasks = []
 const inventories = []
 const data = {
   me: { id: 'u', active_ranch_id: ranch.id, display_name: 'Owner' },
   ranches: [{ ranch, role: 'owner', effective_perms: perms }],
-  zones: [zone], tasks, inventories, 'map-summary': null,
+  zones: [zone], tasks, inventories, 'task-templates': templates, 'map-summary': null,
   flocks: [{ id: 'mob', name: 'Ewes', number: 'M1', quantity: 10, zone_id: zone.id, status: 'active', health_status: 'unknown', breed: 'Merino', flock_type: 'breeding', species: 'SHEEP' }],
 }
 const posts = []
@@ -41,11 +42,11 @@ const fill = async (key, value) => {
   await id(key).blur()
 }
 const hidden = key => id(key).waitFor({ state: 'hidden' })
-const tag = async (field, value) => {
+const tag = async (field, value, label = value) => {
   await click(field + '-select')
   await id(field + '-input').fill(value)
   await id(field + '-input').press('Enter')
-  assert.equal((await id(field + '-select').innerText()).trim(), value)
+  assert.equal((await id(field + '-select').innerText()).trim(), label)
 }
 const choose = async (field, value) => {
   await click(field)
@@ -81,7 +82,19 @@ try {
   await page.route('**/api/v1/**', route => {
     const request = route.request()
     const key = new URL(request.url()).pathname.split('/').at(-1)
+    if (key === 'custom' && request.method() === 'PATCH') {
+      Object.assign(templates[0], request.postDataJSON())
+      return route.fulfill({ json: templates[0] })
+    }
+    if (key === 'custom' && request.method() === 'DELETE') {
+      templates.pop()
+      return route.fulfill({ status: 204 })
+    }
     if (request.method() === 'POST') {
+      if (key === 'task-templates') {
+        templates.push({ ...request.postDataJSON(), id: 'custom' })
+        return route.fulfill({ status: 201, json: templates[0] })
+      }
       const body = request.postDataJSON()
       if (key === 'tasks') {
         tasks.push({ ...body, id: 't' + tasks.length, photos: [], cost_items: [], status: 'TODO', version: 1 })
@@ -110,10 +123,10 @@ try {
     assert.equal(await id('task-title-input').inputValue(), ranchZh[template.titleKey])
     assert.equal(await id('task-notes-input').inputValue(), ranchZh[template.notesKey])
     assert.equal(await id('task-weather-sensitive-checkbox').getAttribute('aria-checked'), String(template.weather_sensitive))
-    assert.equal((await id('task-activity-code-select').innerText()).trim(), template.activity_code)
+    assert.equal((await id('task-activity-code-select').innerText()).trim(), ranchZh[template.titleKey])
   }
   await tag('task-activity-code', 'CUSTOM_CHECK')
-  await tag('task-qty-unit', 'head')
+  await tag('task-qty-unit', 'head', 'head（头）')
   await clearSelect('task-activity-code-select')
   await clearSelect('task-qty-unit-select')
   assert.doesNotMatch(await id('task-qty-unit-select').innerText(), /head/)
@@ -143,7 +156,25 @@ try {
   await click('task-dialog-save-btn')
   await click('task-edit-t0')
   await id('task-title-input').waitFor()
-  assert.equal(await id('task-templates').count(), 0)
+  await click('task-template-save-btn')
+  assert.equal(await id('task-template-name-input').inputValue(), 'North mob drench')
+  await fill('task-template-name-input', 'Mob care')
+  await click('task-template-submit-btn')
+  await id('task-template-custom-custom').waitFor()
+  assert.deepEqual(templates[0], {
+    id: 'custom', name: 'Mob care', title: 'North mob drench', activity_code: 'DRENCHING',
+    task_category: 'LIVESTOCK', default_target_type: 'FLOCK', default_qty_unit: 'crate',
+    weather_sensitive: false, notes: ranchZh.taskTemplateNotes_DRENCHING,
+  })
+  await click('task-template-manage-btn')
+  await click('task-template-edit-custom')
+  await fill('task-template-name-input', 'Edited')
+  await fill('task-template-title-input', 'Check flock')
+  await tag('task-template-unit', 'head', 'head（头）')
+  await click('task-template-submit-btn')
+  await id('task-template-row-custom').waitFor()
+  await click('task-template-cancel-btn')
+  assert.equal((await id('task-template-custom-custom').innerText()).trim(), 'Edited')
   assert.equal(tasks[0].title, 'North mob drench')
   assert.equal(tasks[0].target_id, 'mob')
   assert.equal(tasks[0].qty_unit, 'crate')
@@ -152,7 +183,18 @@ try {
   assert.equal(tasks[0].notes, ranchZh.taskTemplateNotes_DRENCHING)
   await click('panel-dialog-cancel-btn')
 
+  await click('task-create-btn')
+  await click('task-template-SPRAY_FERTILISE')
+  await click('task-target-select')
+  await click('task-target-option-north')
+  assert.ok(await id('task-dialog-save-btn').isEnabled())
+  await click('task-template-custom-custom')
+  assert.equal(await id('task-title-input').inputValue(), 'Check flock')
+  assert.equal((await id('task-qty-unit-select').innerText()).trim(), 'head（头）')
+  assert.ok(await id('task-dialog-save-btn').isDisabled())
+  await click('panel-dialog-cancel-btn')
   await click('task-detail-t0')
+  assert.match(await id('task-detail-activity').innerText(), /驱虫/)
   await fill('task-actual-qty-input', '12')
   await click('task-add-cost-btn')
   await fill('task-cost-name-0', 'Transport')
@@ -165,7 +207,7 @@ try {
   await choose(quick + 'category-select', 'FEED')
   assert.equal((await id(quick + 'unit-select').innerText()).trim(), 'bottle')
   await choose(quick + 'category-select', 'LIVESTOCK_TREATMENT')
-  await tag(quick + 'unit', 'dose')
+  await tag(quick + 'unit', 'dose', 'dose（剂）')
   await fill(quick + 'qty-input', '-1')
   assert.ok(await id(quick + 'submit-btn').isDisabled())
   await fill(quick + 'qty-input', '0')
@@ -221,14 +263,24 @@ try {
   await page.evaluate(() => localStorage.setItem('moxton.locale', 'en-AU'))
   await page.goto(base + '/ranch/zones?zone_id=north&tab=activity')
   await click('zone-tab-quick-task-btn')
+  await click('task-template-custom-custom')
+  assert.equal(await id('quick-task-zone-input').inputValue(), zone.name)
+  assert.equal(await id('quick-task-title-input').inputValue(), 'Check flock')
+  assert.equal((await id('quick-task-qty-unit-select').innerText()).trim(), 'head')
+  await click('task-template-manage-btn')
+  await click('task-template-delete-custom')
+  await click('task-template-submit-btn')
+  await hidden('task-template-custom-custom')
+  assert.equal(templates.length, 0)
   await click('task-template-FEEDING')
-  assert.equal(await id('quick-task-activity-code-input').inputValue(), 'FEEDING')
+  assert.equal((await id('quick-task-activity-code-select').innerText()).trim(), ranchEn.taskTemplateTitle_FEEDING)
   await click('task-template-DEVICE_CHECK')
   await click('task-template-SHEARING')
   assert.equal(await id('quick-task-zone-input').inputValue(), zone.name)
-  assert.equal(await id('quick-task-activity-code-input').inputValue(), 'SHEARING')
+  assert.equal((await id('quick-task-activity-code-select').innerText()).trim(), ranchEn.taskTemplateTitle_SHEARING)
   await click('quick-task-submit-btn')
   await id('zone-activity-task-t1').waitFor()
+  assert.equal(tasks[1].qty_unit, 'head')
   assert.equal(tasks[1].target_type, 'ZONE')
   assert.equal(tasks[1].target_id, zone.id)
   assert.equal(tasks[1].activity_code, 'SHEARING')
@@ -249,24 +301,25 @@ try {
   await tag('inventory-unit', 'pack')
   assert.equal(await id('inventory-unit-input').getAttribute('maxlength'), '16')
 
+  await page.evaluate(() => localStorage.setItem('moxton.locale', 'zh-CN'))
   await page.goto(base + '/ranch/livestock')
   await click('livestock-view-table-btn')
   await click('livestock-add-flock-btn')
   assert.ok(await id('flock-drawer-submit-btn').isDisabled())
-  await tag('flock-breed', 'Merino')
+  await tag('flock-breed', 'Merino', '美利奴')
   assert.ok(await id('flock-drawer-submit-btn').isEnabled())
-  await tag('flock-class', 'Ewes')
+  await tag('flock-class', 'Ewes', '母羊')
   await choose('flock-species-select', 'CATTLE')
-  await tag('flock-breed', 'Angus')
-  await tag('flock-class', 'Heifers')
+  await tag('flock-breed', 'Angus', '安格斯')
+  await tag('flock-class', 'Heifers', '育成母牛')
   await tag('flock-breed', 'Speckle Park')
   await tag('flock-class', 'Yearlings')
 
   await page.goto(base + '/ranch/assets')
   await click('asset-create-btn')
-  await tag('asset-subtype', 'Generator')
+  await tag('asset-subtype', 'Generator', '发电机')
   await choose('asset-group-select', 'VEHICLE')
-  await tag('asset-subtype', 'Ute')
+  await tag('asset-subtype', 'Ute', '皮卡（Ute）')
   await tag('asset-subtype', 'Farm bike')
   assert.equal(await id('asset-meter-reading-input').count(), 0)
   await choose('asset-meter-type-select', 'KM')
@@ -276,6 +329,7 @@ try {
   await choose('asset-meter-type-select', 'HOURS')
   assert.equal(await id('asset-meter-reading-input').inputValue(), '')
 
+  await page.evaluate(() => localStorage.setItem('moxton.locale', 'en-AU'))
   perms.asset.level = 'operate'
   await page.goto(base + '/ranch/tasks?task_id=t1')
   await id('task-inventory-section').waitFor()
@@ -284,7 +338,7 @@ try {
   await id('task-inventory-select-0').waitFor()
   assert.equal(await id(quick + 'btn-0').count(), 0)
   assert.deepEqual(errors, [])
-  console.log('通过：中英文模板派单、编辑隐藏、分区锁定、空库存与多行回选、取消与完工数据、权限，控制台错误 0')
+  console.log('通过：中英文模板派单、自定义模板管理、分区锁定、空库存与多行回选、取消与完工数据、权限，控制台错误 0')
 
   // 单独注入一次校验失败，检查未授权单价、保留输入与重试。
   perms.asset.level = 'admin'

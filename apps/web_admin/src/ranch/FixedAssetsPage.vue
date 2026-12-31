@@ -16,7 +16,7 @@ import { useRoute } from 'vue-router'
 import PhotoImage from './PhotoImage.vue'
 import PhotoField from './PhotoField.vue'
 import { createPhotoStore, photoKeys } from './ossPhoto'
-import { assetSubTypes, selectOptions } from './formPresets'
+import { assetSubTypes, presetLabel, filterPreset, selectOptions } from './formPresets'
 import Choice from '../Choice.vue'
 import EmptyState from '../EmptyState.vue'
 import RowActions from '../RowActions.vue'
@@ -97,7 +97,7 @@ const filtered = computed(() =>
     if (statusFilter.value && a.status !== statusFilter.value) return false
     const term = q.value.trim().toLowerCase()
     if (!term) return true
-    return [a.name, a.identifier, a.sub_type].some(v => (v ?? '').toLowerCase().includes(term))
+    return [a.name, a.identifier, a.sub_type, presetLabel(a.sub_type, locale.value, assetSubTypes[a.asset_group])].some(v => (v ?? '').toLowerCase().includes(term))
   }),
 )
 
@@ -326,7 +326,7 @@ const columns = computed<DataTableColumns<FixedAsset>>(() => {
       render: asset =>
         renderCellStack(
           asset.name,
-          [t('assetGroup_' + asset.asset_group), asset.sub_type, asset.identifier].filter(Boolean).join(' · '),
+          [t('assetGroup_' + asset.asset_group), presetLabel(asset.sub_type, locale.value, assetSubTypes[asset.asset_group]), asset.identifier].filter(Boolean).join(' · '),
           {
             badge: h(IconGlyph, { name: asset.asset_group, size: 16 }),
             onClick: () => openDetail(asset),
@@ -533,7 +533,7 @@ onMounted(refresh)
               </button>
               <div class="asset-card__sub">
                 <span><IconGlyph :name="asset.asset_group" :size="15" /> {{ t('assetGroup_' + asset.asset_group) }}</span>
-                <span v-if="asset.sub_type">· {{ asset.sub_type }}</span>
+                <span v-if="asset.sub_type">· {{ presetLabel(asset.sub_type, locale, assetSubTypes[asset.asset_group]) }}</span>
                 <span v-if="asset.identifier" class="mono">· {{ asset.identifier }}</span>
               </div>
             </div>
@@ -620,7 +620,7 @@ onMounted(refresh)
   <MFormDrawer
     :show="modal === 'detail' && !!selected"
     :title="selected?.name || t('assetDetail')"
-    :subtitle="selected ? [t('assetGroup_' + selected.asset_group), selected.sub_type, selected.identifier].filter(Boolean).join(' · ') : undefined"
+    :subtitle="selected ? [t('assetGroup_' + selected.asset_group), presetLabel(selected.sub_type, locale, assetSubTypes[selected.asset_group]), selected.identifier].filter(Boolean).join(' · ') : undefined"
     wide
     @cancel="modal = ''"
   >
@@ -644,7 +644,7 @@ onMounted(refresh)
         <h3>{{ t('basicInfo') }}</h3>
         <div class="detail-kv-grid">
           <div><span>{{ t('assetGroup') }}</span><b><IconGlyph :name="selected.asset_group" :size="16" /> {{ t('assetGroup_' + selected.asset_group) }}</b></div>
-          <div><span>{{ t('assetSubType') }}</span><b>{{ selected.sub_type || '—' }}</b></div>
+          <div><span>{{ t('assetSubType') }}</span><b>{{ presetLabel(selected.sub_type, locale, assetSubTypes[selected.asset_group]) || '—' }}</b></div>
           <div><span>{{ t('identifier') }}</span><b class="mono">{{ selected.identifier || '—' }}</b></div>
           <div><span>{{ t('paddockLabel') }}</span><b><ZoneBadge :zone-id="selected.zone_id" :label="zoneName(selected.zone_id)" :color="selected.zone_id ? zoneColors[selected.zone_id] : undefined" /></b></div>
         </div>
@@ -723,8 +723,10 @@ onMounted(refresh)
         <NSelect
           :value="form.sub_type || null"
           filterable tag clearable
-          :options="selectOptions(assetSubTypes[form.asset_group])"
+          :filter="filterPreset"
+          :options="selectOptions(assetSubTypes[form.asset_group], locale)"
           data-testid="asset-subtype-select"
+          :node-props="option => ({ 'data-testid': 'asset-subtype-option-' + option.value })"
           :input-props="inputTestAttrs('asset-subtype-input', { maxlength: 40, 'aria-label': t('assetSubType') })"
           @update:value="value => { form.sub_type = value ?? '' }"
         />

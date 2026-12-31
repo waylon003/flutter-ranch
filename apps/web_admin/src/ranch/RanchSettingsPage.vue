@@ -73,7 +73,7 @@ function remove(){
       <NButton type="error" ghost :disabled="busy" data-testid="ranch-delete-btn" @click="confirmRemoval">{{t('deleteRanch')}}</NButton>
     </section>
   </div>
-  <PanelDialog v-if="removing" :title="t('deleteRanch')" :error="error" :busy="deleting" danger action="remove"
+  <PanelDialog v-if="removing" submit-test-id="ranch-delete-submit-btn" :title="t('deleteRanch')" :error="error" :busy="deleting" danger action="remove"
     :dirty="false" :disabled="confirmation!==current.ranch.name" @submit="remove" @cancel="removing=false">
     <p>{{t('confirmRemove',{name:current.ranch.name})}}</p>
     <NForm label-placement="top" :show-feedback="false" @submit.prevent="remove">

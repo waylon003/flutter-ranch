@@ -90,6 +90,7 @@ export function errorKey(e: unknown) {
     PHOTO_NOT_AVAILABLE: 'noPhoto', INVITATION_DELIVERY_UNAVAILABLE: 'inviteUnavailable',
     OBJECT_STORAGE_UNAVAILABLE: 'storageUnavailable', INVALID_PHOTO: 'photoInvalid',
     PHOTO_UPLOAD_FAILED: 'photoUploadFailed', PHOTO_UPLOAD_MISMATCH: 'photoUploadFailed', TASK_CANCELLED: 'taskCancelled',
+    TASK_TEMPLATE_LIMIT: 'taskTemplateLimit',
     TEMPLATE_ALREADY_APPLIED: 'financeTemplateApplied', TRANSACTION_STATE_CONFLICT: 'financeTxStateConflict',
     HEADCOUNT_UNINITIALIZED: 'headcountUninitialized', INSUFFICIENT_HEADCOUNT: 'insufficientHeadcount',
     FLOCK_INACTIVE: 'flockInactive', INSUFFICIENT_STOCK: 'insufficientStock',

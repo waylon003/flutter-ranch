@@ -35,7 +35,7 @@ const histogram = computed(() => {
     <div class="cluster">
       <small>{{ t('widthUm', { n: series(detail, binCount).step }) }}</small>
       <button v-if="binCount===256" class="text-btn" type="button" @click="focus=!focus">{{t(focus?'allBins':'focusBins')}}</button>
-      <NButton v-for="n in [31,256]" :key="n" size="small" :type="binCount === n ? 'primary' : 'default'" :aria-pressed="binCount === n" @click="binCount=n;focus=true">{{ t('bins',{n}) }}</NButton>
+      <NButton v-for="n in [31,256]" :data-testid="'wool-bins-' + n" :key="n" size="small" :type="binCount === n ? 'primary' : 'default'" :aria-pressed="binCount === n" @click="binCount=n;focus=true">{{ t('bins',{n}) }}</NButton>
     </div>
   </div>
   <WorkspaceChart :label="t('bins',{n: binCount})" :option="histogram" />

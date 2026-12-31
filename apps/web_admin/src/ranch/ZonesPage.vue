@@ -1228,7 +1228,7 @@ onMounted(() => {
       api<Enterprise[]>('/enterprises').catch(() => [] as Enterprise[]),
       canReadAssets ? api<ZoneMapSummary>('/zones/map-summary').catch(() => null) : Promise.resolve(null),
       canReadTasks ? api<MapTaskItem[]>('/tasks').catch(() => [] as MapTaskItem[]) : Promise.resolve([] as MapTaskItem[]),
-      api<MapMemberItem[]>('/members').catch(() => [] as MapMemberItem[]),
+      maintain ? api<MapMemberItem[]>('/members').catch(() => [] as MapMemberItem[]) : [],
       canReadAssets ? api<MapFixedAsset[]>('/fixed-assets').catch(() => [] as MapFixedAsset[]) : Promise.resolve([] as MapFixedAsset[]),
     ])
     zones.value = zoneList
@@ -1487,6 +1487,7 @@ onUnmounted(() => {
             filterable
             :disabled="busy"
             data-testid="map-edit-zone-select"
+            :node-props="option => ({ 'data-testid': 'map-edit-zone-option-' + option.value })"
             @update:value="handleEditZoneChange"
           />
           <NButton

@@ -20,6 +20,7 @@ import { RouterLink } from 'vue-router'
 import Choice from '../../Choice.vue'
 import { MFormDrawer, MStatusTag, inputTestAttrs } from '../../components/ui'
 import IconGlyph from '../IconGlyph.vue'
+import TaskPresetSelect from '../TaskPresetSelect.vue'
 import TaskTemplatePicker from '../TaskTemplatePicker.vue'
 import { applyTaskTemplate, taskCategories } from '../taskTemplates'
 import WithholdingBadge from '../WithholdingBadge.vue'
@@ -407,6 +408,7 @@ const taskForm = reactive({
   title: '',
   task_category: 'PADDOCK',
   activity_code: '',
+  qty_unit: '',
   target_type: 'ZONE' as 'ZONE' | 'FLOCK',
   target_id: null as string | null,
   enterprise_id: null as string | null,
@@ -431,6 +433,7 @@ function openQuickTask() {
   taskForm.title = ''
   taskForm.task_category = 'PADDOCK'
   taskForm.activity_code = ''
+  taskForm.qty_unit = ''
   taskForm.target_type = 'ZONE'
   taskForm.target_id = props.zone.id
   taskForm.enterprise_id = props.zone.enterprise_id ?? null
@@ -450,12 +453,13 @@ function handleTaskTargetTypeChange(nextType: string) {
 }
 
 function submitQuickTask() {
-  if (!canCreateTasks || !taskForm.title.trim() || !taskForm.target_id) return
+  if (!canCreateTasks || !taskForm.title.trim() || taskForm.title.length > 120 || !taskForm.target_id) return
   void taskAction.run(async () => {
     const body: Record<string, unknown> = {
       title: taskForm.title.trim(),
       task_category: taskForm.task_category,
       activity_code: taskForm.activity_code.trim(),
+      qty_unit: taskForm.qty_unit.trim(),
       target_type: taskForm.target_type,
       target_id: taskForm.target_id,
       weather_sensitive: taskForm.weather_sensitive,
@@ -969,13 +973,14 @@ defineExpose({
     action="save"
     submit-test-id="quick-task-submit-btn"
     cancel-test-id="quick-task-cancel-btn"
-    :disabled="!taskForm.title.trim() || !taskForm.target_id"
+    :disabled="!taskForm.title.trim() || taskForm.title.length > 120 || !taskForm.target_id"
     @update:show="taskModal = $event"
     @cancel="taskModal = false"
     @submit="submitQuickTask"
   >
     <NForm label-placement="top" :show-feedback="false" class="m-form-grid" data-testid="zone-quick-task-drawer" @submit.prevent="submitQuickTask">
-      <TaskTemplatePicker @apply="applyTaskTemplate(taskForm, $event, t, 'zone')" />
+      <TaskTemplatePicker :draft="taskForm" @apply="applyTaskTemplate(taskForm, $event, t, 'zone')" />
+      <p v-if="taskForm.title.length > 120" role="alert" class="alert span-all">{{ t('taskTemplateLongTitle') }}</p>
       <NFormItem :label="t('taskTitle')" class="span-all" required>
         <NInput
           v-model:value="taskForm.title"
@@ -993,11 +998,10 @@ defineExpose({
         />
       </NFormItem>
       <NFormItem :label="t('taskActivityCode')">
-        <NInput
-          v-model:value="taskForm.activity_code"
-          :maxlength="40"
-          :input-props="inputTestAttrs('quick-task-activity-code-input', { 'aria-label': t('taskActivityCode') })"
-        />
+        <TaskPresetSelect v-model="taskForm.activity_code" field="activity" test-id="quick-task-activity-code" />
+      </NFormItem>
+      <NFormItem :label="t('quantityUnit')">
+        <TaskPresetSelect v-model="taskForm.qty_unit" field="unit" test-id="quick-task-qty-unit" />
       </NFormItem>
       <NFormItem :label="t('plannedDate')">
         <NDatePicker

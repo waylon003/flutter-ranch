@@ -84,7 +84,7 @@ const { t, locale } = useI18n()
 const router = useRouter()
 const session = useSession()
 const toast = useMessage()
-const { api, canOperateTasks, canOperateAssets } = useRanch()
+const { api, maintain, canOperateTasks, canOperateAssets } = useRanch()
 
 const canOperateNotes = computed(() => canOperateTasks || canOperateAssets)
 
@@ -395,7 +395,7 @@ async function loadRefs() {
   const [flockList, zoneList, memberList, me] = await Promise.all([
     api<Flock[]>('/flocks').catch(() => [] as Flock[]),
     api<Zone[]>('/zones').catch(() => [] as Zone[]),
-    api<Member[]>('/members').catch(() => [] as Member[]),
+    maintain ? api<Member[]>('/members').catch(() => [] as Member[]) : [],
     session.api<CurrentUser>('ranch', '/me').catch(() => null),
   ])
   flocks.value = flockList

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -277,8 +278,18 @@ func checkWebWrites(h *harness, base string) {
 	}
 	flocks := h.array(base+"/flocks", app.token, "Flock")
 	sheep := h.call("GET", base+"/sheep?animal_id=000731", app.token, nil, 200)["items"].([]any)
-	if len(flocks) != 1 || flocks[0].(map[string]any)["status"] != "inactive" || len(sheep) != 1 ||
-		sheep[0].(map[string]any)["flock_id"] != flocks[0].(map[string]any)["id"] {
+	var merinos, counted map[string]any
+	for _, value := range flocks {
+		flock := value.(map[string]any)
+		switch flock["number"] {
+		case "F-01":
+			merinos = flock
+		case "M1-WEB-01":
+			counted = flock
+		}
+	}
+	if len(flocks) != 2 || merinos["status"] != "inactive" || len(sheep) != 1 ||
+		sheep[0].(map[string]any)["flock_id"] != merinos["id"] || counted["quantity"] != json.Number("18") {
 		h.t.Fatal("App 接口未读到调群与停用结果")
 	}
 	batches := h.call("GET", base+"/wool-batches", app.token, nil, 200)["items"].([]any)

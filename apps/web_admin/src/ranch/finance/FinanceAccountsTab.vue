@@ -13,6 +13,7 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+import { useActiveSwitch } from '../useActiveSwitch'
 import Choice from '../../Choice.vue'
 import {
   MConfirmModal,
@@ -41,6 +42,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   changed: []
+  updated: [account: FinanceAccount]
 }>()
 
 const { t } = useI18n()
@@ -48,6 +50,9 @@ const { api } = useRanch()
 const toast = useMessage()
 const saveAction = useAction()
 const templateAction = useAction()
+const renderActive = useActiveSwitch<FinanceAccount>('/finance/accounts', 'finance-account', saved => {
+  emit('updated', saved)
+})
 
 const q = ref('')
 const showInactive = ref(false)
@@ -199,7 +204,7 @@ const columns = computed<DataTableColumns<FinanceAccount>>(() => {
       key: 'status',
       title: t('status'),
       width: 110,
-      render: a => h(MStatusTag, { status: a.is_active ? 'active' : 'inactive', dot: true }),
+      render: a => props.canAdmin ? renderActive(a) : h(MStatusTag, { status: a.is_active ? 'active' : 'inactive', dot: true }),
     },
   ]
   if (props.canAdmin) {

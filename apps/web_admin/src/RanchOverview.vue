@@ -150,7 +150,7 @@ onUnmounted(() => {
       <div v-if="dash.recent_camera_sessions.length" class="table-wrap">
         <table>
           <thead><tr><th>{{ t('ai_camera') }}</th><th>{{ t('start') }}</th><th class="num">{{ t('total') }}</th></tr></thead>
-          <tbody><tr tabindex="0" class="clickable" @click="openSession(item)" @keydown.enter="openSession(item)" v-for="item in dash.recent_camera_sessions" :key="item.id">
+          <tbody><tr tabindex="0" class="clickable" :data-testid="'overview-session-' + item.id" @click="openSession(item)" @keydown.enter="openSession(item)" v-for="item in dash.recent_camera_sessions" :key="item.id">
             <td>{{ item.device_name }}</td><td>{{ item.started_at_ms ? date(item.started_at_ms) : t('unknown') }}</td>
             <td class="num">{{ item.total ?? t('unknown') }}</td>
           </tr></tbody>

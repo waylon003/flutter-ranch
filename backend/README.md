@@ -83,3 +83,9 @@ Web 构建环境同时提供 `APPLE_TEAM_ID` 和 `ANDROID_CERT_SHA256`（正式�
 从仓库根目录运行 `python backend/internal/contract/generate.py` 重新提取云端路由、角色矩阵和 JSON Schema，然后运行 `python tools/contract_validation.py`。Python 依赖见 `tools/requirements-contract.txt`。
 
 在 `backend/` 下运行 `go test -count=1 -v ./...` 和 `go vet ./...`。未配置 `TEST_DATABASE_URL` 时集成测试会跳过。测试使用各自的隔离 schema 和进程内 S3 兼容服务。
+
+## 牧场任务模板与天气
+
+API 启动自动应用 `000022_v2_4_task_templates.sql`。牧场下的 `/task-templates` 支持按创建时间倒序查询、创建、局部更新和软删除。读取要求 `task:read`，写入要求 `task:admin`。事务内按牧场限制 30 个有效模板，超限返回 409 `TASK_TEMPLATE_LIMIT`。请求字段见 [OpenAPI](../docs/03-backend-openapi-and-sync.yaml)，改动后从仓库根目录运行 `python backend/internal/contract/generate.py`。
+
+七日预报按日夜概率最大值和雨量之和计算，缺失项使用全天预报。降雨阈值、任务模板和授权示例见[现行规范](../docs/CURRENT_SPEC.md)。

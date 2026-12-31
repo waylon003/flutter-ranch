@@ -192,7 +192,25 @@ func parseForecast(m map[string]any) []ForecastDay {
 			continue
 		}
 		date, _ := d["interval"].(map[string]any)
-		day := ForecastDay{Date: stringAt(date, "startTime"), HighC: nestedNum(d, "maxTemperature", "degrees"), LowC: nestedNum(d, "minTemperature", "degrees"), PrecipitationProbability: nestedNum(d, "precipitation", "probability", "percent"), RainMM: nestedNum(d, "precipitation", "qpf", "quantity")}
+		day := ForecastDay{Date: stringAt(date, "startTime"), HighC: nestedNum(d, "maxTemperature", "degrees"), LowC: nestedNum(d, "minTemperature", "degrees")}
+		for _, period := range []string{"daytimeForecast", "nighttimeForecast"} {
+			if prob := nestedNum(d, period, "precipitation", "probability", "percent"); prob != nil && (day.PrecipitationProbability == nil || *prob > *day.PrecipitationProbability) {
+				day.PrecipitationProbability = prob
+			}
+			if mm := nestedNum(d, period, "precipitation", "qpf", "quantity"); mm != nil {
+				if day.RainMM == nil {
+					day.RainMM = mm
+				} else {
+					*day.RainMM += *mm
+				}
+			}
+		}
+		if day.PrecipitationProbability == nil {
+			day.PrecipitationProbability = nestedNum(d, "fullDayForecast", "precipitation", "probability", "percent")
+		}
+		if day.RainMM == nil {
+			day.RainMM = nestedNum(d, "fullDayForecast", "precipitation", "qpf", "quantity")
+		}
 		day.RainWarning = (day.PrecipitationProbability != nil && *day.PrecipitationProbability >= 60) || (day.RainMM != nil && *day.RainMM >= 5)
 		out = append(out, day)
 	}

@@ -3207,6 +3207,44 @@ paths:
             image/png:
               schema: {type: string, format: binary}
         default: {$ref: '#/components/responses/Error'}
+  /api/v1/ranches/{ranchId}/task-templates:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters: [{$ref: '#/components/parameters/RanchId'}]
+    get:
+      tags: [任务]
+      operationId: listFarmTaskTemplates
+      summary: task:read 按创建时间倒序列出本牧场有效模板
+      responses:
+        '200': {description: 有效模板, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/FarmTaskTemplate'}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [任务]
+      operationId: createFarmTaskTemplate
+      summary: task:admin 创建模板，每牧场最多 30 个，超限返回 409 TASK_TEMPLATE_LIMIT
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskTemplateInput'}}}}
+      responses:
+        '201': {description: 创建成功, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskTemplate'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/ranches/{ranchId}/task-templates/{templateId}:
+    servers: [{url: https://api.moxton.invalid}]
+    parameters:
+      - {$ref: '#/components/parameters/RanchId'}
+      - {name: templateId, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    patch:
+      tags: [任务]
+      operationId: patchFarmTaskTemplate
+      summary: task:admin 更新本牧场模板
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskTemplatePatch'}}}}
+      responses:
+        '200': {description: 更新成功, content: {application/json: {schema: {$ref: '#/components/schemas/FarmTaskTemplate'}}}}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      tags: [任务]
+      operationId: deleteFarmTaskTemplate
+      summary: task:admin 软删除本牧场模板
+      responses:
+        '204': {description: 已删除}
+        default: {$ref: '#/components/responses/Error'}
   /api/v1/ranches/{ranchId}/tasks:
     servers: [{url: https://api.moxton.invalid}]
     parameters: [{$ref: '#/components/parameters/RanchId'}]
@@ -3819,6 +3857,35 @@ components:
         adjustments: {type: integer}
         closing_head: {type: integer}
         check_difference: {type: integer}
+    FarmTaskTemplateInput:
+      type: object
+      additionalProperties: false
+      required: [name, title, task_category]
+      properties: &taskTemplateFields
+        name: {type: string, pattern: '\S', maxLength: 80}
+        title: {type: string, pattern: '\S', maxLength: 160}
+        task_category: {type: string, enum: [LIVESTOCK, PADDOCK, MAINTENANCE, GENERAL]}
+        activity_code: {type: [string, 'null'], maxLength: 40}
+        default_target_type: {type: string, enum: [ZONE, FLOCK, FIXED_ASSET, DEVICE, NONE]}
+        default_qty_unit: {type: [string, 'null'], maxLength: 16}
+        weather_sensitive: {type: boolean}
+        notes: {type: string}
+    FarmTaskTemplatePatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties: *taskTemplateFields
+    FarmTaskTemplate:
+      type: object
+      additionalProperties: false
+      required: [id, ranch_id, name, title, task_category, activity_code, default_target_type, default_qty_unit, weather_sensitive, notes, created_by, created_at, updated_at]
+      properties:
+        <<: *taskTemplateFields
+        id: {$ref: '#/components/schemas/UUID'}
+        ranch_id: {$ref: '#/components/schemas/UUID'}
+        created_by: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
     FarmTaskInput:
       type: object
       additionalProperties: false

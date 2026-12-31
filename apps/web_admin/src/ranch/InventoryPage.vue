@@ -16,7 +16,7 @@ import {
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { changeInventoryCategory, inventoryCategories as CATEGORIES, inventoryUnits, type InventoryCategory, selectOptions } from './formPresets'
+import { changeInventoryCategory, inventoryCategories as CATEGORIES, inventoryUnits, type InventoryCategory, filterPreset, selectOptions } from './formPresets'
 import Choice from '../Choice.vue'
 import RowActions from '../RowActions.vue'
 import {
@@ -1085,9 +1085,11 @@ onMounted(refresh)
         <NSelect
           :value="form.unit || null"
           filterable tag clearable
-          :options="selectOptions(inventoryUnits[form.category])"
+          :filter="filterPreset"
+          :options="selectOptions(inventoryUnits[form.category], locale)"
           :placeholder="t('invUnitPlaceholder')"
           data-testid="inventory-unit-select"
+          :node-props="option => ({ 'data-testid': 'inventory-unit-option-' + option.value })"
           :input-props="inputTestAttrs('inventory-unit-input', { maxlength: 16, 'aria-label': t('invUnit'), 'aria-required': true, required: !form.unit })"
           @update:value="value => { form.unit = value ?? '' }"
         />

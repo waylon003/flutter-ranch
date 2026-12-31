@@ -231,7 +231,7 @@ function refresh(first=false){
   <PageActions :busy="blocked||fetching" @refresh="refresh()">
     <template v-if="tab==='recordsList'">
       <span v-if="exporting">{{ t('exporting') }}</span>
-      <NButton v-for="fmt in (['csv','pdf'] as const)" :key="fmt" :disabled="blocked||dirty||!rows.length||!!listError" @click="download(fmt)">{{ t(fmt==='csv'?'exportCsv':'exportPdf') }}</NButton>
+      <NButton v-for="fmt in (['csv','pdf'] as const)" :key="fmt" :disabled="blocked||dirty||!rows.length||!!listError" :data-testid="'wool-export-' + fmt" @click="download(fmt)">{{ t(fmt==='csv'?'exportCsv':'exportPdf') }}</NButton>
     </template>
   </PageActions>
   <section class="card">
@@ -268,7 +268,7 @@ function refresh(first=false){
         <Choice v-model="batch" @change="tab==='recordsList' && fetchRecords()" :items="batches.map(b=>({id:b.id,name:b.name+' · #'+b.source_batch_id}))" empty="allBatches" :aria-label="t('batch')"/>
         <TimeRange v-model="range" @update:model-value="fetchRecords()" :zone="ranch.time_zone"/>
         <button type="button" class="text-btn" @click="records()">{{t('reset')}}</button>
-        <button type="button" class="text-btn inline-link" :aria-expanded="more" @click="more=!more"><span>{{ t('moreFilters') }}</span><IconGlyph :name="more ? 'chevronUp' : 'chevronDown'" :size="14" /></button>
+        <button type="button" class="text-btn inline-link" :aria-expanded="more" data-testid="wool-more-filters-btn" @click="more=!more"><span>{{ t('moreFilters') }}</span><IconGlyph :name="more ? 'chevronUp' : 'chevronDown'" :size="14" /></button>
         <div v-if="more" class="toolbar mb-0 w-full">
           <Choice v-model="device" @change="fetchRecords()" :items="deviceOptions" empty="allDevices" :aria-label="t('nav_devices')"/>
           <Choice v-model="zone" @change="fetchRecords()" :items="zones" empty="allZones" :aria-label="t('zones')"/>
@@ -284,18 +284,18 @@ function refresh(first=false){
       <div class="table-wrap" :aria-busy="loading||fetching">
         <table>
           <thead><tr><th :class="{num:['cv','recordAnimals','meanLabel'].includes(key)}" v-for="key in ['batch','deviceZone','flocks','recordAnimals','meanLabel','receivedAt','actions']" :key="key">{{ t(key) }}</th></tr></thead>
-          <tbody><tr v-for="b in filtered" :key="b.id">
+          <tbody><tr v-for="b in filtered" :data-testid="'wool-batch-row-' + b.id" :key="b.id">
             <td><b>{{ b.name }}</b><div class="muted">#{{ b.source_batch_id }}</div></td>
             <td>{{ deviceName(b.device_id) }}<div class="muted">{{ b.zone_id ? byId(zones,b.zone_id) : t('unlinked') }}</div></td><td>{{ b.flock_id ? byId(flocks,b.flock_id) : t('unlinked') }}</td>
             <td class="num">{{ b.record_count }} / {{ b.animal_count }} / {{ b.temporary_count }}</td><td class="num">{{b.mean_um?.toFixed(2)??'—'}}</td><td>{{date(b.latest_received_at)}}</td>
-            <td><button class="text-btn" :disabled="blocked" @click="records(b.id)">{{ t('viewRecords') }}</button>
-              <RowActions v-if="canImport && !b.device_unbound && devices.some(d=>d.id===b.device_id)" :items="['rename']" :disabled="blocked" @select="naming=b;name=b.name;error=''"/>
+            <td><button class="text-btn" :disabled="blocked" :data-testid="'wool-records-' + b.id" @click="records(b.id)">{{ t('viewRecords') }}</button>
+              <RowActions :test-id="'wool-actions-' + b.id" v-if="canImport && !b.device_unbound && devices.some(d=>d.id===b.device_id)" :items="['rename']" :disabled="blocked" @select="naming=b;name=b.name;error=''"/>
             </td>
           </tr></tbody>
         </table>
       </div>
       <div class="cluster pager"><small>{{t('loadedBatches',{n:batches.length})}}</small>
-        <NButton v-if="cursor" size="small" :disabled="fetching" @click="moreBatches()">{{t('loadMore')}}</NButton>
+        <NButton v-if="cursor" size="small" :disabled="fetching" data-testid="wool-load-more-btn" @click="moreBatches()">{{t('loadMore')}}</NButton>
       </div>
       <EmptyState v-if="!filtered.length && !error" :busy="initial || fetching"
         :filtered="!!(batchSearch || zone || device || flock)" @clear="resetBatches"/>
@@ -307,7 +307,6 @@ function refresh(first=false){
       </div>
       <div v-if="!listError && !loading" class="cluster hint mb-4 record-summary">
         <span>{{t('matchedTests')}} <b>{{total}}</b></span>
-        <span class="badge selected">{{t('summaryPage')}}</span>
         <span>{{t('records')}} <b>{{rows.length}}</b></span>
         <span>{{t('tagCount')}} <b>{{counts(rows)[1]}}</b></span><span>{{t('tempCount')}} <b>{{counts(rows)[2]}}</b></span>
         <template v-if="summary">
@@ -320,11 +319,11 @@ function refresh(first=false){
       <div class="table-wrap" :aria-busy="loading||fetching">
         <table>
           <thead><tr><th :class="{num:['cv','recordAnimals','meanLabel'].includes(key)}" v-for="key in ['woolId','batch','measuredAt','receivedAt','meanLabel','cv','actions']" :key="key">{{ t(key) }}</th></tr></thead>
-          <tbody><tr v-for="row in rows" :key="row.record_id" :data-record-id="row.record_id">
+          <tbody><tr v-for="row in rows" :data-testid="'wool-row-' + row.record_id" :key="row.record_id" :data-record-id="row.record_id">
             <td class="mono">{{ row.record.animal_id }}<div class="muted">{{t(sourceKey(row))}}</div></td><td>{{ row.batch_name||batchName(row.batch_id) }}<div class="muted">{{ attribution(row) }}</div></td>
             <td>{{ date(row.record.measured_at) }}</td><td>{{ date(row.received_at) }}</td>
             <td class="num">{{ row.record.stats.mean.toFixed(2) }}</td><td class="num">{{ row.record.stats.cv.toFixed(2) }}%</td>
-            <td><button class="text-btn" :disabled="blocked" @click="show(row)">{{ t('detail') }}</button></td>
+            <td><button class="text-btn" :disabled="blocked" :data-testid="'wool-detail-' + row.record_id" @click="show(row)">{{ t('detail') }}</button></td>
           </tr></tbody>
         </table>
       </div>
@@ -333,7 +332,7 @@ function refresh(first=false){
       <TablePager :page="page" :next="next" :busy="blocked" @forward="forward" @back="back" />
     </template>
   </section>
-  <PanelDialog v-if="naming" :title="t('rename')" :error="error" :busy="busy" action="save" :disabled="!name.trim()"
+  <PanelDialog v-if="naming" submit-test-id="wool-rename-submit-btn" :title="t('rename')" :error="error" :busy="busy" action="save" :disabled="!name.trim()"
     @cancel="naming=undefined; error=''" @submit="rename">
     <NForm label-placement="top" :show-feedback="false" @submit.prevent="rename">
       <NFormItem :label="t('batchName')" required>
@@ -360,24 +359,26 @@ function refresh(first=false){
       </button>
     </section>
     <router-link v-if="tagged(detail)" class="inline-link" :to="{path:'/ranch/livestock',query:{tab:'sheep',animal_id:detail.record.animal_id}}"><span>{{ t('sheep') }} · {{ detail.record.animal_id }}</span><IconGlyph name="arrowUpRight" :size="13" /></router-link>
-    <button v-if="tagged(detail)" class="text-btn inline-link ml-4" type="button" :disabled="busy" @click="historyFor(detail.record.animal_id)"><span>{{ t('tagHistory') }}</span><IconGlyph name="arrowRight" :size="14" /></button>
+    <button v-if="tagged(detail)" class="text-btn inline-link ml-4" type="button" :disabled="busy" data-testid="wool-history-btn" @click="historyFor(detail.record.animal_id)"><span>{{ t('tagHistory') }}</span><IconGlyph name="arrowRight" :size="14" /></button>
     <Statistics :detail="detail"/>
     <WoolHistogram :detail="detail" />
-    <h2>{{ t('photo') }}</h2>
-    <p v-if="!canImport || !detail.photos.length" class="muted">{{ t(!canImport ? 'mediaRestricted' : 'noPhoto') }}</p>
-    <div v-else class="cluster mt-3">
-      <NButton v-for="p in detail.photos" :key="p.photo_index+p.variant" size="small" :type="photo===p ? 'primary' : 'default'" :disabled="busy" :aria-pressed="photo===p" @click="preview(p)">
-        {{ t(p.variant) }} {{ p.photo_index + 1 }}
-      </NButton>
-      <button v-if="photo && photoData" type="button" class="text-btn" @click="saveFile(photoData, detail.record_id+'-'+photo.photo_index+'-'+photo.variant+(photo.content_type==='image/png'?'.png':'.jpg'))">{{ t('download') }}</button>
-    </div>
-    <p v-if="previewError" role="alert" class="alert">{{ t(previewError) }}</p>
-    <PhotoViewer v-else-if="photoURL&&photoData" :url="photoURL" :bytes="photoData.size" @error="previewError='mediaError'"/>
-    <p v-else-if="photo" class="muted">{{ t('loading') }}</p>
+    <section v-if="canImport" data-testid="wool-private-photos">
+      <h2>{{ t('photo') }}</h2>
+      <p v-if="!detail.photos.length" class="muted">{{ t('noPhoto') }}</p>
+      <div v-else class="cluster mt-3">
+        <NButton v-for="p in detail.photos" :key="p.photo_index+p.variant" size="small" :type="photo===p ? 'primary' : 'default'" :disabled="busy" :aria-pressed="photo===p" :data-testid="'wool-photo-' + p.variant + '-' + p.photo_index" @click="preview(p)">
+          {{ t(p.variant) }} {{ p.photo_index + 1 }}
+        </NButton>
+        <button v-if="photo && photoData" type="button" class="text-btn" data-testid="wool-download-btn" @click="saveFile(photoData, detail.record_id+'-'+photo.photo_index+'-'+photo.variant+(photo.content_type==='image/png'?'.png':'.jpg'))">{{ t('download') }}</button>
+      </div>
+      <p v-if="previewError" role="alert" class="alert">{{ t(previewError) }}</p>
+      <PhotoViewer v-else-if="photoURL&&photoData" :url="photoURL" :bytes="photoData.size" @error="previewError='mediaError'"/>
+      <p v-else-if="photo" class="muted">{{ t('loading') }}</p>
+    </section>
     <template #footer>
       <NCheckbox v-if="canImport&&detail.photos.length" v-model:checked="include">{{ t('includePreview') }}</NCheckbox>
       <NButton :disabled="busy" @click="closeDetail">{{ t('close') }}</NButton>
-      <NButton type="primary" :disabled="busy || (!!photo && !photoData && !previewError)" @click="download('pdf',detail)">{{ t('exportPdf') }}</NButton>
+      <NButton type="primary" :disabled="busy || (!!photo && !photoData && !previewError)" data-testid="wool-detail-pdf-btn" @click="download('pdf',detail)">{{ t('exportPdf') }}</NButton>
     </template>
   </PanelDialog>
 </template>
